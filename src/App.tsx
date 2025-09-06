@@ -3,10 +3,13 @@ import SignInPage from "@/pages/auth/sign-in.tsx";
 import SignUpPage from "@/pages/auth/sign-up.tsx";
 import ForgotPasswordPage from "@/pages/auth/forgot-password.tsx";
 import './App.css'
+import {Toaster} from "@/components/ui/sonner.tsx";
 
 function App() {
 
   return (
+      <>
+          <Toaster/>
    <Router>
        <Routes>
 <Route index element={<SignInPage/>}/>
@@ -15,6 +18,7 @@ function App() {
 
        </Routes>
    </Router>
+      </>
   )
 }
 

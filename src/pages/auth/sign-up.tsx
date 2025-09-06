@@ -3,7 +3,7 @@ import { useForm } from "react-hook-form"
 import { z } from "zod"
 import {FaAddressBook, FaEnvelope,  FaEyeSlash, FaRegUser} from "react-icons/fa6";
 import { Button } from "../../components/ui/button.tsx"
-import {useNavigate , Link} from "react-router-dom";
+import { Link} from "react-router-dom";
 import { Label } from "@/components/ui/label"
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
 import {
@@ -55,7 +55,7 @@ function SignUpPage() {
             first_name: '',
             last_name: '',
             confirm_password: '',
-            gender: '',
+            gender: 'Male',
             referral_code: '',
             phone_number: ''
         },
