@@ -25,9 +25,8 @@ const formSchema = z.object({
     last_name: z.string().min(2, {
         message: "Last name must be at least 2 characters.",
     }),
-    gender: z.enum(["Male", "Female"], {
-        required_error: "Please select a gender.",
-    }),
+   gender: z.string().optional(),
+
     email: z.string().email({
         message: "Please enter a valid email address.",
     }),
@@ -55,7 +54,7 @@ function SignUpPage() {
             first_name: '',
             last_name: '',
             confirm_password: '',
-            gender: 'Male',
+            gender: undefined,
             referral_code: '',
             phone_number: ''
         },
