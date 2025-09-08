@@ -12,7 +12,7 @@ import {useNavigate} from "react-router-dom";
 import {useMediaQuery} from "@/hooks/use-media-query.ts";
 import {BriefcaseBusiness, CalendarCheck, CalendarDays, GraduationCap, Wallet} from "lucide-react";
 function HomePage() {
- const [isVerified , setIsVerified ] = useState(true);
+ const isVerified =  true;
     const [date, setDate] = useState<Date | undefined>(new Date())
     const navigate = useNavigate();
     const isDesktop = useMediaQuery("(min-width: 768px)");
