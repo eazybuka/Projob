@@ -40,7 +40,7 @@ function SignInPage() {
         try {
             setLoading(true)
             console.log(values)
-            // navigate("/dashboard" , {replace:true})
+            navigate("/dashboard" , {replace:true})
             toast.success('login successfully')
         }catch (e:any) {
             toast.error(e)
