@@ -44,7 +44,7 @@ function DashboardHeader() {
 
 
     return (
-        <header className="sticky top-0 z-40 w-full border-b bg-white/95 backdrop-blur supports-[backdrop-filter]:bg-white/60">
+        <header className="sticky top-0 z-40 w-full border-b bg-white/95 backdrop-blur supports-[backdrop-filter]:bg-white/60 shadow-sm">
             <div className="flex h-14 items-center justify-between px-4">
                 {/* Left side - Hamburger Menu */}
                 <div className="flex items-center">
@@ -96,14 +96,9 @@ function DashboardHeader() {
                     isMobile && (<div className="flex items-center">
                         <DropdownMenu>
                             <DropdownMenuTrigger asChild>
-                                <Button
-                                    variant="ghost"
-                                    size="icon"
-                                    className="h-9 w-9 rounded-lg hover:bg-gray-100 transition-colors"
-                                    aria-label="More options"
-                                >
-                                    <RiMore2Line className="w-6 h-6 text-gray-700" />
-                                </Button>
+
+                                    <RiMore2Line className="text-gray-700" size={15} />
+
                             </DropdownMenuTrigger>
                             <DropdownMenuContent align="end" className="w-56">
                                 {/*<DropdownMenuLabel>My Account</DropdownMenuLabel>*/}
