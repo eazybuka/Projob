@@ -141,7 +141,7 @@ function HomePage() {
                 </div>
 
                 {/*calender mobile*/}
-                <div className={' lg:hidden py-8 w-full'}>
+                <div className={' lg:hidden my-8 w-full'}>
                     <Calendar
                         mode="single"
                         selected={date}
