@@ -10,7 +10,6 @@ import {Separator} from "@/components/ui/separator.tsx";
 import { Calendar } from "@/components/ui/calendar"
 import {useNavigate} from "react-router-dom";
 import {useMediaQuery} from "@/hooks/use-media-query.ts";
-import {BriefcaseBusiness, CalendarCheck, CalendarDays, GraduationCap, Wallet} from "lucide-react";
 function HomePage() {
  const isVerified =  true;
     const [date, setDate] = useState<Date | undefined>(new Date())
@@ -67,9 +66,9 @@ function HomePage() {
         {
             isVerified  ? (<>
                 {/*upcoming consultation*/}
-                <div className={'pt-10 hidden lg:block'}>
+                <div className={'pt-10  lg:block'}>
                     <h2 className={'text-lg text-start pb-4'}>Upcoming Consultation</h2>
-                    <div className={'flex flex-row items-start justify-between'}>
+                    <div className={'flex lg:flex-row items-start justify-between  flex-col gap-2'}>
                         <Card className={'pr-12'}>
                             <CardContent className={'flex flex-col gap-1'}>
                                 <h1 className={'text-md text-start'}>Upcoming consultation by 2:00pm</h1>
@@ -141,65 +140,15 @@ function HomePage() {
                     </div>
                 </div>
 
-                {/*for mobile view */}
-                <div className={'grid grid-cols-3 gap-2 lg:hidden mb-8'}>
-                    <div className={'flex flex-col gap-1 '}>
-                        <Card className={'text-md '}>
-                            <CardContent className={'flex justify-center items-center w-full'}>
-                                <BriefcaseBusiness/>
-                            </CardContent>
-                        </Card>
-                        <p className={'text-xs'}>Service Provider</p>
-                    </div>
-
-                    <div className={'flex flex-col gap-1 '}>
-
-                    <Card className={'text-md '}>
-                        <CardContent className={'flex justify-center items-center'}>
-<GraduationCap/>
-                        </CardContent>
-                    </Card>
-
-                        <p className={'text-xs'}>Field Expert</p>
-
-                    </div>
-
-                    <div className={'flex flex-col gap-1 '}>
-
-                    <Card className={'text-md '}>
-                        <CardContent className={'flex justify-center items-center'}>
-<CalendarDays/>
-
-                        </CardContent>
-                    </Card>
-
-                        <p className={'text-xs'}>Events</p>
-
-                    </div>
-
-                    <div className={'flex flex-col gap-1 '}>
-
-                    <Card className={'text-md '}>
-                        <CardContent className={'flex justify-center items-center'}>
-<CalendarCheck/>
-                        </CardContent>
-                    </Card>
-                        <p className={'text-xs'}>Bookings</p>
-
-                    </div>
-
-
-                    <div className={'flex flex-col gap-1 '}>
-
-
-                    <Card className={'text-md '}>
-                        <CardContent className={'flex justify-center items-center'}>
-<Wallet/>
-                        </CardContent>
-                    </Card>
-                        <p className={'text-xs'}>Wallet</p>
-
-                    </div>
+                {/*calender mobile*/}
+                <div className={' lg:hidden py-8 w-full'}>
+                    <Calendar
+                        mode="single"
+                        selected={date}
+                        onSelect={setDate}
+                        className="rounded-md border shadow-sm w-full"
+                        captionLayout="dropdown"
+                    />
                 </div>
 
                 {/* upcoming bookings*/}
