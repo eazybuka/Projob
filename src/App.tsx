@@ -19,7 +19,10 @@ import {Button} from "@/components/ui/button.tsx";
 function DashboardLayout() {
 
     function CustomSidebarTrigger() {
-        const { open, toggleSidebar } = useSidebar();
+        const { open, toggleSidebar, isMobile } = useSidebar();
+
+
+        const isActuallyOpen = isMobile ? false : open;
 
         return (
             <Button
@@ -29,20 +32,20 @@ function DashboardLayout() {
                 className={`
                   absolute top-2 left-2 z-50 h-10 w-10 rounded-lg border shadow-sm
                 transition-all duration-300 ease-in-out
-                ${open
+                ${isActuallyOpen
                     ? 'bg-white hover:bg-red-50 border-red-200 text-red-600'
                     : 'bg-white hover:bg-gray-50 border-gray-200 text-gray-700'
                 }
                 hover:shadow-md active:scale-95
             `}
-                aria-label={open ? "Close sidebar" : "Open sidebar"}
+                aria-label={isActuallyOpen ? "Close sidebar" : "Open sidebar"}
             >
                 <div className="relative w-5 h-5 overflow-hidden">
                     <RiMenuLine
                         className={`
                         absolute inset-0 w-5 h-5 
                         transition-all duration-300 ease-in-out
-                        ${open
+                        ${isActuallyOpen
                             ? 'opacity-0 rotate-90 scale-75 translate-x-2'
                             : 'opacity-100 rotate-0 scale-100 translate-x-0'
                         }
@@ -53,7 +56,7 @@ function DashboardLayout() {
                         className={`
                         absolute inset-0 w-5 h-5 
                         transition-all duration-300 ease-in-out
-                        ${open
+                        ${isActuallyOpen
                             ? 'opacity-100 rotate-0 scale-100 translate-x-0'
                             : 'opacity-0 -rotate-90 scale-75 -translate-x-2'
                         }
@@ -65,10 +68,10 @@ function DashboardLayout() {
     }
 
     return (
-        <SidebarProvider>
+        <SidebarProvider defaultOpen={false}>
             <AppSidebar />
 
-            <div className="relative   w-full">
+            <div className="relative w-full">
                 <CustomSidebarTrigger/>
 
                 <main className="pt-12 px-3 w-full">
