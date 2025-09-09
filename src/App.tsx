@@ -1,80 +1,154 @@
-import {BrowserRouter as Router, Outlet, Route, Routes} from "react-router-dom";
+import { BrowserRouter as Router, Outlet, Route, Routes } from "react-router-dom";
 import SignInPage from "@/pages/auth/sign-in.tsx";
 import SignUpPage from "@/pages/auth/sign-up.tsx";
 import ForgotPasswordPage from "@/pages/auth/forgot-password.tsx";
 import './App.css'
-import {Toaster} from "@/components/ui/sonner.tsx";
-import {SidebarProvider, useSidebar } from "@/components/ui/sidebar.tsx";
-import {AppSidebar} from "@/components/ui/app-sidebar.tsx";
-import {Suspense} from "react";
+import { Toaster } from "@/components/ui/sonner.tsx";
+import { SidebarProvider, useSidebar } from "@/components/ui/sidebar.tsx";
+import { AppSidebar } from "@/components/ui/app-sidebar.tsx";
+import { Suspense } from "react";
 import HomePage from "@/pages/dashboard/home.tsx";
 import VerifyPage from "@/pages/dashboard/verify.tsx";
 import {
     RiMenuLine,
     RiCloseLine,
+    RiMore2Line,
+     RiAddLine, RiGraduationCapFill,  RiCalendar2Fill
 } from "react-icons/ri";
-import {Button} from "@/components/ui/button.tsx";
+import { Button } from "@/components/ui/button.tsx";
+import {
+    DropdownMenu,
+    DropdownMenuContent,
+    DropdownMenuItem,
+    DropdownMenuTrigger,
+    DropdownMenuSeparator,
 
+} from "@/components/ui/dropdown-menu.tsx";
+
+function DashboardHeader() {
+    const { open, toggleSidebar, isMobile } = useSidebar();
+    const isActuallyOpen = isMobile ? false : open;
+
+
+    const handleSettingsClick = () => {
+        console.log("Settings clicked");
+    };
+
+    const handleNotificationsClick = () => {
+        console.log("Notifications clicked");
+    };
+
+    const handleThemeToggle = () => {
+        console.log("Theme toggle clicked");
+    };
+
+
+    return (
+        <header className="sticky top-0 z-40 w-full border-b bg-white/95 backdrop-blur supports-[backdrop-filter]:bg-white/60">
+            <div className="flex h-14 items-center justify-between px-4">
+                {/* Left side - Hamburger Menu */}
+                <div className="flex items-center">
+                    <Button
+                        variant="ghost"
+                        size="icon"
+                        onClick={toggleSidebar}
+                        className={`
+                            h-9 w-9 rounded-lg transition-all duration-300 ease-in-out
+                            ${isActuallyOpen
+                            ? 'hover:bg-red-50 text-red-600'
+                            : 'hover:bg-gray-100 text-gray-700'
+                        }
+                        `}
+                        aria-label={isActuallyOpen ? "Close sidebar" : "Open sidebar"}
+                    >
+                        <div className="relative w-5 h-5 overflow-hidden">
+                            <RiMenuLine
+                                className={`
+                                    absolute inset-0 w-5 h-5 
+                                    transition-all duration-300 ease-in-out
+                                    ${isActuallyOpen
+                                    ? 'opacity-0 rotate-90 scale-75 translate-x-2'
+                                    : 'opacity-100 rotate-0 scale-100 translate-x-0'
+                                }
+                                `}
+                            />
+                            <RiCloseLine
+                                className={`
+                                    absolute inset-0 w-5 h-5 
+                                    transition-all duration-300 ease-in-out
+                                    ${isActuallyOpen
+                                    ? 'opacity-100 rotate-0 scale-100 translate-x-0'
+                                    : 'opacity-0 -rotate-90 scale-75 -translate-x-2'
+                                }
+                                `}
+                            />
+                        </div>
+                    </Button>
+
+                    {/* App Title/Logo - hidden on mobile */}
+                    <h1 className="ml-3 text-lg font-semibold text-gray-800 hidden sm:block">
+                        Dashboard
+                    </h1>
+                </div>
+
+                {/* Right side - Three dots dropdown */}
+                {
+                    isMobile && (<div className="flex items-center">
+                        <DropdownMenu>
+                            <DropdownMenuTrigger asChild>
+                                <Button
+                                    variant="ghost"
+                                    size="icon"
+                                    className="h-9 w-9 rounded-lg hover:bg-gray-100 transition-colors"
+                                    aria-label="More options"
+                                >
+                                    <RiMore2Line className="w-6 h-6 text-gray-700" />
+                                </Button>
+                            </DropdownMenuTrigger>
+                            <DropdownMenuContent align="end" className="w-56">
+                                {/*<DropdownMenuLabel>My Account</DropdownMenuLabel>*/}
+
+
+                                <DropdownMenuItem onClick={handleSettingsClick}>
+                                    <RiAddLine className="mr-2 h-4 w-4" />
+                                    <span>Add Service</span>
+                                </DropdownMenuItem>
+
+                                <DropdownMenuSeparator />
+
+                                <DropdownMenuItem onClick={handleNotificationsClick}>
+                                    <RiGraduationCapFill className="mr-2 h-4 w-4" />
+                                    <span>Be a Field Expert</span>
+                                </DropdownMenuItem>
+
+                                <DropdownMenuSeparator />
+
+                                <DropdownMenuItem onClick={handleThemeToggle}>
+                                    <RiCalendar2Fill className="mr-2 h-4 w-4" />
+                                    <span>Host an Event</span>
+                                </DropdownMenuItem>
+
+
+
+                            </DropdownMenuContent>
+                        </DropdownMenu>
+                    </div>)
+                }
+
+            </div>
+        </header>
+    );
+}
 
 function DashboardLayout() {
-
-    function CustomSidebarTrigger() {
-        const { open, toggleSidebar, isMobile } = useSidebar();
-
-
-        const isActuallyOpen = isMobile ? false : open;
-
-        return (
-            <Button
-                variant="ghost"
-                size="icon"
-                onClick={toggleSidebar}
-                className={`
-                 ${isMobile ?'fixed left-10':'absolute left-2'}  top-2  z-50 h-10 w-10 rounded-lg border shadow-sm
-                transition-all duration-300 ease-in-out
-                ${isActuallyOpen
-                    ? 'bg-white hover:bg-red-50 border-red-200 text-red-600'
-                    : 'bg-white hover:bg-gray-50 border-gray-200 text-gray-700'
-                }
-                hover:shadow-md active:scale-95
-            `}
-                aria-label={isActuallyOpen ? "Close sidebar" : "Open sidebar"}
-            >
-                <div className="relative w-5 h-5 overflow-hidden">
-                    <RiMenuLine
-                        className={`
-                        absolute inset-0 w-5 h-5 
-                        transition-all duration-300 ease-in-out
-                        ${isActuallyOpen
-                            ? 'opacity-0 rotate-90 scale-75 translate-x-2'
-                            : 'opacity-100 rotate-0 scale-100 translate-x-0'
-                        }
-                    `}
-                    />
-
-                    <RiCloseLine
-                        className={`
-                        absolute inset-0 w-5 h-5 
-                        transition-all duration-300 ease-in-out
-                        ${isActuallyOpen
-                            ? 'opacity-100 rotate-0 scale-100 translate-x-0'
-                            : 'opacity-0 -rotate-90 scale-75 -translate-x-2'
-                        }
-                    `}
-                    />
-                </div>
-            </Button>
-        );
-    }
-
     return (
         <SidebarProvider defaultOpen={false}>
             <AppSidebar />
 
-            <div className="relative w-full">
-                <CustomSidebarTrigger/>
+            <div className="relative w-full min-h-screen">
+                <DashboardHeader />
 
-                <main className="pt-12 px-3 w-full">
+                <main className="p-4 w-full">
                     <div className="w-full">
                         <Outlet />
                     </div>
@@ -83,7 +157,6 @@ function DashboardLayout() {
         </SidebarProvider>
     );
 }
-
 
 function AuthLayout() {
     return (
@@ -94,10 +167,9 @@ function AuthLayout() {
 }
 
 function App() {
-
     return (
         <>
-            <Toaster/>
+            <Toaster />
             <Suspense fallback={
                 <div className="flex h-screen justify-center items-center">
                     <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-gray-900"></div>
@@ -105,19 +177,17 @@ function App() {
             }>
                 <Router>
                     <Routes>
-                        <Route path={'/'} element={<AuthLayout/>}>
-                            <Route index element={<SignInPage/>}/>
-                            <Route path={'/sign-up'} element={<SignUpPage/>}/>
-                            <Route path={'/forgot-password'} element={<ForgotPasswordPage/>}/>
+                        <Route path={'/'} element={<AuthLayout />}>
+                            <Route index element={<SignInPage />} />
+                            <Route path={'/sign-up'} element={<SignUpPage />} />
+                            <Route path={'/forgot-password'} element={<ForgotPasswordPage />} />
                         </Route>
 
-                        {/*dashboard layout*/}
-
-                        <Route path={'/dashboard'} element={<DashboardLayout/>}>
-                            <Route index element={<HomePage/>}/>
-                            <Route path={'/dashboard/verify'} element={<VerifyPage/>}/>
+                        {/* Dashboard layout */}
+                        <Route path={'/dashboard'} element={<DashboardLayout />}>
+                            <Route index element={<HomePage />} />
+                            <Route path={'/dashboard/verify'} element={<VerifyPage />} />
                         </Route>
-
                     </Routes>
                 </Router>
             </Suspense>
