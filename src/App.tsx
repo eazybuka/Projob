@@ -30,7 +30,7 @@ function DashboardLayout() {
                 size="icon"
                 onClick={toggleSidebar}
                 className={`
-                  absolute top-2 left-2 z-50 h-10 w-10 rounded-lg border shadow-sm
+                 ${isMobile ?'fixed left-10':'absolute left-2'}  top-2  z-100 h-10 w-10 rounded-lg border shadow-sm
                 transition-all duration-300 ease-in-out
                 ${isActuallyOpen
                     ? 'bg-white hover:bg-red-50 border-red-200 text-red-600'
