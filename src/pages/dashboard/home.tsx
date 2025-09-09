@@ -220,7 +220,7 @@ function HomePage() {
 
                 </div>
                 {/*buttons*/}
-                <div className={'lg:flex lg:flex-row lg:items-center lg:justify-between lg:mt-7 hidden  '}>
+                <div className={'md:flex md:flex-row md:items-center md:justify-between md:mt-7 hidden  '}>
                     <Button  className={' border-1 border-[#FFDB58] text-[#FFDB58] py-10 px-15'} variant={'outline'}>
 
                         Add Service

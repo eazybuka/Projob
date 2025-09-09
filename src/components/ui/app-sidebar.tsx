@@ -24,7 +24,7 @@ const items = [
     },
     {
         title: "Service Providers",
-        url: "/service-providers",
+        url: "/service-provider",
         icon: BriefcaseBusiness,
     },
     {

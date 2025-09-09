@@ -24,6 +24,7 @@ import {
     DropdownMenuSeparator,
 
 } from "@/components/ui/dropdown-menu.tsx";
+import ServiceProviderPage from "@/pages/service-provider/service-provider.tsx";
 
 function DashboardHeader() {
     const { open, toggleSidebar, isMobile } = useSidebar();
@@ -87,7 +88,7 @@ function DashboardHeader() {
 
                     {/* App Title/Logo - hidden on mobile */}
                     <h1 className="ml-3 text-lg font-semibold text-gray-800 hidden sm:block">
-                        Dashboard
+                        EasyBuka
                     </h1>
                 </div>
 
@@ -172,16 +173,20 @@ function App() {
             }>
                 <Router>
                     <Routes>
+                        {/* Auth routes */}
                         <Route path={'/'} element={<AuthLayout />}>
                             <Route index element={<SignInPage />} />
                             <Route path={'/sign-up'} element={<SignUpPage />} />
                             <Route path={'/forgot-password'} element={<ForgotPasswordPage />} />
                         </Route>
 
-                        {/* Dashboard layout */}
                         <Route path={'/dashboard'} element={<DashboardLayout />}>
                             <Route index element={<HomePage />} />
-                            <Route path={'/dashboard/verify'} element={<VerifyPage />} />
+                            <Route path={'verify'} element={<VerifyPage />} />
+                        </Route>
+
+                        <Route path={'/service-provider'} element={<DashboardLayout />}>
+                            <Route index element={<ServiceProviderPage />} />
                         </Route>
                     </Routes>
                 </Router>
