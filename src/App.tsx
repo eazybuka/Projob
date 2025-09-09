@@ -12,7 +12,6 @@ import VerifyPage from "@/pages/dashboard/verify.tsx";
 import {
     RiMenuLine,
     RiCloseLine,
-
 } from "react-icons/ri";
 import {Button} from "@/components/ui/button.tsx";
 
@@ -69,7 +68,7 @@ function DashboardLayout() {
         <SidebarProvider>
             <AppSidebar />
 
-            <div className="relative  min-h-screen w-full">
+            <div className="relative   w-full">
                 <CustomSidebarTrigger/>
 
                 <main className="pt-12 px-3 w-full">
