@@ -37,7 +37,7 @@ function serviceDetailsPage () {
 <div className={'flex flex-col gap-2 justify-start'}>
     {/*image*/}
     <div className={'overflow-hidden '}>
-        <img src={'https://placehold.co/534x166'} alt="img" className={'object-cover w-full h-full'}/>
+        <img src={'https://placehold.co/534x200'} alt="img" className={'object-cover w-full h-full'}/>
     </div>
 
     <div className={'flex flex-col gap-4 pt-5 justify-start'}>
