@@ -1,17 +1,22 @@
 import {Header} from "@/components/ui/header.tsx";
 import {Button} from "@/components/ui/button.tsx";
 import {Card, CardContent} from "@/components/ui/card.tsx";
+import {useNavigate} from "react-router-dom";
 function ServiceProviderPage() {
 
 
 
-
+const navigate = useNavigate();
 
 
     return (
         <div className={'w-full '}>
 <Header Title={"Services"}  Buttons={
-    <Button className={'bg-[#E6C34F] px-6 py-5'}>Verify Now</Button>
+    <Button className={'bg-[#E6C34F] px-6 py-5'} onClick={
+        ()=>{
+            navigate('/service-provider/service-verification/select-services')
+        }
+    }>Verify Now</Button>
 }/>
 
             <div className={' grid lg:grid-cols-4 md:grid-cols-3 grid-cols-2 gap-3 '}>
