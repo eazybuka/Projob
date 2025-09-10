@@ -131,7 +131,7 @@ function ServiceProviderPage() {
 
                 {/*upcoming bookings*/}
                 <div className={' flex-1 w-full'}>
-                <h1 className={'text-md text-start pb-4'}>Upcoming Bookings</h1>
+                <h1 className={'text-md text-start pb-4 pt-6 lg:pt-0'}>Upcoming Bookings</h1>
 
                 <div className={'flex flex-col gap-3 w-full'} >
 
