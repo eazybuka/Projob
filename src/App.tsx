@@ -101,7 +101,7 @@ function DashboardHeader() {
                         <DropdownMenu>
                             <DropdownMenuTrigger asChild>
 
-                                    <RiMore2Line className="text-gray-700" size={15} />
+                                    <RiMore2Line className="text-gray-700" size={19} />
 
                             </DropdownMenuTrigger>
                             <DropdownMenuContent align="end" className="w-56">
