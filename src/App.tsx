@@ -26,6 +26,8 @@ import {
 } from "@/components/ui/dropdown-menu.tsx";
 import ServiceProviderPage from "@/pages/service-provider/service-provider.tsx";
 import SelectServices from "@/pages/service-provider/select-services.tsx";
+import UploadWorkProof from "@/pages/service-provider/upload-work-proof.tsx";
+import ServiceDetails from "@/pages/service-provider/service-details.tsx";
 
 function DashboardHeader() {
     const { open, toggleSidebar, isMobile } = useSidebar();
@@ -190,7 +192,12 @@ function App() {
                             <Route index element={<ServiceProviderPage />} />
                             <Route path={'/service-provider/service-verification'}>
                                 <Route path={'/service-provider/service-verification/select-services'} element={<SelectServices/>}/>
+                                <Route path={'/service-provider/service-verification/upload-work-proof'} element={<UploadWorkProof/>}/>
+
                             </Route>
+
+                            <Route path={'/service-provider/service-details'} element={<ServiceDetails/>} />
+
                         </Route>
                     </Routes>
                 </Router>

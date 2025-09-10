@@ -9,8 +9,11 @@ import {
 import {Header} from "@/components/ui/header.tsx";
 import {Select, SelectContent, SelectItem, SelectTrigger, SelectValue} from "@/components/ui/select.tsx";
 import {Button} from "@/components/ui/button.tsx";
+import {useNavigate} from "react-router-dom";
 
 function SelectServicesPage () {
+    const navigate = useNavigate();
+
     return (
         <div className={'py-4'}>
             <div>
@@ -104,7 +107,7 @@ function SelectServicesPage () {
 
             {/*button*/}
             <div className={'flex justify-start lg:max-w-[400px] py-4 w-full'}>
-                <Button className={'bg-[#E6C34F] px-15 py-5 w-full'}>Continue</Button>
+                <Button className={'bg-[#E6C34F] px-15 py-5 w-full'} onClick={()=> navigate(('/service-provider/service-verification/upload-work-proof'))}>Continue</Button>
             </div>
 
         </div>
