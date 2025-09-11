@@ -63,7 +63,7 @@ function HomePage() {
             </div>
 
             {/* Content based on active tab */}
-            <div className="px-4 pb-4">
+            <div className="px-4 pb-4 pt-4">
                 <div className="bg-gradient-to-br from-yellow-50 to-amber-50 rounded-lg p-4 border border-yellow-100">
                     <div className="flex items-center justify-between mb-3">
                         <h4 className="text-sm font-semibold text-gray-800">
