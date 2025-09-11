@@ -76,6 +76,11 @@ function HomePage() {
                                 <h3 className={'py-3 text-start'}>Online</h3>
                                 <h4 className={' text-start'}>1 hour</h4>
 
+                                <div className={'flex flex-row justify-between items-center gap-2 mt-2'}>
+                                    <Button variant={'outline'} className={'border-[#E6C34F] border-1 text-[#E6C34F] flex-1'}>Decline </Button>
+                                    <Button variant={'default'} className={'bg-[#E6C34F]  text-white flex-1'}>Accept</Button>
+
+                                </div>
                             </CardContent>
 
                         </Card>
@@ -84,9 +89,9 @@ function HomePage() {
                     </div>
                 </div>
 
-                {/*pending consultation*/}
+                {/*incoming bookings*/}
                 <div className={'py-6'}>
-                    <h2 className={'text-lg text-start pb-4'}>Pending Bookings</h2>
+                    <h2 className={'text-lg text-start pb-4'}>Incoming Bookings</h2>
                     <div className={'grid lg:grid-cols-2 gap-2 grid-cols-1'}>
                         <Card className={'text-md '}>
                             <CardContent className={''}>
@@ -106,6 +111,11 @@ function HomePage() {
                                             <p>5:00 PM</p>
                                         </div>
                                     </div>
+                                </div>
+                                <div className={'flex flex-row justify-between items-center gap-2 mt-3'}>
+                                    <Button variant={'outline'} className={'border-[#E6C34F] border-1 text-[#E6C34F] flex-1'}>Decline </Button>
+                                    <Button variant={'default'} className={'bg-[#E6C34F]  text-white flex-1'}>Accept</Button>
+
                                 </div>
                             </CardContent>
                         </Card>
@@ -130,6 +140,11 @@ function HomePage() {
                                             <p>5:00 PM</p>
                                         </div>
                                     </div>
+                                </div>
+                                <div className={'flex flex-row justify-between items-center gap-2 mt-3'}>
+                                    <Button variant={'outline'} className={'border-[#E6C34F] border-1 text-[#E6C34F] flex-1'}>Decline </Button>
+                                    <Button variant={'default'} className={'bg-[#E6C34F]  text-white flex-1'}>Accept</Button>
+
                                 </div>
                             </CardContent>
                         </Card>
