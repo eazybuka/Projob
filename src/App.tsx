@@ -28,6 +28,10 @@ import ServiceProviderPage from "@/pages/service-provider/service-provider.tsx";
 import SelectServices from "@/pages/service-provider/select-services.tsx";
 import UploadWorkProof from "@/pages/service-provider/upload-work-proof.tsx";
 import ServiceDetails from "@/pages/service-provider/service-details.tsx";
+import FieldExpertPage from "@/pages/field-expert/field-expert.tsx";
+import SelectExpertise from "@/pages/field-expert/select-expertise.tsx";
+import AddDetailsPage from "@/pages/field-expert/add-details.tsx";
+import UploadCoursePage from "@/pages/field-expert/upload-course.tsx";
 
 function DashboardHeader() {
     const { open, toggleSidebar, isMobile } = useSidebar();
@@ -198,6 +202,20 @@ function App() {
 
                             <Route path={'/service-provider/service-details'} element={<ServiceDetails/>} />
 
+                        </Route>
+
+
+
+                        {/*field expert*/}
+                        <Route path={'/field-experts'} element={<DashboardLayout />}>
+                            <Route index element={<FieldExpertPage />} />
+                            <Route path={'/field-experts/service-verification'}>
+                                <Route index element={<SelectExpertise/>}/>
+                                <Route path={'/field-experts/service-verification/add-details'} element={<AddDetailsPage/>}/>
+                                <Route path={'/field-experts/service-verification/upload-course'} element={<UploadCoursePage/>}/>
+
+
+                            </Route>
                         </Route>
                     </Routes>
                 </Router>
