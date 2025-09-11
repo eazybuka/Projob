@@ -68,7 +68,7 @@ function UploadCoursePage (){
                 <Label className={'py-4'}>Course Category</Label>
 
                 <Select>
-                    <SelectTrigger className="lg:w-[500px] w-full">
+                    <SelectTrigger className=" w-full">
                         <SelectValue placeholder="---Select Course Category---"  />
                     </SelectTrigger>
 
