@@ -10,11 +10,83 @@ import {Separator} from "@/components/ui/separator.tsx";
 import { Calendar } from "@/components/ui/calendar"
 import {useNavigate} from "react-router-dom";
 import {useMediaQuery} from "@/hooks/use-media-query.ts";
+import {   BriefcaseBusiness , GraduationCap , CalendarDays } from "lucide-react"
 function HomePage() {
  const isVerified =  true;
     const [date, setDate] = useState<Date | undefined>(new Date())
+    const [activeTab, setActiveTab] = useState("services");
     const navigate = useNavigate();
     const isDesktop = useMediaQuery("(min-width: 768px)");
+
+
+    const tabs = [
+        { id: "services", label: "Services", icon: BriefcaseBusiness  },
+        { id: "events", label: "Events", icon: CalendarDays },
+        { id: "experts", label: "Experts", icon: GraduationCap }
+    ];
+
+
+    const CalendarWidget = ({ className = "" }) => (
+        <div className={`bg-white rounded-xl border shadow-lg ${className}`}>
+            {/* Tab Header */}
+            <div className="p-4 border-b bg-gradient-to-r from-yellow-50 to-amber-50 rounded-t-xl">
+                <div className="flex space-x-1 bg-white/60 backdrop-blur-sm rounded-lg p-1">
+                    {tabs.map((tab) => {
+                        const Icon = tab.icon;
+                        return (
+                            <button
+                                key={tab.id}
+                                onClick={() => setActiveTab(tab.id)}
+                                className={`flex-1 flex items-center justify-center gap-2 px-3 py-2.5 rounded-md text-sm font-medium transition-all duration-200 ${
+                                    activeTab === tab.id
+                                        ? "bg-[#FFDB58] text-white shadow-md transform scale-[1.02]"
+                                        : "text-gray-600 hover:text-[#E6C34F] hover:bg-white/80"
+                                }`}
+                            >
+                                <Icon size={16} />
+                                <p className=" hidden sm:inline text-xs ">{tab.label}</p>
+                            </button>
+                        );
+                    })}
+                </div>
+            </div>
+
+            {/* Calendar */}
+            <div className="p-4">
+                <Calendar
+                    mode="single"
+                    selected={date}
+                    onSelect={setDate}
+                    className="rounded-md w-full [&_.rdp-day_selected]:bg-[#FFDB58] [&_.rdp-day_selected]:text-white [&_.rdp-day]:hover:bg-[#FFF4D6]"
+                    captionLayout="dropdown"
+                />
+            </div>
+
+            {/* Content based on active tab */}
+            <div className="px-4 pb-4">
+                <div className="bg-gradient-to-br from-yellow-50 to-amber-50 rounded-lg p-4 border border-yellow-100">
+                    <div className="flex items-center justify-between mb-3">
+                        <h4 className="text-sm font-semibold text-gray-800">
+                            {activeTab === "services" && "Upcoming Services"}
+                            {activeTab === "events" && "Upcoming Events"}
+                            {activeTab === "experts" && "Available Experts"}
+                        </h4>
+
+                    </div>
+
+                    <div className="space-y-2">
+
+
+
+
+                    </div>
+                </div>
+            </div>
+        </div>
+    );
+
+
+
 
     return (
       <div>
@@ -157,13 +229,7 @@ function HomePage() {
 
                 {/*calender mobile*/}
                 <div className={' lg:hidden my-8 w-full'}>
-                    <Calendar
-                        mode="single"
-                        selected={date}
-                        onSelect={setDate}
-                        className="rounded-md border shadow-sm w-full"
-                        captionLayout="dropdown"
-                    />
+                    <CalendarWidget/>
                 </div>
 
                 {/* upcoming bookings*/}
@@ -265,13 +331,8 @@ function HomePage() {
     </div>
     {/*calender*/}
     <div className={'hidden lg:block'}>
-        <Calendar
-            mode="single"
-            selected={date}
-            onSelect={setDate}
-            className="rounded-md border shadow-sm "
-            captionLayout="dropdown"
-        />
+        <CalendarWidget/>
+
     </div>
 </div>
       </div>
