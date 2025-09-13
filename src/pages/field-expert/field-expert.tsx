@@ -4,7 +4,10 @@ import {Link, useNavigate} from "react-router-dom";
 import {Card, CardContent} from "@/components/ui/card.tsx";
 function FieldExpertPage (){
     const navigate   = useNavigate()
+    const id ='47687fdhgvj979'
+
     return (
+
         <div className={'w-full'}>
             <Header Title={"Field Experts"}  Buttons={
                 <Button className={'bg-[#E6C34F] px-6 py-5'} onClick={
@@ -72,6 +75,7 @@ function FieldExpertPage (){
                     <div>
                         <h1 className={'pb-3 text-lg text-start'}>Consultation</h1>
                     <div className={'grid lg:grid-cols-2 grid-cols-1 gap-3'}>
+                        <Link to={`/field-experts/consultation-details/${id}`}>
                         <Card className={'text-md'}>
                             <CardContent className={''}>
                                 <div className={'flex flex-col gap-2 justify-start'}>
@@ -93,7 +97,7 @@ function FieldExpertPage (){
                                 </div>
                             </CardContent>
                         </Card>
-
+                        </Link>
 
                         <Card className={'text-md'}>
                             <CardContent className={''}>
@@ -126,6 +130,8 @@ function FieldExpertPage (){
 <Button className={'bg-[#E6C34F] px-6 py-5'}>Add New Course</Button>
                         </div>
                         <div className={'grid lg:grid-cols-2 grid-cols-1 gap-3'}>
+
+                            <Link to={`/field-experts/course-details/${id}`}>
                         <Card className={'text-md  '}>
                             <CardContent className={''}>
                                 <div className={'flex flex-col gap-2 justify-start'}>
@@ -147,7 +153,7 @@ function FieldExpertPage (){
                                 </div>
                             </CardContent>
                         </Card>
-
+                            </Link>
                             <Card className={'text-md  '}>
                                 <CardContent className={''}>
                                     <div className={'flex flex-col gap-2 justify-start'}>

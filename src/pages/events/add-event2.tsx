@@ -19,6 +19,7 @@ import {
     PopoverContent,
     PopoverTrigger,
 } from "@/components/ui/popover"
+import {ProgressBar} from "@/components/ui/progress-bars.tsx";
 
 
 function AddEventPage2 (){
@@ -41,7 +42,7 @@ function AddEventPage2 (){
     };
 
     return(
-        <div className={'py-4 lg:w-[45%]'}>
+        <div className={'py-4 '}>
             <div className={'pb-3'}>
                 <Breadcrumb>
                     <BreadcrumbList>
@@ -58,7 +59,14 @@ function AddEventPage2 (){
 
             <h1 className={'lg:text-2xl text-lg text-start'}>Event Information</h1>
 
+            <div className={'lg:w-[60%] pt-4'}>
+                <ProgressBar progressValues={[100, 100, 0]} />
+
+            </div>
+
             {/*form*/}
+
+            <div className={'lg:w-[45%]'}>
             {/*upload certificate*/}
             <div className="w-full flex flex-col py-5">
 
@@ -215,7 +223,7 @@ function AddEventPage2 (){
             <div className={'flex w-full py-6'}>
                 <Button className={'bg-[#E6C34F] px-6 py-5 mt-4 w-full'} onClick={()=> navigate('/events/add-event/step-3')}>Continue</Button>
             </div>
-
+            </div>
         </div>
     )
 }

@@ -21,6 +21,7 @@ import {
 } from "@/components/ui/popover"
 import {Textarea} from "@/components/ui/textarea.tsx";
 import {RadioGroup, RadioGroupItem} from "@/components/ui/radio-group.tsx";
+import {ProgressBar} from "@/components/ui/progress-bars.tsx";
 
 
 function AddEventPage3 (){
@@ -32,7 +33,7 @@ function AddEventPage3 (){
 
 
     return(
-        <div className={'py-4 lg:w-[45%]'}>
+        <div className={'py-4 '}>
             <div className={'pb-3'}>
                 <Breadcrumb>
                     <BreadcrumbList>
@@ -49,8 +50,13 @@ function AddEventPage3 (){
 
             <h1 className={'lg:text-2xl text-lg text-start'}>Create Event Ticket</h1>
 
-            {/*form*/}
+            <div className={'lg:w-[60%] pt-4'}>
+                <ProgressBar progressValues={[100, 100, 100]} />
 
+            </div>
+
+            {/*form*/}
+<div className={'lg:w-[45%]'}>
             <div className={' '}>
                 <Label className={'py-3 mt-3'}>Ticket Name</Label>
                 <Input placeholder={'Enter Ticket Name'} />
@@ -228,7 +234,7 @@ function AddEventPage3 (){
             <div className={'flex w-full py-6'}>
                 <Button className={'bg-[#E6C34F] px-6 py-5 mt-4 w-full'} onClick={()=> navigate('/field-experts/service-verification/upload-course')}>Create Event</Button>
             </div>
-
+</div>
         </div>
     )
 }

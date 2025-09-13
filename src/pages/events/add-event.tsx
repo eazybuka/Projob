@@ -12,11 +12,12 @@ import {Textarea} from "@/components/ui/textarea.tsx";
 import {RadioGroup, RadioGroupItem} from "@/components/ui/radio-group.tsx";
 import {Button} from "@/components/ui/button.tsx";
 import {useNavigate} from "react-router-dom";
+import {ProgressBar} from "@/components/ui/progress-bars.tsx";
 
 function AddEventPage (){
     const navigate = useNavigate();
     return(
-        <div className={'py-4 lg:w-[45%]'}>
+        <div className={'py-4 '}>
             <div className={'pb-3'}>
                 <Breadcrumb>
                     <BreadcrumbList>
@@ -32,7 +33,11 @@ function AddEventPage (){
             </div>
 
             <h1 className={'lg:text-2xl text-lg text-start'}>Event Information</h1>
+            <div className={'lg:w-[60%] pt-4'}>
+                <ProgressBar progressValues={[100, 0, 0]} />
 
+            </div>
+            <div className={'lg:w-[45%]'}>
             {/*form*/}
             <div className={' '}>
                 <Label className={'py-3 mt-3'}>Event Name</Label>
@@ -97,7 +102,7 @@ function AddEventPage (){
             <div className={'flex w-full py-6'}>
                 <Button className={'bg-[#E6C34F] px-6 py-5 mt-4 w-full'} onClick={()=> navigate('/events/add-event/step-2')}>Continue</Button>
             </div>
-
+</div>
         </div>
     )
 }

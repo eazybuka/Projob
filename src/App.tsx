@@ -38,6 +38,8 @@ import AddEventPage2 from "@/pages/events/add-event2.tsx";
 import AddEventPage3 from "@/pages/events/add-event3.tsx";
 import EventDetails from "@/pages/events/event-details.tsx";
 import CheckInGuest from "@/pages/events/check-in-guest.tsx";
+import CourseDetailsPage from "@/pages/field-expert/course-details.tsx";
+import ConsultationDetailsPage from "@/pages/field-expert/consultation-details.tsx";
 
 function DashboardHeader() {
     const { open, toggleSidebar, isMobile } = useSidebar();
@@ -222,6 +224,9 @@ function App() {
 
 
                             </Route>
+                            <Route path={'/field-experts/course-details/:id'} element={<CourseDetailsPage />}/>
+                            <Route path={'/field-experts/consultation-details/:id'} element={<ConsultationDetailsPage />}/>
+
                         </Route>
 
 
