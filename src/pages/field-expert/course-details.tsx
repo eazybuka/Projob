@@ -44,9 +44,16 @@ function CourseDetailsPage() {
                         <Card className={'text-md '}>
                             <CardContent className={''}>
                                 <div className={'flex flex-col justify-start gap-5'}>
-                                    {/*image*/}
-                                    <div className={' overflow-hidden '}>
-                                        <img src={'https://placehold.co/534x166'} alt={'img'} className={'object-contain'}/>
+                                    {/*video player*/}
+                                    <div className={'overflow-hidden rounded-lg'}>
+                                        <video
+                                            className="w-full h-auto object-cover rounded-lg"
+                                            controls
+                                            poster="https://placehold.co/534x300/FFDB58/white?text=Course+Preview"
+                                        >
+                                            <source src="https://www.w3schools.com/html/mov_bbb.mp4" type="video/mp4" />
+                                            <source src="https://www.w3schools.com/html/mov_bbb.ogg" type="video/ogg" />
+                                        </video>
                                     </div>
 
                                     {/*content*/}
