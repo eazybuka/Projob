@@ -32,6 +32,12 @@ import FieldExpertPage from "@/pages/field-expert/field-expert.tsx";
 import SelectExpertise from "@/pages/field-expert/select-expertise.tsx";
 import AddDetailsPage from "@/pages/field-expert/add-details.tsx";
 import UploadCoursePage from "@/pages/field-expert/upload-course.tsx";
+import EventPage from "@/pages/events/event.tsx";
+import AddEvent from "@/pages/events/add-event.tsx";
+import AddEventPage2 from "@/pages/events/add-event2.tsx";
+import AddEventPage3 from "@/pages/events/add-event3.tsx";
+import EventDetails from "@/pages/events/event-details.tsx";
+import CheckInGuest from "@/pages/events/check-in-guest.tsx";
 
 function DashboardHeader() {
     const { open, toggleSidebar, isMobile } = useSidebar();
@@ -216,6 +222,25 @@ function App() {
 
 
                             </Route>
+                        </Route>
+
+
+
+
+
+                        {/*events*/}
+                        <Route path={'/events'} element={<DashboardLayout />}>
+                            <Route index element={<EventPage />} />
+
+                            <Route path={'/events/add-event'}>
+<Route index element={<AddEvent />}/>
+                                <Route path={'/events/add-event/step-2'} element={<AddEventPage2 />}/>
+                                <Route path={'/events/add-event/step-3'} element={<AddEventPage3 />}/>
+                            </Route>
+
+                            <Route path={'/events/event-details/:id'} element={<EventDetails />}/>
+                            <Route path={'/events/check-in-guest'} element={<CheckInGuest />}/>
+
                         </Route>
                     </Routes>
                 </Router>

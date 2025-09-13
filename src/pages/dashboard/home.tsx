@@ -157,7 +157,6 @@ function HomePage() {
 
                         </Card>
 
-                        <Button  className={'bg-[#FFDB58] px-8'} variant={'default'}>Join Now</Button>
                     </div>
                 </div>
 
@@ -194,32 +193,7 @@ function HomePage() {
 
 
 
-                        <Card className={'text-md '}>
-                            <CardContent className={''}>
-                                <div className={'flex flex-row items-center gap-3'}>
-                                    {/*image*/}
-                                    <div className={'rounded-full overflow-hidden '}>
-                                        <img src={'https://placehold.co/40x40'} alt={'img'} className={'object-contain'}/>
-                                    </div>
 
-                                    {/*content*/}
-                                    <div className={'flex flex-col items-start gap-2 text-md flex-1'}>
-                                        <p>Client's Name</p>
-                                        <p>Service Required</p>
-                                        <p>10:00 mins</p>
-                                        <div className={'flex flex-row justify-between w-full'}>
-                                            <p>08/02/2025</p>
-                                            <p>5:00 PM</p>
-                                        </div>
-                                    </div>
-                                </div>
-                                <div className={'flex flex-row justify-between items-center gap-2 mt-3'}>
-                                    <Button variant={'outline'} className={'border-[#E6C34F] border-1 text-[#E6C34F] flex-1'}>Decline </Button>
-                                    <Button variant={'default'} className={'bg-[#E6C34F]  text-white flex-1'}>Accept</Button>
-
-                                </div>
-                            </CardContent>
-                        </Card>
 
 
 

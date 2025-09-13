@@ -11,3 +11,15 @@ export interface InputProps extends React.ComponentProps<"input"> {
     rightIcon?: React.ReactNode;
     icon?: React.ReactNode;
 }
+
+
+export interface dataProps {
+    id: number,
+    buyerName: string,
+    amount: number,
+    quantity: number,
+    dateTime: string,
+    status: string
+}
+
+
