@@ -5,11 +5,11 @@ import {
     SidebarContent,
     SidebarFooter,
     SidebarGroup,
-    SidebarGroupContent,
+    SidebarGroupContent, SidebarGroupLabel,
     SidebarMenu,
     SidebarMenuButton,
     SidebarMenuItem,
-
+    useSidebar
 } from "./sidebar"
 
 
@@ -58,7 +58,7 @@ const items = [
 
 export function AppSidebar() {
     const location = useLocation()
-
+  const{isMobile}= useSidebar()
 
     const isActive = (url: string) => {
         if (url === "/dashboard") {
@@ -73,6 +73,11 @@ export function AppSidebar() {
             <SidebarContent>
                 <SidebarGroup>
                     <SidebarGroupContent>
+                        {
+                            isMobile &&(
+                                <SidebarGroupLabel>EasyBuka</SidebarGroupLabel>
+                            )
+                        }
                         <SidebarMenu>
                             {/* Regular menu items */}
                             {items.map((item) => (

@@ -64,7 +64,7 @@ function DashboardHeader() {
 
     return (
         <header className=" fixed  top-0 right-0 left-0 z-40 w-full border-b bg-white/95 backdrop-blur supports-[backdrop-filter]:bg-white/60 shadow-sm">
-            <div className="flex h-14 items-center justify-between px-2">
+            <div className={`flex h-14 items-center justify-between ${isMobile ?'px-4':'px-2' }`}>
                 {/* Left side - Hamburger Menu */}
                 <div className="flex items-center">
                     <Button
