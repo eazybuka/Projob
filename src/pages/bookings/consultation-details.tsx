@@ -26,7 +26,7 @@ function ConsultationDetailsPage() {
                 </Breadcrumb>
             </div>
 
-            <Header Title={'Consultation Details'} Buttons={
+            <Header Title={'Details'} Buttons={
                 <Button variant={'outline'} className={'border-[#FFDB58] text-[#FFDB58] border-2 lg:px-10 py-4 px-5'}>Message Client</Button>
             }/>
 <div className={'lg:w-[40%]'}>

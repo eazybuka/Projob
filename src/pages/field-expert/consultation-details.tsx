@@ -38,7 +38,7 @@ function ConsultationDetailsPage() {
                 </Breadcrumb>
             </div>
 
-            <Header Title={'Consultation Details'} Buttons={
+            <Header Title={'Details'} Buttons={
                 <>
                     <Button variant={'outline'} className={'border-[#FFDB58] border-2 text-[#FFDB58] px-5'}>Edit</Button>
                     <Button variant={'ghost'} className={'text-red-400'}>Delete</Button>
