@@ -16,7 +16,7 @@ function BookingsPage() {
     };
 
     return(
-        <div>
+        <div className={'overflow-x-hidden'}>
             <Header Title={"My Bookings"} Buttons={
                 <Button className={'px-5 py-5 border-[#FFDB58] border-2 text-[#FFDB58]'} variant={'outline'}>
                     Book a Service
@@ -47,7 +47,7 @@ function BookingsPage() {
                 </Card>
             </div>
 
-            <div className={'pt-20'}>
+            <div className={'pt-20 overflow-hidden'} >
                 <h1 className={'text-start text-2xl mb-4'}>Bookings</h1>
                 <Tabs defaultValue="services" className="" >
                     <TabsList>
@@ -55,7 +55,7 @@ function BookingsPage() {
                         <TabsTrigger value="consultations">Consultations</TabsTrigger>
                         <TabsTrigger value="courses">Courses</TabsTrigger>
                     </TabsList>
-                    <TabsContent value="services">
+                    <TabsContent value="services" >
                         <DataTable
                             data={ServiceSampleData}
                             columns={useServicesColumns()}
