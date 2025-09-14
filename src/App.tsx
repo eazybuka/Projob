@@ -63,7 +63,7 @@ function DashboardHeader() {
 
 
     return (
-        <header className="sticky top-0 z-40 w-full border-b bg-white/95 backdrop-blur supports-[backdrop-filter]:bg-white/60 shadow-sm">
+        <header className=" fixed  top-0 right-0 left-0 z-40 w-full border-b bg-white/95 backdrop-blur supports-[backdrop-filter]:bg-white/60 shadow-sm">
             <div className="flex h-14 items-center justify-between px-2">
                 {/* Left side - Hamburger Menu */}
                 <div className="flex items-center">
@@ -162,7 +162,7 @@ function DashboardLayout() {
             <div className="relative w-full min-h-screen">
                 <DashboardHeader />
 
-                <main className=" w-full">
+                <main className=" w-full mt-20">
                     <div className="w-full">
                         <Outlet />
                     </div>

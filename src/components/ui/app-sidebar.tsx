@@ -6,7 +6,6 @@ import {
     SidebarFooter,
     SidebarGroup,
     SidebarGroupContent,
-    SidebarGroupLabel,
     SidebarMenu,
     SidebarMenuButton,
     SidebarMenuItem,
@@ -70,10 +69,9 @@ export function AppSidebar() {
 
 
     return (
-        <Sidebar collapsible={'icon'}  >
+        <Sidebar collapsible={'icon'}   className={'pt-15'}>
             <SidebarContent>
                 <SidebarGroup>
-                    <SidebarGroupLabel>Easybuka</SidebarGroupLabel>
                     <SidebarGroupContent>
                         <SidebarMenu>
                             {/* Regular menu items */}
