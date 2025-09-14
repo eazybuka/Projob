@@ -23,3 +23,26 @@ export interface dataProps {
 }
 
 
+export interface ServicesProps {
+    id: number,
+    image: string;
+    clientName: string;
+    serviceName: string;
+    date: string;
+    time: string;
+    status: string
+}
+
+
+export interface ConsultationProps {
+    id: number,
+    image: string;
+    clientName: string;
+    consultationName: string;
+    mode:string;
+    date: string;
+    time: string;
+    status: string
+}
+
+
