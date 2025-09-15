@@ -24,7 +24,7 @@ function BookingsPage() {
             }/>
 
             {/*card*/}
-            <div className={'grid lg:grid-cols-3 md:grid-cols-2 grid-cols-2 gap-4 lg:w-[75%]'}>
+            <div className={'grid lg:grid-cols-3 md:grid-cols-2 grid-cols-1 gap-4 lg:w-[75%]'}>
                 <Card>
                     <CardContent className={'flex flex-col gap-3 justify-start items-start'}>
                         <p className={'text-sm'}>All Bookings</p>
