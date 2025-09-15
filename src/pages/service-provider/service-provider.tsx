@@ -90,8 +90,22 @@ const [isClicked , setIsClicked] = useState<boolean>(false)
                             </div>
                             
                             <div className={'flex flex-row justify-between items-center gap-2'}>
-                                <Button variant={'outline'} className={'border-[#E6C34F] border-1 text-[#E6C34F] flex-1'}> {isClicked ? 'Track Order' : 'Decline'} </Button>
-                                <Button variant={'default'} className={'bg-[#E6C34F]  text-white flex-1'} onClick={()=> setIsClicked(true)}>{isClicked ?'View Details': 'Accept'}</Button>
+                                { !isClicked ? (<>
+                                    <Button variant={'outline'} className={'border-[#E6C34F] border-1 text-[#E6C34F] flex-1'}> {'Decline'} </Button>
+                                    <Button variant={'default'} className={'bg-[#E6C34F]  text-white flex-1'} onClick={()=> {
+                                        setIsClicked(true)
+
+                                    }}>{'Accept'}</Button></>)
+
+:
+
+                                     (<>
+                                        <Button variant={'outline'} className={'border-[#E6C34F] border-1 text-[#E6C34F] flex-1'} onClick={()=> navigate('/bookings/services/83021')}> {'Track Order'} </Button>
+                                    <Button variant={'default'} className={'bg-[#E6C34F]  text-white flex-1'} onClick={()=> navigate('/bookings/services/83021')}>{'View Details'}</Button>
+                                        </>
+                            )
+                                }
+
 
                             </div>
                         </CardContent>
