@@ -220,7 +220,7 @@ export const useCoursesColumns = () => {
             ),
             enableSorting: true,
         }),
-        columnHelperConsultation.accessor('status', {
+        columnHelperCourses.accessor('status', {
             header: 'Status',
             cell: (info) => <StatusBadge status={info.getValue()} />,
             enableSorting: true,

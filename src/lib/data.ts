@@ -106,7 +106,7 @@ export const ConsultationSampleData:ConsultationProps[] = [
 
 
 
-export const CourseSampleData: CourseProps[] = [
+export const CourseSampleData:CourseProps[] = [
     {
         id: 1,
         image: "https://images.unsplash.com/photo-1438761681033-6461ffad8d80?w=150&h=150&fit=crop&crop=face",
