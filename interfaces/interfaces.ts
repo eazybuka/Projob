@@ -46,3 +46,12 @@ export interface ConsultationProps {
 }
 
 
+export interface CourseProps {
+    id: number,
+    image: string;
+    clientName: string;
+    courseName: string;
+    status:string;
+    date: string;
+    time: string;
+}

@@ -4,10 +4,10 @@ import {Card, CardContent} from "@/components/ui/card.tsx";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 
 import {DataTable} from "@/components/ui/table.tsx";
-import {ConsultationSampleData, ServiceSampleData} from "@/lib/data.ts";
-import {useConsultationColumns, useServicesColumns} from "@/lib/table/columns.tsx";
+import {ConsultationSampleData, ServiceSampleData , CourseSampleData} from "@/lib/data.ts";
+import {useConsultationColumns, useServicesColumns , useCoursesColumns} from "@/lib/table/columns.tsx";
 import {useNavigate} from "react-router-dom";
-import {Edit} from "lucide-react";
+import {Edit, Trash2} from "lucide-react";
 
 function BookingsPage() {
     const navigate = useNavigate()
@@ -28,8 +28,22 @@ function BookingsPage() {
         {
             label: 'Edit Details',
             icon: <Edit className="w-4 h-4" />,
-            onClick:(row:any)=> handleEdit(row  , '/field-experts/consultation-details')
+            onClick:(row:any )=> handleEdit(row  ,'/field-experts/consultation-details')
         }
+    ]
+
+
+   const  ActionMenuItemCourses =  [
+        {
+            label: 'Edit Details',
+            icon: <Edit className="w-4 h-4" />,
+            onClick:(row:any )=> handleEdit(row  , '/field-experts/course-details')
+        },
+       {
+           label: 'Delete Details',
+           icon: <Trash2 className="w-4 h-4" />,
+           onClick:(row:any )=> handleEdit(row  , '/field-experts/course-details')
+       }
     ]
 
     return(
@@ -95,7 +109,18 @@ function BookingsPage() {
  actionMenuItems={ActionMenuItem}
                         />
                     </TabsContent>
-                    <TabsContent value="courses">courses.</TabsContent>
+                    <TabsContent value="courses">
+                        <DataTable
+                            data={CourseSampleData}
+                            columns={useCoursesColumns()}
+                            searchPlaceholder="Search courses, or status..."
+                            pageSize={5}
+                            className="mb-8 w-full"
+                            enableActions={true}
+                            onView={(row) => handleView(row, '/field-experts/course-details')}
+                            actionMenuItems={ActionMenuItemCourses}
+                        />
+                    </TabsContent>
                 </Tabs>
             </div>
         </div>

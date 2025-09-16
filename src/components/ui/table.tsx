@@ -25,6 +25,10 @@ export const StatusBadge = ({ status }: { status: string }) => {
                 return 'bg-green-100 text-green-800 border-green-200';
             case 'pending':
                 return 'bg-yellow-100 text-yellow-800 border-yellow-200';
+            case 'passed':
+                return 'bg-green-100 text-green-800 border-green-200';
+            case 'ungraded':
+                return 'bg-yellow-100 text-yellow-800 border-yellow-200';
             case 'failed':
                 return 'bg-red-100 text-red-800 border-red-200';
             default:

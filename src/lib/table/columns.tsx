@@ -1,11 +1,11 @@
 import { useMemo } from "react";
 import { createColumnHelper } from "@tanstack/react-table";
-import type {ConsultationProps, ServicesProps} from "../../../interfaces/interfaces.ts";
+import type {ConsultationProps, ServicesProps , CourseProps} from "../../../interfaces/interfaces.ts";
 import { StatusBadge } from "@/components/ui/table.tsx";
 
 const columnHelperServices = createColumnHelper<ServicesProps>();
 const columnHelperConsultation =  createColumnHelper<ConsultationProps>();
-// const columnHelperCourses =  createColumnHelper<ConsultationProps>();
+const columnHelperCourses =  createColumnHelper<CourseProps>();
 
 export const useServicesColumns = () => {
     return useMemo(() => [
@@ -164,7 +164,7 @@ export const useConsultationColumns = () => {
 
 export const useCoursesColumns = () => {
     return useMemo(() => [
-        columnHelperConsultation.accessor('image', {
+        columnHelperCourses.accessor('image', {
             header: '',
             cell: (info) => (
                 <div className="flex justify-center">
@@ -178,7 +178,7 @@ export const useCoursesColumns = () => {
             enableSorting: false,
             size: 60,
         }),
-        columnHelperConsultation.accessor('clientName', {
+        columnHelperCourses.accessor('clientName', {
             header: 'Client Name',
             cell: (info) => (
                 <div className="font-semibold text-gray-900">
@@ -187,8 +187,8 @@ export const useCoursesColumns = () => {
             ),
             enableSorting: true,
         }),
-        columnHelperConsultation.accessor('consultationName', {
-            header: 'Service Name',
+        columnHelperCourses.accessor('courseName', {
+            header: 'Course Name',
             cell: (info) => (
                 <div className="text-gray-900">
                     {info.getValue()}
@@ -196,16 +196,8 @@ export const useCoursesColumns = () => {
             ),
             enableSorting: true,
         }),
-        columnHelperConsultation.accessor('mode', {
-            header: 'Mode',
-            cell: (info) => (
-                <div className="text-gray-900">
-                    {info.getValue()}
-                </div>
-            ),
-            enableSorting: true,
-        }),
-        columnHelperConsultation.accessor('date', {
+
+        columnHelperCourses.accessor('date', {
             header: 'Date',
             cell: (info) => (
                 <div className="text-gray-600">
@@ -219,7 +211,7 @@ export const useCoursesColumns = () => {
             enableSorting: true,
             sortingFn: 'datetime',
         }),
-        columnHelperConsultation.accessor('time', {
+        columnHelperCourses.accessor('time', {
             header: 'Time',
             cell: (info) => (
                 <div className="text-gray-600 font-mono">
@@ -236,3 +228,13 @@ export const useCoursesColumns = () => {
         }),
     ], []);
 };
+
+
+
+
+
+
+
+
+
+
