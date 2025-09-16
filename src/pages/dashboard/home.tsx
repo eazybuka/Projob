@@ -14,6 +14,8 @@ import {   BriefcaseBusiness , GraduationCap , CalendarDays } from "lucide-react
 function HomePage() {
  const isVerified =  true;
     const [date, setDate] = useState<Date | undefined>(new Date())
+    const [isClicked , setIsClicked] = useState<boolean>(false)
+    const [isClick , setIsClick] = useState<boolean>(false)
     const [activeTab, setActiveTab] = useState("services");
     const navigate = useNavigate();
     const isDesktop = useMediaQuery("(min-width: 768px)");
@@ -139,7 +141,7 @@ function HomePage() {
             isVerified  ? (<>
                 {/*upcoming consultation*/}
                 <div className={'pt-10  lg:block'}>
-                    <h2 className={'text-lg text-start pb-4'}>Upcoming Consultation</h2>
+                    <h2 className={'text-lg text-start pb-4'}>Incoming Consultation</h2>
                     <div className={'flex lg:flex-row items-start justify-between  flex-col gap-2'}>
                         <Card className={'pr-12'}>
                             <CardContent className={'flex flex-col gap-1'}>
@@ -149,8 +151,21 @@ function HomePage() {
                                 <h4 className={' text-start'}>1 hour</h4>
 
                                 <div className={'flex flex-row justify-between items-center gap-2 mt-2'}>
-                                    <Button variant={'outline'} className={'border-[#E6C34F] border-1 text-[#E6C34F] flex-1'}>Decline </Button>
-                                    <Button variant={'default'} className={'bg-[#E6C34F]  text-white flex-1'}>Accept</Button>
+                                    { !isClick ? (<>
+                                            <Button variant={'outline'} className={'border-[#E6C34F] border-1 text-[#E6C34F] flex-1'}> {'Decline'} </Button>
+                                            <Button variant={'default'} className={'bg-[#E6C34F]  text-white flex-1'} onClick={()=> {
+                                                setIsClick(true)
+
+                                            }}>{'Accept'}</Button></>)
+
+                                        :
+
+                                        (<>
+                                                <Button variant={'outline'} className={'border-[#E6C34F] border-1 text-[#E6C34F] flex-1'} > {'Join Now'} </Button>
+                                                <Button variant={'default'} className={'bg-[#E6C34F]  text-white flex-1'} onClick={()=> navigate('/bookings/consultations/83021')}>{'View Details'}</Button>
+                                            </>
+                                        )
+                                    }
 
                                 </div>
                             </CardContent>
@@ -184,8 +199,22 @@ function HomePage() {
                                     </div>
                                 </div>
                                 <div className={'flex flex-row justify-between items-center gap-2 mt-3'}>
-                                    <Button variant={'outline'} className={'border-[#E6C34F] border-1 text-[#E6C34F] flex-1'}>Decline </Button>
-                                    <Button variant={'default'} className={'bg-[#E6C34F]  text-white flex-1'}>Accept</Button>
+                                    { !isClicked ? (<>
+                                            <Button variant={'outline'} className={'border-[#E6C34F] border-1 text-[#E6C34F] flex-1'}> {'Decline'} </Button>
+                                            <Button variant={'default'} className={'bg-[#E6C34F]  text-white flex-1'} onClick={()=> {
+                                                setIsClicked(true)
+
+                                            }}>{'Accept'}</Button></>)
+
+                                        :
+
+                                        (<>
+                                                <Button variant={'outline'} className={'border-[#E6C34F] border-1 text-[#E6C34F] flex-1'} onClick={()=> navigate('/bookings/services/83021')}> {'Track Order'} </Button>
+                                                <Button variant={'default'} className={'bg-[#E6C34F]  text-white flex-1'} onClick={()=> navigate('/bookings/services/83021')}>{'View Details'}</Button>
+                                            </>
+                                        )
+                                    }
+
 
                                 </div>
                             </CardContent>

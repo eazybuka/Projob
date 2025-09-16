@@ -85,7 +85,7 @@ function CourseDetailsPage() {
 
                 <div className={'flex flex-col gap-4 flex-1 lg:justify-end w-full'}>
                     {/* Calendar */}
-                    <div className="p-4 shadow-lg rounded-lg lg:w-[50%] md:self-end ">
+                    <div className="p-4 shadow-lg rounded-lg lg:w-[60%] md:self-end ">
                         <Calendar
                             mode="single"
                             selected={date}

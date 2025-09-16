@@ -73,8 +73,11 @@ function FieldExpertPage (){
 
                     {/*consultation*/}
                     <div>
-                        <h1 className={'pb-3 text-lg text-start'}>Consultation</h1>
-                    <div className={'grid lg:grid-cols-2 grid-cols-1 gap-3'}>
+                        <div className={'flex items-center justify-between pb-3'}>
+                        <h1 className={' text-lg text-start'}>Consultation</h1>
+                        <Button className={'bg-[#E6C34F] lg:px-6 lg:py-5'}>Add New Consult</Button>
+                        </div>
+                        <div className={'grid lg:grid-cols-2 grid-cols-1 gap-3'}>
                         <Link to={`/field-experts/consultation-details/${id}`}>
                         <Card className={'text-md'}>
                             <CardContent className={''}>

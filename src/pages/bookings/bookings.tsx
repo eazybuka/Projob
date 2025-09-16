@@ -7,6 +7,7 @@ import {DataTable} from "@/components/ui/table.tsx";
 import {ConsultationSampleData, ServiceSampleData} from "@/lib/data.ts";
 import {useConsultationColumns, useServicesColumns} from "@/lib/table/columns.tsx";
 import {useNavigate} from "react-router-dom";
+import {Edit} from "lucide-react";
 
 function BookingsPage() {
     const navigate = useNavigate()
@@ -14,6 +15,22 @@ function BookingsPage() {
     const handleView = (row: any, url: string) => {
         navigate(`${url}/${row.id}`)
     };
+
+    const handleEdit = (row:any , url:string )=>{
+        navigate(`${url}/${row.id}`)
+
+    };
+
+
+
+
+    const  ActionMenuItem =  [
+        {
+            label: 'Edit Details',
+            icon: <Edit className="w-4 h-4" />,
+            onClick:(row:any)=> handleEdit(row  , '/field-experts/consultation-details')
+        }
+    ]
 
     return(
         <div className={'overflow-x-hidden'}>
@@ -75,6 +92,7 @@ function BookingsPage() {
                             className="mb-8 w-full"
                             enableActions={true}
                             onView={(row) => handleView(row, 'consultations')}
+ actionMenuItems={ActionMenuItem}
                         />
                     </TabsContent>
                     <TabsContent value="courses">courses.</TabsContent>
