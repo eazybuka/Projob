@@ -1,6 +1,6 @@
-import { useState, useRef, useEffect } from 'react';
-import { BrowserMultiFormatReader } from '@zxing/library';
-import { toast } from "sonner";
+import {useEffect, useRef, useState} from 'react';
+import {BrowserMultiFormatReader} from '@zxing/library';
+import {toast} from "sonner";
 import {
     Breadcrumb,
     BreadcrumbItem,
@@ -9,9 +9,9 @@ import {
     BreadcrumbPage,
     BreadcrumbSeparator
 } from "@/components/ui/breadcrumb.tsx";
-import { Header } from "@/components/ui/header.tsx";
-import { AiFillNotification } from "react-icons/ai";
-import { Button } from "@/components/ui/button.tsx";
+import {Header} from "@/components/ui/header.tsx";
+import {AiFillNotification} from "react-icons/ai";
+import {Button} from "@/components/ui/button.tsx";
 
 function CheckInGuestPage() {
     const [isScanning, setIsScanning] = useState(false);
@@ -36,12 +36,11 @@ function CheckInGuestPage() {
             setIsScanning(true);
 
             if (readerRef.current && videoRef.current) {
-                const stream = await navigator.mediaDevices.getUserMedia({
-                    video: { facingMode: 'environment' }
+                videoRef.current.srcObject = await navigator.mediaDevices.getUserMedia({
+                    video: {facingMode: 'environment'}
                 });
-                videoRef.current.srcObject = stream;
 
-                readerRef.current.decodeFromVideoDevice(
+                await readerRef.current.decodeFromVideoDevice(
                     null,
                     videoRef.current,
                     (result, error) => {

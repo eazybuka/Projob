@@ -43,6 +43,8 @@ import ConsultationDetailsPage from "@/pages/field-expert/consultation-details.t
 import ConsultationDetails from "@/pages/bookings/consultation-details.tsx";
 import BookingsPage from "@/pages/bookings/bookings.tsx";
 import BookingDetailsPage from "@/pages/bookings/booking-details.tsx";
+import CourseDetails from "@/pages/bookings/course-details.tsx";
+import GradeCandidatePage from "@/pages/bookings/grade-candidate.tsx";
 
 function DashboardHeader() {
     const { open, toggleSidebar, isMobile } = useSidebar();
@@ -258,6 +260,8 @@ function App() {
                             <Route index element={<BookingsPage/>}/>
                             <Route path={'services/:id'} element={<BookingDetailsPage/>}/>
                             <Route path={'consultations/:id'} element={<ConsultationDetails/>}/>
+                            <Route path={'course/:id'} element={<CourseDetails/>}/>
+                            <Route path={'grade-candidate'} element={<GradeCandidatePage/>}/>
                         </Route>
                     </Routes>
                 </Router>

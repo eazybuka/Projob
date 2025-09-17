@@ -93,7 +93,13 @@ function BookingsPage() {
                             searchPlaceholder="Search services, names, or status..."
                             pageSize={5}
                             enableActions={true}
-                            onView={(row) => handleView(row, 'services')}
+                            onView={(row) =>{
+if(row.status === 'passed') {
+return
+}
+                                handleView(row, 'services')
+
+                            }}
                             className="mb-8 w-full"
                         />
                     </TabsContent>
@@ -117,7 +123,7 @@ function BookingsPage() {
                             pageSize={5}
                             className="mb-8 w-full"
                             enableActions={true}
-                            onView={(row) => handleView(row, '/field-experts/course-details')}
+                            onView={(row) => handleView(row, 'course')}
                             actionMenuItems={ActionMenuItemCourses}
                         />
                     </TabsContent>

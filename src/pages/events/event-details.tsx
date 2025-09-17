@@ -60,7 +60,7 @@ function EventDetailsPage() {
             header: 'Status',
             cell: (info) => <StatusBadge status={info.getValue()} />,
         }),
-    ], []);
+    ], [columnHelper]);
 
 
     const sampleData:dataProps[] = [

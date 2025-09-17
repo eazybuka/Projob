@@ -27,7 +27,7 @@ const formSchema = z.object({
     }),
    gender: z.string().optional(),
 
-    email: z.string().email({
+    email: z.email({
         message: "Please enter a valid email address.",
     }),
     phone_number: z.string().min(10, {
