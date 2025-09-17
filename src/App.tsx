@@ -45,6 +45,7 @@ import BookingsPage from "@/pages/bookings/bookings.tsx";
 import BookingDetailsPage from "@/pages/bookings/booking-details.tsx";
 import CourseDetails from "@/pages/bookings/course-details.tsx";
 import GradeCandidatePage from "@/pages/bookings/grade-candidate.tsx";
+import MessageClientPage from "@/pages/bookings/message-client.tsx";
 
 function DashboardHeader() {
     const { open, toggleSidebar, isMobile } = useSidebar();
@@ -262,6 +263,7 @@ function App() {
                             <Route path={'consultations/:id'} element={<ConsultationDetails/>}/>
                             <Route path={'course/:id'} element={<CourseDetails/>}/>
                             <Route path={'grade-candidate'} element={<GradeCandidatePage/>}/>
+                            <Route path={'message-client'} element={<MessageClientPage/>}/>
                         </Route>
                     </Routes>
                 </Router>

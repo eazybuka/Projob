@@ -8,8 +8,10 @@ import {
 import {Card, CardAction, CardContent} from "@/components/ui/card.tsx";
 import {Button} from "@/components/ui/button.tsx";
 import {Header} from "@/components/ui/header.tsx";
+import {useNavigate} from "react-router-dom";
 
 function ConsultationDetailsPage() {
+    const navigate = useNavigate()
     return(
         <div>
             <div className={'py-3'}>
@@ -27,7 +29,7 @@ function ConsultationDetailsPage() {
             </div>
 
             <Header Title={'Details'} Buttons={
-                <Button variant={'outline'} className={'border-[#FFDB58] text-[#FFDB58] border-2 lg:px-10 py-4 px-5'}>Message Client</Button>
+                <Button variant={'outline'} className={'border-[#FFDB58] text-[#FFDB58] border-2 lg:px-10 py-4 px-5'} onClick={()=> navigate('/bookings/message-client')}>Message Client</Button>
             }/>
 <div className={'lg:w-[40%]'}>
             <Card >
