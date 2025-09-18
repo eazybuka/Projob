@@ -301,7 +301,7 @@ function MessageClientPage(): JSX.Element {
 
                             <Card className={`${
                                 message.sender === 'user'
-                                    ? 'bg-[#FFEA99] text-white border-[#FFEA99] mb-20'
+                                    ? 'bg-[#CCAB46] text-white border-[#FFEA99] mb-20'
                                     : 'bg-white border-gray-200 mb-10'
                             }`}>
                                 <CardContent className="p-4 text-start">
