@@ -284,7 +284,7 @@ function MessageClientPage(): JSX.Element {
                 {messages.map((message) => (
                     <div
                         key={message.id}
-                        className={`flex ${message.sender === 'user' ? 'justify-end' : 'justify-start'} group`}
+                        className={`flex mb-20 ${message.sender === 'user' ? 'justify-end' : 'justify-start'} group`}
                     >
                         <div className={`max-w-md ${message.sender === 'user' ? 'order-2' : 'order-1'} relative`}>
                             {/* Reply Button */}
@@ -301,7 +301,7 @@ function MessageClientPage(): JSX.Element {
 
                             <Card className={`${
                                 message.sender === 'user'
-                                    ? 'bg-[#CCAB46] text-white border-[#FFEA99] mb-20'
+                                    ? 'bg-[#CCAB46] text-white border-[#FFEA99] '
                                     : 'bg-white border-gray-200 mb-10'
                             }`}>
                                 <CardContent className="p-4 text-start">
