@@ -301,7 +301,7 @@ function MessageClientPage(): JSX.Element {
 
                             <Card className={`${
                                 message.sender === 'user'
-                                    ? 'bg-[#FFEA99] text-white border-[#FFEA99] mb-10'
+                                    ? 'bg-[#FFEA99] text-white border-[#FFEA99] mb-20'
                                     : 'bg-white border-gray-200 mb-10'
                             }`}>
                                 <CardContent className="p-4 text-start">
@@ -551,7 +551,7 @@ function MessageClientPage(): JSX.Element {
 
             {/* Message Input Area */}
             <div className="p-4 border-t border-gray-200 absolute bottom-0 left-0 right-0 bg-gray-50 backdrop-blur supports-[backdrop-filter]:border-gray-50  z-10">
-                <div className="flex items-end gap-3 justify-center">
+                <div className="flex items-end gap-3 lg:justify-center justify-between">
                     <input
                         type="file"
                         ref={fileInputRef}
@@ -570,7 +570,7 @@ function MessageClientPage(): JSX.Element {
                         <Paperclip className="w-5 h-5" />
                     </Button>
 
-                    <div className="flex-1  max-w-[70%]">
+                    <div className="flex-1  max-w-[90%]">
                         <Input
                             value={newMessage}
                             onChange={(e) => setNewMessage(e.target.value)}
