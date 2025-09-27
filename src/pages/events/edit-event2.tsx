@@ -26,7 +26,7 @@ function EditEventPage2 (){
     const navigate = useNavigate();
     const [open, setOpen] = useState(false)
     const [date, setDate] = useState<Date | undefined>(undefined)
-    const [DocFile, setDocFile] = useState<File | string | null>('file');
+    const [DocFile, setDocFile] = useState<File |  null>(null);
     const DocInputRef = useRef<HTMLInputElement>(null);
 
 
