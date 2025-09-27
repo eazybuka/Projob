@@ -1,11 +1,14 @@
+import {useState} from "react";
 import {Button} from "@/components/ui/button.tsx";
 import {Header} from "@/components/ui/header.tsx";
 import {Link, useNavigate} from "react-router-dom";
 import {Card, CardContent} from "@/components/ui/card.tsx";
+import {Calendar} from "@/components/ui/calendar.tsx";
 function FieldExpertPage (){
     const navigate   = useNavigate()
     const id ='47687fdhgvj979'
-
+    const [isClick , setIsClick] = useState<boolean>(false)
+    const [date, setDate] = useState<Date | undefined>(new Date())
     return (
 
         <div className={'w-full'}>
@@ -29,13 +32,15 @@ function FieldExpertPage (){
                 </Card>
 
                 {/*2nd card*/}
-                <Card >
+                <Link to={'/field-experts/service-course'}>
+                <Card  className={'h-full'}>
                     <CardContent className={'flex flex-col gap-2'}>
                         <h1 className={'text-xs text-start'}>Courses</h1>
                         <p className={'text-2xl text-start'}>3</p>
                     </CardContent>
 
                 </Card>
+                </Link>
 
                 {/*3rd card*/}
                 <Card className={''}>
@@ -75,7 +80,7 @@ function FieldExpertPage (){
                     <div>
                         <div className={'flex items-center justify-between pb-3'}>
                         <h1 className={' text-lg text-start'}>Consultation</h1>
-                        <Button className={'bg-[#E6C34F] lg:px-6 lg:py-5'}>Add New Consult</Button>
+                        <Button className={'bg-[#E6C34F] lg:px-6 lg:py-5'} onClick={()=> navigate('/field-experts/create-consultation')}>Add New Consult</Button>
                         </div>
                         <div className={'grid lg:grid-cols-2 grid-cols-1 gap-3'}>
                         <Link to={`/field-experts/consultation-details/${id}`}>
@@ -95,7 +100,24 @@ function FieldExpertPage (){
 
                                     </div>
 
+                                    <div className={'flex flex-row justify-between items-center gap-2 mt-2'}>
+                                        { !isClick ? (<>
+                                                <Button variant={'outline'} className={'border-[#E6C34F] border-1 text-[#E6C34F] flex-1'}> {'Decline'} </Button>
+                                                <Button variant={'default'} className={'bg-[#E6C34F]  text-white flex-1'} onClick={()=> {
+                                                    setIsClick(true)
 
+                                                }}>{'Accept'}</Button></>)
+
+                                            :
+
+                                            (<>
+                                                    <Button variant={'outline'} className={'border-[#E6C34F] border-1 text-[#E6C34F] flex-1'} > {'Join Now'} </Button>
+                                                    <Button variant={'default'} className={'bg-[#E6C34F]  text-white flex-1'} onClick={()=> navigate('/bookings/consultations/83021')}>{'View Details'}</Button>
+                                                </>
+                                            )
+                                        }
+
+                                    </div>
 
                                 </div>
                             </CardContent>
@@ -119,7 +141,24 @@ function FieldExpertPage (){
                                     </div>
 
 
+                                    <div className={'flex flex-row justify-between items-center gap-2 mt-2'}>
+                                        { !isClick ? (<>
+                                                <Button variant={'outline'} className={'border-[#E6C34F] border-1 text-[#E6C34F] flex-1'}> {'Decline'} </Button>
+                                                <Button variant={'default'} className={'bg-[#E6C34F]  text-white flex-1'} onClick={()=> {
+                                                    setIsClick(true)
 
+                                                }}>{'Accept'}</Button></>)
+
+                                            :
+
+                                            (<>
+                                                    <Button variant={'outline'} className={'border-[#E6C34F] border-1 text-[#E6C34F] flex-1'} > {'Join Now'} </Button>
+                                                    <Button variant={'default'} className={'bg-[#E6C34F]  text-white flex-1'} onClick={()=> navigate('/bookings/consultations/83021')}>{'View Details'}</Button>
+                                                </>
+                                            )
+                                        }
+
+                                    </div>
                                 </div>
                             </CardContent>
                         </Card>
@@ -130,54 +169,18 @@ function FieldExpertPage (){
                     <div>
                         <div className={'flex flex-row items-center justify-between py-2'}>
                             <h1 className={'pb-3 text-lg text-start'}>Courses</h1>
-<Button className={'bg-[#E6C34F] px-6 py-5'}>Add New Course</Button>
+<Button className={'bg-[#E6C34F] px-6 py-5'} onClick={()=> navigate('/field-experts/service-verification/upload-course')}>Add New Course</Button>
                         </div>
-                        <div className={'grid lg:grid-cols-2 grid-cols-1 gap-3'}>
 
-                            <Link to={`/field-experts/course-details/${id}`}>
-                        <Card className={'text-md  '}>
-                            <CardContent className={''}>
-                                <div className={'flex flex-col gap-2 justify-start'}>
-                                    {/*image*/}
-                                    <div className={'overflow-hidden '}>
-                                        <img src={'https://placehold.co/534x200'} alt="img" className={'object-cover w-full h-full'}/>
-                                    </div>
-
-                                    <div className={'flex flex-col gap-6 pt-5 justify-start'}>
-                                        <h2 className={'text-lg text-start'}>Course Title</h2>
-                                        <p className={'text-start text-sm'}>Course Category</p>
-                                        <p className={'text-start text-sm'}>1,899 sold</p>
-                                        <p className={'text-start text-sm'}>Price</p>
-
-                                    </div>
-
-
-
-                                </div>
-                            </CardContent>
-                        </Card>
-                            </Link>
-                            <Card className={'text-md  '}>
-                                <CardContent className={''}>
-                                    <div className={'flex flex-col gap-2 justify-start'}>
-                                        {/*image*/}
-                                        <div className={'overflow-hidden '}>
-                                            <img src={'https://placehold.co/534x200'} alt="img" className={'object-cover w-full h-full'}/>
-                                        </div>
-
-                                        <div className={'flex flex-col gap-6 pt-5 justify-start'}>
-                                            <h2 className={'text-lg text-start'}>Course Title</h2>
-                                            <p className={'text-start text-sm'}>Course Category</p>
-                                            <p className={'text-start text-sm'}>1,899 sold</p>
-                                            <p className={'text-start text-sm'}>Price</p>
-
-                                        </div>
-
-
-
-                                    </div>
-                                </CardContent>
-                            </Card>
+                            {/* Calendar */}
+                            <div className="p-4 shadow-lg rounded-lg lg:w-[50%] md:self-end ">
+                                <Calendar
+                                    mode="single"
+                                    selected={date}
+                                    onSelect={setDate}
+                                    className="rounded-md  [&_.rdp-day_selected]:bg-[#FFDB58] [&_.rdp-day_selected]:text-white [&_.rdp-day]:hover:bg-[#FFF4D6] w-full"
+                                    captionLayout="dropdown"
+                                />
                     </div>
                     </div>
                 </div>

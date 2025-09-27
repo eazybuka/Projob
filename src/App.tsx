@@ -46,6 +46,13 @@ import BookingDetailsPage from "@/pages/bookings/booking-details.tsx";
 import CourseDetails from "@/pages/bookings/course-details.tsx";
 import GradeCandidatePage from "@/pages/bookings/grade-candidate.tsx";
 import MessageClientPage from "@/pages/bookings/message-client.tsx";
+import ServicesCourse from "@/pages/field-expert/services-course.tsx";
+import CreateConsultation from "@/pages/field-expert/create-consultation.tsx";
+import CreateTicket from "@/pages/events/create-ticket.tsx";
+import EditEventPage from "@/pages/events/edit-event1.tsx";
+import EditEventPage2 from "@/pages/events/edit-event2.tsx";
+import EditEventPage3 from "@/pages/events/edit-event3.tsx";
+import EditConsultation from "@/pages/field-expert/edit-consultation.tsx";
 
 function DashboardHeader() {
     const { open, toggleSidebar, isMobile } = useSidebar();
@@ -232,6 +239,9 @@ function App() {
                             </Route>
                             <Route path={'/field-experts/course-details/:id'} element={<CourseDetailsPage />}/>
                             <Route path={'/field-experts/consultation-details/:id'} element={<ConsultationDetailsPage />}/>
+                            <Route path={'/field-experts/service-course'} element={<ServicesCourse />}/>
+                            <Route path={'/field-experts/create-consultation'} element={<CreateConsultation />}/>
+                            <Route path={'/field-experts/edit-consultation'} element={<EditConsultation />}/>
 
                         </Route>
 
@@ -251,6 +261,14 @@ function App() {
 
                             <Route path={'/events/event-details/:id'} element={<EventDetails />}/>
                             <Route path={'/events/check-in-guest'} element={<CheckInGuest />}/>
+                            <Route path={'/events/create-ticket'} element={<CreateTicket />}/>
+
+
+                            <Route path={'/events/edit-event'}>
+                                <Route index element={<EditEventPage />}/>
+                                <Route path={'/events/edit-event/step-2'} element={<EditEventPage2/>}/>
+                                <Route path={'/events/edit-event/step-3'} element={<EditEventPage3 />}/>
+                            </Route>
 
                         </Route>
 

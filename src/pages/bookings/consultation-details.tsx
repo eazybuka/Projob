@@ -7,8 +7,8 @@ import {
 } from "@/components/ui/breadcrumb.tsx";
 import {Card, CardAction, CardContent} from "@/components/ui/card.tsx";
 import {Button} from "@/components/ui/button.tsx";
-import {Header} from "@/components/ui/header.tsx";
 import {useNavigate} from "react-router-dom";
+import {Header} from "@/components/ui/header.tsx";
 
 function ConsultationDetailsPage() {
     const navigate = useNavigate()
@@ -29,7 +29,10 @@ function ConsultationDetailsPage() {
             </div>
 
             <Header Title={'Details'} Buttons={
-                <Button variant={'outline'} className={'border-[#FFDB58] text-[#FFDB58] border-2 lg:px-10 py-4 px-5'} onClick={()=> navigate('/bookings/message-client')}>Message Client</Button>
+                <>
+                <Button variant={'outline'} className={' border-[#FFDB58] text-[#FFDB58] border-2 lg:px-10 py-4 px-5'} onClick={()=> navigate('/bookings/message-client')}>Message Client</Button>
+                    <Button  className={'bg-[#FFDB58] text-white border-2 lg:px-10 py-4 px-5'} onClick={()=> navigate('/bookings/message-client')}>Call Client</Button>
+                </>
             }/>
 <div className={'lg:w-[40%]'}>
             <Card >

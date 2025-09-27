@@ -150,7 +150,7 @@ function EventDetailsPage() {
                 <div className={'flex items-center gap-4'}>
                 <Button className={'border-[#E6C34F] border-2 px-6 py-5 text-[#E6C34F]'} onClick={
                     ()=>{
-                        navigate('/field-experts/service-verification')
+                        navigate('/events/edit-event')
                     }
                 } variant={'outline'}>Edit Event</Button>
 
@@ -189,7 +189,7 @@ function EventDetailsPage() {
 <div>
     <div className={'flex items-center justify-between py-3'}>
 <h1 className={'text-lg font-semibold'}>Tickets</h1>
-<Button variant={'link'} className={'text-[#CCAB46] '}>Create Ticket</Button>
+<Button variant={'link'} className={'text-[#CCAB46] '} onClick={()=> navigate('/events/create-ticket')}>Create Ticket</Button>
     </div>
     <DataTable
         data={sampleData}

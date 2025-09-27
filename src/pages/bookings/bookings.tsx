@@ -7,7 +7,7 @@ import {DataTable} from "@/components/ui/table.tsx";
 import {ConsultationSampleData, ServiceSampleData , CourseSampleData} from "@/lib/data.ts";
 import {useConsultationColumns, useServicesColumns , useCoursesColumns} from "@/lib/table/columns.tsx";
 import {useNavigate} from "react-router-dom";
-import {Edit, Trash2} from "lucide-react";
+import {Edit} from "lucide-react";
 
 function BookingsPage() {
     const navigate = useNavigate()
@@ -33,18 +33,7 @@ function BookingsPage() {
     ]
 
 
-   const  ActionMenuItemCourses =  [
-        {
-            label: 'Edit Details',
-            icon: <Edit className="w-4 h-4" />,
-            onClick:(row:any )=> handleEdit(row  , '/field-experts/course-details')
-        },
-       {
-           label: 'Delete Details',
-           icon: <Trash2 className="w-4 h-4" />,
-           onClick:(row:any )=> handleEdit(row  , '/field-experts/course-details')
-       }
-    ]
+
 
     return(
         <div className={'overflow-x-hidden'}>
@@ -124,7 +113,6 @@ return
                             className="mb-8 w-full"
                             enableActions={true}
                             onView={(row) => handleView(row, 'course')}
-                            actionMenuItems={ActionMenuItemCourses}
                         />
                     </TabsContent>
                 </Tabs>

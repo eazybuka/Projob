@@ -191,7 +191,7 @@ function AddDetailsPage() {
 
             </div>
 <div className={'flex w-full py-10'}>
-            <Button className={'bg-[#E6C34F] px-6 py-5 mt-4 w-full'} onClick={()=> navigate('/field-experts/service-verification/upload-course')}>Continue</Button>
+            <Button className={'bg-[#E6C34F] px-6 py-5 mt-4 w-full'} onClick={()=> navigate('/field-experts')}>Continue</Button>
 </div>
         </div>
     )

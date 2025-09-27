@@ -1,10 +1,4 @@
-import {
-    Breadcrumb,
-    BreadcrumbItem,
-    BreadcrumbLink,
-    BreadcrumbList, BreadcrumbPage,
-    BreadcrumbSeparator
-} from "@/components/ui/breadcrumb.tsx";
+
 import {Label} from "@/components/ui/label.tsx";
 import {Input} from "@/components/ui/input.tsx";
 import {Button} from "@/components/ui/button.tsx";
@@ -20,6 +14,8 @@ import {
     SelectTrigger,
     SelectValue
 } from "@/components/ui/select.tsx";
+import {Header} from "@/components/ui/header.tsx";
+import { FaInfoCircle} from "react-icons/fa";
 
 function UploadCoursePage (){
     const [DocFile, setDocFile] = useState<File | null>(null);
@@ -40,24 +36,8 @@ function UploadCoursePage (){
 
     return(
         <div className={'py-4 lg:w-[45%]'}>
-            <div>
-                <Breadcrumb>
-                    <BreadcrumbList>
-                        <BreadcrumbItem>
-                            <BreadcrumbLink href="/field-experts/service-verification">Service Verification</BreadcrumbLink>
-                        </BreadcrumbItem>
-                        <BreadcrumbSeparator />
-                        <BreadcrumbItem>
-                            <BreadcrumbLink href="/field-experts/service-verification">Select Expertise</BreadcrumbLink>
-                        </BreadcrumbItem>
-                        <BreadcrumbSeparator />
-                        <BreadcrumbItem>
-                            <BreadcrumbPage>Upload a Course</BreadcrumbPage>
-                        </BreadcrumbItem>
-                    </BreadcrumbList>
-                </Breadcrumb>
-            </div>
 
+<Header Title={'Upload Course'}/>
             <div className={' '}>
                 <Label className={'py-3 mt-3'}>Course Title </Label>
                 <Input placeholder={'Input Course Title'} />
@@ -82,7 +62,7 @@ function UploadCoursePage (){
 
                     </SelectContent>
                 </Select>
-
+<div className={'flex items-center gap-3 mt-2'}> <FaInfoCircle size={'15'}/><p className={'text-xs'}>if you dont find the service, kindly add it.</p></div>
             </div>
 
 
@@ -142,7 +122,7 @@ function UploadCoursePage (){
 
             </div>
             <div className={'flex w-full py-10'}>
-                <Button className={'bg-[#E6C34F] px-6 py-5 mt-4 w-full'} onClick={()=> navigate('/field-experts/service-verification/upload-course')}>Continue</Button>
+                <Button className={'bg-[#E6C34F] px-6 py-5 mt-4 w-full'} onClick={()=> navigate('/field-experts')}>Continue</Button>
             </div>
         </div>
     )

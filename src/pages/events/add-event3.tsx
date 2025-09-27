@@ -29,7 +29,7 @@ function AddEventPage3 (){
     const [open, setOpen] = useState(false)
     const [date, setDate] = useState<Date | undefined>(undefined)
 
-
+ const [visible , setVisible]= useState(false)
 
 
     return(
@@ -82,6 +82,27 @@ function AddEventPage3 (){
                     </div>
                 </RadioGroup>
             </div>
+
+
+    <div className={'py-4'}>
+        <Label className={'mb-4'}>Ticket Sales</Label>
+        <RadioGroup defaultValue=" "  className={'flex '}
+        >
+            <div className="flex items-center space-x-2">
+                <RadioGroupItem value="free" id="free" onChange={()=>setVisible(false)}/>
+                <Label >In App Sales</Label>
+            </div>
+            <div className="flex items-center space-x-2">
+                <RadioGroupItem value="paid" id="paid"  onChange={()=>setVisible(true)}/>
+                <Label >At the event</Label>
+            </div>
+        </RadioGroup>
+    </div>
+    {
+        visible && (
+            <p className={'text-xs'}>You will pay a one time fee.</p>
+        )
+    }
 
 
             <div className={' '}>

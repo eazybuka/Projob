@@ -19,9 +19,10 @@ import {
     SelectValue
 } from "@/components/ui/select.tsx";
 import { Switch } from "@/components/ui/switch"
+import {useNavigate} from "react-router-dom";
 
 function ConsultationDetailsPage() {
-
+const navigate = useNavigate();
     return (
         <div className={'w-full py-4'}>
             <div>
@@ -40,7 +41,7 @@ function ConsultationDetailsPage() {
 
             <Header Title={'Details'} Buttons={
                 <>
-                    <Button variant={'outline'} className={'border-[#FFDB58] border-2 text-[#FFDB58] px-5'}>Edit</Button>
+                    <Button variant={'outline'} className={'border-[#FFDB58] border-2 text-[#FFDB58] px-5'} onClick={()=> navigate('/field-experts/edit-consultation')}>Edit</Button>
                     <Button variant={'ghost'} className={'text-red-400'}>Delete</Button>
                 </>
             }/>
