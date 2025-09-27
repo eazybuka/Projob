@@ -67,7 +67,7 @@ function EditEventPage2 (){
             {/*form*/}
 
             <div className={'lg:w-[45%]'}>
-                {/*upload certificate*/}
+                {/*upload certificat*/}
                 <div className="w-full flex flex-col py-5">
 
 
