@@ -53,6 +53,11 @@ import EditEventPage from "@/pages/events/edit-event1.tsx";
 import EditEventPage2 from "@/pages/events/edit-event2.tsx";
 import EditEventPage3 from "@/pages/events/edit-event3.tsx";
 import EditConsultation from "@/pages/field-expert/edit-consultation.tsx";
+import WalletPage from "@/pages/wallet/wallet.tsx";
+import MoveFundsPage from "@/pages/wallet/move-funds.tsx";
+import WithdrawFundsPage from "@/pages/wallet/withdraw-funds.tsx";
+import TopUpPage from "@/pages/wallet/top-up.tsx";
+import SettingsPage from "@/pages/settings/setings.tsx";
 
 function DashboardHeader() {
     const { open, toggleSidebar, isMobile } = useSidebar();
@@ -282,6 +287,28 @@ function App() {
                             <Route path={'course/:id'} element={<CourseDetails/>}/>
                             <Route path={'grade-candidate'} element={<GradeCandidatePage/>}/>
                             <Route path={'message-client'} element={<MessageClientPage/>}/>
+                        </Route>
+
+
+
+
+
+
+
+
+                        {/*wallet route*/}
+                        <Route path={'/wallet'} element={<DashboardLayout />}>
+                            <Route index element={<WalletPage/>}/>
+                            <Route path={'move-funds'} element={<MoveFundsPage/>}/>
+                            <Route path={'withdraw-funds'} element={<WithdrawFundsPage/>}/>
+                            <Route path={'topup-wallet'} element={<TopUpPage/>}/>
+
+                        </Route>
+
+
+                        {/*settings*/}
+                        <Route path={'/settings'} element={<DashboardLayout />}>
+                            <Route index element={<SettingsPage/>}/>
                         </Route>
                     </Routes>
                 </Router>

@@ -1,4 +1,4 @@
-import type {ServicesProps , ConsultationProps , CourseProps} from "../../interfaces/interfaces.ts";
+import type {ServicesProps, ConsultationProps, CourseProps, WalletProps} from "../../interfaces/interfaces.ts";
 
 export const ServiceSampleData:ServicesProps[] = [
     {id:1,
@@ -214,5 +214,77 @@ export const CourseSampleData:CourseProps[] = [
         date: "2024-09-26",
         time: "07:30 PM",
         status: "ungraded"
+    }
+];
+
+
+
+
+
+
+
+
+
+
+export const SampleWalletData: WalletProps[] = [
+    {
+        id: 1,
+        description: "Monthly salary deposit",
+        price: "+$3,500.00",
+        date: "2025-09-28"
+    },
+    {
+        id: 2,
+        description: "Grocery shopping at Whole Foods",
+        price: "-$142.35",
+        date: "2025-09-27"
+    },
+    {
+        id: 3,
+        description: "Netflix subscription",
+        price: "-$15.99",
+        date: "2025-09-26"
+    },
+    {
+        id: 4,
+        description: "Freelance project payment",
+        price: "+$850.00",
+        date: "2025-09-25"
+    },
+    {
+        id: 5,
+        description: "Gas station fill-up",
+        price: "-$62.50",
+        date: "2025-09-24"
+    },
+    {
+        id: 6,
+        description: "Restaurant dinner",
+        price: "-$89.20",
+        date: "2025-09-23"
+    },
+    {
+        id: 7,
+        description: "Amazon purchase",
+        price: "-$234.99",
+        date: "2025-09-22"
+    },
+    {
+        id: 8,
+        description: "Investment dividend",
+        price: "+$125.50",
+        date: "2025-09-20"
+    },
+    {
+        id: 9,
+        description: "Gym membership",
+        price: "-$45.00",
+        date: "2025-09-19"
+    },
+    {
+        id: 10,
+        description: "Coffee shop",
+        price: "-$6.75",
+        date: "2025-09-18"
     }
 ];

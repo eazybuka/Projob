@@ -1,16 +1,17 @@
 import { useMemo } from "react";
 import { createColumnHelper } from "@tanstack/react-table";
-import type {ConsultationProps, ServicesProps , CourseProps} from "../../../interfaces/interfaces.ts";
-import { StatusBadge } from "@/components/ui/table.tsx";
+import type {ConsultationProps, ServicesProps , CourseProps , WalletProps} from "../../../interfaces/interfaces.ts";
+import {StatusBadge} from "@/components/ui/table.tsx";
 
 const columnHelperServices = createColumnHelper<ServicesProps>();
 const columnHelperConsultation =  createColumnHelper<ConsultationProps>();
 const columnHelperCourses =  createColumnHelper<CourseProps>();
+const columnHelperWallet =  createColumnHelper<WalletProps>();
 
 export const useServicesColumns = () => {
     return useMemo(() => [
         columnHelperServices.accessor('image', {
-            header: '',
+            header: ' ',
             cell: (info) => (
                 <div className="flex justify-center">
                     <img
@@ -228,6 +229,56 @@ export const useCoursesColumns = () => {
         }),
     ], []);
 };
+
+
+
+
+
+
+
+
+
+export const useWalletColumns = () => {
+    return useMemo(() => [
+
+        columnHelperWallet.accessor('description', {
+            header: 'Description',
+            cell: (info) => (
+                <div className="font-semibold text-gray-900">
+                    {info.getValue()}
+                </div>
+            ),
+            enableSorting: true,
+        }),
+
+
+        columnHelperWallet.accessor('date', {
+            header: 'Date',
+            cell: (info) => (
+                <div className="text-gray-600">
+                    {new Date(info.getValue()).toLocaleDateString('en-US', {
+                        year: 'numeric',
+                        month: 'short',
+                        day: 'numeric'
+                    })}
+                </div>
+            ),
+            enableSorting: true,
+            sortingFn: 'datetime',
+        }),
+        columnHelperWallet.accessor('price', {
+            header: 'Price' ,
+            cell: (info) => (
+                <div className="text-gray-600 font-mono">
+                    {info.getValue()}
+                </div>
+            ),
+            enableSorting: true,
+        }),
+
+    ], []);
+};
+
 
 
 

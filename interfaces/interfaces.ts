@@ -55,3 +55,11 @@ export interface CourseProps {
     date: string;
     time: string;
 }
+
+
+export interface WalletProps {
+    id: number,
+    description: string;
+    price: string;
+    date: string;
+}

@@ -122,7 +122,7 @@ export const DataTable = <T,>({
             ),
             enableSorting: false,
             enableHiding: false,
-            size: 50, // Fixed width for actions column
+            size: 50,
         }
     ] : columns;
 
@@ -218,7 +218,7 @@ export const DataTable = <T,>({
                                                     maxWidth: cell.column.id === 'actions' ? '50px' : '200px'
                                                 }}
                                             >
-                                                <div className="truncate">
+                                                <div className="truncate text-left">
                                                     {flexRender(cell.column.columnDef.cell, cell.getContext())}
                                                 </div>
                                             </td>
