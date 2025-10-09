@@ -71,7 +71,7 @@ function TopUpPage() {
 
 
 
-                <Button className={'bg-[#FFDB58] mt-12'}>
+                <Button className={'bg-[#FFDB58] '}>
                    Top up
                 </Button>
             </div>
