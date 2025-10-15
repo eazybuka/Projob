@@ -7,11 +7,11 @@ import { Toaster } from "@/components/ui/sonner.tsx";
 import { SidebarProvider, useSidebar } from "@/components/ui/sidebar.tsx";
 import { AppSidebar } from "@/components/ui/app-sidebar.tsx";
 import { Suspense } from "react";
+import { FaUserCircle, FaWallet, FaUniversity, FaCog, FaGift, FaSignOutAlt} from "react-icons/fa";
 import {
     RiMenuLine,
     RiCloseLine,
     RiMore2Line,
-    RiAddLine, RiGraduationCapFill,  RiCalendar2Fill
 } from "react-icons/ri";
 import { Button } from "@/components/ui/button.tsx";
 import {
@@ -92,57 +92,55 @@ function DashboardHeader() {
                 {/* Right side - Three dots dropdown */}
                 {
                     isMobile && (<div className="flex items-center">
-
                         <DropdownMenu>
                             <DropdownMenuTrigger asChild className={'cursor-pointer'}>
-
                                 <RiMore2Line className="text-gray-700 " size={20} />
-
                             </DropdownMenuTrigger>
                             <DropdownMenuContent align="end" className="w-56">
-                                {/*<DropdownMenuLabel>My Account</DropdownMenuLabel>*/}
-
-
                                 <DropdownMenuItem onClick={handleSettingsClick}>
-                                    <RiAddLine className="mr-2 h-4 w-4" />
+                                    <FaUserCircle className="mr-2 h-4 w-4" />
                                     <span>Profile</span>
                                 </DropdownMenuItem>
 
                                 <DropdownMenuSeparator />
 
                                 <DropdownMenuItem onClick={handleNotificationsClick}>
-                                    <RiGraduationCapFill className="mr-2 h-4 w-4" />
+                                    <FaWallet className="mr-2 h-4 w-4" />
                                     <span>Wallet</span>
                                 </DropdownMenuItem>
 
                                 <DropdownMenuSeparator />
 
                                 <DropdownMenuItem onClick={handleThemeToggle}>
-                                    <RiCalendar2Fill className="mr-2 h-4 w-4" />
+                                    <FaUniversity className="mr-2 h-4 w-4" />
                                     <span>Banks</span>
                                 </DropdownMenuItem>
+
                                 <DropdownMenuSeparator />
 
-
                                 <DropdownMenuItem onClick={handleThemeToggle}>
-                                    <RiCalendar2Fill className="mr-2 h-4 w-4" />
+                                    <FaCog className="mr-2 h-4 w-4" />
                                     <span>Settings</span>
                                 </DropdownMenuItem>
+
                                 <DropdownMenuSeparator />
 
                                 <DropdownMenuItem onClick={handleThemeToggle}>
-                                    <RiCalendar2Fill className="mr-2 h-4 w-4" />
+                                    <FaGift className="mr-2 h-4 w-4" />
                                     <span>Refer and Earn</span>
                                 </DropdownMenuItem>
+
                                 <DropdownMenuSeparator />
 
                                 <DropdownMenuItem onClick={handleThemeToggle}>
-                                    <RiCalendar2Fill className="mr-2 h-4 w-4" />
+                                    <FaSignOutAlt className="mr-2 h-4 w-4" />
                                     <span>Logout</span>
                                 </DropdownMenuItem>
 
                             </DropdownMenuContent>
                         </DropdownMenu>
+
+
 
 
                     </div>)
