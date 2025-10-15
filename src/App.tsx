@@ -1,0 +1,212 @@
+import './App.css'
+import { BrowserRouter as Router, Outlet, Route, Routes } from "react-router-dom";
+import SignIn from "@/page/auth/sign-in.tsx";
+import SignUp from "@/page/auth/sign-up.tsx";
+import ForgotPassword from "@/page/auth/forgot-password.tsx";
+import { Toaster } from "@/components/ui/sonner.tsx";
+import { SidebarProvider, useSidebar } from "@/components/ui/sidebar.tsx";
+import { AppSidebar } from "@/components/ui/app-sidebar.tsx";
+import { Suspense } from "react";
+import {
+    RiMenuLine,
+    RiCloseLine,
+    RiMore2Line,
+    RiAddLine, RiGraduationCapFill,  RiCalendar2Fill
+} from "react-icons/ri";
+import { Button } from "@/components/ui/button.tsx";
+import {
+    DropdownMenu,
+    DropdownMenuContent,
+    DropdownMenuItem,
+    DropdownMenuTrigger,
+    DropdownMenuSeparator,
+
+} from "@/components/ui/dropdown-menu.tsx";
+import HomePage from "@/page/dashboard/home.tsx";
+function DashboardHeader() {
+    const { open, toggleSidebar, isMobile } = useSidebar();
+    const isActuallyOpen = isMobile ? false : open;
+
+
+    const handleSettingsClick = () => {
+        console.log("Settings clicked");
+    };
+
+    const handleNotificationsClick = () => {
+        console.log("Notifications clicked");
+    };
+
+    const handleThemeToggle = () => {
+        console.log("Theme toggle clicked");
+    };
+
+
+    return (
+        <header className=" fixed  top-0 right-0 left-0 z-40 w-full border-b bg-white/95 backdrop-blur supports-[backdrop-filter]:bg-white/60 shadow-sm">
+            <div className={`flex h-14 items-center justify-between ${isMobile ?'px-4':'px-2' }`}>
+                {/* Left side - Hamburger Menu */}
+                <div className="flex items-center">
+                    <Button
+                        variant="ghost"
+                        size="icon"
+                        onClick={toggleSidebar}
+                        className={`
+                            h-9 w-9 rounded-lg transition-all duration-300 ease-in-out
+                            ${isActuallyOpen
+                            ? 'hover:bg-red-50 text-red-600'
+                            : 'hover:bg-gray-100 text-gray-700'
+                        }
+                        `}
+                        aria-label={isActuallyOpen ? "Close sidebar" : "Open sidebar"}
+                    >
+                        <div className="relative w-5 h-5 overflow-hidden">
+                            <RiMenuLine
+                                className={`
+                                    absolute inset-0 w-5 h-5 
+                                    transition-all duration-300 ease-in-out
+                                    ${isActuallyOpen
+                                    ? 'opacity-0 rotate-90 scale-75 translate-x-2'
+                                    : 'opacity-100 rotate-0 scale-100 translate-x-0'
+                                }
+                                `}
+                            />
+                            <RiCloseLine
+                                className={`
+                                    absolute inset-0 w-5 h-5 
+                                    transition-all duration-300 ease-in-out
+                                    ${isActuallyOpen
+                                    ? 'opacity-100 rotate-0 scale-100 translate-x-0'
+                                    : 'opacity-0 -rotate-90 scale-75 -translate-x-2'
+                                }
+                                `}
+                            />
+                        </div>
+                    </Button>
+
+                    {/* App Title/Logo - hidden on mobile */}
+                    <h1 className="ml-3 text-lg font-semibold text-gray-800 hidden sm:block">
+                        EasyBuka
+                    </h1>
+                </div>
+
+                {/* Right side - Three dots dropdown */}
+                {
+                    isMobile && (<div className="flex items-center">
+
+                        <DropdownMenu>
+                            <DropdownMenuTrigger asChild className={'cursor-pointer'}>
+
+                                <RiMore2Line className="text-gray-700 " size={20} />
+
+                            </DropdownMenuTrigger>
+                            <DropdownMenuContent align="end" className="w-56">
+                                {/*<DropdownMenuLabel>My Account</DropdownMenuLabel>*/}
+
+
+                                <DropdownMenuItem onClick={handleSettingsClick}>
+                                    <RiAddLine className="mr-2 h-4 w-4" />
+                                    <span>Profile</span>
+                                </DropdownMenuItem>
+
+                                <DropdownMenuSeparator />
+
+                                <DropdownMenuItem onClick={handleNotificationsClick}>
+                                    <RiGraduationCapFill className="mr-2 h-4 w-4" />
+                                    <span>Wallet</span>
+                                </DropdownMenuItem>
+
+                                <DropdownMenuSeparator />
+
+                                <DropdownMenuItem onClick={handleThemeToggle}>
+                                    <RiCalendar2Fill className="mr-2 h-4 w-4" />
+                                    <span>Banks</span>
+                                </DropdownMenuItem>
+                                <DropdownMenuSeparator />
+
+
+                                <DropdownMenuItem onClick={handleThemeToggle}>
+                                    <RiCalendar2Fill className="mr-2 h-4 w-4" />
+                                    <span>Settings</span>
+                                </DropdownMenuItem>
+                                <DropdownMenuSeparator />
+
+                                <DropdownMenuItem onClick={handleThemeToggle}>
+                                    <RiCalendar2Fill className="mr-2 h-4 w-4" />
+                                    <span>Refer and Earn</span>
+                                </DropdownMenuItem>
+                                <DropdownMenuSeparator />
+
+                                <DropdownMenuItem onClick={handleThemeToggle}>
+                                    <RiCalendar2Fill className="mr-2 h-4 w-4" />
+                                    <span>Logout</span>
+                                </DropdownMenuItem>
+
+                            </DropdownMenuContent>
+                        </DropdownMenu>
+
+
+                    </div>)
+                }
+
+            </div>
+        </header>
+    );
+}
+
+function DashboardLayout() {
+    return (
+        <SidebarProvider defaultOpen={false}>
+            <AppSidebar />
+
+            <div className="relative w-full min-h-screen">
+                <DashboardHeader />
+
+                <main className=" w-full mt-20">
+                    <div className="w-full">
+                        <Outlet />
+                    </div>
+                </main>
+            </div>
+        </SidebarProvider>
+    );
+}
+
+function AuthLayout() {
+    return (
+        <div className="auth-layout">
+            <Outlet />
+        </div>
+    );
+}
+
+function App() {
+    return (
+        <>
+            <Toaster />
+            <Suspense fallback={
+                <div className="flex h-screen justify-center items-center">
+                    <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-gray-900"></div>
+                </div>
+            }>
+                <Router>
+                    <Routes>
+                        {/* Auth routes */}
+                        <Route path={'/'} element={<AuthLayout />}>
+                            <Route index element={<SignIn />} />
+                            <Route path={'/sign-up'} element={<SignUp />} />
+                            <Route path={'/forgot-password'} element={<ForgotPassword />} />
+                        </Route>
+
+
+
+                        <Route path={'/dashboard'} element={<DashboardLayout />}>
+                            <Route index element={<HomePage/>} />
+                        </Route>
+                    </Routes>
+                </Router>
+            </Suspense>
+        </>
+    )
+}
+
+export default App
