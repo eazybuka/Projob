@@ -23,6 +23,8 @@ import {
 
 } from "@/components/ui/dropdown-menu.tsx";
 import HomePage from "@/page/dashboard/home.tsx";
+import Services from "@/page/services/services.tsx";
+import ServiceDetails from "@/page/services/service-details.tsx";
 function DashboardHeader() {
     const { open, toggleSidebar, isMobile } = useSidebar();
     const isActuallyOpen = isMobile ? false : open;
@@ -199,6 +201,12 @@ function App() {
 
                         <Route path={'/dashboard'} element={<DashboardLayout />}>
                             <Route index element={<HomePage/>} />
+                        </Route>
+
+
+                        <Route path={'/services'} element={<DashboardLayout />}>
+                            <Route index element={<Services/>} />
+                            <Route path={'service:id'} element={<ServiceDetails/>}/>
                         </Route>
                     </Routes>
                 </Router>
