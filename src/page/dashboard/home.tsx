@@ -310,12 +310,20 @@ function HomePage() {
                         </div>
                     </div>
                     {/*field expert */}
-                    <Card className={'p-0 mt-6 '}>
-                        <CardContent className={'w-full   p-0  '}>
-                            <img src={'/Banner.svg'} alt={'img'} className={'rounded-t-xl'}/>
-                            <div className={'flex items-center gap-1 text-black md:px-15 md:py-3 '}>
-                                <Button variant={'ghost'}  className={'hover:bg-[#FFDB58] hover:text-white cursor-pointer'}>View Experts</Button>
-                                <ChevronRightIcon/>
+                    <Card className={'p-0 mt-6 overflow-hidden hover:shadow-2xl transition-all duration-500 group border-0'}>
+                        <CardContent className={'w-full p-0 relative'}>
+                            <div className={'relative overflow-hidden'}>
+                                <img src={'/Banner.svg'} alt={'img'} className={'rounded-t-xl w-full transform group-hover:scale-105 transition-transform duration-700'}/>
+                                <div className={'absolute inset-0 bg-gradient-to-t from-black/40 via-transparent to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-500'}></div>
+                            </div>
+                            <div className={'flex items-center justify-between px-6 py-4 bg-gradient-to-r from-amber-50 to-yellow-50'}>
+                                <Button
+                                    variant={'ghost'}
+                                    className={'hover:bg-[#FFDB58] hover:text-white hover:shadow-lg hover:scale-105 transition-all duration-300 cursor-pointer font-semibold text-base px-6'}
+                                >
+                                    View Experts
+                                    <ChevronRightIcon className={'ml-1 group-hover:translate-x-1 transition-transform duration-300'}/>
+                                </Button>
                             </div>
                         </CardContent>
                     </Card>
