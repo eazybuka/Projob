@@ -316,7 +316,7 @@ function HomePage() {
                                 <img src={'/Banner.svg'} alt={'img'} className={'rounded-t-xl w-full transform group-hover:scale-105 transition-transform duration-700'}/>
                                 <div className={'absolute inset-0 bg-gradient-to-t from-black/40 via-transparent to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-500'}></div>
                             </div>
-                            <div className={'flex items-center justify-between px-6 py-4 bg-gradient-to-r from-amber-50 to-yellow-50'}>
+                            <div className={'flex items-center justify-between md:px-6 md:py-4 bg-gradient-to-r from-amber-50 to-yellow-50'}>
                                 <Button
                                     variant={'ghost'}
                                     className={'hover:bg-[#FFDB58] hover:text-white hover:shadow-lg hover:scale-105 transition-all duration-300 cursor-pointer font-semibold text-base px-6'}
