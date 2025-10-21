@@ -151,44 +151,7 @@ function HomePage() {
                         </Card>
                     </div>
 
-                    {/*our services */}
-                    <div className={'mt-8'}>
-                        <div className={'flex items-center justify-between'}>
-                            <p className={'text-lg pb-4'}>Our services</p>
-                            <Button variant={'ghost'} className={'text-[#FFDB58] text-base'}>View all</Button>
-                        </div>
-                        <div className={'grid lg:grid-cols-3 gap-4 md:grid-cols-2 grid-cols-1'}>
-                            <Card className={'p-0 overflow-hidden hover:shadow-lg transition-shadow duration-300 cursor-pointer'}>
-                                <CardContent className={'p-0 bg-gradient-to-br from-amber-50 to-yellow-50 rounded-lg'}>
-                                    <div className={'relative overflow-hidden group'}>
-                                        <img src={'https://placehold.co/349x136'} alt={'image'} className={'w-full rounded-t-lg transform group-hover:scale-105 transition-transform duration-300'}/>
-                                        <div className={'absolute inset-0 bg-black/0 group-hover:bg-black/10 transition-all duration-300'}></div>
-                                    </div>
-                                    <p className={'text-start py-4 px-4 font-medium'}>Service Name</p>
-                                </CardContent>
-                            </Card>
 
-                            <Card className={'p-0 overflow-hidden hover:shadow-lg transition-shadow duration-300 cursor-pointer'}>
-                                <CardContent className={'p-0 bg-gradient-to-br from-amber-50 to-yellow-50 rounded-lg'}>
-                                    <div className={'relative overflow-hidden group'}>
-                                        <img src={'https://placehold.co/349x136'} alt={'image'} className={'w-full rounded-t-lg transform group-hover:scale-105 transition-transform duration-300'}/>
-                                        <div className={'absolute inset-0 bg-black/0 group-hover:bg-black/10 transition-all duration-300'}></div>
-                                    </div>
-                                    <p className={'text-start py-4 px-4 font-medium'}>Service Name</p>
-                                </CardContent>
-                            </Card>
-
-                            <Card className={'p-0 overflow-hidden hover:shadow-lg transition-shadow duration-300 cursor-pointer'}>
-                                <CardContent className={'p-0 bg-gradient-to-br from-amber-50 to-yellow-50 rounded-lg'}>
-                                    <div className={'relative overflow-hidden group'}>
-                                        <img src={'https://placehold.co/349x136'} alt={'image'} className={'w-full rounded-t-lg transform group-hover:scale-105 transition-transform duration-300'}/>
-                                        <div className={'absolute inset-0 bg-black/0 group-hover:bg-black/10 transition-all duration-300'}></div>
-                                    </div>
-                                    <p className={'text-start py-4 px-4 font-medium'}>Service Name</p>
-                                </CardContent>
-                            </Card>
-                        </div>
-                    </div>
 
                     {/*top services */}
                     <div className={'mt-8'}>
@@ -209,9 +172,7 @@ function HomePage() {
                                             <FaLocationDot className={'text-amber-500'} size={12}/>
                                             Location
                                         </p>
-                                        <p className={'text-start px-4 text-gray-600 flex items-center gap-1 mt-1'}>
-                                            <span className={'text-amber-400'}>★★★★★</span>
-                                        </p>
+
                                     </div>
                                 </CardContent>
                             </Card>
@@ -228,9 +189,7 @@ function HomePage() {
                                             <FaLocationDot className={'text-amber-500'} size={12}/>
                                             Location
                                         </p>
-                                        <p className={'text-start px-4 text-gray-600 flex items-center gap-1 mt-1'}>
-                                            <span className={'text-amber-400'}>★★★★★</span>
-                                        </p>
+
                                     </div>
                                 </CardContent>
                             </Card>
@@ -247,13 +206,17 @@ function HomePage() {
                                             <FaLocationDot className={'text-amber-500'} size={12}/>
                                             Location
                                         </p>
-                                        <p className={'text-start px-4 text-gray-600 flex items-center gap-1 mt-1'}>
-                                            <span className={'text-amber-400'}>★★★★★</span>
-                                        </p>
+
                                     </div>
                                 </CardContent>
                             </Card>
                         </div>
+                    </div>
+
+
+                    {/*field expert */}
+                    <div className={'w-full mt-6 rounded-xl'}>
+                       <img src={'/Banner.svg'} alt={'img'} className={'rounded-lg'}/>
                     </div>
                 </div>
             </div>
