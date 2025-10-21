@@ -219,7 +219,7 @@ function HomePage() {
                     <Card className={'p-0 mt-6'}>
                     <CardContent className={'w-full   p-0'}>
                        <img src={'/Banner.svg'} alt={'img'} className={'rounded-t-xl'}/>
-                        <div className={'flex items-center gap-1 text-black px-15 py-3 '}>
+                        <div className={'flex items-center gap-1 text-black md:px-15 md:py-3 '}>
                             <Button variant={'ghost'}  className={'hover:bg-[#FFDB58] hover:text-white cursor-pointer'}>View Experts</Button>
   <ChevronRightIcon/>
                         </div>
