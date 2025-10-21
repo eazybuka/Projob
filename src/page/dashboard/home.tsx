@@ -156,8 +156,8 @@ function HomePage() {
 
                     {/*top services */}
                     <div className={'mt-8'}>
-                        <div className={'flex items-center justify-between'}>
-                            <p className={'text-lg pb-4'}>Top services</p>
+                        <div className={'flex items-center justify-between pb-4'}>
+                            <p className={'text-lg '}>Top services</p>
                             <Button variant={'ghost'} className={'text-[#FFDB58] text-base'}>View all</Button>
                         </div>
                         <div className={'grid lg:grid-cols-3 gap-4 md:grid-cols-2 grid-cols-1'}>
@@ -216,8 +216,8 @@ function HomePage() {
 
 
                     {/*field expert */}
-                    <Card className={'p-0 mt-6'}>
-                    <CardContent className={'w-full   p-0'}>
+                    <Card className={'p-0 mt-6 '}>
+                    <CardContent className={'w-full   p-0  '}>
                        <img src={'/Banner.svg'} alt={'img'} classNa me={'rounded-t-xl'}/>
                         <div className={'flex items-center gap-1 text-black md:px-15 md:py-3 '}>
                             <Button variant={'ghost'}  className={'hover:bg-[#FFDB58] hover:text-white cursor-pointer'}>View Experts</Button>
