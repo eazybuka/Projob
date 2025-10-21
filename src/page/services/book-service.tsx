@@ -5,3 +5,6 @@ function BookServicePage() {
         </div>
     )
 }
+
+
+export default BookServicePage;
