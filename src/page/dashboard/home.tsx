@@ -214,16 +214,110 @@ function HomePage() {
                         </div>
                     </div>
 
+                    {/*Popular Event*/}
+                    <div className={'mt-8'}>
+                        <div className={'flex items-center justify-between pb-4'}>
+                            <p className={'text-lg '}>Popular Event</p>
+                            <Button variant={'ghost'} className={'text-[#FFDB58] text-base'}>View all</Button>
+                        </div>
+                        <div className={'grid lg:grid-cols-3 gap-4 md:grid-cols-2 grid-cols-1'}>
+                            <Card className={'p-0 overflow-hidden hover:shadow-2xl transition-all duration-500 hover:-translate-y-2 cursor-pointer border-0 bg-gradient-to-br from-white via-amber-50/30 to-yellow-50/50'}>
+                                <CardContent className={'p-0 relative'}>
+                                    <div className={'relative overflow-hidden group h-48'}>
+                                        <img src={'https://placehold.co/350x157'} alt={'image'} className={'w-full h-full object-cover transform group-hover:scale-110 transition-transform duration-700'}/>
+                                        <div className={'absolute inset-0 bg-gradient-to-t from-black/60 via-black/20 to-transparent opacity-80 group-hover:opacity-90 transition-opacity duration-500'}></div>
+                                        <div className={'absolute top-4 right-4 bg-white/95 backdrop-blur-sm px-3 py-1.5 rounded-full shadow-lg'}>
+                                            <span className={'text-xs font-bold text-amber-600'}>20 JUL</span>
+                                        </div>
+                                    </div>
+                                    <div className={'p-6 space-y-4'}>
+                                        <h3 className={'text-xl font-bold text-gray-900 group-hover:text-amber-600 transition-colors duration-300'}>Event Name</h3>
+                                        <div className={'space-y-3'}>
+                                            <div className={'flex items-center gap-2'}>
+                                                <div className={'w-1.5 h-1.5 rounded-full bg-amber-500'}></div>
+                                                <p className={'text-sm font-medium text-gray-700'}>Event Category</p>
+                                            </div>
+                                            <div className={'flex items-center gap-2 bg-amber-50/50 px-3 py-2 rounded-lg'}>
+                                                <div className={'w-1.5 h-1.5 rounded-full bg-amber-500'}></div>
+                                                <p className={'text-sm font-semibold text-amber-700'}>9:00AM - 11:00AM</p>
+                                            </div>
+                                            <div className={'flex items-center gap-2'}>
+                                                <div className={'w-1.5 h-1.5 rounded-full bg-amber-500'}></div>
+                                                <p className={'text-sm text-gray-600'}>20 Jul, 2025</p>
+                                            </div>
+                                        </div>
+                                    </div>
+                                </CardContent>
+                            </Card>
 
+                            <Card className={'p-0 overflow-hidden hover:shadow-2xl transition-all duration-500 hover:-translate-y-2 cursor-pointer border-0 bg-gradient-to-br from-white via-amber-50/30 to-yellow-50/50'}>
+                                <CardContent className={'p-0 relative'}>
+                                    <div className={'relative overflow-hidden group h-48'}>
+                                        <img src={'https://placehold.co/350x157'} alt={'image'} className={'w-full h-full object-cover transform group-hover:scale-110 transition-transform duration-700'}/>
+                                        <div className={'absolute inset-0 bg-gradient-to-t from-black/60 via-black/20 to-transparent opacity-80 group-hover:opacity-90 transition-opacity duration-500'}></div>
+                                        <div className={'absolute top-4 right-4 bg-white/95 backdrop-blur-sm px-3 py-1.5 rounded-full shadow-lg'}>
+                                            <span className={'text-xs font-bold text-amber-600'}>20 JUL</span>
+                                        </div>
+                                    </div>
+                                    <div className={'p-6 space-y-4'}>
+                                        <h3 className={'text-xl font-bold text-gray-900 group-hover:text-amber-600 transition-colors duration-300'}>Event Name</h3>
+                                        <div className={'space-y-3'}>
+                                            <div className={'flex items-center gap-2'}>
+                                                <div className={'w-1.5 h-1.5 rounded-full bg-amber-500'}></div>
+                                                <p className={'text-sm font-medium text-gray-700'}>Event Category</p>
+                                            </div>
+                                            <div className={'flex items-center gap-2 bg-amber-50/50 px-3 py-2 rounded-lg'}>
+                                                <div className={'w-1.5 h-1.5 rounded-full bg-amber-500'}></div>
+                                                <p className={'text-sm font-semibold text-amber-700'}>9:00AM - 11:00AM</p>
+                                            </div>
+                                            <div className={'flex items-center gap-2'}>
+                                                <div className={'w-1.5 h-1.5 rounded-full bg-amber-500'}></div>
+                                                <p className={'text-sm text-gray-600'}>20 Jul, 2025</p>
+                                            </div>
+                                        </div>
+                                    </div>
+                                </CardContent>
+                            </Card>
+
+                            <Card className={'p-0 overflow-hidden hover:shadow-2xl transition-all duration-500 hover:-translate-y-2 cursor-pointer border-0 bg-gradient-to-br from-white via-amber-50/30 to-yellow-50/50'}>
+                                <CardContent className={'p-0 relative'}>
+                                    <div className={'relative overflow-hidden group h-48'}>
+                                        <img src={'https://placehold.co/350x157'} alt={'image'} className={'w-full h-full object-cover transform group-hover:scale-110 transition-transform duration-700'}/>
+                                        <div className={'absolute inset-0 bg-gradient-to-t from-black/60 via-black/20 to-transparent opacity-80 group-hover:opacity-90 transition-opacity duration-500'}></div>
+                                        <div className={'absolute top-4 right-4 bg-white/95 backdrop-blur-sm px-3 py-1.5 rounded-full shadow-lg'}>
+                                            <span className={'text-xs font-bold text-amber-600'}>20 JUL</span>
+                                        </div>
+                                    </div>
+                                    <div className={'p-6 space-y-4'}>
+                                        <h3 className={'text-xl font-bold text-gray-900 group-hover:text-amber-600 transition-colors duration-300'}>Event Name</h3>
+                                        <div className={'space-y-3'}>
+                                            <div className={'flex items-center gap-2'}>
+                                                <div className={'w-1.5 h-1.5 rounded-full bg-amber-500'}></div>
+                                                <p className={'text-sm font-medium text-gray-700'}>Event Category</p>
+                                            </div>
+                                            <div className={'flex items-center gap-2 bg-amber-50/50 px-3 py-2 rounded-lg'}>
+                                                <div className={'w-1.5 h-1.5 rounded-full bg-amber-500'}></div>
+                                                <p className={'text-sm font-semibold text-amber-700'}>9:00AM - 11:00AM</p>
+                                            </div>
+                                            <div className={'flex items-center gap-2'}>
+                                                <div className={'w-1.5 h-1.5 rounded-full bg-amber-500'}></div>
+                                                <p className={'text-sm text-gray-600'}>20 Jul, 2025</p>
+                                            </div>
+                                        </div>
+                                    </div>
+                                </CardContent>
+                            </Card>
+                        </div>
+                    </div>
                     {/*field expert */}
                     <Card className={'p-0 mt-6 '}>
-                    <CardContent className={'w-full   p-0  '}>
-                       <img src={'/Banner.svg'} alt={'img'} className={'rounded-t-xl'}/>
-                        <div className={'flex items-center gap-1 text-black md:px-15 md:py-3 '}>
-                            <Button variant={'ghost'}  className={'hover:bg-[#FFDB58] hover:text-white cursor-pointer'}>View Experts</Button>
-  <ChevronRightIcon/>
-                        </div>
-                    </CardContent>
+                        <CardContent className={'w-full   p-0  '}>
+                            <img src={'/Banner.svg'} alt={'img'} className={'rounded-t-xl'}/>
+                            <div className={'flex items-center gap-1 text-black md:px-15 md:py-3 '}>
+                                <Button variant={'ghost'}  className={'hover:bg-[#FFDB58] hover:text-white cursor-pointer'}>View Experts</Button>
+                                <ChevronRightIcon/>
+                            </div>
+                        </CardContent>
                     </Card>
                 </div>
             </div>
