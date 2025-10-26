@@ -630,8 +630,7 @@ function HomePage() {
                                                 </div>
                                             </div>
 
-                                            {/* Hover CTA Button */}
-                                            <div className="mt-6 pt-4 border-t border-amber-200/50 transform translate-y-4 opacity-0 group-hover:translate-y-0 group-hover:opacity-100 transition-all duration-500">
+                                            <div className="mt-6 pt-4 border-t border-amber-200/50 transform translate-y-4 opacity-0 group-hover:translate-y-0 lg:group-hover:opacity-100 transition-all duration-500">
                                                 <button className="w-full py-3 px-4 bg-gradient-to-r from-amber-400 to-orange-500 text-white font-semibold rounded-lg shadow-md hover:shadow-xl hover:scale-105 transition-all duration-300 flex items-center justify-center gap-2">
                                                     <span>Enroll Now</span>
                                                     <svg className="w-5 h-5 group-hover:translate-x-1 transition-transform duration-300" fill="none" stroke="currentColor" viewBox="0 0 24 24">
