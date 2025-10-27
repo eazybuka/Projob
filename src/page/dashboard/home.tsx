@@ -576,9 +576,7 @@ function HomePage() {
                                             </div>
                                         </div>
 
-                                        {/* Content section with enhanced styling */}
                                         <div className="relative p-6 bg-gradient-to-br from-amber-50/50 via-white to-yellow-50/50 group-hover:from-amber-50 group-hover:to-yellow-50 transition-colors duration-500">
-                                            {/* Decorative corner accent */}
                                             <div className="absolute top-0 left-0 w-20 h-20 bg-gradient-to-br from-amber-400/10 to-transparent rounded-br-full transform -translate-x-10 -translate-y-10 group-hover:translate-x-0 group-hover:translate-y-0 transition-transform duration-500" />
 
                                             <p className="relative text-start font-bold text-xl mb-4 text-gray-900 group-hover:text-amber-700 transition-colors duration-300">
@@ -586,7 +584,6 @@ function HomePage() {
                                             </p>
 
                                             <div className="relative space-y-3 text-sm">
-                                                {/* Course Category with icon */}
                                                 <div className="flex items-center gap-3 group/item hover:translate-x-2 transition-transform duration-300">
                                                     <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-amber-400 to-orange-400 flex items-center justify-center shadow-md group-hover:shadow-lg transition-shadow duration-300">
                                                         <svg className="w-4 h-4 text-white" fill="currentColor" viewBox="0 0 20 20">
@@ -607,7 +604,6 @@ function HomePage() {
                                                     <p className="text-gray-700 font-medium">Course Provider</p>
                                                 </div>
 
-                                                {/* Price with special styling */}
                                                 <div className="flex items-center gap-3 pt-2 group/item hover:translate-x-2 transition-transform duration-300">
                                                     <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-green-400 to-emerald-500 flex items-center justify-center shadow-md group-hover:shadow-lg transition-shadow duration-300">
                                                         <svg className="w-4 h-4 text-white" fill="currentColor" viewBox="0 0 20 20">
@@ -621,7 +617,7 @@ function HomePage() {
                                                 </div>
                                             </div>
 
-                                            <div className="mt-6 pt-4 border-t border-amber-200/50 transform translate-y-4 opacity-0 group-hover:translate-y-0 lg:group-hover:opacity-100 transition-all duration-500">
+                                            <div className="mt-6 pt-4 border-t border-amber-200/50 transform opacity-100 lg:translate-y-4 lg:opacity-0 lg:group-hover:translate-y-0 lg:group-hover:opacity-100 transition-all duration-500">
                                                 <button className="w-full py-3 px-4 bg-gradient-to-r from-amber-400 to-orange-500 text-white font-semibold rounded-lg shadow-md hover:shadow-xl hover:scale-105 transition-all duration-300 flex items-center justify-center gap-2">
                                                     <span>Enroll Now</span>
                                                     <svg className="w-5 h-5 group-hover:translate-x-1 transition-transform duration-300" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -629,6 +625,7 @@ function HomePage() {
                                                     </svg>
                                                 </button>
                                             </div>
+
                                         </div>
 
                                         {/* Animated border effect */}
