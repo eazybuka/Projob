@@ -28,7 +28,7 @@ import {
 function HomePage() {
 
     const plugin = React.useRef(
-        Autoplay({ delay: 3000, stopOnInteraction: true })
+        Autoplay({ delay: 3000 })
     )
 
     const handleSettingsClick = () => {
