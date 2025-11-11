@@ -6,6 +6,7 @@ export interface HeaderProps {
     rightSide?: ReactNode | ReactNode[] |string | null;
     leftStyle ?: string ;
     rightStyle  ?: string ;
+    EnableProfile ?: boolean;
 }
 
 export interface InputProps extends React.ComponentProps<"input"> {

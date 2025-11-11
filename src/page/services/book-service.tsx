@@ -1,162 +1,135 @@
-import  {useState} from 'react'
+import {useState} from "react";
 import {Header} from "@/components/ui/header.tsx";
 import {Input} from "@/components/ui/input.tsx";
 import {FaX} from "react-icons/fa6";
-import {FaCog, FaGift, FaSearch, FaSignOutAlt, FaUniversity, FaUserCircle, FaWallet} from "react-icons/fa";
+import {FaSearch} from "react-icons/fa";
+import { Calendar } from "@/components/ui/calendar"
+import {Button} from "@/components/ui/button.tsx";
 import {
-    DropdownMenu,
-    DropdownMenuContent,
-    DropdownMenuItem,
-    DropdownMenuSeparator,
-    DropdownMenuTrigger
-} from "@/components/ui/dropdown-menu.tsx";
-import {ChevronDown} from "lucide-react";
+    Breadcrumb,
+    BreadcrumbItem,
+    BreadcrumbLink,
+    BreadcrumbList, BreadcrumbPage,
+    BreadcrumbSeparator
+} from "@/components/ui/breadcrumb.tsx";
+import {Label} from "@/components/ui/label.tsx";
+
+import {
+    Popover,
+    PopoverContent,
+    PopoverTrigger,
+} from "@/components/ui/popover"
+import {ChevronDownIcon} from "lucide-react";
+import {useNavigate} from "react-router-dom";
 
 function BookServicePage() {
-    const [] = useState(null)
+    const [open, setOpen] = useState(false)
+    const [date, setDate] = useState<Date | undefined>(undefined)
+    const navigate = useNavigate()
+
     return(
         <div>
             <Header leftSide={
                 <>
-                    <Input placeholder={'Search..'} rightIcon={<FaX size={10}/>} leftIcon={<FaSearch size={15}/>}/>
-                </>} rightSide={
-                <>
+                    <Input placeholder={'Search..'} rightIcon={<FaX size={10}/>} leftIcon={<FaSearch size={15}/>} className={''}/>
+                </>} EnableProfile/>
 
-                    <DropdownMenu>
-                        <DropdownMenuTrigger asChild className="cursor-pointer">
-                            <div className="hidden md:flex items-center gap-2 px-3 py-2 rounded-full bg-gradient-to-r from-amber-50 to-yellow-50 hover:from-amber-100 hover:to-yellow-100 border border-amber-200 hover:border-amber-300 transition-all duration-300 hover:shadow-md group">
-                                <div className="relative">
-                                    <img
-                                        src="https://placehold.co/40x40"
-                                        alt="Profile"
-                                        className="w-10 h-10 rounded-full object-cover ring-2 ring-amber-400 group-hover:ring-amber-500 transition-all duration-300"
+            <div className={'py-3 flex items-center justify-between'}>
+                <Breadcrumb>
+                    <BreadcrumbList>
+                        <BreadcrumbItem>
+                            <BreadcrumbLink href="/services">Service</BreadcrumbLink>
+                        </BreadcrumbItem>
+                        <BreadcrumbSeparator />
+                        <BreadcrumbItem>
+                            <BreadcrumbPage>Book Service</BreadcrumbPage>
+                        </BreadcrumbItem>
+                    </BreadcrumbList>
+                </Breadcrumb>
+
+                     </div>
+
+
+            <div>
+                <div className={'flex flex-col gap-2 items-start pt-4'}>
+                    <h1 className={'text-xl font-bold '}>Service Name</h1>
+                    <p className={'text-sm text-black/100'}>Price : ₦ 7000</p>
+                    <p className={'text-sm text-black/100'}>Duration: 3hrs</p>
+                </div>
+
+
+                {/*form*/}
+                <div className={'md:max-w-[35%] py-8 flex flex-col gap-3'}>
+                    {/*select date*/}
+                    <div className="flex gap-4  justify-between">
+                        <div className="flex flex-col gap-3 flex-1">
+                            <Label htmlFor="date-picker" className="px-1">
+                                Select Date
+                            </Label>
+                            <Popover open={open} onOpenChange={setOpen}>
+                                <PopoverTrigger asChild>
+                                    <Button
+                                        variant="outline"
+                                        id="date-picker"
+                                        className="w-full justify-between font-normal"
+                                    >
+                                        {date ? date.toLocaleDateString() : "Select date"}
+                                        <ChevronDownIcon/>
+                                    </Button>
+                                </PopoverTrigger>
+                                <PopoverContent className="w-auto overflow-hidden p-0" align="start">
+                                    <Calendar
+                                        mode="single"
+                                        selected={date}
+                                        captionLayout="dropdown"
+                                        onSelect={(date) => {
+                                            setDate(date)
+                                            setOpen(false)
+                                        }}
                                     />
-                                    <div className="absolute bottom-0 right-0 w-3 h-3 bg-green-500 rounded-full border-2 border-white"></div>
-                                </div>
+                                </PopoverContent>
+                            </Popover>
+                        </div>
+                        <div className="flex flex-col gap-3 flex-1">
+                            <Label htmlFor="time-picker" className="px-1">
+                                Select Time
+                            </Label>
+                            <Input
+                                type="time"
+                                id="time-picker"
+                                step="1"
+                                defaultValue="10:30:00"
+                                className="bg-background appearance-none [&::-webkit-calendar-picker-indicator]:hidden [&::-webkit-calendar-picker-indicator]:appearance-none w-full"
+                            />
+                        </div>
+                    </div>
 
 
+                    {/*default address*/}
+                    <div>
+                        <div className={'flex justify-between items-center '}>
+                            <Label>Service Address</Label>
+                            <Button variant={'ghost'} className={'text-[#FFDB58]'}>Change</Button>
+                        </div>
 
-                                <ChevronDown
-                                    className="w-4 h-4 text-amber-600 group-hover:text-amber-700 transition-all duration-300 group-hover:translate-y-0.5"
-                                />
-                            </div>
-                        </DropdownMenuTrigger>
+                        <Input
+                            defaultValue="oluwatayodavid@gmail.com"
+                            className="bg-background  w-full"
+                            placeholder={'oluwatayodavid@gmail.com'}
+                        />
+                    </div>
 
+                    <div>
+                            <Label className={'pb-2'}>Contact Number</Label>
 
-                        <DropdownMenuContent
-                            align="end"
-                            className="w-64 p-2 bg-white border border-gray-200 shadow-xl rounded-xl animate-in fade-in slide-in-from-top-2 duration-200"
-                        >
-                            <div className="px-3 py-3 mb-2 bg-gradient-to-r from-amber-50 to-yellow-50 rounded-lg">
-                                <div className="flex items-center gap-3">
-                                    <img
-                                        src="https://placehold.co/50x50"
-                                        alt="Profile"
-                                        className="w-12 h-12 rounded-full object-cover ring-2 ring-amber-400"
-                                    />
-                                    <div>
-                                        <p className="font-semibold text-gray-900">John Doe</p>
-                                        <p className="text-xs text-gray-600">john.doe@email.com</p>
-                                    </div>
-                                </div>
-                            </div>
-
-                            <DropdownMenuItem
-                                className="cursor-pointer rounded-lg hover:bg-amber-50 transition-colors duration-200 py-3"
-                            >
-                                <div className="flex items-center gap-3">
-                                    <div className="w-9 h-9 rounded-lg bg-blue-100 flex items-center justify-center">
-                                        <FaUserCircle className="h-5 w-5 text-blue-600" />
-                                    </div>
-                                    <div>
-                                        <p className="font-medium text-gray-900">Profile</p>
-                                        <p className="text-xs text-gray-500">View and edit profile</p>
-                                    </div>
-                                </div>
-                            </DropdownMenuItem>
-
-                            <DropdownMenuSeparator className="my-2" />
-
-                            <DropdownMenuItem
-                                className="cursor-pointer rounded-lg hover:bg-amber-50 transition-colors duration-200 py-3"
-                            >
-                                <div className="flex items-center gap-3">
-                                    <div className="w-9 h-9 rounded-lg bg-green-100 flex items-center justify-center">
-                                        <FaWallet className="h-5 w-5 text-green-600" />
-                                    </div>
-                                    <div>
-                                        <p className="font-medium text-gray-900">Wallet</p>
-                                        <p className="text-xs text-gray-500">Manage your balance</p>
-                                    </div>
-                                </div>
-                            </DropdownMenuItem>
-
-                            <DropdownMenuSeparator className="my-2" />
-
-                            <DropdownMenuItem
-                                className="cursor-pointer rounded-lg hover:bg-amber-50 transition-colors duration-200 py-3"
-                            >
-                                <div className="flex items-center gap-3">
-                                    <div className="w-9 h-9 rounded-lg bg-purple-100 flex items-center justify-center">
-                                        <FaUniversity className="h-5 w-5 text-purple-600" />
-                                    </div>
-                                    <div>
-                                        <p className="font-medium text-gray-900">Banks</p>
-                                        <p className="text-xs text-gray-500">Connected accounts</p>
-                                    </div>
-                                </div>
-                            </DropdownMenuItem>
-
-                            <DropdownMenuSeparator className="my-2" />
-
-                            <DropdownMenuItem
-                                className="cursor-pointer rounded-lg hover:bg-amber-50 transition-colors duration-200 py-3"
-                            >
-                                <div className="flex items-center gap-3">
-                                    <div className="w-9 h-9 rounded-lg bg-gray-100 flex items-center justify-center">
-                                        <FaCog className="h-5 w-5 text-gray-600" />
-                                    </div>
-                                    <div>
-                                        <p className="font-medium text-gray-900">Settings</p>
-                                        <p className="text-xs text-gray-500">Preferences & privacy</p>
-                                    </div>
-                                </div>
-                            </DropdownMenuItem>
-
-                            <DropdownMenuSeparator className="my-2" />
-
-                            <DropdownMenuItem
-                                className="cursor-pointer rounded-lg hover:bg-amber-50 transition-colors duration-200 py-3"
-                            >
-                                <div className="flex items-center gap-3">
-                                    <div className="w-9 h-9 rounded-lg bg-amber-100 flex items-center justify-center">
-                                        <FaGift className="h-5 w-5 text-amber-600" />
-                                    </div>
-                                    <div>
-                                        <p className="font-medium text-gray-900">Refer and Earn</p>
-                                        <p className="text-xs text-gray-500">Invite friends & earn</p>
-                                    </div>
-                                </div>
-                            </DropdownMenuItem>
-
-                            <DropdownMenuSeparator className="my-2" />
-
-                            <DropdownMenuItem
-                                className="cursor-pointer rounded-lg hover:bg-red-50 transition-colors duration-200 py-3"
-                            >
-                                <div className="flex items-center gap-3">
-                                    <div className="w-9 h-9 rounded-lg bg-red-100 flex items-center justify-center">
-                                        <FaSignOutAlt className="h-5 w-5 text-red-600" />
-                                    </div>
-                                    <div>
-                                        <p className="font-medium text-red-600">Logout</p>
-                                        <p className="text-xs text-gray-500">Sign out of account</p>
-                                    </div>
-                                </div>
-                            </DropdownMenuItem>
-                        </DropdownMenuContent>
-                    </DropdownMenu>
-            </>}/>
+                        <Input
+                            className="bg-background  w-full"
+                            placeholder={'Enter Contact Phone Number'}
+                        />
+                    </div>
+ <Button className={'text-white bg-[#FFDB58] my-10'} onClick={()=> navigate('/services/payment-summary')}>Proceed To Checkout</Button>
+                </div>
+            </div>
         </div>
     )
 }

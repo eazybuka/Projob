@@ -26,6 +26,9 @@ import HomePage from "@/page/dashboard/home.tsx";
 import Services from "@/page/services/services.tsx";
 import ServiceDetails from "@/page/services/service-details.tsx";
 import BookServicePage from "@/page/services/book-service.tsx";
+import PaymentSummary from "@/page/services/payment-summary.tsx";
+import EventPage from "@/page/event/event.tsx";
+import EventDetailsPage from "@/page/event/event-details.tsx";
 function DashboardHeader() {
     const { open, toggleSidebar, isMobile } = useSidebar();
     const isActuallyOpen = isMobile ? false : open;
@@ -208,7 +211,14 @@ function App() {
                         <Route path={'/services'} element={<DashboardLayout />}>
                             <Route index element={<Services/>} />
                             <Route path={'book-service'} element={<BookServicePage/>}/>
+                            <Route path={'payment-summary'} element={<PaymentSummary/>}/>
                             <Route path={'service:id'} element={<ServiceDetails/>}/>
+                        </Route>
+
+
+                        <Route path={'/events'} element={<DashboardLayout />}>
+                            <Route index element={<EventPage/>} />
+                            <Route path={'event:id'} element={<EventDetailsPage/>}/>
                         </Route>
                     </Routes>
                 </Router>
