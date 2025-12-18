@@ -58,6 +58,7 @@ import MoveFundsPage from "@/pages/wallet/move-funds.tsx";
 import WithdrawFundsPage from "@/pages/wallet/withdraw-funds.tsx";
 import TopUpPage from "@/pages/wallet/top-up.tsx";
 import SettingsPage from "@/pages/settings/setings.tsx";
+import FirebaseTest from "@/components/firebase-test.tsx";
 
 function DashboardHeader() {
     const { open, toggleSidebar, isMobile } = useSidebar();
@@ -176,9 +177,10 @@ function DashboardLayout() {
 
             <div className="relative w-full min-h-screen">
                 <DashboardHeader />
-
+<FirebaseTest/>
                 <main className=" w-full mt-20">
                     <div className="w-full">
+
                         <Outlet />
                     </div>
                 </main>
