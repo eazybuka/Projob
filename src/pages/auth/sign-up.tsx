@@ -1,3 +1,4 @@
+import {useEffect} from "react";
 import { zodResolver } from "@hookform/resolvers/zod"
 import { useForm } from "react-hook-form"
 import { z } from "zod"
@@ -87,7 +88,20 @@ function SignUpPage() {
     const [locationGranted, setLocationGranted] = useState(false);
     const [notificationGranted, setNotificationGranted] = useState(false);
     const [permissionError, setPermissionError] = useState("");
+    const [isMobile, setIsMobile] = useState(false);
+    const [, setIsIOS] = useState(false);
+    const [, setShowManualInstructions] = useState(false);
     const navigate = useNavigate();
+
+    // Detect device type on mount
+    useEffect(() => {
+        const userAgent = navigator.userAgent || navigator.vendor || (window as any).opera;
+        const mobile = /android|webos|iphone|ipad|ipod|blackberry|iemobile|opera mini/i.test(userAgent.toLowerCase());
+        const ios = /iPad|iPhone|iPod/.test(userAgent) && !(window as any).MSStream;
+
+        setIsMobile(mobile);
+        setIsIOS(ios);
+    }, []);
 
     // Initialize reCAPTCHA
     const setupRecaptcha = () => {
@@ -197,18 +211,72 @@ function SignUpPage() {
                 return false;
             }
 
+            // Check if permissions API is available (not available on iOS)
+            if ('permissions' in navigator) {
+                try {
+                    const permissionStatus = await navigator.permissions.query({ name: 'geolocation' as PermissionName });
+
+                    if (permissionStatus.state === 'granted') {
+                        setLocationGranted(true);
+                        setPermissionError('');
+                        return true;
+                    } else if (permissionStatus.state === 'denied') {
+                        setShowManualInstructions(true);
+                        setPermissionError('Location permission was denied. Please enable it in your browser/device settings.');
+                        return false;
+                    }
+                } catch (err) {
+                    console.log('Permissions API not fully supported, falling back to direct request');
+                }
+            }
+
+            // Request location directly (works on all platforms)
             return new Promise((resolve) => {
+                const timeoutId = setTimeout(() => {
+                    console.log('Location request timed out');
+                    if (isMobile) {
+                        setShowManualInstructions(true);
+                        setPermissionError('Location request timed out. Please enable location in your device settings and try again.');
+                    }
+                    resolve(false);
+                }, 10000); // 10 second timeout
+
                 navigator.geolocation.getCurrentPosition(
                     (position) => {
+                        clearTimeout(timeoutId);
                         console.log('Location granted:', position.coords);
                         setLocationGranted(true);
                         setPermissionError('');
                         resolve(true);
                     },
                     (error) => {
+                        clearTimeout(timeoutId);
                         console.error('Location error:', error);
-                        setPermissionError('Location permission denied. Please enable it in your browser settings.');
+
+                        let errorMessage = 'Location permission denied.';
+
+                        switch(error.code) {
+                            case error.PERMISSION_DENIED:
+                                setShowManualInstructions(true);
+                                errorMessage = isMobile
+                                    ? 'Location permission denied. Please enable it in your device settings.'
+                                    : 'Location permission denied. Please enable it in your browser settings.';
+                                break;
+                            case error.POSITION_UNAVAILABLE:
+                                errorMessage = 'Location information is unavailable. Please check your device settings.';
+                                break;
+                            case error.TIMEOUT:
+                                errorMessage = 'Location request timed out. Please try again.';
+                                break;
+                        }
+
+                        setPermissionError(errorMessage);
                         resolve(false);
+                    },
+                    {
+                        enableHighAccuracy: true,
+                        timeout: 10000,
+                        maximumAge: 0
                     }
                 );
             });
@@ -226,6 +294,24 @@ function SignUpPage() {
                 return false;
             }
 
+            // Check current permission state
+            const currentPermission = Notification.permission;
+
+            if (currentPermission === 'granted') {
+                setNotificationGranted(true);
+                setPermissionError('');
+                return true;
+            }
+
+            if (currentPermission === 'denied') {
+                setShowManualInstructions(true);
+                setPermissionError(isMobile
+                    ? 'Notification permission was denied. Please enable it in your device settings.'
+                    : 'Notification permission was denied. Please enable it in your browser settings.');
+                return false;
+            }
+
+            // Request notification permission
             const permission = await Notification.requestPermission();
 
             if (permission === 'granted') {
@@ -233,7 +319,10 @@ function SignUpPage() {
                 setPermissionError('');
                 return true;
             } else {
-                setPermissionError('Notification permission denied. Please enable it in your browser settings.');
+                setShowManualInstructions(true);
+                setPermissionError(isMobile
+                    ? 'Notification permission denied. Please enable it in your device settings.'
+                    : 'Notification permission denied. Please enable it in your browser settings.');
                 return false;
             }
         } catch (err) {
@@ -246,6 +335,7 @@ function SignUpPage() {
     const handleEnablePermissions = async () => {
         setLoading(true);
         setPermissionError('');
+        setShowManualInstructions(false);
 
         const locationResult = await requestLocationPermission();
         const notificationResult = await requestNotificationPermission();
@@ -253,7 +343,13 @@ function SignUpPage() {
         setLoading(false);
 
         if (!locationResult || !notificationResult) {
-            setPermissionError('Both location and notifications must be enabled to continue');
+            if (!locationResult && !notificationResult) {
+                setPermissionError('Both location and notifications must be enabled to continue');
+            } else if (!locationResult) {
+                setPermissionError('Location must be enabled to continue');
+            } else {
+                setPermissionError('Notifications must be enabled to continue');
+            }
         }
     };
 
@@ -290,7 +386,7 @@ function SignUpPage() {
 
             // Create user collections in Firestore
             const createCollections = httpsCallable(functions, 'createUserCollections');
-             await createCollections({
+            await createCollections({
                 firstName: formData.first_name,
                 lastName: formData.last_name,
                 email: formData.email,
@@ -301,7 +397,6 @@ function SignUpPage() {
                 notificationsEnabled: notificationGranted,
                 provider: 'phone'
             });
-
 
             toast.success("Account created successfully! Welcome to Easy Buka 🎉");
 
@@ -336,6 +431,7 @@ function SignUpPage() {
             setLoading(false);
         }
     }
+
 
     return (
         <>
