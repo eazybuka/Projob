@@ -1,9 +1,8 @@
-import {useState, useRef, useEffect, type JSX} from 'react';
+import {useState, useRef, useEffect} from 'react';
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Paperclip, Send, Mic, Reply, X, Square, Play, Pause } from "lucide-react";
-import {toast} from "sonner";
 
 // Type definitions
 interface FileObject {
@@ -24,19 +23,19 @@ interface Message {
     replyTo?: Message;
 }
 
-function MessageClientPage(): JSX.Element {
+function MessageClientPage() {
     const [messages, setMessages] = useState<Message[]>([
         {
             id: 1,
             text: "Lorem ipsum dolor sit amet, consectetur adipiscing elit. Suspendisse rhoncus lacus, adipiscing viverra turpis vitae velit. Bibendum maecenas elit interdum enim amet ut ullamcorper potenti. Vitae nisl purus in bibendum.",
             sender: "client",
-            timestamp: new Date(Date.now() - 1000 * 60 * 30) // 30 minutes ago
+            timestamp: new Date(Date.now() - 1000 * 60 * 30)
         },
         {
             id: 2,
             text: "Lorem ipsum dolor sit amet, consectetur adipiscing elit. Suspendisse rhoncus lacus, adipiscing viverra turpis vitae velit. Bibendum maecenas elit interdum enim amet ut ullamcorper potenti. Vitae nisl purus in bibendum.",
             sender: "user",
-            timestamp: new Date(Date.now() - 1000 * 60 * 25), // 25 minutes ago
+            timestamp: new Date(Date.now() - 1000 * 60 * 25),
             files: [
                 {
                     name: "example.jpg",
@@ -49,13 +48,13 @@ function MessageClientPage(): JSX.Element {
             id: 3,
             text: "Lorem ipsum dolor sit amet, consectetur adipiscing elit. Suspendisse rhoncus lacus, adipiscing viverra turpis vitae velit. Bibendum maecenas elit interdum enim amet ut ullamcorper potenti. Vitae nisl purus in bibendum.",
             sender: "user",
-            timestamp: new Date(Date.now() - 1000 * 60 * 20) // 20 minutes ago
+            timestamp: new Date(Date.now() - 1000 * 60 * 20)
         },
         {
             id: 4,
             text: "Lorem ipsum dolor sit amet, consectetur adipiscing elit. Suspendisse rhoncus lacus, adipiscing viverra turpis vitae velit. Bibendum maecenas elit interdum enim amet ut ullamcorper potenti. Vitae nisl purus in bibendum.",
             sender: "client",
-            timestamp: new Date(Date.now() - 1000 * 60 * 15) // 15 minutes ago
+            timestamp: new Date(Date.now() - 1000 * 60 * 15)
         }
     ]);
 
@@ -71,10 +70,10 @@ function MessageClientPage(): JSX.Element {
     const fileInputRef = useRef<HTMLInputElement>(null);
     const mediaRecorderRef = useRef<MediaRecorder | null>(null);
     const audioStreamRef = useRef<MediaStream | null>(null);
-    const recordingIntervalRef = useRef<NodeJS.Timeout | null>(null);
+    const recordingIntervalRef = useRef<number | null>(null);
     const audioPreviewRef = useRef<HTMLAudioElement | null>(null);
 
-    const scrollToBottom = (): void => {
+    const scrollToBottom = () => {
         messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
     };
 
@@ -82,7 +81,7 @@ function MessageClientPage(): JSX.Element {
         scrollToBottom();
     }, [messages]);
 
-    const handleSendMessage = (): void => {
+    const handleSendMessage = () => {
         if (newMessage.trim() || uploadedFiles.length > 0 || audioBlob) {
             const files: FileObject[] = [...uploadedFiles];
 
@@ -115,14 +114,14 @@ function MessageClientPage(): JSX.Element {
         }
     };
 
-    const handleKeyPress = (e: React.KeyboardEvent<HTMLInputElement>): void => {
+    const handleKeyPress = (e: React.KeyboardEvent<HTMLInputElement>) => {
         if (e.key === 'Enter' && !e.shiftKey) {
             e.preventDefault();
             handleSendMessage();
         }
     };
 
-    const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>): void => {
+    const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
         if (!e.target.files) return;
 
         const files = Array.from(e.target.files);
@@ -135,27 +134,27 @@ function MessageClientPage(): JSX.Element {
         setUploadedFiles([...uploadedFiles, ...fileObjects]);
     };
 
-    const removeFile = (index: number): void => {
+    const removeFile = (index: number) => {
         setUploadedFiles(uploadedFiles.filter((_, i) => i !== index));
     };
 
-    const handleReply = (message: Message): void => {
+    const handleReply = (message: Message) => {
         setReplyingTo(message);
     };
 
-    const cancelReply = (): void => {
+    const cancelReply = () => {
         setReplyingTo(null);
     };
 
-    const isImage = (file: FileObject)=> {
-        return file.type && file.type.startsWith('image/')  as boolean   ;
+    const isImage = (file: FileObject) => {
+        return file.type && file.type.startsWith('image/');
     };
 
     const isAudio = (file: FileObject) => {
-        return file.type && file.type.startsWith('audio/') as boolean  ;
+        return file.type && file.type.startsWith('audio/');
     };
 
-    const startRecording = async (): Promise<void> => {
+    const startRecording = async () => {
         try {
             const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
             audioStreamRef.current = stream;
@@ -185,17 +184,17 @@ function MessageClientPage(): JSX.Element {
             setIsRecording(true);
             setRecordingTime(0);
 
-            recordingIntervalRef.current = setInterval(() => {
+            recordingIntervalRef.current = window.setInterval(() => {
                 setRecordingTime(prev => prev + 1);
             }, 1000);
 
-        } catch (error:any) {
-            toast.error('Error starting recording:', error);
+        } catch (error) {
+            console.error('Error starting recording:', error);
             alert('Could not start recording. Please check microphone permissions.');
         }
     };
 
-    const stopRecording = (): void => {
+    const stopRecording = () => {
         if (mediaRecorderRef.current && isRecording) {
             mediaRecorderRef.current.stop();
             setIsRecording(false);
@@ -206,7 +205,7 @@ function MessageClientPage(): JSX.Element {
         }
     };
 
-    const cancelRecording = (): void => {
+    const cancelRecording = () => {
         if (isRecording) {
             stopRecording();
         }
@@ -215,7 +214,7 @@ function MessageClientPage(): JSX.Element {
         setIsPlayingPreview(false);
     };
 
-    const togglePreviewPlayback = (): void => {
+    const togglePreviewPlayback = () => {
         if (!audioBlob) return;
 
         if (isPlayingPreview) {
@@ -231,13 +230,12 @@ function MessageClientPage(): JSX.Element {
         }
     };
 
-    const formatTime = (seconds: number): string => {
+    const formatTime = (seconds: number) => {
         const mins = Math.floor(seconds / 60);
         const secs = seconds % 60;
         return `${mins}:${secs.toString().padStart(2, '0')}`;
     };
 
-    // Cleanup on unmount
     useEffect(() => {
         return () => {
             if (recordingIntervalRef.current) {
@@ -256,23 +254,23 @@ function MessageClientPage(): JSX.Element {
         <div className="h-screen flex flex-col bg-gray-50">
             {/* Header */}
             <div className="bg-white p-6 border-b border-gray-200">
-                <div className={'flex justify-between items-start'}>
-                    <div className={'flex gap-3 items-start'}>
-                        <div className={'overflow-hidden'}>
-                            <img src={'https://placehold.co/40x40/8B5CF6/white?text=JD'} alt={'img'} className="rounded-full"/>
+                <div className="flex justify-between items-start">
+                    <div className="flex gap-3 items-start">
+                        <div className="overflow-hidden">
+                            <img src="https://placehold.co/40x40/8B5CF6/white?text=JD" alt="Profile" className="rounded-full"/>
                         </div>
-                        <div className={'flex flex-col gap-2 items-start'}>
-                            <h1 className={'text-2xl font-semibold text-gray-900'}>John Doe</h1>
-                            <h2 className={'text-sm text-gray-600'}>Consultation Name</h2>
+                        <div className="flex flex-col gap-2 items-start">
+                            <h1 className="text-2xl font-semibold text-gray-900">John Doe</h1>
+                            <h2 className="text-sm text-gray-600">Consultation Name</h2>
                         </div>
                     </div>
 
                     <Card className="border-gray-200 hidden lg:block">
-                        <CardContent >
-                            <div className={'flex flex-col items-start gap-2'}>
-                                <p className={'text-sm font-medium text-green-600'}>Online</p>
-                                <p className={'text-sm text-gray-600'}>1 hour</p>
-                                <p className={'text-sm text-gray-600'}>7:00PM | 02/08/2025</p>
+                        <CardContent className="p-4">
+                            <div className="flex flex-col items-start gap-2">
+                                <p className="text-sm font-medium text-green-600">Online</p>
+                                <p className="text-sm text-gray-600">1 hour</p>
+                                <p className="text-sm text-gray-600">7:00PM | 02/08/2025</p>
                             </div>
                         </CardContent>
                     </Card>
@@ -280,7 +278,7 @@ function MessageClientPage(): JSX.Element {
             </div>
 
             {/* Chat Messages Area */}
-            <div className="flex-1 overflow-y-auto p-6 space-y-4 scrollbar-hide">
+            <div className="flex-1 overflow-y-auto p-6 space-y-4">
                 {messages.map((message) => (
                     <div
                         key={message.id}
@@ -301,7 +299,7 @@ function MessageClientPage(): JSX.Element {
 
                             <Card className={`${
                                 message.sender === 'user'
-                                    ? 'bg-[#CCAB46] text-white border-[#FFEA99] '
+                                    ? 'bg-[#CCAB46] text-white border-[#FFEA99]'
                                     : 'bg-white border-gray-200 mb-10'
                             }`}>
                                 <CardContent className="p-4 text-start">
@@ -500,6 +498,8 @@ function MessageClientPage(): JSX.Element {
                     </div>
                 </div>
             )}
+
+            {/* Uploaded Files Preview */}
             {uploadedFiles.length > 0 && (
                 <div className={`absolute ${replyingTo ? 'bottom-32' : 'bottom-20'} left-0 right-0 px-6 py-3 bg-gray-50 border-t border-gray-200 z-20 shadow-lg`}>
                     <div className="flex flex-wrap gap-3">
@@ -550,7 +550,7 @@ function MessageClientPage(): JSX.Element {
             )}
 
             {/* Message Input Area */}
-            <div className="p-4 border-t border-gray-200 absolute bottom-0 left-0 right-0 bg-gray-50 backdrop-blur supports-[backdrop-filter]:border-gray-50  z-10">
+            <div className="p-4 border-t border-gray-200 absolute bottom-0 left-0 right-0 bg-gray-50 backdrop-blur z-10">
                 <div className="flex items-end gap-3 lg:justify-center justify-between">
                     <input
                         type="file"
@@ -570,42 +570,41 @@ function MessageClientPage(): JSX.Element {
                         <Paperclip className="w-5 h-5" />
                     </Button>
 
-                    <div className="flex-1  max-w-[90%]">
+                    <div className="flex-1 max-w-[90%] relative">
                         <Input
                             value={newMessage}
                             onChange={(e) => setNewMessage(e.target.value)}
                             onKeyPress={handleKeyPress}
                             placeholder="Type your message here..."
-                            className="min-h-[44px] resize-none border-gray-300 focus:border-blue-500 focus:ring-blue-500"
-                            rightIcon={<div className={'flex items-center gap-3 bg-gray-50'}>
-                                <Button
-                                    variant="ghost"
-                                    size="icon"
-                                    onClick={isRecording ? stopRecording : startRecording}
-                                    disabled={audioBlob !== null}
-                                    className={`${
-                                        isRecording
-                                            ? 'text-red-500 hover:text-red-700 hover:bg-red-50 bg-red-50'
-                                            : audioBlob
-                                                ? 'text-gray-300 cursor-not-allowed'
-                                                : 'text-gray-500 hover:text-gray-700 hover:bg-gray-100'
-                                    }`}
-                                >
-                                    {isRecording ? <Square className="w-5 h-5" /> : <Mic className="w-5 h-5" />}
-                                </Button>
-
-                                <Button
-                                    onClick={handleSendMessage}
-                                    disabled={!newMessage.trim() && uploadedFiles.length === 0 && !audioBlob}
-                                    className="bg-blue-500 hover:bg-blue-600 text-white px-6"
-                                >
-                                    <Send className="w-4 h-4" />
-                                </Button>
-                            </div>}
+                            className="min-h-[44px] pr-24 border-gray-300 focus:border-blue-500 focus:ring-blue-500"
                         />
+                        <div className="absolute right-2 top-1/2 -translate-y-1/2 flex items-center gap-2">
+                            <Button
+                                variant="ghost"
+                                size="icon"
+                                onClick={isRecording ? stopRecording : startRecording}
+                                disabled={audioBlob !== null}
+                                className={`${
+                                    isRecording
+                                        ? 'text-red-500 hover:text-red-700 hover:bg-red-50 bg-red-50'
+                                        : audioBlob
+                                            ? 'text-gray-300 cursor-not-allowed'
+                                            : 'text-gray-500 hover:text-gray-700 hover:bg-gray-100'
+                                }`}
+                            >
+                                {isRecording ? <Square className="w-5 h-5" /> : <Mic className="w-5 h-5" />}
+                            </Button>
+
+                            <Button
+                                onClick={handleSendMessage}
+                                disabled={!newMessage.trim() && uploadedFiles.length === 0 && !audioBlob}
+                                className="bg-blue-500 hover:bg-blue-600 text-white"
+                                size="icon"
+                            >
+                                <Send className="w-4 h-4" />
+                            </Button>
+                        </div>
                     </div>
-
-
                 </div>
             </div>
         </div>
