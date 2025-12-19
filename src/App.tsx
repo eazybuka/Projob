@@ -1,5 +1,5 @@
 import { BrowserRouter as Router, Outlet, Route, Routes } from "react-router-dom";
-import SignInPage from "@/pages/auth/sign-in.tsx";
+import {SignInPage} from "@/pages/auth/sign-in.tsx";
 import SignUpPage from "@/pages/auth/sign-up.tsx";
 import ForgotPasswordPage from "@/pages/auth/forgot-password.tsx";
 import './App.css'

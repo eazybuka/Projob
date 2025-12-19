@@ -1,4 +1,3 @@
-import {useEffect} from "react";
 import { zodResolver } from "@hookform/resolvers/zod"
 import { useForm } from "react-hook-form"
 import { z } from "zod"
@@ -17,7 +16,7 @@ import {
 } from "../../components/ui/form"
 import { Input } from "../../components/ui/input"
 import { toast } from "sonner";
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { auth, functions } from "@/config/firebase.ts";
 import {
     RecaptchaVerifier,
@@ -35,7 +34,7 @@ import {
     DialogHeader,
     DialogTitle,
 } from "@/components/ui/dialog";
-import { MapPin, Bell } from "lucide-react";
+import { MapPin, Bell, AlertCircle } from "lucide-react";
 
 const formSchema = z.object({
     first_name: z.string().min(2, {
@@ -89,8 +88,8 @@ function SignUpPage() {
     const [notificationGranted, setNotificationGranted] = useState(false);
     const [permissionError, setPermissionError] = useState("");
     const [isMobile, setIsMobile] = useState(false);
-    const [, setIsIOS] = useState(false);
-    const [, setShowManualInstructions] = useState(false);
+    const [isIOS, setIsIOS] = useState(false);
+    const [showManualInstructions, setShowManualInstructions] = useState(false);
     const navigate = useNavigate();
 
     // Detect device type on mount
@@ -432,7 +431,6 @@ function SignUpPage() {
         }
     }
 
-
     return (
         <>
             <div className={'h-screen flex-row flex w-full relative overflow-hidden px-2'}>
@@ -716,6 +714,52 @@ function SignUpPage() {
                                 </div>
                             </div>
                         </div>
+
+                        {/* Manual Instructions for Mobile */}
+                        {showManualInstructions && (
+                            <div className="bg-blue-50 border border-blue-200 rounded-lg p-4">
+                                <div className="flex items-start gap-2">
+                                    <AlertCircle className="w-5 h-5 text-blue-600 mt-0.5 flex-shrink-0" />
+                                    <div className="flex-1">
+                                        <h4 className="font-semibold text-blue-900 mb-2">Manual Permission Settings</h4>
+
+                                        {isIOS ? (
+                                            <div className="text-sm text-blue-800 space-y-2">
+                                                <p className="font-medium">For iPhone/iPad:</p>
+                                                <ol className="list-decimal list-inside space-y-1 ml-2">
+                                                    <li>Open <strong>Settings</strong> app</li>
+                                                    <li>Scroll down and tap <strong>Safari</strong> (or your browser)</li>
+                                                    <li>Tap <strong>Location</strong> → Select <strong>Allow</strong></li>
+                                                    <li>Go back and ensure <strong>Notifications</strong> are enabled</li>
+                                                    <li>Return to this page and tap "Enable Permissions" again</li>
+                                                </ol>
+                                            </div>
+                                        ) : isMobile ? (
+                                            <div className="text-sm text-blue-800 space-y-2">
+                                                <p className="font-medium">For Android:</p>
+                                                <ol className="list-decimal list-inside space-y-1 ml-2">
+                                                    <li>Open <strong>Settings</strong> → <strong>Apps</strong></li>
+                                                    <li>Find your browser (Chrome, Firefox, etc.)</li>
+                                                    <li>Tap <strong>Permissions</strong></li>
+                                                    <li>Enable <strong>Location</strong> and <strong>Notifications</strong></li>
+                                                    <li>Return to this page and tap "Enable Permissions" again</li>
+                                                </ol>
+                                            </div>
+                                        ) : (
+                                            <div className="text-sm text-blue-800 space-y-2">
+                                                <p className="font-medium">For Desktop Browser:</p>
+                                                <ol className="list-decimal list-inside space-y-1 ml-2">
+                                                    <li>Click the lock/info icon in the address bar</li>
+                                                    <li>Select <strong>Site settings</strong> or <strong>Permissions</strong></li>
+                                                    <li>Enable <strong>Location</strong> and <strong>Notifications</strong></li>
+                                                    <li>Refresh the page and try again</li>
+                                                </ol>
+                                            </div>
+                                        )}
+                                    </div>
+                                </div>
+                            </div>
+                        )}
 
                         {permissionError && (
                             <div className="bg-red-50 border border-red-200 rounded-lg p-3">

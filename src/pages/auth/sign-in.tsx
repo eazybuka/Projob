@@ -16,7 +16,7 @@ import {
 } from "../../components/ui/form"
 import { Input } from "../../components/ui/input"
 import { toast } from "sonner";
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { auth, db } from "@/config/firebase.ts";
 import { signInWithEmailAndPassword, signOut } from "firebase/auth";
 import { doc, updateDoc } from "firebase/firestore";
@@ -28,7 +28,7 @@ import {
     DialogHeader,
     DialogTitle,
 } from "@/components/ui/dialog";
-import { MapPin, Bell } from "lucide-react";
+import { MapPin, Bell, AlertCircle } from "lucide-react";
 
 const formSchema = z.object({
     email: z.string().email({
@@ -39,7 +39,7 @@ const formSchema = z.object({
     }),
 })
 
-function SignInPage() {
+ export function SignInPage() {
     const form = useForm<z.infer<typeof formSchema>>({
         resolver: zodResolver(formSchema),
         defaultValues: {
@@ -53,8 +53,21 @@ function SignInPage() {
     const [locationGranted, setLocationGranted] = useState(false);
     const [notificationGranted, setNotificationGranted] = useState(false);
     const [permissionError, setPermissionError] = useState("");
+    const [isMobile, setIsMobile] = useState(false);
+    const [isIOS, setIsIOS] = useState(false);
+    const [showManualInstructions, setShowManualInstructions] = useState(false);
     const [, setUserEmail] = useState("");
     const navigate = useNavigate();
+
+    // Detect device type on mount
+    useEffect(() => {
+        const userAgent = navigator.userAgent || navigator.vendor || (window as any).opera;
+        const mobile = /android|webos|iphone|ipad|ipod|blackberry|iemobile|opera mini/i.test(userAgent.toLowerCase());
+        const ios = /iPad|iPhone|iPod/.test(userAgent) && !(window as any).MSStream;
+
+        setIsMobile(mobile);
+        setIsIOS(ios);
+    }, []);
 
     // Check current browser permissions status
     const checkCurrentPermissions = async () => {
@@ -63,9 +76,28 @@ function SignInPage() {
 
         // Check location permission
         try {
-            if (navigator.geolocation && navigator.permissions) {
-                const locationPermission = await navigator.permissions.query({ name: 'geolocation' });
-                hasLocation = locationPermission.state === 'granted';
+            if (navigator.geolocation) {
+                // Try Permissions API first (not available on iOS)
+                if ('permissions' in navigator) {
+                    try {
+                        const locationPermission = await navigator.permissions.query({ name: 'geolocation' as PermissionName });
+                        hasLocation = locationPermission.state === 'granted';
+                    } catch (err: any) {
+                        console.log('Permissions API not supported, will check via getCurrentPosition');
+                    }
+                }
+
+                // For iOS or if Permissions API not available, try to get position
+                if (!hasLocation) {
+                    hasLocation = await new Promise((resolve) => {
+                        navigator.geolocation.getCurrentPosition(
+                            () => resolve(true),
+                            () => resolve(false),
+                            { timeout: 3000, maximumAge: Infinity }
+                        );
+                    });
+                }
+
                 setLocationGranted(hasLocation);
             }
         } catch (err) {
@@ -153,18 +185,72 @@ function SignInPage() {
                 return false;
             }
 
+            // Check if permissions API is available (not available on iOS)
+            if ('permissions' in navigator) {
+                try {
+                    const permissionStatus = await navigator.permissions.query({ name: 'geolocation' as PermissionName });
+
+                    if (permissionStatus.state === 'granted') {
+                        setLocationGranted(true);
+                        setPermissionError('');
+                        return true;
+                    } else if (permissionStatus.state === 'denied') {
+                        setShowManualInstructions(true);
+                        setPermissionError('Location permission was denied. Please enable it in your browser/device settings.');
+                        return false;
+                    }
+                } catch (err:any) {
+                    console.log('Permissions API not fully supported, falling back to direct request');
+                }
+            }
+
+            // Request location directly (works on all platforms)
             return new Promise((resolve) => {
+                const timeoutId = setTimeout(() => {
+                    console.log('Location request timed out');
+                    if (isMobile) {
+                        setShowManualInstructions(true);
+                        setPermissionError('Location request timed out. Please enable location in your device settings and try again.');
+                    }
+                    resolve(false);
+                }, 10000); // 10 second timeout
+
                 navigator.geolocation.getCurrentPosition(
                     (position) => {
+                        clearTimeout(timeoutId);
                         console.log('Location granted:', position.coords);
                         setLocationGranted(true);
                         setPermissionError('');
                         resolve(true);
                     },
                     (error) => {
+                        clearTimeout(timeoutId);
                         console.error('Location error:', error);
-                        setPermissionError('Location permission denied. Please enable it in your browser settings.');
+
+                        let errorMessage = 'Location permission denied.';
+
+                        switch(error.code) {
+                            case error.PERMISSION_DENIED:
+                                setShowManualInstructions(true);
+                                errorMessage = isMobile
+                                    ? 'Location permission denied. Please enable it in your device settings.'
+                                    : 'Location permission denied. Please enable it in your browser settings.';
+                                break;
+                            case error.POSITION_UNAVAILABLE:
+                                errorMessage = 'Location information is unavailable. Please check your device settings.';
+                                break;
+                            case error.TIMEOUT:
+                                errorMessage = 'Location request timed out. Please try again.';
+                                break;
+                        }
+
+                        setPermissionError(errorMessage);
                         resolve(false);
+                    },
+                    {
+                        enableHighAccuracy: true,
+                        timeout: 10000,
+                        maximumAge: 0
                     }
                 );
             });
@@ -182,6 +268,24 @@ function SignInPage() {
                 return false;
             }
 
+            // Check current permission state
+            const currentPermission = Notification.permission;
+
+            if (currentPermission === 'granted') {
+                setNotificationGranted(true);
+                setPermissionError('');
+                return true;
+            }
+
+            if (currentPermission === 'denied') {
+                setShowManualInstructions(true);
+                setPermissionError(isMobile
+                    ? 'Notification permission was denied. Please enable it in your device settings.'
+                    : 'Notification permission was denied. Please enable it in your browser settings.');
+                return false;
+            }
+
+            // Request notification permission
             const permission = await Notification.requestPermission();
 
             if (permission === 'granted') {
@@ -189,7 +293,10 @@ function SignInPage() {
                 setPermissionError('');
                 return true;
             } else {
-                setPermissionError('Notification permission denied. Please enable it in your browser settings.');
+                setShowManualInstructions(true);
+                setPermissionError(isMobile
+                    ? 'Notification permission denied. Please enable it in your device settings.'
+                    : 'Notification permission denied. Please enable it in your browser settings.');
                 return false;
             }
         } catch (err) {
@@ -202,6 +309,7 @@ function SignInPage() {
     const handleEnablePermissions = async () => {
         setLoading(true);
         setPermissionError('');
+        setShowManualInstructions(false);
 
         const locationResult = await requestLocationPermission();
         const notificationResult = await requestNotificationPermission();
@@ -209,7 +317,13 @@ function SignInPage() {
         setLoading(false);
 
         if (!locationResult || !notificationResult) {
-            setPermissionError('Both location and notifications must be enabled to continue');
+            if (!locationResult && !notificationResult) {
+                setPermissionError('Both location and notifications must be enabled to continue');
+            } else if (!locationResult) {
+                setPermissionError('Location must be enabled to continue');
+            } else {
+                setPermissionError('Notifications must be enabled to continue');
+            }
         }
     };
 
@@ -261,6 +375,7 @@ function SignInPage() {
             setLocationGranted(false);
             setNotificationGranted(false);
             setPermissionError("");
+            setShowManualInstructions(false);
             toast.info("You must enable location and notifications to use the app");
         } catch (e: any) {
             console.error("Error signing out:", e);
@@ -416,6 +531,52 @@ function SignInPage() {
                             </div>
                         </div>
 
+                        {/* Manual Instructions for Mobile */}
+                        {showManualInstructions && (
+                            <div className="bg-blue-50 border border-blue-200 rounded-lg p-4">
+                                <div className="flex items-start gap-2">
+                                    <AlertCircle className="w-5 h-5 text-blue-600 mt-0.5 flex-shrink-0" />
+                                    <div className="flex-1">
+                                        <h4 className="font-semibold text-blue-900 mb-2">Manual Permission Settings</h4>
+
+                                        {isIOS ? (
+                                            <div className="text-sm text-blue-800 space-y-2">
+                                                <p className="font-medium">For iPhone/iPad:</p>
+                                                <ol className="list-decimal list-inside space-y-1 ml-2">
+                                                    <li>Open <strong>Settings</strong> app</li>
+                                                    <li>Scroll down and tap <strong>Safari</strong> (or your browser)</li>
+                                                    <li>Tap <strong>Location</strong> → Select <strong>Allow</strong></li>
+                                                    <li>Go back and ensure <strong>Notifications</strong> are enabled</li>
+                                                    <li>Return to this page and tap "Enable Permissions" again</li>
+                                                </ol>
+                                            </div>
+                                        ) : isMobile ? (
+                                            <div className="text-sm text-blue-800 space-y-2">
+                                                <p className="font-medium">For Android:</p>
+                                                <ol className="list-decimal list-inside space-y-1 ml-2">
+                                                    <li>Open <strong>Settings</strong> → <strong>Apps</strong></li>
+                                                    <li>Find your browser (Chrome, Firefox, etc.)</li>
+                                                    <li>Tap <strong>Permissions</strong></li>
+                                                    <li>Enable <strong>Location</strong> and <strong>Notifications</strong></li>
+                                                    <li>Return to this page and tap "Enable Permissions" again</li>
+                                                </ol>
+                                            </div>
+                                        ) : (
+                                            <div className="text-sm text-blue-800 space-y-2">
+                                                <p className="font-medium">For Desktop Browser:</p>
+                                                <ol className="list-decimal list-inside space-y-1 ml-2">
+                                                    <li>Click the lock/info icon in the address bar</li>
+                                                    <li>Select <strong>Site settings</strong> or <strong>Permissions</strong></li>
+                                                    <li>Enable <strong>Location</strong> and <strong>Notifications</strong></li>
+                                                    <li>Refresh the page and try again</li>
+                                                </ol>
+                                            </div>
+                                        )}
+                                    </div>
+                                </div>
+                            </div>
+                        )}
+
                         {permissionError && (
                             <div className="bg-red-50 border border-red-200 rounded-lg p-3">
                                 <p className="text-sm text-red-600">{permissionError}</p>
@@ -461,4 +622,3 @@ function SignInPage() {
     )
 }
 
-export default SignInPage;
