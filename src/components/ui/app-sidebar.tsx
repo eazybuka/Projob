@@ -1,4 +1,4 @@
-import {  Home,  LogOut , BriefcaseBusiness , GraduationCap , CalendarDays , CalendarCheck, Wallet } from "lucide-react"
+import {  Home,  LogOut , BriefcaseBusiness , GraduationCap , CalendarDays , Wallet , Book} from "lucide-react"
 import { Link, useLocation } from "react-router-dom"
 import {
     Sidebar,
@@ -32,9 +32,9 @@ const items = [
         icon: GraduationCap,
     },
     {
-        title: "Course",
-        url: "/bookings",
-        icon: CalendarCheck,
+        title: "Courses",
+        url: "/courses",
+        icon: Book,
     },
     {
         title: "Events",
@@ -44,7 +44,7 @@ const items = [
 
     {
         title: "Order",
-        url: "/wallet",
+        url: "/order",
         icon: Wallet,
     },
 

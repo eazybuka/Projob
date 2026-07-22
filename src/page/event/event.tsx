@@ -88,7 +88,7 @@ function EventPage() {
             <div className={'py-8'}>
                 <p className={'text-xl text-start pb-8'}>Popular events</p>
                 <div className={'grid lg:grid-cols-3 md:grid-cols-2 grid-cols-1 gap-4'}>
-                    {[1, 2, 3, 4, 5].map((item, index) => (
+                    {[1, 2, 3, 4, 5].map((_item, index) => (
                         <Card key={index} className="w-full max-w-sm bg-white shadow-lg hover:shadow-xl transition-all duration-300 hover:-translate-y-1 overflow-hidden group">
                             {/* Image Header */}
                             <div className="relative w-full h-48 bg-gradient-to-br from-gray-100 to-gray-200 flex items-center justify-center overflow-hidden">

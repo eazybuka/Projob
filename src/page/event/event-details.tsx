@@ -53,7 +53,7 @@ function EventDetailsPage() {
                 <p>9:00AM - 11:00AM</p>
                 <p>20 Jul, 2025</p>
 
-                <Button className={'w-full bg-[#FFDB58] text-white my-8'} b>Buy Ticket</Button>
+                <Button className={'w-full bg-[#FFDB58] text-white my-8'}>Buy Ticket</Button>
             </div>
 
         </div>

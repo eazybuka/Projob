@@ -1,0 +1,366 @@
+{
+  "services": [
+    {
+      "id": "hairstyle",
+      "serviceName": "Hairstyle",
+      "description": "Professional hairstyling services for all hair types",
+      "subcategories": [
+        {
+          "id": "wig-revamping",
+          "name": "Wig Revamping and Styling",
+          "description": "Wig revamping and styling for all types of wigs",
+          "subServices": [
+            {
+              "id": "wig-long",
+              "name": "Wig revamping and styling long lengths",
+              "price": 10000,
+              "currency": "NGN",
+              "duration": "2h"
+            },
+            {
+              "id": "wig-short",
+              "name": "Short lengths wigs",
+              "price": 7000,
+              "currency": "NGN",
+              "duration": "1h 30min"
+            }
+          ]
+        },
+        {
+          "id": "weaves",
+          "name": "Weaves",
+          "description": "Hairstyles made with human hair or synthetic hair weaves",
+          "subServices": [
+            {
+              "id": "crochet-weave",
+              "name": "Crochet weave in",
+              "description": "Crochet in weaves human hair or synthetic in any colour",
+              "price": 17500,
+              "currency": "NGN",
+              "duration": "3h 45min"
+            },
+            {
+              "id": "tape-ins",
+              "name": "Tape ins",
+              "description": "Tape in weave extensions, human hair or synthetic in any colour",
+              "price": 17500,
+              "currency": "NGN",
+              "duration": "5h"
+            },
+            {
+              "id": "clip-ins",
+              "name": "Clip ins",
+              "description": "Clip in weave extensions human hair or synthetic in any colour",
+              "price": 10000,
+              "currency": "NGN",
+              "duration": "2h 15min"
+            },
+            {
+              "id": "sew-ins",
+              "name": "Sew ins",
+              "description": "Sew in weave extensions human hair or synthetic in any colour",
+              "price": 17500,
+              "currency": "NGN",
+              "duration": "5h"
+            },
+            {
+              "id": "ponytail-extensions",
+              "name": "Ponytail with extensions",
+              "description": "Ponytail with extensions human hair or synthetic in any colour",
+              "price": 10000,
+              "currency": "NGN",
+              "duration": "2h 45min"
+            }
+          ]
+        },
+        {
+          "id": "braiding-extension",
+          "name": "Braiding with Extension",
+          "description": "Braids and knotless braids with extensions from boho braids, French curls, Fulani braid, Lemonade braids + knotless boho or non boho or sew in/crochet/French curls",
+          "subServices": [
+            {
+              "id": "lemonade-braids",
+              "name": "Lemonade braids in any color extensions",
+              "description": "Lemonade braids + knotless boho or non boho braids or half sew in or crochet of any colour",
+              "price": 15000,
+              "currency": "NGN",
+              "duration": "3h 30min"
+            },
+            {
+              "id": "faux-locs",
+              "name": "Faux locs",
+              "description": "Faux locs in any color loc extensions",
+              "price": 15000,
+              "currency": "NGN",
+              "duration": "5h"
+            },
+            {
+              "id": "pick-and-drop",
+              "name": "Pick and drop",
+              "description": "Pick and drop with any color extension",
+              "price": 12500,
+              "currency": "NGN",
+              "duration": "3h 30min"
+            },
+            {
+              "id": "ghana-weaving",
+              "name": "Ghana weaving",
+              "description": "Ghana weaving in any color extensions",
+              "price": 10000,
+              "currency": "NGN",
+              "duration": "2h 30min"
+            },
+            {
+              "id": "stitch-braids-ghana",
+              "name": "Stitch braids Ghana weaving",
+              "description": "Stitch braids Ghana weaving in any color extensions",
+              "price": 12500,
+              "currency": "NGN",
+              "duration": "3h"
+            },
+            {
+              "id": "bantu-knots",
+              "name": "Bantu knots",
+              "description": "Bantu knot with boho curls or no boho curls",
+              "price": 10000,
+              "currency": "NGN",
+              "duration": "2h 30min"
+            },
+            {
+              "id": "half-braids-sew-in",
+              "name": "Half braids/half sew in or crochet",
+              "description": "Half braid or stitch braids/ half sew in or crochet weave or knotless braids boho or no boho",
+              "price": 15000,
+              "currency": "NGN",
+              "duration": "3h 30min"
+            },
+            {
+              "id": "knotless-braids-long",
+              "name": "Long Knotless braids or twists 22\" to 30\"",
+              "description": "Long knotless braids or twists, 22\" to 30\" boho or non-boho, French curls or non",
+              "price": 35000,
+              "currency": "NGN",
+              "duration": "3h 45min"
+            },
+            {
+              "id": "knotless-braids-short",
+              "name": "Short length Knotless braids 10\" to 20\"",
+              "description": "Short length knotless braids or twists, 10\" to 20\"",
+              "price": 25000,
+              "currency": "NGN",
+              "duration": "2h 45min"
+            },
+            {
+              "id": "knotless-small-partings",
+              "name": "Small partings",
+              "description": "Knotless braids with small partings",
+              "price": 5000,
+              "currency": "NGN",
+              "duration": "1h",
+              "addOn": true
+            },
+            {
+              "id": "fulani-braids-long",
+              "name": "Long Fulani braids or twists 22\" to 30\"",
+              "description": "Long Fulani braids or twists, 22\" to 30\" boho or non-boho, French curls or non",
+              "price": 30000,
+              "currency": "NGN",
+              "duration": "3h 15min"
+            },
+            {
+              "id": "fulani-braids-short",
+              "name": "Short length Fulani braids",
+              "description": "Short length Fulani braids or twists",
+              "price": 20000,
+              "currency": "NGN",
+              "duration": "2h 45min"
+            },
+            {
+              "id": "fulani-small-partings",
+              "name": "Small partings (Fulani)",
+              "description": "Fulani braids with small partings",
+              "price": 5000,
+              "currency": "NGN",
+              "duration": "1h",
+              "addOn": true
+            }
+          ]
+        },
+        {
+          "id": "barbing-styles",
+          "name": "Barbing Styles",
+          "description": "Professional barbering and men's grooming services",
+          "subServices": [
+            {
+              "id": "low-cut",
+              "name": "Low Cut",
+              "description": "Classic low haircut",
+              "price": null,
+              "currency": "NGN",
+              "duration": null
+            },
+            {
+              "id": "fade-cuts",
+              "name": "Fade Cuts",
+              "description": "Skin Fade, High Fade, Low Fade, Mid Fade, Burst Fade, Drop Fade, Temple Fade",
+              "price": null,
+              "currency": "NGN",
+              "duration": null
+            },
+            {
+              "id": "buzz-cut",
+              "name": "Buzz Cut",
+              "description": "Short all-over haircut",
+              "price": null,
+              "currency": "NGN",
+              "duration": null
+            },
+            {
+              "id": "crew-cut",
+              "name": "Crew Cut",
+              "description": "Classic crew cut style",
+              "price": null,
+              "currency": "NGN",
+              "duration": null
+            },
+            {
+              "id": "frohawk",
+              "name": "Frohawk",
+              "description": "Mohawk-inspired afro style",
+              "price": null,
+              "currency": "NGN",
+              "duration": null
+            },
+            {
+              "id": "afro-cut",
+              "name": "Afro Cut",
+              "description": "Natural afro styling and shaping",
+              "price": null,
+              "currency": "NGN",
+              "duration": null
+            },
+            {
+              "id": "taper-cut",
+              "name": "Taper Cut",
+              "description": "Gradual length taper",
+              "price": null,
+              "currency": "NGN",
+              "duration": null
+            },
+            {
+              "id": "design-cut",
+              "name": "Design Cut",
+              "description": "Custom hair designs and patterns",
+              "price": null,
+              "currency": "NGN",
+              "duration": null
+            },
+            {
+              "id": "hair-coloring",
+              "name": "Hair Coloring",
+              "description": "Professional hair coloring services",
+              "price": null,
+              "currency": "NGN",
+              "duration": null
+            }
+          ]
+        },
+        {
+          "id": "dreadlock-styling",
+          "name": "Dreadlock Styling Services",
+          "description": "Professional dreadlock creation and maintenance",
+          "subServices": [
+            {
+              "id": "freeform-dreads",
+              "name": "Freeform Dreads",
+              "description": "Natural freeform dreadlock styling",
+              "price": null,
+              "currency": "NGN",
+              "duration": null
+            },
+            {
+              "id": "twist-dreads",
+              "name": "Twist Dreads",
+              "description": "Two-strand twist dreadlocks",
+              "price": null,
+              "currency": "NGN",
+              "duration": null
+            },
+            {
+              "id": "palm-roll-dreads",
+              "name": "Palm Roll Dreads",
+              "description": "Palm rolling technique for dreads",
+              "price": null,
+              "currency": "NGN",
+              "duration": null
+            },
+            {
+              "id": "interlocked-dreads",
+              "name": "Interlocked Dreads",
+              "description": "Interlocking maintenance for dreadlocks",
+              "price": null,
+              "currency": "NGN",
+              "duration": null
+            },
+            {
+              "id": "semi-freeform-dreads",
+              "name": "Semi-Freeform Dreads",
+              "description": "Semi-maintained freeform style",
+              "price": null,
+              "currency": "NGN",
+              "duration": null
+            },
+            {
+              "id": "wick-dreads",
+              "name": "Wick Dreads",
+              "description": "Thick wick-style dreadlocks",
+              "price": null,
+              "currency": "NGN",
+              "duration": null
+            },
+            {
+              "id": "braided-dreads",
+              "name": "Braided Dreads",
+              "description": "Braided dreadlock styling",
+              "price": null,
+              "currency": "NGN",
+              "duration": null
+            },
+            {
+              "id": "dyed-dreads",
+              "name": "Dyed Dreads",
+              "description": "Color treatment for dreadlocks",
+              "price": null,
+              "currency": "NGN",
+              "duration": null
+            },
+            {
+              "id": "high-top-dreads",
+              "name": "High Top Dreads",
+              "description": "High top dreadlock style",
+              "price": null,
+              "currency": "NGN",
+              "duration": null
+            },
+            {
+              "id": "bantu-knot-dreads",
+              "name": "Bantu Knot Dreads",
+              "description": "Bantu knot styling with dreads",
+              "price": null,
+              "currency": "NGN",
+              "duration": null
+            },
+            {
+              "id": "crinkle-dreads",
+              "name": "Crinkle Dreads",
+              "description": "Textured crinkle dreadlock style",
+              "price": null,
+              "currency": "NGN",
+              "duration": null
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

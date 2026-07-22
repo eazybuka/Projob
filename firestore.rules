@@ -1,0 +1,96 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    
+    // THE ADMIN UID - REPLACE WITH YOUR ACTUAL ADMIN UID
+    function isAdmin() {
+      return request.auth != null && request.auth.uid == 'hrYD5ThwGlR43wNRQtR9hG0Dsv13';
+    }
+    
+    // Check if user is authenticated
+    function isSignedIn() {
+      return request.auth != null;
+    }
+    
+    // Check if user owns the document (for collections where docId = userId)
+    function isOwner(userId) {
+      return request.auth.uid == userId;
+    }
+    
+    // Check if user owns the document (for collections where userId is a field)
+    function isDocOwner() {
+      return request.auth.uid == resource.data.userId;
+    }
+    
+    // Check if user will own the document they're creating
+    function willBeOwner() {
+      return request.auth.uid == request.resource.data.userId;
+    }
+    
+    // ==========================================
+    // ADMIN HAS FULL ACCESS TO EVERYTHING
+    // ==========================================
+    match /{document=**} {
+      allow read, write: if isAdmin();
+    }
+    
+    // ==========================================
+    // REGULAR USER RULES
+    // ==========================================
+    
+    // Admins collection - anyone can read/write (for checking admin status)
+    match /admins/{adminId} {
+      allow read, write: if isSignedIn();
+    }
+    
+    // Users collection - users can only access their own document
+    match /users/{userId} {
+      allow read, write: if isSignedIn() && isOwner(userId);
+    }
+    
+    // Services collection - anyone can read, only owner can modify
+    match /services/{serviceId} {
+      allow read: if isSignedIn();
+      allow create: if isSignedIn() && willBeOwner();
+      allow update, delete: if isSignedIn() && isDocOwner();
+    }
+    
+    // Field experts collection - anyone can read, only owner can modify
+    match /field-experts/{expertId} {
+      allow read: if isSignedIn();
+      allow create: if isSignedIn() && willBeOwner();
+      allow update, delete: if isSignedIn() && isDocOwner();
+    }
+    
+    // Events collection - anyone can read, only owner can modify
+    match /events/{eventId} {
+      allow read: if isSignedIn();
+      allow create: if isSignedIn() && willBeOwner();
+      allow update, delete: if isSignedIn() && isDocOwner();
+    }
+    
+    // Bookings collection - anyone can read, only owner can modify
+    match /bookings/{bookingId} {
+      allow read: if isSignedIn();
+      allow create: if isSignedIn() && willBeOwner();
+      allow update, delete: if isSignedIn() && isDocOwner();
+    }
+    
+    // Verification collection - anyone can read, only owner can modify
+    match /verification/{docId} {
+      allow read: if isSignedIn();
+      allow create: if isSignedIn() && willBeOwner();
+      allow update, delete: if isSignedIn() && isDocOwner();
+    }
+    
+    // Wallets collection - document ID is userId
+    match /wallets/{userId} {
+      allow read, write: if isSignedIn() && isOwner(userId);
+    }
+    
+    // Settings collection - document ID is userId
+    match /settings/{userId} {
+      allow read, write: if isSignedIn() && isOwner(userId);
+    }
+  }
+}

@@ -1,4 +1,5 @@
 import './App.css'
+import {useEffect} from "react";
 import { BrowserRouter as Router, Outlet, Route, Routes } from "react-router-dom";
 import SignIn from "@/page/auth/sign-in.tsx";
 import SignUp from "@/page/auth/sign-up.tsx";
@@ -29,7 +30,35 @@ import BookServicePage from "@/page/services/book-service.tsx";
 import PaymentSummary from "@/page/services/payment-summary.tsx";
 import EventPage from "@/page/event/event.tsx";
 import EventDetailsPage from "@/page/event/event-details.tsx";
+import EventDetailPage from "@/page/order/event-details.tsx";
+import FieldExpertPage from "@/page/field-expert/field-expert.tsx";
+import FieldExpertDetails from "@/page/field-expert/field-expert-details.tsx";
+import BookConsultationPage from "@/page/field-expert/book-consultation.tsx";
+import MessageExpert from "@/page/field-expert/message-expert.tsx";
+import OrderPage from "@/page/order/order.tsx";
+import OrderDetailsPage from "@/page/order/order-details.tsx";
+import ConsultationDetails from "@/page/order/consultation details.tsx";
+import CoursesPage from "@/page/courses/courses.tsx";
+import CourseDetailsPage from "@/page/courses/course-details.tsx";
+import { requestNotificationPermission, listenToForegroundMessages } from '@/services/fcmServices.ts';
+import { useAuth } from '@/context/auth-context';
+import PaymentCallback from "@/payment/payment.tsx";
+import ConsultationMatchResult from "@/page/field-expert/consultation-match-result.tsx";
+
 function DashboardHeader() {
+    const { user } = useAuth();
+
+    useEffect(() => {
+        if (user?.uid) {
+            // Request notification permission and get FCM token
+            requestNotificationPermission(user.uid);
+
+            // Listen for foreground messages
+            listenToForegroundMessages();
+        }
+    }, [user]);
+
+
     const { open, toggleSidebar, isMobile } = useSidebar();
     const isActuallyOpen = isMobile ? false : open;
 
@@ -212,7 +241,7 @@ function App() {
                             <Route index element={<Services/>} />
                             <Route path={'book-service'} element={<BookServicePage/>}/>
                             <Route path={'payment-summary'} element={<PaymentSummary/>}/>
-                            <Route path={'service:id'} element={<ServiceDetails/>}/>
+                            <Route path={'service/:id'} element={<ServiceDetails/>}/>
                         </Route>
 
 
@@ -220,6 +249,38 @@ function App() {
                             <Route index element={<EventPage/>} />
                             <Route path={'event:id'} element={<EventDetailsPage/>}/>
                         </Route>
+
+
+                        <Route path={'/payment/callback'} element={<DashboardLayout />}>
+                            <Route index element={<PaymentCallback/>} />
+                        </Route>
+
+
+
+
+                        <Route path={'/field-experts'} element={<DashboardLayout />}>
+                            <Route index element={<FieldExpertPage/>} />
+                            <Route path={':id'} element={<FieldExpertDetails/>}/>
+                            <Route path={'book-consultation'} element={<BookConsultationPage/>}/>
+                            <Route path={'message-expert'} element={<MessageExpert/>}/>
+                            <Route path={'match-result/:id'} element={<ConsultationMatchResult/>}/>
+                        </Route>
+
+
+                        <Route path={'/order'} element={<DashboardLayout />}>
+                            <Route index element={<OrderPage/>} />
+                            <Route path={':id'} element={<OrderDetailsPage/>}/>
+                            <Route path={'event/:id'} element={<EventDetailPage/>}/>
+                            <Route path={'consultation/:id'} element={<ConsultationDetails/>}/>
+                        </Route>
+
+
+                        <Route path={'/courses'} element={<DashboardLayout />}>
+                            <Route index element={<CoursesPage/>} />
+                            <Route path={':id'} element={<CourseDetailsPage/>}/>
+                        </Route>
+
+
                     </Routes>
                 </Router>
             </Suspense>
