@@ -100,6 +100,8 @@ function FieldExpertPage() {
         const isProcessing = processingConsultations[booking.id];
         const prefs = booking.preferences || {};
 
+
+
         return (
             <Card
                 key={booking.id}
@@ -335,6 +337,11 @@ function FieldExpertPage() {
     const isVerified = fieldExpert?.verified ?? false;
     const hasServices = fieldExpert?.expertise && fieldExpert.expertise.length > 0;
 
+    // Only show requests still awaiting a decision — hide accepted/declined ones
+    const pendingConsultations = incomingConsultations.filter(
+        (booking) => booking.status === "pending"
+    );
+
     // ─── Render ────────────────────────────────────────────────────────────────
     return (
         <div className="w-full">
@@ -448,11 +455,11 @@ function FieldExpertPage() {
                             <div>
                                 <div className="flex items-center justify-between pb-3">
                                     <h1 className="text-lg text-start">
-                                        Incoming Requests ({incomingConsultations.length})
+                                        Incoming Requests ({pendingConsultations.length})
                                     </h1>
                                 </div>
 
-                                {incomingConsultations.length === 0 ? (
+                                {pendingConsultations.length === 0 ? (
                                     <Card>
                                         <CardContent className="flex flex-col items-center justify-center py-8">
                                             <PackageOpen className="h-12 w-12 text-gray-400 mb-2" />
@@ -464,7 +471,7 @@ function FieldExpertPage() {
                                     </Card>
                                 ) : (
                                     <div className="flex flex-col gap-4">
-                                        {incomingConsultations.map((booking) =>
+                                        {pendingConsultations.map((booking) =>
                                             renderIncomingConsultationCard(booking)
                                         )}
                                     </div>
