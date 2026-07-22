@@ -138,6 +138,7 @@ function BookConsultationPage() {
                 consultationId,
                 amount: consultation.price,
                 email: user.email,
+                origin: window.location.origin, // so the function redirects back to the right site (local vs Vercel)
                 metadata: {
                     preferredDate: date.toISOString(),
                     preferredTime: time,

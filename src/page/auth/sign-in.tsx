@@ -7,6 +7,7 @@ import { useNavigate, Link } from "react-router-dom";
 import { Checkbox } from "@/components/ui/checkbox"
 import { Label } from "@/components/ui/label"
 import {calculateDistance} from "@/lib/utils.ts";
+import {getAccuratePosition} from "@/lib/geolocation.ts";
 import type {UserProps , User} from "../../../interfaces/interfaces.ts";
 import {
     Form,
@@ -373,23 +374,15 @@ const formSchema = z.object({
                 throw new Error("No authenticated user found");
             }
 
-            // Get current location
+            // Get current location.
+            // Let the GPS converge and keep the most accurate reading, so we
+            // don't store an early coarse Wi-Fi/IP fix that can be km off.
             toast.info("Checking your location...");
-            const position = await new Promise<GeolocationPosition>((resolve, reject) => {
-                navigator.geolocation.getCurrentPosition(
-                    resolve,
-                    reject,
-                    {
-                        enableHighAccuracy: true,
-                        timeout: 10000,
-                        maximumAge: 0
-                    }
-                );
-            });
+            const best = await getAccuratePosition({ desiredAccuracyM: 50, timeoutMs: 12000 });
 
-            const currentLat = position.coords.latitude;
-            const currentLng = position.coords.longitude;
-            const accuracy = position.coords.accuracy;
+            const currentLat = best.latitude;
+            const currentLng = best.longitude;
+            const accuracy = best.accuracy;
 
             // Fetch user's stored location
             const userDocRef = doc(db, "users", user.uid);

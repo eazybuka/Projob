@@ -111,6 +111,7 @@ function PaymentSummary() {
                 cartIds: cartItems.map(item => item.id),
                 amount: Math.round(finalTotal), // Round to nearest naira
                 email: user.email || '',
+                origin: window.location.origin, // so the function redirects back to the right site (local vs Vercel)
                 metadata: {
                     userName: user.displayName || 'User',
                     services: cartItems.map(item => item.subServiceName).join(', '),

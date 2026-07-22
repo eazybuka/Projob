@@ -26,6 +26,7 @@ import {
     linkWithCredential
 } from "firebase/auth";
 import { httpsCallable } from "firebase/functions";
+import { getAccuratePosition } from "@/lib/geolocation.ts";
 import {
     Dialog,
     DialogContent,
@@ -365,24 +366,16 @@ function SignUpPage() {
         try {
             setLoading(true);
 
-            // Capture current location coordinates
+            // Capture current location coordinates.
+            // Let the GPS converge and keep the most accurate reading, so we
+            // don't store an early coarse Wi-Fi/IP fix that can be km off.
             toast.info("Getting your location...");
-            const position = await new Promise<GeolocationPosition>((resolve, reject) => {
-                navigator.geolocation.getCurrentPosition(
-                    resolve,
-                    reject,
-                    {
-                        enableHighAccuracy: true,
-                        timeout: 10000,
-                        maximumAge: 0
-                    }
-                );
-            });
+            const best = await getAccuratePosition({ desiredAccuracyM: 50, timeoutMs: 12000 });
 
             const locationData: LocationData = {
-                latitude: position.coords.latitude,
-                longitude: position.coords.longitude,
-                accuracy: position.coords.accuracy
+                latitude: best.latitude,
+                longitude: best.longitude,
+                accuracy: best.accuracy
             };
 
             // Get the current user (already authenticated via phone)

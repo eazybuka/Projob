@@ -15,6 +15,36 @@ firestore.settings({
 
 const DEMO_MODE = true;
 
+// Maximum straight-line distance (km) a provider may be from the user and still
+// be notified about a request. Providers farther than this are considered
+// "not nearby" and are skipped.
+const MAX_DISTANCE_KM = 10;
+
+// Frontend origins Paystack is allowed to redirect back to after payment.
+// localhost (any port) is always accepted for local development; production
+// origins come from ALLOWED_ORIGINS (comma-separated) or APP_URL. Set APP_URL
+// (or ALLOWED_ORIGINS) to your Vercel URL in the deployed function's env.
+const PRODUCTION_ORIGINS = (process.env.ALLOWED_ORIGINS || process.env.APP_URL || "")
+    .split(",")
+    .map((o) => o.trim().replace(/\/+$/, ""))
+    .filter(Boolean);
+
+/**
+ * Build the Paystack callback_url from the client-supplied origin, validated
+ * against an allowlist so it can't be turned into an open redirect.
+ *  - Local dev (http://localhost:5173) → redirects back to localhost.
+ *  - Production (your Vercel origin, listed in APP_URL/ALLOWED_ORIGINS) → Vercel.
+ *  - Missing / unrecognised origin → falls back to the first production origin.
+ */
+function resolveCallbackUrl(requestedOrigin?: string): string {
+    const origin = (requestedOrigin || "").trim().replace(/\/+$/, "");
+    const isLocalhost = /^https?:\/\/localhost(:\d+)?$/.test(origin);
+    const isAllowed = isLocalhost || PRODUCTION_ORIGINS.includes(origin);
+    const chosen = isAllowed ? origin : (PRODUCTION_ORIGINS[0] || "http://localhost:5173");
+    logger.log(`💳 callback_url resolved to ${chosen}/payment/callback (from origin="${origin}", allowed=${isAllowed})`);
+    return `${chosen}/payment/callback`;
+}
+
 const TIMING = DEMO_MODE
     ? {
         PAYMENT_WARNING_AFTER_MS: 2 * 60 * 1000,
@@ -177,13 +207,22 @@ export const notifyNearbyProviders = onDocumentCreated(
                 return;
             }
 
+            // NOTE: We intentionally query on role only. Filtering `locationEnabled == true`
+            // at the query level silently excludes any provider document that is simply
+            // MISSING the field (or stores it as a non-boolean), which made the function
+            // report "no providers" without notifying anyone. We now evaluate location
+            // opt-out in code below and log every skip reason.
             const providersSnapshot = await firestore
                 .collection("users")
                 .where("role", "==", "provider")
-                .where("locationEnabled", "==", true)
                 .get();
 
+            logger.log(
+                `👥 Provider query returned ${providersSnapshot.size} provider(s) for request ${requestId}`
+            );
+
             if (providersSnapshot.empty) {
+                logger.warn("⚠️ No users with role=='provider' found at all");
                 await firestore.collection("serviceRequests").doc(requestId).update({
                     notifiedProvidersCount: 0,
                     notificationSentAt: admin.firestore.FieldValue.serverTimestamp(),
@@ -197,12 +236,27 @@ export const notifyNearbyProviders = onDocumentCreated(
             const notifications: Promise<any>[] = [];
             const providerRequests: Promise<any>[] = [];
             let notifiedCount = 0;
+            const skipReasons: Record<string, number> = {};
+            const skip = (providerId: string, reason: string) => {
+                skipReasons[reason] = (skipReasons[reason] || 0) + 1;
+                logger.log(`⏭️ Provider ${providerId} skipped: ${reason}`);
+            };
 
             for (const providerDoc of providersSnapshot.docs) {
                 const provider = providerDoc.data();
                 const providerId = providerDoc.id;
 
-                if (!provider.location?.latitude || !provider.location?.longitude) continue;
+                // Respect an explicit opt-out, but do NOT exclude providers that
+                // simply never set the field.
+                if (provider.locationEnabled === false) {
+                    skip(providerId, "locationEnabled === false");
+                    continue;
+                }
+
+                if (!provider.location?.latitude || !provider.location?.longitude) {
+                    skip(providerId, "missing provider.location lat/lng");
+                    continue;
+                }
 
                 const distance = calculateDistance(
                     request.userLocation.latitude,
@@ -211,20 +265,46 @@ export const notifyNearbyProviders = onDocumentCreated(
                     provider.location.longitude
                 );
 
+                // Proximity gate: only notify providers within MAX_DISTANCE_KM of the user.
+                if (distance > MAX_DISTANCE_KM) {
+                    skip(providerId, `too far (${distance.toFixed(1)}km > ${MAX_DISTANCE_KM}km)`);
+                    continue;
+                }
+
                 const providerServicesDoc = await firestore.collection("services").doc(providerId).get();
-                if (!providerServicesDoc.exists) continue;
+                if (!providerServicesDoc.exists) {
+                    skip(providerId, "no services/{providerId} document");
+                    continue;
+                }
 
                 const providerServicesData = providerServicesDoc.data();
-                if (!providerServicesData?.verified || providerServicesData?.verifying) continue;
+                // `verified === true` is the source of truth that a provider's services are
+                // approved and bookable. We intentionally do NOT also require `verifying` to be
+                // falsy: the provider app leaves `verifying: true` set even after verification
+                // completes (a stale flag), which was excluding fully-verified providers.
+                if (!providerServicesData?.verified) {
+                    skip(
+                        providerId,
+                        `services not verified (verified=${providerServicesData?.verified})`
+                    );
+                    continue;
+                }
 
                 const verifiedServices = providerServicesData.verifiedServices || [];
-                if (!verifiedServices.length) continue;
+                if (!verifiedServices.length) {
+                    skip(providerId, "verifiedServices empty");
+                    continue;
+                }
 
                 const offersService = request.services.some((s: any) =>
                     checkServiceMatch(s, verifiedServices)
                 );
-                if (!offersService) continue;
+                if (!offersService) {
+                    skip(providerId, "no matching service (checkServiceMatch=false)");
+                    continue;
+                }
 
+                logger.log(`✅ Provider ${providerId} matched (distance ${distance.toFixed(1)}km)`);
                 matchedCount++;
 
                 const incomingRequest = {
@@ -283,6 +363,12 @@ export const notifyNearbyProviders = onDocumentCreated(
             }
 
             await Promise.all([...notifications, ...providerRequests]);
+
+            logger.log(
+                `📊 Request ${requestId} summary: ${providersSnapshot.size} providers scanned, ` +
+                `${matchedCount} matched, ${notifiedCount} push-notified. ` +
+                `Skips: ${JSON.stringify(skipReasons)}`
+            );
 
             await firestore.collection("serviceRequests").doc(requestId).update({
                 notifiedProvidersCount: matchedCount,
@@ -611,7 +697,7 @@ export const initializePayment = onCall(
             if (!request.auth) throw new Error("User must be authenticated");
 
             const userId = request.auth.uid;
-            const { requestId, cartIds, amount, email, metadata } = request.data;
+            const { requestId, cartIds, amount, email, metadata, origin } = request.data;
             if (!requestId || !cartIds || !amount || !email) throw new Error("Missing required payment data");
 
             const paystackSecretKey = process.env.PAYSTACK_SECRET_KEY || "";
@@ -623,7 +709,7 @@ export const initializePayment = onCall(
                     amount: amount * 100,
                     currency: "NGN",
                     reference: `${requestId}_${Date.now()}`,
-                    callback_url: `${process.env.APP_URL || "http://localhost:5173"}/payment/callback`,
+                    callback_url: resolveCallbackUrl(origin),
                     metadata: {
                         userId, requestId, cartIds,
                         custom_fields: [{ display_name: "Service Request", variable_name: "request_id", value: requestId }],
@@ -978,7 +1064,7 @@ export const initializeConsultationPayment = onCall(
             if (!request.auth) throw new Error("User must be authenticated");
 
             const userId = request.auth.uid;
-            const { providerId, consultationId, amount, email, metadata } = request.data;
+            const { providerId, consultationId, amount, email, metadata, origin } = request.data;
 
             if (!providerId || !consultationId || !amount || !email) {
                 throw new Error("Missing required fields: providerId, consultationId, amount, email");
@@ -994,7 +1080,7 @@ export const initializeConsultationPayment = onCall(
                     amount: amount * 100, // kobo
                     currency: "NGN",
                     reference,
-                    callback_url: `${process.env.APP_URL || "http://localhost:5173"}/payment/callback`,
+                    callback_url: resolveCallbackUrl(origin),
                     metadata: {
                         userId,
                         providerId,
