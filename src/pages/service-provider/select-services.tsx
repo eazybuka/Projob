@@ -15,12 +15,19 @@ import { collection, getDocs } from 'firebase/firestore';
 import { db } from '@/config/firebase';
 import { Loader2 } from 'lucide-react';
 import { toast } from 'sonner';
-import type {SubService , Subcategory , Service} from "../../../interfaces/interfaces.ts";
+import type {SubService , Subcategory} from "../../../interfaces/interfaces.ts";
 
+interface CatalogService {
+    id: string;
+    serviceName: string;
+    description: string;
+    image?: string;
+    subcategories: Subcategory[];
+}
 
 function SelectServicesPage() {
     const navigate = useNavigate();
-    const [services, setServices] = useState<Service[]>([]);
+    const [services, setServices] = useState<CatalogService[]>([]);
     const [loading, setLoading] = useState(true);
 
     // State management
@@ -36,10 +43,10 @@ function SelectServicesPage() {
     const fetchServices = async () => {
         try {
             const querySnapshot = await getDocs(collection(db, 'services-catalog'));
-            const servicesData: Service[] = [];
+            const servicesData: CatalogService[] = [];
 
             querySnapshot.forEach((doc) => {
-                servicesData.push({ id: doc.id, ...doc.data() } as Service);
+                servicesData.push({ id: doc.id, ...doc.data() } as CatalogService);
             });
 
             setServices(servicesData);

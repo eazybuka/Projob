@@ -27,14 +27,14 @@ export interface dataProps {
 
 
 export interface ServicesProps {
-    id?: number,
+    id?: string,
     image?: string;
     bookingId: string;
     trackOrderId: string;
     orderType: "service" | "consultation" | "course";
     orderStatus: "confirmed" | "provider_en_route" | "service_started" | "completed" | "approved";
     paymentStatus: "paid" | "unpaid";
-    service: {
+    service?: {
         serviceName: string;
         subcategoryName: string;
         subServiceName: string;
@@ -137,10 +137,38 @@ userAddress: string,
     createdAt: Timestamp;
 }
 
+export interface ConsultationBooking {
+    id: string;
+    requestId?: string;
+    userId: string;
+    userName: string;
+    userEmail: string;
+    userProfileImage?: string;
+    expertiseType: string;
+    category: string;
+    preferences?: {
+        goal?: string;
+        experience?: string;
+        budget?: string;
+        availability?: string;
+    };
+    additionalNotes?: string;
+    status: string;
+    paymentStatus: string;
+    createdAt: Timestamp;
+    expiresAt: Timestamp;
+}
+
+export interface VerifiedService {
+    id: string;
+    name: string;
+    subcategories: Subcategory[];
+}
+
 export interface Service {
     id: string;
     verified: boolean;
-    verifiedServices: string[];
+    verifiedServices: VerifiedService[];
     amountEarned: number;
     upcomingBookingsCount: number;
     completedBookingsCount: number;
@@ -224,9 +252,7 @@ export interface CourseDetailsData {
 }
 
 
-// interfaces/interfaces.ts
-
-export interface Consultation {
+export interface ConsultationOffering {
     id: string;
     title: string;
     category: string;

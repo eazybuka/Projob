@@ -21,8 +21,10 @@ import { toast } from "sonner";
 import { deleteCourse } from "@/services/services.tsx";
 import { Plyr } from 'plyr-react';
 import 'plyr-react/plyr.css';
+import { Timestamp } from 'firebase/firestore';
 
-
+const formatExamDate = (date: Date | Timestamp) =>
+    (date instanceof Timestamp ? date.toDate() : date).toLocaleDateString();
 
 function CourseDetailsPage() {
     const [date, setDate] = useState<Date | undefined>(new Date());
@@ -281,7 +283,7 @@ function CourseDetailsPage() {
                                         <p className="font-medium">{exam.studentName}</p>
                                     </div>
                                     <div className="flex gap-3 md:gap-5 text-xs md:text-sm">
-                                        <p>{exam.scheduledDate}</p>
+                                        <p>{formatExamDate(exam.scheduledDate)}</p>
                                         <p>{exam.scheduledTime}</p>
                                     </div>
                                 </div>
@@ -321,7 +323,7 @@ function CourseDetailsPage() {
                                         <p className="font-medium">{exam.studentName}</p>
                                     </div>
                                     <div className="flex gap-3 md:gap-5 text-xs md:text-sm items-center">
-                                        <p>{exam.scheduledDate}</p>
+                                        <p>{formatExamDate(exam.scheduledDate)}</p>
                                         {exam.score && (
                                             <p className="font-semibold text-green-600">
                                                 Score: {exam.score}/100

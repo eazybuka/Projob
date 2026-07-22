@@ -3,7 +3,7 @@ import {
   subscribeToFieldExpert
 
 } from '@/services/services.tsx';
-import type {FieldExpert} from "../../interfaces/interfaces.ts";
+import type {FieldExpert, ConsultationBooking} from "../../interfaces/interfaces.ts";
 
 import {
     subscribeToIncomingConsultations,
@@ -15,8 +15,8 @@ export const useFieldExpert = (providerId: string) => {
 
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState<string | null>(null);
-    const [incomingConsultations, setIncomingConsultations] = useState([]);
-    const [upcomingConsultations, setUpcomingConsultations] = useState([]);
+    const [incomingConsultations, setIncomingConsultations] = useState<ConsultationBooking[]>([]);
+    const [upcomingConsultations, setUpcomingConsultations] = useState<ConsultationBooking[]>([]);
 
 
 
@@ -109,3 +109,4 @@ export const useFieldExpert = (providerId: string) => {
 };
 
 export { updateConsultationStatusService as updateConsultationStatus };
+

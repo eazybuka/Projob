@@ -35,7 +35,7 @@ import { db, storage } from "@/config/firebase";
 import { useAuth } from "@/context/auth-context";
 import { toast } from "sonner";
 import { FaTrash } from "react-icons/fa6";
-import type { ExpertisePayload } from "./SelectExpertisePage";
+import type { ExpertisePayload } from "./select-expertise";
 
 // Type Definitions — match services-catalog Firestore structure exactly
 interface SubService {

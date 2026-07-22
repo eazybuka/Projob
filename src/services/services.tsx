@@ -9,7 +9,7 @@ import { db , storage } from '../config/firebase';
 import type {Service , Booking , FieldExpert} from "../../interfaces/interfaces.ts";
 import { doc, getDoc, updateDoc, serverTimestamp , collection , query , where} from 'firebase/firestore';
 import { ref, uploadBytes, getDownloadURL } from 'firebase/storage';
-import type { UploadCourseData, Course, CourseDetailsData, Exam , UploadConsultationData, Consultation} from '../../interfaces/interfaces.ts';
+import type { UploadCourseData, Course, CourseDetailsData, Exam , UploadConsultationData, ConsultationOffering, ConsultationBooking} from '../../interfaces/interfaces.ts';
 
 
 
@@ -638,7 +638,7 @@ export  const uploadConsultation = async (
 
         // Create the consultation object
         const now = new Date();
-        const newConsultation: Consultation = {
+        const newConsultation: ConsultationOffering = {
             id: consultationId,
             title: consultationData.title.trim(),
             category: consultationData.category,
@@ -676,7 +676,7 @@ export  const uploadConsultation = async (
 /**
  * Gets all consultations for a field expert
  */
-export const getFieldExpertConsultations = async (userId: string): Promise<Consultation[]> => {
+export const getFieldExpertConsultations = async (userId: string): Promise<ConsultationOffering[]> => {
     try {
         const fieldExpertRef = doc(db, 'field-experts', userId);
         const fieldExpertDoc = await getDoc(fieldExpertRef);
@@ -701,7 +701,7 @@ export const getFieldExpertConsultations = async (userId: string): Promise<Consu
 
 export const subscribeToIncomingConsultations = (
     expertId: string,
-    callback: (bookings: any) => void,
+    callback: (bookings: ConsultationBooking[]) => void,
     onError?: (error: Error) => void
 ) => {
     const ref = collection(db, 'users', expertId, 'incomingConsultations');
@@ -710,7 +710,7 @@ export const subscribeToIncomingConsultations = (
     const unsubscribe = onSnapshot(
         q,
         (snapshot) => {
-            const bookings = [];
+            const bookings: ConsultationBooking[] = [];
 
             snapshot.forEach((docSnap) => {
                 const data = docSnap.data();
@@ -756,7 +756,7 @@ export const subscribeToIncomingConsultations = (
 // ---------------------------------------------------------------------------
 export const subscribeToUpcomingConsultations = (
     expertId: string,
-    callback: (bookings) => void,
+    callback: (bookings: ConsultationBooking[]) => void,
     onError?: (error: Error) => void
 ) => {
     const ref = collection(db, 'users', expertId, 'incomingConsultations');
@@ -765,7 +765,7 @@ export const subscribeToUpcomingConsultations = (
     const unsubscribe = onSnapshot(
         q,
         (snapshot) => {
-            const bookings = [];
+            const bookings: ConsultationBooking[] = [];
 
             snapshot.forEach((docSnap) => {
                 const data = docSnap.data();
