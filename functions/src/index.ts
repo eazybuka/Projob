@@ -4,13 +4,23 @@ import { onCall, HttpsError } from "firebase-functions/v2/https";
 import { onDocumentCreated } from "firebase-functions/v2/firestore";
 import * as logger from "firebase-functions/logger";
 
+// Import Google Cloud Vision
+import { ImageAnnotatorClient } from '@google-cloud/vision';
 admin.initializeApp();
 
-// Initialize Firestore - Standard mode uses (default) database automatically
 const firestore = admin.firestore();
 firestore.settings({
     ignoreUndefinedProperties: true,
 });
+
+let visionClient: ImageAnnotatorClient | null = null;
+
+function getVisionClient() {
+    if (!visionClient) {
+        visionClient = new ImageAnnotatorClient();
+    }
+    return visionClient;
+}
 
 // Configure your email transporter
 const transporter = nodemailer.createTransport({
@@ -127,18 +137,21 @@ interface CreateUserCollectionsData {
     phoneNumber: string;
     gender?: string;
     referralCode?: string;
+    location: {
+        latitude: number;
+        longitude: number;
+        accuracy: number;
+    };
     locationEnabled: boolean;
     notificationsEnabled: boolean;
-    provider: string;
+    role: string;
 }
 
-// Create user document and collections after phone verification
 export const createUserCollections = onCall<CreateUserCollectionsData>(
     {
-        region: "us-central1"  // Valid Cloud Functions region
+        region: "us-central1"
     },
     async (request) => {
-        // Verify the user is authenticated
         if (!request.auth) {
             throw new HttpsError(
                 "unauthenticated",
@@ -153,12 +166,13 @@ export const createUserCollections = onCall<CreateUserCollectionsData>(
             phoneNumber,
             gender,
             referralCode,
+            location,
             locationEnabled,
             notificationsEnabled,
-            provider,
+            role,
         } = request.data;
 
-        // Validate that location and notifications are enabled
+        // Validate required permissions
         if (!locationEnabled || !notificationsEnabled) {
             throw new HttpsError(
                 "failed-precondition",
@@ -166,21 +180,55 @@ export const createUserCollections = onCall<CreateUserCollectionsData>(
             );
         }
 
+        // Validate location data
+        if (!location || isNaN(location.latitude) ||
+            isNaN(location.longitude)) {
+            throw new HttpsError(
+                "invalid-argument",
+                "Valid location coordinates are required"
+            );
+        }
+
+        if (location.latitude < -90 || location.latitude > 90) {
+            throw new HttpsError(
+                "invalid-argument",
+                "Invalid latitude value"
+            );
+        }
+
+        if (location.longitude < -180 || location.longitude > 180) {
+            throw new HttpsError(
+                "invalid-argument",
+                "Invalid longitude value"
+            );
+        }
+
         const userId = request.auth.uid;
         const batch = firestore.batch();
 
         try {
-            // 1. User Collection
+            const geoPoint = new admin.firestore.GeoPoint(
+                location.latitude,
+                location.longitude
+            );
+
             const userRef = firestore.collection("users").doc(userId);
             batch.set(userRef, {
                 userId,
                 firstName,
                 lastName,
                 email,
-                provider,
+                role,
                 phoneNumber,
                 gender: gender || null,
                 referralCode: referralCode || null,
+
+                // Location data
+                location: geoPoint,
+                locationAccuracy: location.accuracy,
+                locationUpdatedAt: admin.firestore.FieldValue.serverTimestamp(),
+
+                verified: false,
                 locationEnabled,
                 notificationsEnabled,
                 createdAt: admin.firestore.FieldValue.serverTimestamp(),
@@ -189,29 +237,39 @@ export const createUserCollections = onCall<CreateUserCollectionsData>(
                 profileComplete: false,
             });
 
-            // 2. Services Collection (user's services)
             const servicesRef = firestore.collection("services").doc(userId);
             batch.set(servicesRef, {
                 userId,
-                services: [],
+                verified: false,
+                verifying: false,
+                verifiedServices: [],
+                amountEarned: 0,
+                upcomingBookingsCount: 0,
+                completedBookingsCount: 0,
+                incomingBookings: [],
+                upcomingBookings: [],
                 createdAt: admin.firestore.FieldValue.serverTimestamp(),
                 updatedAt: admin.firestore.FieldValue.serverTimestamp(),
             });
 
-            // 3. Field Expert Collection (if user becomes an expert)
-            const fieldExpertRef = firestore.collection("fieldExperts").doc(userId);
+            const fieldExpertRef = firestore.collection("field-experts").doc(userId);
             batch.set(fieldExpertRef, {
                 userId,
-                isExpert: false,
                 expertise: [],
                 rating: 0,
                 totalReviews: 0,
-                completedJobs: 0,
+                verified: false,
+                amountEarned: 0,
+                courses: [],
+                upcomingConsultations: [],
+                upcomingExams: [],
+                bookings: [],
+                completedExams: [],
+                completedConsultations: [],
                 createdAt: admin.firestore.FieldValue.serverTimestamp(),
                 updatedAt: admin.firestore.FieldValue.serverTimestamp(),
             });
 
-            // 4. Events Collection (user's events)
             const eventsRef = firestore.collection("events").doc(userId);
             batch.set(eventsRef, {
                 userId,
@@ -220,7 +278,6 @@ export const createUserCollections = onCall<CreateUserCollectionsData>(
                 updatedAt: admin.firestore.FieldValue.serverTimestamp(),
             });
 
-            // 5. Bookings Collection (user's bookings)
             const bookingsRef = firestore.collection("bookings").doc(userId);
             batch.set(bookingsRef, {
                 userId,
@@ -233,7 +290,6 @@ export const createUserCollections = onCall<CreateUserCollectionsData>(
                 updatedAt: admin.firestore.FieldValue.serverTimestamp(),
             });
 
-            // 6. Wallet Collection (user's wallet)
             const walletRef = firestore.collection("wallets").doc(userId);
             batch.set(walletRef, {
                 userId,
@@ -246,7 +302,6 @@ export const createUserCollections = onCall<CreateUserCollectionsData>(
                 updatedAt: admin.firestore.FieldValue.serverTimestamp(),
             });
 
-            // 7. Settings Collection (user's settings)
             const settingsRef = firestore.collection("settings").doc(userId);
             batch.set(settingsRef, {
                 userId,
@@ -267,8 +322,22 @@ export const createUserCollections = onCall<CreateUserCollectionsData>(
                 updatedAt: admin.firestore.FieldValue.serverTimestamp(),
             });
 
-            // Commit all changes
+            // If provider, create active provider entry for faster nearby queries
+            if (role === "provider") {
+                const activeProviderRef = firestore.collection("activeProviders").doc(userId);
+                batch.set(activeProviderRef, {
+                    userId,
+                    location: geoPoint,
+                    isAvailable: true,
+                    isOnline: false,
+                    locationUpdatedAt: admin.firestore.FieldValue.serverTimestamp(),
+                    createdAt: admin.firestore.FieldValue.serverTimestamp(),
+                });
+            }
+
             await batch.commit();
+
+            logger.log(`User collections created for ${userId} with location: ${location.latitude}, ${location.longitude}`);
 
             return {
                 success: true,
@@ -292,7 +361,7 @@ interface UpdateUserEmailData {
 // Update user email after phone verification
 export const updateUserEmail = onCall<UpdateUserEmailData>(
     {
-        region: "us-central1"  // Valid Cloud Functions region
+        region: "us-central1"
     },
     async (request) => {
         if (!request.auth) {
@@ -306,10 +375,8 @@ export const updateUserEmail = onCall<UpdateUserEmailData>(
         const userId = request.auth.uid;
 
         try {
-            // Update auth email
             await admin.auth().updateUser(userId, { email });
 
-            // Update Firestore
             await firestore.collection("users").doc(userId).update({
                 email,
                 updatedAt: admin.firestore.FieldValue.serverTimestamp(),
@@ -321,6 +388,182 @@ export const updateUserEmail = onCall<UpdateUserEmailData>(
             throw new HttpsError(
                 "internal",
                 "Failed to update email"
+            );
+        }
+    }
+);
+
+
+// NEW: Google Cloud Vision API Functions
+
+interface ExtractTextData {
+    imageBase64: string;
+}
+
+// Extract text from image using Google Cloud Vision
+export const extractTextFromImage = onCall<ExtractTextData>(
+    {
+        region: "us-central1"
+    },
+    async (request) => {
+        if (!request.auth) {
+            throw new HttpsError(
+                "unauthenticated",
+                "User must be authenticated to use OCR"
+            );
+        }
+
+        const { imageBase64 } = request.data;
+
+        if (!imageBase64) {
+            throw new HttpsError(
+                "invalid-argument",
+                "Image data is required"
+            );
+        }
+
+        try {
+            logger.log(`Processing OCR for user: ${request.auth.uid}`);
+
+            // Get Vision client (lazy initialization)
+            const client = getVisionClient();
+
+            // Prepare the image for Vision API
+            const visionRequest = {
+                image: {
+                    content: imageBase64,
+                },
+                features: [
+                    {
+                        type: 'DOCUMENT_TEXT_DETECTION',
+                        maxResults: 1,
+                    },
+                ],
+            };
+
+            // Call Vision API
+            const [result] = await client.annotateImage(visionRequest);
+            const fullTextAnnotation = result.fullTextAnnotation;
+
+            if (!fullTextAnnotation) {
+                logger.log("No text detected in image");
+                return {
+                    success: false,
+                    text: '',
+                    message: 'No text detected in image',
+                };
+            }
+
+            const extractedText = fullTextAnnotation.text;
+
+            return {
+                success: true,
+                text: extractedText,
+                message: 'Text extracted successfully',
+            };
+
+        } catch (error: any) {
+            logger.error('Vision API Error:', error);
+            throw new HttpsError(
+                'internal',
+                'Failed to extract text from image',
+                error.message
+            );
+        }
+    }
+);
+
+// Extract date from document image using Google Cloud Vision
+export const extractDateFromDocument = onCall<ExtractTextData>(
+    {
+        region: "us-central1"
+    },
+    async (request) => {
+        if (!request.auth) {
+            throw new HttpsError(
+                "unauthenticated",
+                "User must be authenticated"
+            );
+        }
+
+        const { imageBase64 } = request.data;
+
+        if (!imageBase64) {
+            throw new HttpsError(
+                "invalid-argument",
+                "Image data is required"
+            );
+        }
+
+        try {
+            logger.log(`Processing date extraction for user: ${request.auth.uid}`);
+
+            // Get Vision client (lazy initialization)
+            const client = getVisionClient();
+
+            // Call Vision API
+            const visionRequest = {
+                image: { content: imageBase64 },
+                features: [{ type: 'DOCUMENT_TEXT_DETECTION' }],
+            };
+
+            const [result] = await client.annotateImage(visionRequest);
+            const text = result.fullTextAnnotation?.text || '';
+
+            if (!text) {
+                logger.log("No text detected");
+                return {
+                    success: false,
+                    text: '',
+                    dates: [],
+                    message: 'No text detected in image',
+                };
+            }
+
+            logger.log(`Extracted text length: ${text.length} characters`);
+
+            // Extract dates using regex patterns
+            const datePatterns = [
+                // Expiry patterns
+                /(?:exp(?:iry)?\.?\s*(?:date)?\.?\s*:?\s*)(\d{1,2}[\s/-]*\d{1,2}(?:[\s/-]*\d{2,4})?)/gi,
+                /(?:valid\s+until|expires?|expiry)[\s:]+(\d{1,2}[\s/-]*\d{1,2}(?:[\s/-]*\d{2,4})?)/gi,
+                // General date patterns
+                /(\d{1,2}[\s/-]+\d{1,2}[\s/-]+\d{2,4})/g,
+                /(\d{2}[\s/-]+\d{2})/g, // MM/YY format
+            ];
+
+            const foundDates: string[] = [];
+
+            datePatterns.forEach(pattern => {
+                const matches = text.matchAll(pattern);
+                for (const match of matches) {
+                    const dateStr = match[1] || match[0];
+                    if (dateStr && dateStr.trim()) {
+                        foundDates.push(dateStr.trim());
+                    }
+                }
+            });
+
+            // Remove duplicates
+            const uniqueDates = [...new Set(foundDates)];
+
+            logger.log(`Found ${uniqueDates.length} potential dates`);
+
+            return {
+                success: true,
+                text: text,
+                dates: uniqueDates,
+                message: uniqueDates.length > 0
+                    ? `Found ${uniqueDates.length} potential date(s)`
+                    : 'No dates detected',
+            };
+
+        } catch (error: any) {
+            logger.error('Vision API Error:', error);
+            throw new HttpsError(
+                'internal',
+                'Failed to extract dates',
+                error.message
             );
         }
     }

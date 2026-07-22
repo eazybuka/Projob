@@ -24,7 +24,7 @@ export const useServicesColumns = () => {
             enableSorting: false,
             size: 60,
         }),
-        columnHelperServices.accessor('clientName', {
+        columnHelperServices.accessor('userName', {
             header: 'Client Name',
             cell: (info) => (
                 <div className="font-semibold text-gray-900">
@@ -42,7 +42,7 @@ export const useServicesColumns = () => {
             ),
             enableSorting: true,
         }),
-        columnHelperServices.accessor('date', {
+        columnHelperServices.accessor('preferredDate', {
             header: 'Date',
             cell: (info) => (
                 <div className="text-gray-600">
@@ -56,7 +56,7 @@ export const useServicesColumns = () => {
             enableSorting: true,
             sortingFn: 'datetime',
         }),
-        columnHelperServices.accessor('time', {
+        columnHelperServices.accessor('preferredTime', {
             header: 'Time',
             cell: (info) => (
                 <div className="text-gray-600 font-mono">
@@ -65,7 +65,7 @@ export const useServicesColumns = () => {
             ),
             enableSorting: true,
         }),
-        columnHelperServices.accessor('status', {
+        columnHelperServices.accessor('orderStatus', {
             header: 'Status',
             cell: (info) => <StatusBadge status={info.getValue()} />,
             enableSorting: true,
@@ -73,6 +73,7 @@ export const useServicesColumns = () => {
         }),
     ], []);
 };
+
 
 
 

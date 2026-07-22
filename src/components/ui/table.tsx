@@ -23,7 +23,15 @@ export const StatusBadge = ({ status }: { status: string }) => {
         switch (status.toLowerCase()) {
             case 'completed':
                 return 'bg-green-100 text-green-800 border-green-200';
+            case 'approved':
+                return 'bg-green-100 text-green-800 border-green-200';
+            case 'confirmed':
+                return 'bg-yellow-100 text-yellow-800 border-yellow-200';
             case 'pending':
+                return 'bg-yellow-100 text-yellow-800 border-yellow-200';
+            case 'provider_en_route':
+                return 'bg-yellow-100 text-yellow-800 border-yellow-200';
+            case 'service_started':
                 return 'bg-yellow-100 text-yellow-800 border-yellow-200';
             case 'passed':
                 return 'bg-green-100 text-green-800 border-green-200';

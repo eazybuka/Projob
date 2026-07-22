@@ -1,6 +1,9 @@
 import  {type ReactNode} from "react";
 import * as React from "react";
+import {
 
+    Timestamp
+} from 'firebase/firestore';
 export interface HeaderProps {
     Title: string;
     Buttons?: ReactNode | ReactNode[];
@@ -24,13 +27,30 @@ export interface dataProps {
 
 
 export interface ServicesProps {
-    id: number,
-    image: string;
-    clientName: string;
-    serviceName: string;
-    date: string;
-    time: string;
-    status: string
+    id?: number,
+    image?: string;
+    bookingId: string;
+    trackOrderId: string;
+    orderType: "service" | "consultation" | "course";
+    orderStatus: "confirmed" | "provider_en_route" | "service_started" | "completed" | "approved";
+    paymentStatus: "paid" | "unpaid";
+    service: {
+        serviceName: string;
+        subcategoryName: string;
+        subServiceName: string;
+        price: number;
+        duration: string;
+    };
+    totalAmount: number;
+    dueDate: Timestamp | null;
+    preferredDate: string;
+    preferredTime: string;
+    userName: string;
+    userPhone: string;
+    providerName: string;
+    location: string;
+    rating: number | null;
+    createdAt: Timestamp;
 }
 
 
@@ -62,4 +82,167 @@ export interface WalletProps {
     description: string;
     price: string;
     date: string;
+}
+
+
+ export interface UserProps {
+   user: object;
+}
+
+
+
+export interface User {
+    uid?:string
+    role?:string
+}
+
+
+export interface SubService {
+    id: string;
+    name: string;
+    description?: string;
+    price: number | null;
+    currency: string;
+    duration: string | null;
+    addOn?: boolean;
+}
+
+ export interface Subcategory {
+    id: string;
+    name: string;
+    description: string;
+    subServices: SubService[];
+}
+
+export interface Booking {
+    id: string;
+    requestId: string ;
+    clientName: string;
+    clientImage: string;
+    serviceRequired: string;
+    date: string;
+    time: string;
+    duration: string;
+    userId: string,
+    userPhone: string,
+    userEmail: string,
+    services:  [],
+    totalAmount: string,
+    distance: number,
+    userLocation: object,
+userAddress: string,
+    additionalNotes: string,
+    expiresAt: Timestamp,
+    status: 'pending' | 'accepted' | 'declined' | 'completed';
+    createdAt: Timestamp;
+}
+
+export interface Service {
+    id: string;
+    verified: boolean;
+    verifiedServices: string[];
+    amountEarned: number;
+    upcomingBookingsCount: number;
+    completedBookingsCount: number;
+    incomingBookings: Booking[];
+    upcomingBookings: Booking[];
+    createdAt: Timestamp;
+    updatedAt: Timestamp;
+}
+
+
+export interface Consultation {
+    id: string;
+    name: string;
+    url: string;
+    price: number;
+    mode: string;
+    duration: string;
+}
+
+
+
+
+
+
+export interface Course {
+    id: string;
+    title: string;
+    category: string;
+    price: number;
+    videoUrl: string;
+    bio: string;
+    createdAt: Timestamp | Date;
+    updatedAt: Timestamp | Date;
+}
+export interface FieldExpert {
+    userId: string;
+    expertise: [];
+    rating: number;
+    totalReviews: number;
+    verified: boolean;
+    amountEarned: number;
+    courses: Course[];
+    upcomingConsultations: Consultation[];
+    incomingConsultations: Consultation[],
+    upcomingExams:[];
+    completedExams: [];
+    consultations: Consultation[];
+    bookings: Booking[];
+    completedConsultations : [];
+    createdAt: Timestamp;
+    updatedAt: Timestamp;
+}
+
+export interface UploadCourseData {
+    title: string;
+    category: string;
+    price: number;
+    videoFile: File;
+    bio: string;
+}
+
+
+export interface Exam {
+    id: string;
+    studentName: string;
+    studentAvatar?: string;
+    courseId: string;
+    courseName: string;
+    scheduledDate: Date | Timestamp;
+    scheduledTime: string;
+    status: 'upcoming' | 'completed' | 'cancelled';
+    score?: number;
+}
+
+export interface CourseDetailsData {
+    course: Course | null;
+    upcomingExams: Exam[];
+    completedExams: Exam[];
+    copiesSold: number;
+    rating: number;
+}
+
+
+// interfaces/interfaces.ts
+
+export interface Consultation {
+    id: string;
+    title: string;
+    category: string;
+    price: number;
+    imageUrl: string;
+    bio: string;
+    rating: number;
+    createdAt: Date | Timestamp;
+    updatedAt: Date | Timestamp;
+}
+
+export interface UploadConsultationData {
+    title: string;
+    category: string;
+    price: number;
+    imageFile: File;
+    bio: string;
+    rating: number;
 }

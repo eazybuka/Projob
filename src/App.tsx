@@ -6,7 +6,7 @@ import './App.css'
 import { Toaster } from "@/components/ui/sonner.tsx";
 import { SidebarProvider, useSidebar } from "@/components/ui/sidebar.tsx";
 import { AppSidebar } from "@/components/ui/app-sidebar.tsx";
-import { Suspense } from "react";
+import {Suspense, useEffect} from "react";
 import HomePage from "@/pages/dashboard/home.tsx";
 import VerifyPage from "@/pages/dashboard/verify.tsx";
 import {
@@ -58,9 +58,22 @@ import MoveFundsPage from "@/pages/wallet/move-funds.tsx";
 import WithdrawFundsPage from "@/pages/wallet/withdraw-funds.tsx";
 import TopUpPage from "@/pages/wallet/top-up.tsx";
 import SettingsPage from "@/pages/settings/setings.tsx";
-import FirebaseTest from "@/components/firebase-test.tsx";
-
+import {useAuth} from "@/context/auth-context.tsx";
+import {requestNotificationPermission , listenToForegroundMessages} from "@/services/fcmServices.ts";
 function DashboardHeader() {
+
+    const { user } = useAuth();
+
+    useEffect(() => {
+        if (user?.uid) {
+            // Request notification permission and get FCM token
+            requestNotificationPermission(user.uid);
+
+            // Listen for foreground messages
+            listenToForegroundMessages();
+        }
+    }, [user]);
+
     const { open, toggleSidebar, isMobile } = useSidebar();
     const isActuallyOpen = isMobile ? false : open;
 
@@ -177,7 +190,6 @@ function DashboardLayout() {
 
             <div className="relative w-full min-h-screen">
                 <DashboardHeader />
-<FirebaseTest/>
                 <main className=" w-full mt-20">
                     <div className="w-full">
 

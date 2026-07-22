@@ -352,6 +352,14 @@ function SignUpPage() {
         }
     };
 
+    // Add this interface at the top
+    interface LocationData {
+        latitude: number;
+        longitude: number;
+        accuracy: number;
+    }
+
+// Update the handleCompleteSignup function
     async function handleCompleteSignup() {
         if (!locationGranted || !notificationGranted) {
             toast.error("Both location and notifications must be enabled to continue");
@@ -361,6 +369,26 @@ function SignUpPage() {
 
         try {
             setLoading(true);
+
+            // Capture current location coordinates
+            toast.info("Getting your location...");
+            const position = await new Promise<GeolocationPosition>((resolve, reject) => {
+                navigator.geolocation.getCurrentPosition(
+                    resolve,
+                    reject,
+                    {
+                        enableHighAccuracy: true,
+                        timeout: 10000,
+                        maximumAge: 0
+                    }
+                );
+            });
+
+            const locationData: LocationData = {
+                latitude: position.coords.latitude,
+                longitude: position.coords.longitude,
+                accuracy: position.coords.accuracy
+            };
 
             // Get the current user (already authenticated via phone)
             const user = auth.currentUser;
@@ -383,7 +411,8 @@ function SignUpPage() {
                 phoneNumber = '+234' + phoneNumber.replace(/^0/, '');
             }
 
-            // Create user collections in Firestore
+            // Create user collections in Firestore with location
+            toast.info("Setting up your account...");
             const createCollections = httpsCallable(functions, 'createUserCollections');
             await createCollections({
                 firstName: formData.first_name,
@@ -392,9 +421,10 @@ function SignUpPage() {
                 phoneNumber: phoneNumber,
                 gender: formData.gender || null,
                 referralCode: formData.referral_code || null,
+                location: locationData, // Pass location data
                 locationEnabled: locationGranted,
                 notificationsEnabled: notificationGranted,
-                provider: 'phone'
+                role: "provider"
             });
 
             toast.success("Account created successfully! Welcome to Easy Buka 🎉");
@@ -410,7 +440,14 @@ function SignUpPage() {
         } catch (e: any) {
             console.error("Error completing signup:", e);
 
-            // Handle specific errors
+            // Handle location-specific errors
+            if (e instanceof GeolocationPositionError) {
+                toast.error("Failed to get your location. Please ensure location services are enabled.");
+                setPermissionError("Failed to get your location. Please try again.");
+                return;
+            }
+
+            // Handle specific auth errors
             if (e.code === 'auth/email-already-in-use') {
                 toast.error("This email is already registered. Please use a different email or sign in.");
             } else if (e.code === 'auth/weak-password') {
@@ -423,6 +460,8 @@ function SignUpPage() {
                 toast.error("Authentication error. Please try signing up again.");
             } else if (e.code === 'functions/failed-precondition') {
                 toast.error("Please ensure location and notifications are enabled.");
+            } else if (e.code === 'functions/invalid-argument') {
+                toast.error("Invalid location data. Please try again.");
             } else {
                 toast.error(e.message || "Failed to complete registration");
             }

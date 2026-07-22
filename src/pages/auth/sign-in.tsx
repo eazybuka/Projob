@@ -6,6 +6,8 @@ import { Button } from "../../components/ui/button.tsx"
 import { useNavigate, Link } from "react-router-dom";
 import { Checkbox } from "@/components/ui/checkbox"
 import { Label } from "@/components/ui/label"
+import {calculateDistance} from "@/lib/utils.ts";
+import type {UserProps , User} from "../../../interfaces/interfaces.ts";
 import {
     Form,
     FormControl,
@@ -19,7 +21,7 @@ import { toast } from "sonner";
 import { useState, useEffect } from "react";
 import { auth, db } from "@/config/firebase.ts";
 import { signInWithEmailAndPassword, signOut } from "firebase/auth";
-import { doc, updateDoc } from "firebase/firestore";
+import { doc, getDoc, updateDoc , GeoPoint } from "firebase/firestore";
 import {
     Dialog,
     DialogContent,
@@ -39,7 +41,7 @@ const formSchema = z.object({
     }),
 })
 
- export function SignInPage() {
+export function SignInPage() {
     const form = useForm<z.infer<typeof formSchema>>({
         resolver: zodResolver(formSchema),
         defaultValues: {
@@ -123,16 +125,43 @@ const formSchema = z.object({
             toast.info("Signing in...");
 
             // Sign in with email and password
-            const userCredential = await signInWithEmailAndPassword(
+            const userCredential: UserProps = await signInWithEmailAndPassword(
                 auth,
                 values.email,
                 values.password
             );
 
-            const user = userCredential.user;
+            const user: User = userCredential.user;
+
+            // Check if user exists and has uid
+            if (!user || !user.uid) {
+                toast.error("Authentication failed. Please try again.");
+                await signOut(auth);
+                return;
+            }
+
+            // Fetch user document from Firestore to check role
+            const userDocRef = doc(db, "users", user.uid);
+            const userDocSnap = await getDoc(userDocRef);
+
+            if (!userDocSnap.exists()) {
+                toast.error("You are not a service provider.");
+                await signOut(auth);
+                return;
+            }
+
+            const userData = userDocSnap.data();
+
+            // Check if user role is provider
+            if (userData?.role !== 'provider') {
+                toast.error("You are not a service provider.");
+                await signOut(auth);
+                return;
+            }
+
             setUserEmail(values.email);
 
-            // Check ACTUAL current browser permissions (not database)
+            // Check ACTUAL current browser permissions
             const { hasLocation, hasNotification } = await checkCurrentPermissions();
 
             if (hasLocation && hasNotification) {
@@ -327,6 +356,8 @@ const formSchema = z.object({
         }
     };
 
+
+
     const handleContinueToDashboard = async () => {
         if (!locationGranted || !notificationGranted) {
             toast.error("Both location and notifications must be enabled to continue");
@@ -342,26 +373,113 @@ const formSchema = z.object({
                 throw new Error("No authenticated user found");
             }
 
-            // Update user document with current permission status
-            await updateDoc(doc(db, "users", user.uid), {
-                locationEnabled: locationGranted,
-                notificationsEnabled: notificationGranted,
-                lastSignIn: new Date().toISOString()
+            // Get current location
+            toast.info("Checking your location...");
+            const position = await new Promise<GeolocationPosition>((resolve, reject) => {
+                navigator.geolocation.getCurrentPosition(
+                    resolve,
+                    reject,
+                    {
+                        enableHighAccuracy: true,
+                        timeout: 10000,
+                        maximumAge: 0
+                    }
+                );
             });
 
-            toast.success("Permissions updated! Welcome back 🎉");
+            const currentLat = position.coords.latitude;
+            const currentLng = position.coords.longitude;
+            const accuracy = position.coords.accuracy;
 
-            // Close permissions modal
+            // Fetch user's stored location
+            const userDocRef = doc(db, "users", user.uid);
+            const userDocSnap = await getDoc(userDocRef);
+
+            if (!userDocSnap.exists()) {
+                throw new Error("User document not found");
+            }
+
+            const userData = userDocSnap.data();
+            const storedLocation = userData?.location;
+
+            let shouldUpdate = false;
+            const SIGNIFICANT_DISTANCE = 100;
+
+            if (!storedLocation) {
+                // No stored location, definitely update
+                shouldUpdate = true;
+                console.log("No stored location found, will update");
+            } else {
+                // Calculate distance from stored location
+                const storedLat = storedLocation.latitude;
+                const storedLng = storedLocation.longitude;
+                const distance = calculateDistance(currentLat, currentLng, storedLat, storedLng);
+
+                console.log(`Distance from stored location: ${distance.toFixed(2)} meters`);
+
+                if (distance > SIGNIFICANT_DISTANCE) {
+                    shouldUpdate = true;
+                    toast.info(`Location changed by ${Math.round(distance)}m, updating...`);
+                } else {
+                    console.log("Location hasn't changed significantly, skipping update");
+                }
+            }
+
+            // Update if needed
+            if (shouldUpdate) {
+                await updateDoc(userDocRef, {
+                    location: new GeoPoint(currentLat, currentLng),
+                    locationAccuracy: accuracy,
+                    locationUpdatedAt: new Date().toISOString(),
+                    locationEnabled: locationGranted,
+                    notificationsEnabled: notificationGranted,
+                    lastSignIn: new Date().toISOString()
+                });
+
+                // Update activeProviders if provider
+                if (userData?.role === 'provider') {
+                    await updateDoc(doc(db, "users", user.uid), {
+                        location: new GeoPoint(currentLat, currentLng),
+                        isOnline: true,
+                        locationUpdatedAt: new Date().toISOString(),
+                        lastSignIn: new Date().toISOString()
+                    });
+                }
+
+                toast.success("Location updated! Welcome back 🎉");
+            } else {
+                await updateDoc(userDocRef, {
+                    locationEnabled: locationGranted,
+                    notificationsEnabled: notificationGranted,
+                    lastSignIn: new Date().toISOString()
+                });
+
+                if (userData?.role === 'provider') {
+                    await updateDoc(doc(db, "users", user.uid), {
+                        isOnline: true,
+                        lastSignIn: new Date().toISOString()
+                    });
+                }
+
+                toast.success("Welcome back! 🎉");
+            }
+
             setShowPermissionsModal(false);
 
-            // Navigate to dashboard
             setTimeout(() => {
                 navigate("/dashboard", { replace: true });
             }, 1000);
 
         } catch (e: any) {
-            console.error("Error updating permissions:", e);
-            toast.error(e.message || "Failed to update permissions");
+            console.error("Error updating location:", e);
+
+            if (e instanceof GeolocationPositionError) {
+                toast.error("Failed to get your current location. Please ensure location services are enabled.");
+                setPermissionError("Failed to get location. Please try again.");
+                return;
+            }
+
+            toast.error(e.message || "Failed to update location");
         } finally {
             setLoading(false);
         }
@@ -621,4 +739,3 @@ const formSchema = z.object({
         </>
     )
 }
-
