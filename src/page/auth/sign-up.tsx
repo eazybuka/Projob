@@ -370,7 +370,11 @@ function SignUpPage() {
             // Let the GPS converge and keep the most accurate reading, so we
             // don't store an early coarse Wi-Fi/IP fix that can be km off.
             toast.info("Getting your location...");
-            const best = await getAccuratePosition({ desiredAccuracyM: 50, timeoutMs: 12000 });
+            // Reject a fix worse than 5km — that's a Wi-Fi/cell/IP estimate that
+            // can be many km off, which would break nearby-provider matching. The
+            // user is asked to retry (move to an open area) rather than silently
+            // storing a wildly wrong coordinate.
+            const best = await getAccuratePosition({ desiredAccuracyM: 50, timeoutMs: 15000, maxAcceptableM: 5000 });
 
             const locationData: LocationData = {
                 latitude: best.latitude,

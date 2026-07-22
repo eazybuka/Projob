@@ -14,8 +14,9 @@ import { toast } from "sonner";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { Card, CardContent } from "@/components/ui/card";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
-import { Loader2, Star, CheckCircle2, AlertCircle } from "lucide-react";
+import { Loader2, Star, CheckCircle2, AlertCircle, MapPin } from "lucide-react";
 import { Textarea } from "@/components/ui/textarea";
+import { LocationPicker, type PickedLocation } from "@/components/location-picker.tsx";
 
 interface CartItem {
     id: string;
@@ -111,6 +112,16 @@ function BookServicePage() {
             console.error('Error fetching user data:', error);
             toast.error('Failed to load user data');
         }
+    };
+
+    // Confirmed pin from the map — this is what actually feeds provider distance matching.
+    const handleLocationChange = (loc: PickedLocation) => {
+        setUserLocation({
+            latitude: loc.latitude,
+            longitude: loc.longitude,
+            address: loc.address,
+        });
+        if (loc.address) setAddress(loc.address);
     };
 
     // Fetch cart items
@@ -477,29 +488,31 @@ function BookServicePage() {
                 </Breadcrumb>
             </div>
 
-            {!userLocation && (
-                <Card className="mb-4 border-yellow-300 bg-yellow-50">
-                    <CardContent className="p-4 flex items-start gap-3">
-                        <AlertCircle className="w-5 h-5 text-yellow-600 mt-0.5" />
+            <Card className="mb-6 border-amber-200">
+                <CardContent className="p-4">
+                    <div className="flex items-start gap-2 mb-3">
+                        <MapPin className="w-5 h-5 text-amber-600 mt-0.5 shrink-0" />
                         <div>
-                            <p className="text-sm font-semibold text-yellow-800 mb-1">
-                                Location Required
+                            <p className="font-semibold">Confirm your service location</p>
+                            <p className="text-xs text-gray-500">
+                                Auto-location can be off by a lot. Drag the pin (or tap the map) to the exact
+                                spot the provider should come to — this is what we use to match nearby providers.
                             </p>
-                            <p className="text-sm text-yellow-700">
-                                Please enable location services in your profile to find nearby providers.
-                            </p>
-                            <Button
-                                variant="outline"
-                                size="sm"
-                                className="mt-2 border-yellow-600 text-yellow-700 hover:bg-yellow-100"
-                                onClick={() => navigate('/profile/settings')}
-                            >
-                                Update Location
-                            </Button>
                         </div>
-                    </CardContent>
-                </Card>
-            )}
+                    </div>
+                    <LocationPicker
+                        value={userLocation}
+                        onChange={handleLocationChange}
+                        disabled={submitting}
+                    />
+                    {!userLocation && (
+                        <p className="text-xs text-yellow-700 mt-2 flex items-center gap-1">
+                            <AlertCircle className="w-3.5 h-3.5" />
+                            Set your location on the map to continue.
+                        </p>
+                    )}
+                </CardContent>
+            </Card>
 
             <div className="grid md:grid-cols-2 gap-8">
                 {/* Left Column - Service Details */}
