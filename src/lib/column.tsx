@@ -33,7 +33,8 @@ export const useServicesColumns = () => {
             ),
             enableSorting: true,
         }),
-        columnHelperServices.accessor('serviceName', {
+        columnHelperServices.accessor((row) => row.service?.serviceName, {
+            id: 'serviceName',
             header: 'Service Name',
             cell: (info) => (
                 <div className="text-gray-900">

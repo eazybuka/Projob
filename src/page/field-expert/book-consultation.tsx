@@ -21,7 +21,7 @@ import {
     PopoverTrigger,
 } from "@/components/ui/popover";
 import { ChevronDownIcon } from "lucide-react";
-import { useNavigate, useSearchParams } from "react-router-dom";
+import { useSearchParams } from "react-router-dom";
 import { doc, getDoc } from "firebase/firestore";
 import { db } from "@/config/firebase";
 import { getFunctions, httpsCallable } from "firebase/functions";
@@ -50,7 +50,6 @@ const formatPrice = (price: number) => `₦${price.toLocaleString("en-NG")}`;
 
 
 function BookConsultationPage() {
-    const navigate = useNavigate();
     const [searchParams] = useSearchParams();
 
     const providerId = searchParams.get("providerId") ?? "";

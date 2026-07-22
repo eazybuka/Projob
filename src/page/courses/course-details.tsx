@@ -21,7 +21,7 @@ function CourseDetailsPage() {
     const [isClicked, setIsClicked] = useState(false);
     const [isExamScheduled, setIsExamScheduled] = useState(false);
     const [isModalOpen, setIsModalOpen] = useState(false);
-    const [selectedDate, setSelectedDate] = useState(undefined);
+    const [selectedDate, setSelectedDate] = useState<Date | undefined>(undefined);
 
     const handleFixSchedule = () => {
         if (selectedDate) {

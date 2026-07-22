@@ -11,6 +11,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { DataTable } from "@/components/ui/table.tsx";
 import { useServicesColumns, useEventColumns, useConsultationColumns } from "@/lib/column.tsx";
 import { useNavigate } from "react-router-dom";
+import type { ServicesProps, EventProps, ConsultationProps } from "../../../interfaces/interfaces.ts";
 
 export interface Order {
     id: string;
@@ -116,7 +117,7 @@ function OrderPage() {
 
                     <TabsContent value="services">
                         <DataTable
-                            data={serviceOrders}
+                            data={serviceOrders as unknown as ServicesProps[]}
                             columns={useServicesColumns()}
                             searchPlaceholder="Search services, names, or status..."
                             pageSize={5}
@@ -128,7 +129,7 @@ function OrderPage() {
 
                     <TabsContent value="event">
                         <DataTable
-                            data={eventOrders}
+                            data={eventOrders as unknown as EventProps[]}
                             columns={useEventColumns()}
                             searchPlaceholder="Search services, names, or status..."
                             pageSize={5}
@@ -140,7 +141,7 @@ function OrderPage() {
 
                     <TabsContent value="consultation">
                         <DataTable
-                            data={consultationOrders}
+                            data={consultationOrders as unknown as ConsultationProps[]}
                             columns={useConsultationColumns()}
                             searchPlaceholder="Search services, names, or status..."
                             pageSize={5}

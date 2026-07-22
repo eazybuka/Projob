@@ -1,6 +1,7 @@
 // hooks/useNearbyServices.ts
 import { useState, useEffect } from 'react';
 import { getNearbyServices, filterServicesByName, searchServices } from '@/services/services.ts';
+import type { GeoPoint } from 'firebase/firestore';
 
 interface Service {
     id: string;
@@ -14,7 +15,7 @@ interface Service {
     verified: boolean;
     distance?: number;
     providerName?: string;
-    providerLocation?:string;
+    providerLocation?: string | GeoPoint;
 }
 
 interface UseNearbyServicesReturn {

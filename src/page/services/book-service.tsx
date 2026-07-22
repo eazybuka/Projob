@@ -293,7 +293,7 @@ function BookServicePage() {
     const listenForProviderAcceptance = (reqId: string) => {
         console.log('👂 Setting up listener for request:', reqId);
 
-        let timeoutId: NodeJS.Timeout;
+        let timeoutId: ReturnType<typeof setTimeout>;
         let hasResolved = false;
 
         // Listen to serviceRequests document for status changes

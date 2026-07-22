@@ -1,10 +1,10 @@
-import type {ConsultationProps, EventProps, ServicesProps} from "../../interfaces/interfaces.ts";
+import type {ConsultationProps, EventProps} from "../../interfaces/interfaces.ts";
 
-export const ServiceSampleData:ServicesProps[] = [
+export const ServiceSampleData = [
     {id:1,
         image: "https://placehold.co/40x40/4F46E5/white?text=JD",
         serviceName: "Business Consultation",
-        rating:"⭐⭐⭐",
+        rating: 3,
         price:"₦ 10,000",
         date: "2024-12-15",
         time: "09:00 AM",
@@ -14,7 +14,7 @@ export const ServiceSampleData:ServicesProps[] = [
         id:2,
         image: "https://placehold.co/40x40/10B981/white?text=JS",
         serviceName: "Financial Planning",
-        rating:"⭐⭐⭐⭐",
+        rating: 4,
         price:"₦ 50,000",
         date: "2024-12-15",
         time: "11:30 AM",
@@ -24,7 +24,7 @@ export const ServiceSampleData:ServicesProps[] = [
         id:3,
         image: "https://placehold.co/40x40/F59E0B/white?text=MJ",
         serviceName: "Legal Advisory",
-        rating:"⭐⭐",
+        rating: 2,
         price:"₦ 100,000",
         date: "2024-12-16",
         time: "02:00 PM",
@@ -34,7 +34,7 @@ export const ServiceSampleData:ServicesProps[] = [
         id:4,
         image: "https://placehold.co/40x40/EF4444/white?text=SW",
         serviceName: "Marketing Strategy",
-        rating:"⭐⭐⭐",
+        rating: 3,
         price:"₦ 3,000",
         date: "2024-12-16",
         time: "04:30 PM",
@@ -44,7 +44,7 @@ export const ServiceSampleData:ServicesProps[] = [
         id:5,
         image: "https://placehold.co/40x40/8B5CF6/white?text=DB",
         serviceName: "IT Consultation",
-        rating:"⭐⭐⭐⭐",
+        rating: 4,
         price:"5,000",
         date: "2024-12-17",
         time: "10:00 AM",
