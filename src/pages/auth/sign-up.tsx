@@ -18,6 +18,7 @@ import { Input } from "../../components/ui/input"
 import { toast } from "sonner";
 import { useState, useEffect } from "react";
 import { auth, functions } from "@/config/firebase.ts";
+import { getAccuratePosition } from "@/lib/geolocation.ts";
 import {
     RecaptchaVerifier,
     signInWithPhoneNumber,
@@ -370,24 +371,18 @@ function SignUpPage() {
         try {
             setLoading(true);
 
-            // Capture current location coordinates
+            // Capture current location coordinates.
+            // Let the GPS converge and keep the most accurate reading, and reject
+            // a fix worse than 5km (Wi-Fi/cell/IP estimates that can be many km
+            // off) so we never store a wildly wrong provider location — that is
+            // what makes a provider appear far from a client who is actually near.
             toast.info("Getting your location...");
-            const position = await new Promise<GeolocationPosition>((resolve, reject) => {
-                navigator.geolocation.getCurrentPosition(
-                    resolve,
-                    reject,
-                    {
-                        enableHighAccuracy: true,
-                        timeout: 10000,
-                        maximumAge: 0
-                    }
-                );
-            });
+            const best = await getAccuratePosition({ desiredAccuracyM: 50, timeoutMs: 15000, maxAcceptableM: 5000 });
 
             const locationData: LocationData = {
-                latitude: position.coords.latitude,
-                longitude: position.coords.longitude,
-                accuracy: position.coords.accuracy
+                latitude: best.latitude,
+                longitude: best.longitude,
+                accuracy: best.accuracy
             };
 
             // Get the current user (already authenticated via phone)

@@ -40,7 +40,13 @@ console.log("the credebtialssss...", orderId , active)
         // then again every time the device moves (or ~10s on desktop).
         watchIdRef.current = navigator.geolocation.watchPosition(
             async (position) => {
-                const { latitude, longitude } = position.coords;
+                const { latitude, longitude, accuracy } = position.coords;
+                // Ignore coarse fixes (Wi-Fi/cell/IP) so the client's live map
+                // doesn't jump kilometres away from where the provider really is.
+                if (accuracy > 200) {
+                    console.warn(`Skipping coarse location fix (~${Math.round(accuracy)}m)`);
+                    return;
+                }
                 try {
                     await updateDoc(orderRef, {
                         providerLocation: { latitude, longitude },
