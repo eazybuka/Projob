@@ -2,11 +2,75 @@ import path from "path"
 import tailwindcss from "@tailwindcss/vite"
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
+import { VitePWA } from 'vite-plugin-pwa'
 
 export default defineConfig({
-    plugins: [react(), tailwindcss()],
+    plugins: [
+        react(),
+        tailwindcss(),
+        VitePWA({
+            // We ship our own service worker (src/sw.ts) so it can handle both
+            // Workbox precaching and Firebase Cloud Messaging background push.
+            strategies: 'injectManifest',
+            srcDir: 'src',
+            filename: 'sw.ts',
+            registerType: 'autoUpdate',
+            injectRegister: null, // we call registerSW() ourselves in main.tsx
+            includeAssets: [
+                'icons/apple-touch-icon.png',
+                'icons/favicon-64x64.png',
+            ],
+            manifest: {
+                name: 'EasyBuka',
+                short_name: 'EasyBuka',
+                description: 'EasyBuka - book nearby services, field experts, courses and events.',
+                theme_color: '#FFDB58',
+                background_color: '#ffffff',
+                display: 'standalone',
+                orientation: 'portrait',
+                start_url: '/',
+                scope: '/',
+                icons: [
+                    {
+                        src: '/icons/pwa-192x192.png',
+                        sizes: '192x192',
+                        type: 'image/png',
+                        purpose: 'any',
+                    },
+                    {
+                        src: '/icons/pwa-512x512.png',
+                        sizes: '512x512',
+                        type: 'image/png',
+                        purpose: 'any',
+                    },
+                    {
+                        src: '/icons/maskable-512x512.png',
+                        sizes: '512x512',
+                        type: 'image/png',
+                        purpose: 'maskable',
+                    },
+                ],
+            },
+            injectManifest: {
+                // Precache the built app shell + static assets.
+                globPatterns: ['**/*.{js,css,html,ico,png,svg,woff2}'],
+                // Don't precache the large hero banner (3.9 MB) — it would bloat
+                // the install and exceeds the default 2 MiB cache limit. It still
+                // loads normally over the network.
+                globIgnores: ['**/Banner.svg'],
+            },
+            devOptions: {
+                // Serve the SW in `vite dev` too, so FCM push keeps working
+                // locally. type:'module' is required because sw.ts uses imports.
+                enabled: true,
+                type: 'module',
+                navigateFallback: 'index.html',
+            },
+        }),
+    ],
     resolve: {
         alias: {
             "@": path.resolve(__dirname, "./src"),
         },
-    },})
+    },
+})
