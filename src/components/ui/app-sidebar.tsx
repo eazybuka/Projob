@@ -1,5 +1,7 @@
 import {  Home,  LogOut , BriefcaseBusiness , GraduationCap , CalendarDays , Wallet , Book} from "lucide-react"
-import { Link, useLocation } from "react-router-dom"
+import { Link, useLocation, useNavigate } from "react-router-dom"
+import { useState } from "react"
+import { toast } from "sonner"
 import {
     Sidebar,
     SidebarContent,
@@ -12,8 +14,7 @@ import {
     useSidebar
 } from "./sidebar"
 
-
-
+import { useAuth } from "@/context/auth-context.tsx";
 import {Button} from "./button.tsx";
 const items = [
     {
@@ -55,13 +56,32 @@ const items = [
 
 export function AppSidebar() {
     const location = useLocation()
-    const{isMobile}= useSidebar()
+    const navigate = useNavigate()
+    const { signOut } = useAuth()
+    const { isMobile } = useSidebar()
+    const [signingOut, setSigningOut] = useState(false)
 
     const isActive = (url: string) => {
         if (url === "/dashboard") {
             return location.pathname === "/dashboard"
         }
         return location.pathname.startsWith(url)
+    }
+
+    const handleSignOut = async () => {
+        try {
+            setSigningOut(true)
+            await signOut()
+            toast.success("Signed out")
+            // The ProtectedRoute guard will also bounce to "/" once auth clears,
+            // but navigate explicitly so it's immediate.
+            navigate("/", { replace: true })
+        } catch (e: any) {
+            console.error("Error signing out:", e)
+            toast.error(e?.message || "Failed to sign out. Please try again.")
+        } finally {
+            setSigningOut(false)
+        }
     }
 
 
@@ -99,8 +119,13 @@ export function AppSidebar() {
     <SidebarMenu>
         <SidebarMenuItem>
             <SidebarMenuButton asChild>
-    <Button className={'flex flex-row gap-1 item-center'} variant={'outline'} ><LogOut  color={'red'}/>
-    <span>Sign Out</span></Button>
+    <Button
+        className={'flex flex-row gap-1 item-center'}
+        variant={'outline'}
+        onClick={handleSignOut}
+        disabled={signingOut}
+    ><LogOut  color={'red'}/>
+    <span>{signingOut ? 'Signing out...' : 'Sign Out'}</span></Button>
 
     </SidebarMenuButton>
     </SidebarMenuItem>

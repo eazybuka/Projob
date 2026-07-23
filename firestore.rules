@@ -1,94 +1,181 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    
+
+    // NOTE: This file was reconciled to match the DEPLOYED production rules
+    // (the previous committed version was stale and missing many collections),
+    // then hardened. Review carefully before `firebase deploy`.
+
     // THE ADMIN UID - REPLACE WITH YOUR ACTUAL ADMIN UID
     function isAdmin() {
       return request.auth != null && request.auth.uid == 'hrYD5ThwGlR43wNRQtR9hG0Dsv13';
     }
-    
+
     // Check if user is authenticated
     function isSignedIn() {
       return request.auth != null;
     }
-    
+
     // Check if user owns the document (for collections where docId = userId)
     function isOwner(userId) {
       return request.auth.uid == userId;
     }
-    
+
     // Check if user owns the document (for collections where userId is a field)
     function isDocOwner() {
       return request.auth.uid == resource.data.userId;
     }
-    
+
     // Check if user will own the document they're creating
     function willBeOwner() {
       return request.auth.uid == request.resource.data.userId;
     }
-    
+
+    // For orders where the acting party is the provider
+    function isOrderProvider() {
+      return request.auth.uid == resource.data.providerId;
+    }
+
     // ==========================================
     // ADMIN HAS FULL ACCESS TO EVERYTHING
     // ==========================================
     match /{document=**} {
       allow read, write: if isAdmin();
     }
-    
+
     // ==========================================
     // REGULAR USER RULES
     // ==========================================
-    
-    // Admins collection - anyone can read/write (for checking admin status)
+
+    // Admins collection.
+    // HARDENED: previously any signed-in user could WRITE here (privilege-
+    // escalation trap). Reads stay open so the client can check admin status;
+    // writes are admin-only.
     match /admins/{adminId} {
-      allow read, write: if isSignedIn();
+      allow read: if isSignedIn();
+      allow write: if isAdmin();
     }
-    
-    // Users collection - users can only access their own document
+
+    // Users collection.
+    // Cross-user reads are intentionally allowed because provider matching needs
+    // to read other users' profiles. WARNING: Firestore read rules are
+    // all-or-nothing per document, so this exposes EVERY field (including the
+    // precise `location` GeoPoint and email) to any signed-in user. Recommended
+    // follow-up: move publicly-needed fields into a separate `provider-profiles`
+    // collection and restrict `/users` reads to the owner.
     match /users/{userId} {
-      allow read, write: if isSignedIn() && isOwner(userId);
+      allow read: if isSignedIn();
+      allow create, update, delete: if isSignedIn() && isOwner(userId);
+
+      // A provider's inbound booking queue. The provider (owner) manages it;
+      // other signed-in users may only create a new request in it.
+      // TODO: validate request.resource.data shape and stamp the sender's uid.
+      match /incomingBookings/{bookingId} {
+        allow read, write: if isSignedIn() && isOwner(userId);
+        allow create: if isSignedIn();
+      }
+
+      // A provider's inbound consultation queue (same pattern as above).
+      match /incomingConsultations/{requestId} {
+        allow read, write: if isSignedIn() && isOwner(userId);
+        allow create: if isSignedIn();
+      }
     }
-    
-    // Services collection - anyone can read, only owner can modify
+
+    // Collection-group access for incomingConsultations.
+    // HARDENED: previously `allow write: if isSignedIn()` let any signed-in user
+    // overwrite/delete ANY provider's consultation docs across the whole DB.
+    // This rule now only enables cross-parent collectionGroup READS; all writes
+    // are authorized by the per-parent subcollection rules above (owner manages,
+    // others create).
+    match /{path=**}/incomingConsultations/{requestId} {
+      allow read: if isSignedIn();
+    }
+
+    // Services collection - anyone signed in can read, only owner can modify
     match /services/{serviceId} {
       allow read: if isSignedIn();
       allow create: if isSignedIn() && willBeOwner();
       allow update, delete: if isSignedIn() && isDocOwner();
     }
-    
-    // Field experts collection - anyone can read, only owner can modify
+
+    // Field experts collection - anyone signed in can read, only owner can modify
     match /field-experts/{expertId} {
       allow read: if isSignedIn();
       allow create: if isSignedIn() && willBeOwner();
       allow update, delete: if isSignedIn() && isDocOwner();
     }
-    
-    // Events collection - anyone can read, only owner can modify
+
+    // Events collection - anyone signed in can read, only owner can modify
     match /events/{eventId} {
       allow read: if isSignedIn();
       allow create: if isSignedIn() && willBeOwner();
       allow update, delete: if isSignedIn() && isDocOwner();
     }
-    
-    // Bookings collection - anyone can read, only owner can modify
+
+    // Bookings collection - anyone signed in can read, only owner can modify
     match /bookings/{bookingId} {
       allow read: if isSignedIn();
       allow create: if isSignedIn() && willBeOwner();
       allow update, delete: if isSignedIn() && isDocOwner();
     }
-    
-    // Verification collection - anyone can read, only owner can modify
+
+    // Verification (KYC) collection.
+    // HARDENED: previously readable by any signed-in user. These docs describe
+    // identity/verification data, so reads are now owner-only (admin still has
+    // full access via the catch-all above).
     match /verification/{docId} {
+      allow read: if isSignedIn() && isDocOwner();
+      allow create: if isSignedIn() && willBeOwner();
+      allow update, delete: if isSignedIn() && isDocOwner();
+    }
+
+    // Services catalog - anyone signed in can read, only owner can modify
+    match /services-catalog/{docId} {
       allow read: if isSignedIn();
       allow create: if isSignedIn() && willBeOwner();
       allow update, delete: if isSignedIn() && isDocOwner();
     }
-    
-    // Wallets collection - document ID is userId
-    match /wallets/{userId} {
-      allow read, write: if isSignedIn() && isOwner(userId);
+
+    // Cart - document ID is userId.
+    // HARDENED: reads restricted to the owner (was any signed-in user).
+    match /cart/{userId} {
+      allow read: if isSignedIn() && (isOwner(userId) || isDocOwner());
+      allow create: if isSignedIn() && willBeOwner();
+      allow update, delete: if isSignedIn() && isDocOwner();
     }
-    
-    // Settings collection - document ID is userId
+
+    // Service requests - document ID is userId.
+    // HARDENED: reads restricted to the owner (was any signed-in user).
+    match /serviceRequests/{userId} {
+      allow read: if isSignedIn() && (isOwner(userId) || isDocOwner());
+      allow create: if isSignedIn() && willBeOwner();
+      allow update, delete: if isSignedIn() && isDocOwner();
+    }
+
+    // Consultation requests - anyone signed in can read, only owner can modify
+    match /consultationRequests/{requestId} {
+      allow read: if isSignedIn();
+      allow create: if isSignedIn() && willBeOwner();
+      allow update, delete: if isSignedIn() && isDocOwner();
+    }
+
+    // Orders - readable/updatable by the owning client or the assigned provider.
+    // Creation/deletion is intentionally omitted so orders can only be created
+    // by the backend (Cloud Functions / Admin SDK bypasses these rules).
+    match /orders/{orderId} {
+      allow read: if isSignedIn() && (isDocOwner() || isOrderProvider());
+      allow update: if isSignedIn() && (isDocOwner() || isOrderProvider());
+    }
+
+    // Wallets - document ID is userId.
+    // HARDENED: client is now READ-ONLY. Balances must be mutated only by the
+    // backend (Admin SDK), otherwise a user could set their own balance.
+    match /wallets/{userId} {
+      allow read: if isSignedIn() && isOwner(userId);
+    }
+
+    // Settings - document ID is userId; owner has full access
     match /settings/{userId} {
       allow read, write: if isSignedIn() && isOwner(userId);
     }

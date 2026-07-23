@@ -1,6 +1,8 @@
 import './App.css'
 import {useEffect} from "react";
-import { BrowserRouter as Router, Outlet, Route, Routes } from "react-router-dom";
+import { BrowserRouter as Router, Outlet, Route, Routes, Navigate, useNavigate } from "react-router-dom";
+import { toast } from "sonner";
+import ProtectedRoute from "@/components/protected-route.tsx";
 import SignIn from "@/page/auth/sign-in.tsx";
 import SignUp from "@/page/auth/sign-up.tsx";
 import ForgotPassword from "@/page/auth/forgot-password.tsx";
@@ -46,7 +48,8 @@ import PaymentCallback from "@/payment/payment.tsx";
 import ConsultationMatchResult from "@/page/field-expert/consultation-match-result.tsx";
 
 function DashboardHeader() {
-    const { user } = useAuth();
+    const { user, signOut } = useAuth();
+    const navigate = useNavigate();
 
     useEffect(() => {
         if (user?.uid) {
@@ -73,6 +76,17 @@ function DashboardHeader() {
 
     const handleThemeToggle = () => {
         console.log("Theme toggle clicked");
+    };
+
+    const handleSignOut = async () => {
+        try {
+            await signOut();
+            toast.success("Signed out");
+            navigate("/", { replace: true });
+        } catch (e: any) {
+            console.error("Error signing out:", e);
+            toast.error(e?.message || "Failed to sign out. Please try again.");
+        }
     };
 
 
@@ -167,7 +181,7 @@ function DashboardHeader() {
 
                                 <DropdownMenuSeparator />
 
-                                <DropdownMenuItem onClick={handleThemeToggle}>
+                                <DropdownMenuItem onClick={handleSignOut}>
                                     <FaSignOutAlt className="mr-2 h-4 w-4" />
                                     <span>Logout</span>
                                 </DropdownMenuItem>
@@ -223,7 +237,7 @@ function App() {
             }>
                 <Router>
                     <Routes>
-                        {/* Auth routes */}
+                        {/* Public auth routes */}
                         <Route path={'/'} element={<AuthLayout />}>
                             <Route index element={<SignIn />} />
                             <Route path={'/sign-up'} element={<SignUp />} />
@@ -231,55 +245,58 @@ function App() {
                         </Route>
 
 
+                        {/* Protected routes — require an authenticated Firebase user */}
+                        <Route element={<ProtectedRoute />}>
+                            <Route path={'/dashboard'} element={<DashboardLayout />}>
+                                <Route index element={<HomePage/>} />
+                            </Route>
 
-                        <Route path={'/dashboard'} element={<DashboardLayout />}>
-                            <Route index element={<HomePage/>} />
+
+                            <Route path={'/services'} element={<DashboardLayout />}>
+                                <Route index element={<Services/>} />
+                                <Route path={'book-service'} element={<BookServicePage/>}/>
+                                <Route path={'payment-summary'} element={<PaymentSummary/>}/>
+                                <Route path={'service/:id'} element={<ServiceDetails/>}/>
+                            </Route>
+
+
+                            <Route path={'/events'} element={<DashboardLayout />}>
+                                <Route index element={<EventPage/>} />
+                                <Route path={'event:id'} element={<EventDetailsPage/>}/>
+                            </Route>
+
+
+                            <Route path={'/payment/callback'} element={<DashboardLayout />}>
+                                <Route index element={<PaymentCallback/>} />
+                            </Route>
+
+
+                            <Route path={'/field-experts'} element={<DashboardLayout />}>
+                                <Route index element={<FieldExpertPage/>} />
+                                <Route path={':id'} element={<FieldExpertDetails/>}/>
+                                <Route path={'book-consultation'} element={<BookConsultationPage/>}/>
+                                <Route path={'message-expert'} element={<MessageExpert/>}/>
+                                <Route path={'match-result/:id'} element={<ConsultationMatchResult/>}/>
+                            </Route>
+
+
+                            <Route path={'/order'} element={<DashboardLayout />}>
+                                <Route index element={<OrderPage/>} />
+                                <Route path={':id'} element={<OrderDetailsPage/>}/>
+                                <Route path={'event/:id'} element={<EventDetailPage/>}/>
+                                <Route path={'consultation/:id'} element={<ConsultationDetails/>}/>
+                            </Route>
+
+
+                            <Route path={'/courses'} element={<DashboardLayout />}>
+                                <Route index element={<CoursesPage/>} />
+                                <Route path={':id'} element={<CourseDetailsPage/>}/>
+                            </Route>
                         </Route>
 
 
-                        <Route path={'/services'} element={<DashboardLayout />}>
-                            <Route index element={<Services/>} />
-                            <Route path={'book-service'} element={<BookServicePage/>}/>
-                            <Route path={'payment-summary'} element={<PaymentSummary/>}/>
-                            <Route path={'service/:id'} element={<ServiceDetails/>}/>
-                        </Route>
-
-
-                        <Route path={'/events'} element={<DashboardLayout />}>
-                            <Route index element={<EventPage/>} />
-                            <Route path={'event:id'} element={<EventDetailsPage/>}/>
-                        </Route>
-
-
-                        <Route path={'/payment/callback'} element={<DashboardLayout />}>
-                            <Route index element={<PaymentCallback/>} />
-                        </Route>
-
-
-
-
-                        <Route path={'/field-experts'} element={<DashboardLayout />}>
-                            <Route index element={<FieldExpertPage/>} />
-                            <Route path={':id'} element={<FieldExpertDetails/>}/>
-                            <Route path={'book-consultation'} element={<BookConsultationPage/>}/>
-                            <Route path={'message-expert'} element={<MessageExpert/>}/>
-                            <Route path={'match-result/:id'} element={<ConsultationMatchResult/>}/>
-                        </Route>
-
-
-                        <Route path={'/order'} element={<DashboardLayout />}>
-                            <Route index element={<OrderPage/>} />
-                            <Route path={':id'} element={<OrderDetailsPage/>}/>
-                            <Route path={'event/:id'} element={<EventDetailPage/>}/>
-                            <Route path={'consultation/:id'} element={<ConsultationDetails/>}/>
-                        </Route>
-
-
-                        <Route path={'/courses'} element={<DashboardLayout />}>
-                            <Route index element={<CoursesPage/>} />
-                            <Route path={':id'} element={<CourseDetailsPage/>}/>
-                        </Route>
-
+                        {/* Unknown routes → back to sign-in */}
+                        <Route path={'*'} element={<Navigate to="/" replace />} />
 
                     </Routes>
                 </Router>

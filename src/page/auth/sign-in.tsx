@@ -3,7 +3,7 @@ import { useForm } from "react-hook-form"
 import { z } from "zod"
 import { FaEnvelope, FaEye } from "react-icons/fa6";
 import { Button } from "../../components/ui/button.tsx"
-import { useNavigate, Link } from "react-router-dom";
+import { useNavigate, useLocation, Link } from "react-router-dom";
 import { Checkbox } from "@/components/ui/checkbox"
 import { Label } from "@/components/ui/label"
 import {calculateDistance} from "@/lib/utils.ts";
@@ -61,6 +61,10 @@ const formSchema = z.object({
     const [showManualInstructions, setShowManualInstructions] = useState(false);
     const [, setUserEmail] = useState("");
     const navigate = useNavigate();
+    const location = useLocation();
+
+    // If a protected route bounced the user here, send them back afterwards.
+    const from = (location.state as { from?: { pathname?: string } } | null)?.from?.pathname || "/dashboard";
 
     // Detect device type on mount
     useEffect(() => {
@@ -176,7 +180,7 @@ const formSchema = z.object({
 
                 toast.success("Signed in successfully!");
                 setTimeout(() => {
-                    navigate("/dashboard", { replace: true });
+                    navigate(from, { replace: true });
                 }, 1000);
             } else {
                 // User needs to enable permissions NOW
@@ -464,7 +468,7 @@ const formSchema = z.object({
             setShowPermissionsModal(false);
 
             setTimeout(() => {
-                navigate("/dashboard", { replace: true });
+                navigate(from, { replace: true });
             }, 1000);
 
         } catch (e: any) {
