@@ -1,4 +1,4 @@
-import { BrowserRouter as Router, Outlet, Route, Routes } from "react-router-dom";
+import { BrowserRouter as Router, Navigate, Outlet, Route, Routes } from "react-router-dom";
 import {SignInPage} from "@/pages/auth/sign-in.tsx";
 import SignUpPage from "@/pages/auth/sign-up.tsx";
 import ForgotPasswordPage from "@/pages/auth/forgot-password.tsx";
@@ -59,6 +59,8 @@ import WithdrawFundsPage from "@/pages/wallet/withdraw-funds.tsx";
 import TopUpPage from "@/pages/wallet/top-up.tsx";
 import SettingsPage from "@/pages/settings/setings.tsx";
 import {useAuth} from "@/context/auth-context.tsx";
+import ProtectedRoute from "@/components/protected-route.tsx";
+import PublicRoute from "@/components/public-route.tsx";
 import {requestNotificationPermission , listenToForegroundMessages} from "@/services/fcmServices.ts";
 function DashboardHeader() {
 
@@ -220,12 +222,21 @@ function App() {
             }>
                 <Router>
                     <Routes>
-                        {/* Auth routes */}
-                        <Route path={'/'} element={<AuthLayout />}>
-                            <Route index element={<SignInPage />} />
-                            <Route path={'/sign-up'} element={<SignUpPage />} />
-                            <Route path={'/forgot-password'} element={<ForgotPasswordPage />} />
+                        {/* Auth routes — a signed-in provider is sent to the app instead */}
+                        <Route element={<PublicRoute />}>
+                            <Route path={'/'} element={<AuthLayout />}>
+                                <Route index element={<SignInPage />} />
+                                <Route path={'/sign-up'} element={<SignUpPage />} />
+                                <Route path={'/forgot-password'} element={<ForgotPasswordPage />} />
+                            </Route>
                         </Route>
+
+                        {/* ================================================================
+                            Everything below requires an authenticated Firebase user.
+                            Unauthenticated visitors are redirected to "/" (sign-in) with
+                            the page they wanted preserved in state.from.
+                           ================================================================ */}
+                        <Route element={<ProtectedRoute />}>
 
                         <Route path={'/dashboard'} element={<DashboardLayout />}>
                             <Route index element={<HomePage />} />
@@ -324,6 +335,11 @@ function App() {
                         <Route path={'/settings'} element={<DashboardLayout />}>
                             <Route index element={<SettingsPage/>}/>
                         </Route>
+
+                        </Route>{/* ← end of protected routes */}
+
+                        {/* Unknown routes → back to sign-in */}
+                        <Route path={'*'} element={<Navigate to="/" replace />} />
                     </Routes>
                 </Router>
             </Suspense>
