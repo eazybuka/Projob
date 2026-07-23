@@ -3,6 +3,7 @@ import {useEffect} from "react";
 import { BrowserRouter as Router, Outlet, Route, Routes, Navigate, useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 import ProtectedRoute from "@/components/protected-route.tsx";
+import PublicRoute from "@/components/public-route.tsx";
 import SignIn from "@/page/auth/sign-in.tsx";
 import SignUp from "@/page/auth/sign-up.tsx";
 import ForgotPassword from "@/page/auth/forgot-password.tsx";
@@ -237,11 +238,13 @@ function App() {
             }>
                 <Router>
                     <Routes>
-                        {/* Public auth routes */}
-                        <Route path={'/'} element={<AuthLayout />}>
-                            <Route index element={<SignIn />} />
-                            <Route path={'/sign-up'} element={<SignUp />} />
-                            <Route path={'/forgot-password'} element={<ForgotPassword />} />
+                        {/* Public auth routes — a signed-in user is sent to the app instead */}
+                        <Route element={<PublicRoute />}>
+                            <Route path={'/'} element={<AuthLayout />}>
+                                <Route index element={<SignIn />} />
+                                <Route path={'/sign-up'} element={<SignUp />} />
+                                <Route path={'/forgot-password'} element={<ForgotPassword />} />
+                            </Route>
                         </Route>
 
 
