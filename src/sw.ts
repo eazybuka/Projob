@@ -1,0 +1,82 @@
+/// <reference lib="webworker" />
+//
+// Combined service worker for the EasyBuka Provider app.
+//
+// This single worker replaces the old `public/firebase-messaging-sw.js` and
+// does two jobs:
+//   1. Workbox precaching of the app shell / static assets (PWA installability
+//      + faster repeat loads).
+//   2. Firebase Cloud Messaging background push (the exact behaviour that used
+//      to live in firebase-messaging-sw.js).
+//
+// Having ONE worker matters: registering a second worker for FCM alongside the
+// PWA worker makes the two fight over control of the page.
+//
+// It is compiled by vite-plugin-pwa (injectManifest strategy), which replaces
+// `self.__WB_MANIFEST` with the list of precached files.
+
+import { precacheAndRoute, cleanupOutdatedCaches } from "workbox-precaching";
+import { initializeApp } from "firebase/app";
+import { getMessaging, onBackgroundMessage } from "firebase/messaging/sw";
+
+declare const self: ServiceWorkerGlobalScope & {
+    __WB_MANIFEST: Array<{ url: string; revision: string | null }>;
+};
+
+// Activate a new worker immediately so autoUpdate takes effect on next load.
+self.skipWaiting();
+self.addEventListener("activate", () => {
+    self.clients.claim();
+});
+
+// --- Workbox: precache the app shell ---
+cleanupOutdatedCaches();
+precacheAndRoute(self.__WB_MANIFEST);
+
+// --- Firebase Cloud Messaging: background notifications ---
+const firebaseApp = initializeApp({
+    apiKey: "AIzaSyDRS7voZsZ8BlR-trdDtY2OGIVERS6kitI",
+    authDomain: "eazybuka-v2.firebaseapp.com",
+    projectId: "eazybuka-v2",
+    storageBucket: "eazybuka-v2.firebasestorage.app",
+    messagingSenderId: "379283063792",
+    appId: "1:379283063792:web:6338fb0d0433ef2c141335",
+    measurementId: "G-H5KT4854XK",
+});
+
+const messaging = getMessaging(firebaseApp);
+
+onBackgroundMessage(messaging, (payload) => {
+    console.log("[sw] Received background message:", payload);
+
+    const notificationTitle = payload.notification?.title || "New Notification";
+    const notificationOptions: NotificationOptions = {
+        body: payload.notification?.body || "",
+        icon: "/icons/pwa-192x192.png",
+        badge: "/icons/pwa-192x192.png",
+        tag: payload.data?.type || "default",
+        data: payload.data,
+    };
+
+    self.registration.showNotification(notificationTitle, notificationOptions);
+});
+
+// Focus an existing window on notification click, or open a new one.
+self.addEventListener("notificationclick", (event) => {
+    event.notification.close();
+
+    event.waitUntil(
+        self.clients
+            .matchAll({ type: "window", includeUncontrolled: true })
+            .then((clientList) => {
+                for (const client of clientList) {
+                    if (client.url.includes(self.location.origin) && "focus" in client) {
+                        return client.focus();
+                    }
+                }
+                if (self.clients.openWindow) {
+                    return self.clients.openWindow("/");
+                }
+            }),
+    );
+});

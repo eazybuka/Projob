@@ -6,31 +6,28 @@ import { toast } from 'sonner';
 
 const VAPID_KEY = 'BM_QMhl5_vrU_0Mu2gIU-eHhfxOuPJ6XpoDsni7R8m_1AYvJPPL0LTQ0QTqgMLQAtC5O3C94tsdtXRcPqVrAJzo';
 
-// Register service worker manually
-const registerServiceWorker = async () => {
-    if ('serviceWorker' in navigator) {
-        try {
-            const registration = await navigator.serviceWorker.register(
-                '/firebase-messaging-sw.js'
-                // DO NOT add { type: 'module' } - it breaks importScripts()
-            );
-            console.log('✅ Service Worker registered:', registration);
-
-            // Wait for service worker to be ready
-            await navigator.serviceWorker.ready;
-            return registration;
-        } catch (error) {
-            console.error('❌ Service Worker registration failed:', error);
-            throw error;
-        }
+// The PWA plugin (vite-plugin-pwa) registers our combined service worker
+// (/sw.js) which ALSO handles Firebase background messages. Rather than
+// register a second worker, we reuse that one for FCM.
+const getServiceWorkerRegistration = async () => {
+    if (!('serviceWorker' in navigator)) {
+        throw new Error('Service Worker not supported');
     }
-    throw new Error('Service Worker not supported');
+    try {
+        // Resolves once the PWA service worker is active and controlling.
+        const registration = await navigator.serviceWorker.ready;
+        console.log('✅ Using PWA service worker for FCM:', registration);
+        return registration;
+    } catch (error) {
+        console.error('❌ Service Worker not ready:', error);
+        throw error;
+    }
 };
 
 export const requestNotificationPermission = async (userId: string) => {
     try {
-        // IMPORTANT: Register service worker FIRST
-        const registration = await registerServiceWorker();
+        // Reuse the PWA service worker (which also handles FCM background push)
+        const registration = await getServiceWorkerRegistration();
 
         const permission = await Notification.requestPermission();
 
@@ -72,7 +69,7 @@ export const listenToForegroundMessages = () => {
         if (Notification.permission === 'granted') {
             new Notification(payload.notification?.title || 'Notification', {
                 body: payload.notification?.body,
-                icon: '/vite.svg'
+                icon: '/icons/pwa-192x192.png'
             });
         }
     });
