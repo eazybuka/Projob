@@ -26,6 +26,7 @@ import { doc, getDoc } from "firebase/firestore";
 import { db } from "@/config/firebase";
 import { getFunctions, httpsCallable } from "firebase/functions";
 import { getAuth } from "firebase/auth";
+import { minutesToTimeStr, earliestStartMinutes, validateBookingTime } from "@/lib/curfew";
 
 
 interface Consultation {
@@ -47,6 +48,10 @@ interface FieldExpert {
 
 
 const formatPrice = (price: number) => `₦${price.toLocaleString("en-NG")}`;
+
+// Local calendar date as "YYYY-MM-DD" (the curfew helpers compare wall-clock dates).
+const toDateStr = (d: Date) =>
+    `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 
 
 function BookConsultationPage() {
@@ -115,6 +120,13 @@ function BookConsultationPage() {
         if (!time) { setError("Please select a time."); return; }
         if (!contactNumber) { setError("Please enter a contact number."); return; }
         if (!consultation) return;
+
+        // Curfew: physical consultations must start by 10:00 PM (online is unrestricted).
+        // Mirrored authoritatively in the initializeConsultationPayment function.
+        if (consultationType === "physical") {
+            const curfew = validateBookingTime({ dateStr: toDateStr(date), timeStr: time, mode: "start-by" });
+            if (!curfew.ok) { setError(curfew.reason); return; }
+        }
 
         const auth = getAuth();
         const user = auth.currentUser;
@@ -258,8 +270,19 @@ function BookConsultationPage() {
                                 id="time-picker"
                                 value={time}
                                 onChange={(e) => setTime(e.target.value)}
+                                max={consultationType === "physical" ? "22:00" : undefined}
+                                min={
+                                    consultationType === "physical" && date
+                                        ? minutesToTimeStr(earliestStartMinutes(toDateStr(date)))
+                                        : undefined
+                                }
                                 className="bg-background appearance-none [&::-webkit-calendar-picker-indicator]:hidden w-full"
                             />
+                            {consultationType === "physical" && (
+                                <p className="text-xs text-black/60 px-1">
+                                    Physical consultations run 6:00 AM to 10:00 PM.
+                                </p>
+                            )}
                         </div>
                     </div>
 

@@ -11,12 +11,12 @@ is one file today.
 
 | File | Owns |
 |---|---|
-| `src/index.ts` | Every function (16 exports): matching, payments, orders, notifications, schedulers |
+| `src/index.ts` | Every function (17 exports): matching, payments, orders, notifications, schedulers |
 | `package.json` | Node 24 runtime; deps: firebase-admin, firebase-functions v2, axios, paystack-api, nodemailer |
 | `.env` | Local function env (not committed values); secrets come from Firebase (`PAYSTACK_SECRET_KEY`) |
 
-Service flow: `notifyNearbyProviders`, `notifyUserOnAcceptance`, `autoExpireRequests`,
-`notifyUserNoProviders`, `enforcePaymentTimeout`, `sendProviderServiceReminder`,
+Service flow: `createServiceRequest`, `notifyNearbyProviders`, `notifyUserOnAcceptance`,
+`autoExpireRequests`, `notifyUserNoProviders`, `enforcePaymentTimeout`, `sendProviderServiceReminder`,
 `initializePayment`, `verifyPayment`, `updateOrderStatus`.
 Consultation flow: `notifyNearbyFieldExperts`, `notifyUserOnExpertAcceptance`,
 `createConsultationRequest`, `getConsultationMatchStatus`, `notifyUserNoFieldExperts`,

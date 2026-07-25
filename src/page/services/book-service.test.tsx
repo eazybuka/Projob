@@ -12,21 +12,25 @@ import userEvent from "@testing-library/user-event";
 
 const h = vi.hoisted(() => ({
     getDoc: vi.fn(),
-    addDoc: vi.fn(),
+    createServiceRequest: vi.fn(),
     navigate: vi.fn(),
     query: "cartIds=c1,c2",
     userHasLocation: true,
 }));
 
-vi.mock("@/config/firebase.ts", () => ({ db: {} }));
+vi.mock("@/config/firebase.ts", () => ({ db: {}, functions: {} }));
 
 vi.mock("firebase/firestore", () => ({
     doc: (_db: unknown, col: string, id: string) => ({ _col: col, _id: id }),
     collection: () => ({}),
     serverTimestamp: () => "ts",
     getDoc: h.getDoc,
-    addDoc: h.addDoc,
     onSnapshot: vi.fn(),
+}));
+
+// Service-request creation now goes through the createServiceRequest callable.
+vi.mock("firebase/functions", () => ({
+    httpsCallable: () => h.createServiceRequest,
 }));
 
 vi.mock("@/context/auth-context", () => ({
@@ -88,7 +92,7 @@ function wireReads() {
 
 beforeEach(() => {
     h.getDoc.mockReset();
-    h.addDoc.mockReset();
+    h.createServiceRequest.mockReset();
     h.navigate.mockReset();
     h.query = "cartIds=c1,c2";
     h.userHasLocation = true;
@@ -96,9 +100,9 @@ beforeEach(() => {
 });
 
 describe("BookServicePage submit", () => {
-    it("creates the request with paymentStatus unpaid and cartIds, then navigates to the match page", async () => {
+    it("calls createServiceRequest with cartIds + scheduled end time, then navigates to the match page", async () => {
         // covers: AC-1, AC-9
-        h.addDoc.mockResolvedValue({ id: "newreq" });
+        h.createServiceRequest.mockResolvedValue({ data: { success: true, requestId: "newreq" } });
         render(<BookServicePage />);
 
         // Wait for the form (cart + user reads resolved).
@@ -113,14 +117,35 @@ describe("BookServicePage submit", () => {
         const user = userEvent.setup();
         await user.click(submit);
 
-        expect(h.addDoc).toHaveBeenCalledTimes(1);
-        const payload = h.addDoc.mock.calls[0][1] as Record<string, unknown>;
-        expect(payload.paymentStatus).toBe("unpaid");
-        expect(payload).not.toHaveProperty("payment_status");
+        expect(h.createServiceRequest).toHaveBeenCalledTimes(1);
+        const payload = h.createServiceRequest.mock.calls[0][0] as Record<string, unknown>;
         expect(payload.cartIds).toEqual(["c1", "c2"]);
-        expect(payload.status).toBe("pending");
+        expect((payload.services as unknown[]).length).toBe(2);
+        // Two 1h services from 10:00 → finishes 12:00, comfortably inside the curfew.
+        expect(payload.scheduledEndTime).toBe("12:00");
+        expect(payload.preferredTime).toBe("10:00");
+        // Server-owned fields are not sent by the client.
+        expect(payload).not.toHaveProperty("status");
+        expect(payload).not.toHaveProperty("userId");
 
         expect(h.navigate).toHaveBeenCalledWith("/services/match-result/newreq");
+    });
+
+    it("blocks a booking that would run past 10 PM and never calls createServiceRequest", async () => {
+        // covers: curfew (spec 0002). Two 1h services starting 21:30 would finish 23:30.
+        render(<BookServicePage />);
+
+        const submit = await screen.findByRole("button", { name: /find available providers/i });
+        const dateInput = document.querySelector('input[type="date"]') as HTMLInputElement;
+        const timeInput = document.querySelector('input[type="time"]') as HTMLInputElement;
+        fireEvent.change(dateInput, { target: { value: "2026-08-01" } });
+        fireEvent.change(timeInput, { target: { value: "21:30" } });
+
+        const user = userEvent.setup();
+        await user.click(submit);
+
+        expect(h.createServiceRequest).not.toHaveBeenCalled();
+        expect(h.navigate).not.toHaveBeenCalled();
     });
 
     it("disables submit and never redirects to /profile/settings when the user has no saved location", async () => {

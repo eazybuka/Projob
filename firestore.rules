@@ -145,11 +145,13 @@ service cloud.firestore {
       allow update, delete: if isSignedIn() && isDocOwner();
     }
 
-    // Service requests - document ID is userId.
+    // Service requests.
     // HARDENED: reads restricted to the owner (was any signed-in user).
-    match /serviceRequests/{userId} {
-      allow read: if isSignedIn() && (isOwner(userId) || isDocOwner());
-      allow create: if isSignedIn() && willBeOwner();
+    // Creation is backend-only (the createServiceRequest Cloud Function stamps the
+    // owner and enforces the 10 PM curfew before the doc exists), mirroring orders
+    // below. Client create is intentionally omitted so it can't be bypassed.
+    match /serviceRequests/{requestId} {
+      allow read: if isSignedIn() && isDocOwner();
       allow update, delete: if isSignedIn() && isDocOwner();
     }
 

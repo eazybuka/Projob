@@ -3,7 +3,7 @@
 A practical reference for the libraries this project actually uses: **what each is for here,
 the APIs we touch, a canonical snippet, and gotchas**. Versions are from `package.json` (pinned
 ranges shown). When an API detail is version-sensitive, verify against the official docs /
-context7 before relying on memory — this file captures *how we use them*, not the full api.
+context7 before relying on memory — this file captures *how we use them*, not the full api .
 
 Read alongside [architecture.md](./architecture.md) and [code-standards.md](./code-standards.md).
 

@@ -10,6 +10,7 @@
 | Feature | Status |
 |---|---|
 | [Service match result page](#service-match-result-page) | in-progress |
+| [Booking curfew (10 PM)](#booking-curfew-10-pm) | in-progress |
 
 ---
 
@@ -30,3 +31,29 @@ from a refresh safe summary, and the transport fee reflects the real distance to
   - [x] Switch the booking form to the new route, remove the dialog, and fix the two flow bugs (`paymentStatus`, dead `/profile/settings` redirect), covers AC-1, AC-9
 - [ ] Verify it: /check verify service-match-result-page
 - [ ] Test it: /test service-match-result-page
+
+---
+
+## Booking curfew (10 PM)
+
+**Intent:** Stop users scheduling paid work during the 10:00 PM to 6:00 AM curfew. Bookings run
+6:00 AM to 10:00 PM: a service must start no earlier than 6:00 AM and finish by 10:00 PM (so the
+provider is never kept out past curfew), and a physical field-expert consultation must start within
+that window.
+
+**Done when:** The service and consultation booking screens restrict the time to the 6:00 AM to
+10:00 PM window (services by start + finish time, physical consultations by start time; online
+consultations are unaffected; same-day past times are blocked), and the same rule is enforced
+server-side so it cannot be bypassed.
+
+> assumed decision (spec [0002](../specs/0002-booking-curfew/index.md)) — recorded by /develop, not yet
+> ratified. Run `/architect booking-curfew` to ratify; the feature cannot be `done` until then.
+
+- [x] Design it (spec, assumed): [0002](../specs/0002-booking-curfew/index.md)
+- [x] Build it: /develop booking-curfew — code in `src/lib/curfew.ts`, `src/page/services/book-service.tsx`, `src/page/field-expert/book-consultation.tsx`, `functions/src/index.ts`, `firestore.rules`
+  - [x] Shared curfew util + tests (`src/lib/curfew.ts`, finish-by / start-by / same-day past)
+  - [x] Service booking: time bounds, helper text, submit guard, creation via new `createServiceRequest` callable
+  - [x] Physical consultation: 10 PM start cutoff in the UI and in `initializeConsultationPayment`
+  - [x] Lock `serviceRequests` creation to the backend in `firestore.rules`
+- [ ] Verify it: /check verify booking-curfew
+- [ ] Test it: /test booking-curfew

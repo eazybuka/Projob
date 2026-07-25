@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import { Header } from "@/components/ui/header.tsx";
 import { Input } from "@/components/ui/input.tsx";
 import { FaX } from "react-icons/fa6";
@@ -7,8 +7,18 @@ import { Breadcrumb, BreadcrumbItem, BreadcrumbLink, BreadcrumbList, BreadcrumbP
 import { Label } from "@/components/ui/label.tsx";
 import { Button } from "@/components/ui/button.tsx";
 import { useNavigate, useSearchParams } from "react-router-dom";
-import { db } from "@/config/firebase.ts";
-import { collection, addDoc, doc, getDoc, serverTimestamp } from "firebase/firestore";
+import { db, functions } from "@/config/firebase.ts";
+import { doc, getDoc } from "firebase/firestore";
+import { httpsCallable } from "firebase/functions";
+import {
+    totalDurationMinutes,
+    latestStartMinutes,
+    earliestStartMinutes,
+    minutesToTimeStr,
+    timeStrToMinutes,
+    validateBookingTime,
+    DAY_START_MIN,
+} from "@/lib/curfew.ts";
 import { useAuth } from "@/context/auth-context";
 import { toast } from "sonner";
 import { Card, CardContent } from "@/components/ui/card";
@@ -195,6 +205,15 @@ function BookServicePage() {
         return hours > 0 ? `${hours}h ${mins}min` : `${mins}min`;
     };
 
+    // Curfew (10 PM to 6 AM): bookings run 6:00 AM to 10:00 PM, and the provider must
+    // finish by 10:00 PM, so the latest allowed start is 22:00 minus the total duration
+    // of the basket. Drives the time field bounds and the submit-time check below.
+    const durationMin = useMemo(() => totalDurationMinutes(cartItems), [cartItems]);
+    const latestStart = latestStartMinutes(durationMin);
+    const fitsWindow = latestStart >= DAY_START_MIN;
+    const timeMax = fitsWindow ? minutesToTimeStr(latestStart) : '22:00';
+    const timeMin = minutesToTimeStr(earliestStartMinutes(preferredDate || ''));
+
     const handleSubmitRequest = async () => {
         // Validation
         if (!preferredDate || !preferredTime || !address || !phone) {
@@ -204,6 +223,18 @@ function BookServicePage() {
 
         if (!user?.uid) {
             toast.error('Please login to continue');
+            return;
+        }
+
+        // Curfew guard (mirrored authoritatively in the createServiceRequest function).
+        const curfew = validateBookingTime({
+            dateStr: preferredDate,
+            timeStr: preferredTime,
+            durationMin,
+            mode: 'finish-by',
+        });
+        if (!curfew.ok) {
+            toast.error(curfew.reason);
             return;
         }
 
@@ -227,11 +258,18 @@ function BookServicePage() {
         setSubmitting(true);
 
         try {
-            // Create service request with all required IDs. cartIds is denormalized onto the
-            // request so the payment page (loaded by request id) can clean up the cart on
-            // checkout without router state.
-            const serviceRequest = {
-                userId: user.uid,
+            // Creation goes through a Cloud Function so ownership and the 10 PM curfew are
+            // enforced before the request doc exists (Firestore rules deny client creates).
+            // cartIds is denormalized onto the request so the payment page (loaded by request
+            // id) can clean up the cart on checkout without router state. The scheduled* fields
+            // are convenience echoes; the function recomputes them authoritatively.
+            const startMin = timeStrToMinutes(preferredTime);
+            const createServiceRequest = httpsCallable<
+                Record<string, unknown>,
+                { success: boolean; requestId: string }
+            >(functions, 'createServiceRequest');
+
+            const result = await createServiceRequest({
                 userName: userData?.name || userData?.fullName || user.displayName || 'User',
                 userPhone: phone,
                 userEmail: userData?.email || user.email || '',
@@ -257,23 +295,19 @@ function BookServicePage() {
                 totalAmount: getTotalAmount(),
                 preferredDate: preferredDate,
                 preferredTime: preferredTime,
+                scheduledDurationMinutes: durationMin,
+                scheduledEndTime: minutesToTimeStr(startMin + durationMin),
                 additionalNotes: additionalNotes,
                 promoCode: promoCode,
-                status: 'pending',
-                paymentStatus: 'unpaid',
-                noProvidersNotificationSent: false,
-                createdAt: serverTimestamp(),
-                updatedAt: serverTimestamp()
-            };
-
-            const docRef = await addDoc(collection(db, 'serviceRequests'), serviceRequest);
+            });
 
             // Hand off to the dedicated match result page, keyed by the request id, which
             // listens for the provider match in real time.
-            navigate(`/services/match-result/${docRef.id}`);
+            navigate(`/services/match-result/${result.data.requestId}`);
         } catch (error) {
             console.error('BookService:', error);
-            toast.error('Failed to submit service request. Please try again.');
+            const message = error instanceof Error ? error.message : 'Failed to submit service request. Please try again.';
+            toast.error(message);
             setSubmitting(false);
         }
     };
@@ -403,8 +437,20 @@ function BookServicePage() {
                                 type="time"
                                 value={preferredTime}
                                 onChange={(e) => setPreferredTime(e.target.value)}
+                                max={timeMax}
+                                min={timeMin}
                                 disabled={submitting}
                             />
+                            {fitsWindow ? (
+                                <p className="text-xs text-gray-500 mt-1">
+                                    Bookings run 6:00 AM to 10:00 PM. Latest start for these services is {minutesToTimeStr(latestStart)} so they finish by 10:00 PM.
+                                </p>
+                            ) : (
+                                <p className="text-xs text-yellow-700 mt-1 flex items-center gap-1">
+                                    <AlertCircle className="w-3.5 h-3.5" />
+                                    These services are too long to fit the 6:00 AM to 10:00 PM window. Remove some or pick another day.
+                                </p>
+                            )}
                         </div>
 
                         <div>

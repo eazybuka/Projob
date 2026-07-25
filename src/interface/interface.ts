@@ -35,6 +35,9 @@ export interface ServiceRequest {
     totalAmount: number;
     preferredDate: string;
     preferredTime: string;
+    // Set by the createServiceRequest function from the curfew computation.
+    scheduledDurationMinutes?: number;
+    scheduledEndTime?: string;
     additionalNotes?: string;
     status: 'pending' | 'accepted' | 'rejected' | 'completed' | 'cancelled';
     acceptedBy?: string;

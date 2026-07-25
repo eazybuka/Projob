@@ -1,9 +1,16 @@
 import * as admin from "firebase-admin";
+import { setGlobalOptions } from "firebase-functions/v2/options";
 import { onDocumentCreated, onDocumentUpdated } from "firebase-functions/v2/firestore";
 import * as logger from "firebase-functions/logger";
 import { onSchedule } from "firebase-functions/v2/scheduler";
 import { onCall } from "firebase-functions/https";
 import axios from "axios";
+
+// Cap max instances across every function. 2nd-gen functions reserve CPU on Cloud
+// Run, and the region's "total allowable CPU" quota = sum of (maxInstances × cpu)
+// over all functions. The default (high) cap × ~17 functions blew past the quota
+// and broke deploys; 10 each keeps us well under it and is plenty for this scale.
+setGlobalOptions({ maxInstances: 10 });
 
 admin.initializeApp();
 
@@ -186,6 +193,77 @@ function parseServiceDateTime(preferredDate: any, preferredTime: string): Date |
     } catch {
         return null;
     }
+}
+
+// =============================================================================
+// Booking curfew (10 PM to 6 AM). Bookings are only allowed within the 6:00 AM
+// to 10:00 PM window in the app's market (Nigeria, WAT). Mirrors src/lib/curfew.ts
+// on the client; enforced here so it can't be bypassed.
+// See docs/specs/0002-booking-curfew.md.
+// =============================================================================
+const CURFEW_END_MIN = 22 * 60; // 22:00, inclusive
+const DAY_START_MIN = 6 * 60; // 06:00, bookings open
+const WAT_OFFSET = "+01:00"; // West Africa Time, fixed (no DST)
+
+function parseDurationToMinutes(duration: string): number {
+    if (!duration) return 0;
+    let minutes = 0;
+    const h = duration.match(/(\d+)\s*h/);
+    if (h) minutes += parseInt(h[1], 10) * 60;
+    const m = duration.match(/(\d+)\s*min/);
+    if (m) minutes += parseInt(m[1], 10);
+    return minutes;
+}
+
+function minutesToTimeStr(total: number): string {
+    const clamped = Math.max(0, Math.min(24 * 60 - 1, Math.round(total)));
+    return `${String(Math.floor(clamped / 60)).padStart(2, "0")}:${String(clamped % 60).padStart(2, "0")}`;
+}
+
+// Build the exact instant for a WAT wall-clock date + time. `dateInput` may be a
+// plain "YYYY-MM-DD" (service requests) or a full ISO string (consultation metadata).
+function toWatInstant(dateInput: string, timeStr: string): Date | null {
+    if (!dateInput || !timeStr) return null;
+    const datePart = dateInput.slice(0, 10);
+    const tm = /^(\d{1,2}):(\d{2})$/.exec(timeStr.trim());
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(datePart) || !tm) return null;
+    const hh = tm[1].padStart(2, "0");
+    const d = new Date(`${datePart}T${hh}:${tm[2]}:00${WAT_OFFSET}`);
+    return isNaN(d.getTime()) ? null : d;
+}
+
+// Returns a human error message if the booking breaks the curfew, else null.
+//   'finish-by' (services)               → start + durationMin must be <= 22:00
+//   'start-by'  (physical consultations) → start must be <= 22:00
+// Also rejects a time already in the past (beyond a small grace).
+function curfewViolation(
+    dateInput: string,
+    timeStr: string,
+    mode: "finish-by" | "start-by",
+    durationMin = 0,
+): string | null {
+    const tm = /^(\d{1,2}):(\d{2})$/.exec((timeStr || "").trim());
+    if (!tm) return "Please provide a valid time.";
+    const startMin = parseInt(tm[1], 10) * 60 + parseInt(tm[2], 10);
+    if (startMin > 24 * 60 - 1) return "Please provide a valid time.";
+
+    const inst = toWatInstant(dateInput, timeStr);
+    if (inst && inst.getTime() < Date.now() - 5 * 60 * 1000) {
+        return "That time has already passed.";
+    }
+
+    if (startMin < DAY_START_MIN) {
+        return "Bookings open at 6:00 AM. Please pick a later time.";
+    }
+
+    if (mode === "finish-by") {
+        if (startMin + durationMin > CURFEW_END_MIN) {
+            return "Bookings must finish by 10:00 PM. Please pick an earlier time.";
+        }
+    } else if (startMin > CURFEW_END_MIN) {
+        return "Physical consultations must start by 10:00 PM.";
+    }
+    return null;
 }
 
 // =============================================================================
@@ -693,6 +771,99 @@ export const sendProviderServiceReminder = onSchedule(
 // =============================================================================
 // FUNCTION 7: Initialize Paystack Payment
 // =============================================================================
+// =============================================================================
+// FUNCTION: Create a service request (creation moved off the client)
+//
+// Service requests used to be written straight from the client. They now go
+// through this callable so ownership and the 10 PM curfew are enforced before
+// the doc exists (Firestore rules deny client creates on serviceRequests). The
+// onCreate trigger notifyNearbyProviders still fires on the Admin SDK write, so
+// matching is unchanged.
+// =============================================================================
+export const createServiceRequest = onCall(
+    { region: "us-central1" },
+    async (request: any) => {
+        try {
+            if (!request.auth) throw new Error("You must be signed in to book a service.");
+
+            const userId = request.auth.uid;
+            const {
+                userName, userEmail, userPhone, userProfileImage,
+                userLocation, userAddress,
+                cartIds, services, totalAmount,
+                preferredDate, preferredTime,
+                additionalNotes, promoCode,
+            } = request.data || {};
+
+            // Minimal shape validation (matches the client's required fields).
+            if (!Array.isArray(services) || services.length === 0) {
+                throw new Error("No services selected.");
+            }
+            if (services.some((s: any) => !s?.serviceId || !s?.subcategoryId || !s?.subServiceId)) {
+                throw new Error("Some services are missing information. Please re-add them to cart.");
+            }
+            if (!preferredDate || !preferredTime) throw new Error("Please choose a date and time.");
+            if (
+                !userLocation ||
+                typeof userLocation.latitude !== "number" ||
+                typeof userLocation.longitude !== "number"
+            ) {
+                throw new Error("A service location is required.");
+            }
+            if (!userPhone) throw new Error("A contact phone number is required.");
+
+            // Curfew (authoritative): recompute the duration from the services and require the
+            // work to finish by 22:00. Never trust the client's scheduled* echo fields.
+            const durationMin = services.reduce(
+                (sum: number, s: any) => sum + parseDurationToMinutes(s?.duration || ""),
+                0,
+            );
+            const violation = curfewViolation(preferredDate, preferredTime, "finish-by", durationMin);
+            if (violation) throw new Error(violation);
+
+            const startMin = parseInt(preferredTime.split(":")[0], 10) * 60 +
+                parseInt(preferredTime.split(":")[1], 10);
+
+            const requestRef = firestore.collection("serviceRequests").doc();
+            const requestId = requestRef.id;
+
+            await requestRef.set({
+                userId,
+                userName: userName || "User",
+                userPhone,
+                userEmail: userEmail || "",
+                userProfileImage: userProfileImage || "",
+                userLocation: {
+                    latitude: userLocation.latitude,
+                    longitude: userLocation.longitude,
+                    address: userAddress || userLocation.address || "",
+                },
+                userAddress: userAddress || "",
+                cartIds: Array.isArray(cartIds) ? cartIds : [],
+                services,
+                totalAmount: typeof totalAmount === "number" ? totalAmount : 0,
+                preferredDate,
+                preferredTime,
+                scheduledDurationMinutes: durationMin,
+                scheduledEndTime: minutesToTimeStr(startMin + durationMin),
+                additionalNotes: additionalNotes || "",
+                promoCode: promoCode || "",
+                status: "pending",
+                paymentStatus: "unpaid",
+                noProvidersNotificationSent: false,
+                createdAt: admin.firestore.FieldValue.serverTimestamp(),
+                updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+            });
+
+            logger.log(`✅ Service request created: ${requestId} by user ${userId}`);
+            return { success: true, requestId };
+        } catch (error: any) {
+            logger.error("❌ createServiceRequest error:", error);
+            throw new Error(error.message || "Failed to create service request.");
+        }
+    }
+);
+
 export const initializePayment = onCall(
     { region: "us-central1", secrets: ["PAYSTACK_SECRET_KEY"] },
     async (request: any) => {
@@ -1071,6 +1242,17 @@ export const initializeConsultationPayment = onCall(
 
             if (!providerId || !consultationId || !amount || !email) {
                 throw new Error("Missing required fields: providerId, consultationId, amount, email");
+            }
+
+            // Curfew: physical consultations must start by 10 PM (online is unrestricted).
+            // Throws before any Paystack init, so no payment is created for an invalid booking.
+            if (metadata?.consultationType === "physical") {
+                const violation = curfewViolation(
+                    metadata.preferredDate || "",
+                    metadata.preferredTime || "",
+                    "start-by",
+                );
+                if (violation) throw new Error(violation);
             }
 
             const paystackSecretKey = process.env.PAYSTACK_SECRET_KEY || "";
