@@ -422,6 +422,9 @@ export const notifyUserOnAcceptance = onDocumentUpdated(
                 acceptedByEmail: providerData.email || "",
                 acceptedByProfileImage: providerData.profileImage || "",
                 acceptedByRating: providerData.rating || 0,
+                // Record the matched provider's distance (km) once, server side, so the match page's
+                // arrival time and the payment page's transport fee read one source, not two guesses.
+                acceptedByDistance: afterData.distance || 0,
                 acceptedAt: admin.firestore.FieldValue.serverTimestamp(),
                 updatedAt: admin.firestore.FieldValue.serverTimestamp(),
                 paymentReminderSent: false,

@@ -8,13 +8,11 @@ import { Label } from "@/components/ui/label.tsx";
 import { Button } from "@/components/ui/button.tsx";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { db } from "@/config/firebase.ts";
-import { collection, addDoc, doc, getDoc, onSnapshot, serverTimestamp } from "firebase/firestore";
+import { collection, addDoc, doc, getDoc, serverTimestamp } from "firebase/firestore";
 import { useAuth } from "@/context/auth-context";
 import { toast } from "sonner";
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { Card, CardContent } from "@/components/ui/card";
-import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
-import { Loader2, Star, CheckCircle2, AlertCircle, MapPin } from "lucide-react";
+import { Loader2, AlertCircle, MapPin } from "lucide-react";
 import { Textarea } from "@/components/ui/textarea";
 import { LocationPicker, type PickedLocation } from "@/components/location-picker.tsx";
 
@@ -31,15 +29,14 @@ interface CartItem {
     description?: string;
 }
 
-interface Provider {
-    id: string;
-    name: string;
-    email: string;
-    phone: string;
+interface UserData {
+    name?: string;
+    fullName?: string;
+    email?: string;
     profileImage?: string;
-    rating: number;
-    reviewsCount: number;
-    distance: number;
+    phoneNumber?: string;
+    phone?: string;
+    location?: { latitude: number; longitude: number; address?: string };
 }
 
 function BookServicePage() {
@@ -50,12 +47,6 @@ function BookServicePage() {
     const [cartItems, setCartItems] = useState<CartItem[]>([]);
     const [loading, setLoading] = useState(true);
     const [submitting, setSubmitting] = useState(false);
-
-    // Dialog states
-    const [showProviderDialog, setShowProviderDialog] = useState(false);
-    const [searchingProviders, setSearchingProviders] = useState(false);
-    const [acceptedProvider, setAcceptedProvider] = useState<Provider | null>(null);
-    const [requestId, setRequestId] = useState<string | null>(null);
 
     // Form data
     const [preferredDate, setPreferredDate] = useState('');
@@ -71,7 +62,7 @@ function BookServicePage() {
         longitude: number;
         address?: string;
     } | null>(null);
-    const [userData, setUserData] = useState<any>(null);
+    const [userData, setUserData] = useState<UserData | null>(null);
 
     // Fetch user's location and data from Firestore
     useEffect(() => {
@@ -216,10 +207,10 @@ function BookServicePage() {
             return;
         }
 
-        // Check if user has location enabled
+        // Location is required to match nearby providers. Prompt in place — the map picker
+        // is right here on this page, so there's nowhere to redirect to.
         if (!userLocation) {
-            toast.error('Please enable location services in your profile to use this feature');
-            navigate('/profile/settings');
+            toast.error('Please set your service location on the map above to continue');
             return;
         }
 
@@ -234,15 +225,11 @@ function BookServicePage() {
         }
 
         setSubmitting(true);
-        setShowProviderDialog(false); // Reset dialog
-        setAcceptedProvider(null); // Reset provider
 
         try {
-            console.log('📤 Creating service request...');
-            console.log('📍 User location:', userLocation);
-            console.log('🛒 Cart items:', cartItems);
-
-            // Create service request with all required IDs
+            // Create service request with all required IDs. cartIds is denormalized onto the
+            // request so the payment page (loaded by request id) can clean up the cart on
+            // checkout without router state.
             const serviceRequest = {
                 userId: user.uid,
                 userName: userData?.name || userData?.fullName || user.displayName || 'User',
@@ -255,6 +242,7 @@ function BookServicePage() {
                     address: address
                 },
                 userAddress: address,
+                cartIds: cartItems.map(item => item.id),
                 services: cartItems.map(item => ({
                     serviceId: item.serviceId,
                     serviceName: item.serviceName,
@@ -272,185 +260,22 @@ function BookServicePage() {
                 additionalNotes: additionalNotes,
                 promoCode: promoCode,
                 status: 'pending',
-                payment_status:"pending",
+                paymentStatus: 'unpaid',
                 noProvidersNotificationSent: false,
                 createdAt: serverTimestamp(),
                 updatedAt: serverTimestamp()
             };
 
-            console.log('📋 Service request data:', serviceRequest);
-
             const docRef = await addDoc(collection(db, 'serviceRequests'), serviceRequest);
-            console.log('✅ Service request created with ID:', docRef.id);
 
-            setRequestId(docRef.id);
-
-            // Show provider search dialog
-            setShowProviderDialog(true);
-            setSearchingProviders(true);
-
-            // Listen for provider acceptance
-            listenForProviderAcceptance(docRef.id);
-
-            toast.success('Finding nearby providers...');
+            // Hand off to the dedicated match result page, keyed by the request id, which
+            // listens for the provider match in real time.
+            navigate(`/services/match-result/${docRef.id}`);
         } catch (error) {
-            console.error('❌ Error submitting request:', error);
+            console.error('BookService:', error);
             toast.error('Failed to submit service request. Please try again.');
             setSubmitting(false);
-            setShowProviderDialog(false);
         }
-    };
-
-    const listenForProviderAcceptance = (reqId: string) => {
-        console.log('👂 Setting up listener for request:', reqId);
-
-        let timeoutId: ReturnType<typeof setTimeout>;
-        let hasResolved = false;
-
-        // Listen to serviceRequests document for status changes
-        const unsubscribe = onSnapshot(
-            doc(db, 'serviceRequests', reqId),
-            async (docSnapshot) => {
-                if (!docSnapshot.exists()) {
-                    console.error('❌ Request document does not exist');
-                    return;
-                }
-
-                try {
-                    const data = docSnapshot.data();
-                    console.log('📊 Request status update:', {
-                        status: data?.status,
-                        acceptedBy: data?.acceptedBy,
-                        notifiedProviders: data?.notifiedProvidersCount
-                    });
-
-                    // Check if accepted
-                    if (data?.status === 'accepted' && data?.acceptedBy && !hasResolved) {
-                        hasResolved = true;
-                        console.log('✅ Provider accepted! Provider ID:', data.acceptedBy);
-
-                        // Fetch provider details
-                        const providerDoc = await getDoc(doc(db, 'users', data.acceptedBy));
-
-                        if (providerDoc.exists()) {
-                            const providerData = providerDoc.data();
-                            console.log('👤 Provider details:', providerData);
-
-                            setAcceptedProvider({
-                                id: providerDoc.id,
-                                name: `${providerData.firstName} ${providerData.lastName}` || 'Provider',
-                                email: providerData.email || '',
-                                phone: providerData.phoneNumber || providerData.phone || '',
-                                profileImage: providerData.profileImage || '',
-                                rating: providerData.rating || 0,
-                                reviewsCount: providerData.reviewsCount || 0,
-                                distance: data.acceptedByDistance || 0
-                            });
-                            setSearchingProviders(false);
-                            setSubmitting(false);
-                            clearTimeout(timeoutId);
-                            toast.success('Provider found!');
-                        } else {
-                            console.error('❌ Provider document not found');
-                            toast.error('Provider details not found');
-                            setSearchingProviders(false);
-                            setSubmitting(false);
-                        }
-
-                        unsubscribe(); // Stop listening
-                    }
-                    // Check if no providers available
-                    else if (data?.status === 'no_providers_available' && !hasResolved) {
-                        hasResolved = true;
-                        console.log('⚠️ No providers available');
-                        setSearchingProviders(false);
-                        setSubmitting(false);
-                        setShowProviderDialog(false);
-                        toast.error('No providers available at the moment. Please try again later.');
-                        clearTimeout(timeoutId);
-                        unsubscribe();
-                    }
-                    // Check if still pending but no providers were notified
-                    else if (
-                        data?.status === 'pending' &&
-                        data?.notificationSentAt &&
-                        data?.notifiedProvidersCount === 0 &&
-                        !hasResolved
-                    ) {
-                        hasResolved = true;
-                        console.log('⚠️ No matching providers found');
-                        setSearchingProviders(false);
-                        setSubmitting(false);
-                        setShowProviderDialog(false);
-                        toast.error('No providers offer this service in your area. Please try a different service.');
-                        clearTimeout(timeoutId);
-                        unsubscribe();
-                    }
-                } catch (error) {
-                    console.error('❌ Error in listener:', error);
-                    if (!hasResolved) {
-                        toast.error('An error occurred while finding providers');
-                        setSearchingProviders(false);
-                        setSubmitting(false);
-                        setShowProviderDialog(false);
-                    }
-                }
-            },
-            (error) => {
-                console.error('❌ Snapshot listener error:', error);
-                if (!hasResolved) {
-                    toast.error('Connection error. Please check your internet and try again.');
-                    setSearchingProviders(false);
-                    setSubmitting(false);
-                    setShowProviderDialog(false);
-                }
-            }
-        );
-
-        // Auto-stop searching after 3 minutes (give cloud function time to process)
-        timeoutId = setTimeout(() => {
-            if (!hasResolved) {
-                console.log('⏰ Timeout reached - no response from providers');
-                hasResolved = true;
-                setSearchingProviders(false);
-                setSubmitting(false);
-                setShowProviderDialog(false);
-                toast.error('Search timeout. No providers responded. Please try again.');
-                unsubscribe();
-            }
-        }, 180000); // 3 minutes
-    };
-
-    const handleProceedToPayment = () => {
-        if (!acceptedProvider || !requestId) {
-            toast.error('Missing provider or request information');
-            return;
-        }
-
-        setShowProviderDialog(false);
-        navigate('/services/payment-summary', {
-            state: {
-                requestId: requestId,
-                provider: acceptedProvider,
-                cartItems: cartItems,
-                totalAmount: getTotalAmount(),
-                bookingDetails: {
-                    date: preferredDate,
-                    time: preferredTime,
-                    address: address,
-                    phone: phone,
-                    notes: additionalNotes
-                }
-            }
-        });
-    };
-
-    const handleCancelSearch = () => {
-        setShowProviderDialog(false);
-        setSearchingProviders(false);
-        setSubmitting(false);
-        setAcceptedProvider(null);
-        toast.info('Search cancelled');
     };
 
     if (loading) {
@@ -642,92 +467,6 @@ function BookServicePage() {
                     </div>
                 </div>
             </div>
-
-            {/* Provider Search Dialog */}
-            <Dialog open={showProviderDialog} onOpenChange={(open) => {
-                if (!open && searchingProviders) {
-                    // Prevent closing while searching
-                    return;
-                }
-                setShowProviderDialog(open);
-            }}>
-                <DialogContent className="sm:max-w-md">
-                    <DialogHeader>
-                        <DialogTitle>
-                            {searchingProviders ? 'Searching for Providers...' : acceptedProvider ? 'Provider Found!' : 'Search Complete'}
-                        </DialogTitle>
-                        <DialogDescription>
-                            {searchingProviders
-                                ? 'We are notifying nearby service providers. This may take a few moments.'
-                                : acceptedProvider
-                                    ? 'A provider has accepted your request!'
-                                    : 'Search completed'}
-                        </DialogDescription>
-                    </DialogHeader>
-
-                    {searchingProviders ? (
-                        <div className="space-y-4">
-                            <div className="flex flex-col items-center justify-center py-8">
-                                <Loader2 className="w-16 h-16 animate-spin text-[#FFDB58] mb-4" />
-                                <p className="text-gray-600 text-center font-medium">
-                                    Looking for available providers nearby...
-                                </p>
-                                <p className="text-sm text-gray-500 text-center mt-2">
-                                    This usually takes 30-60 seconds
-                                </p>
-                            </div>
-                            <Button
-                                variant="outline"
-                                className="w-full"
-                                onClick={handleCancelSearch}
-                            >
-                                Cancel Search
-                            </Button>
-                        </div>
-                    ) : acceptedProvider ? (
-                        <div className="space-y-4">
-                            <Card className="border-green-200 bg-green-50">
-                                <CardContent className="p-4">
-                                    <div className="flex items-start gap-4">
-                                        <Avatar className="w-16 h-16">
-                                            <AvatarImage src={acceptedProvider.profileImage} />
-                                            <AvatarFallback className="bg-green-200 text-green-700">
-                                                {acceptedProvider.name[0]}
-                                            </AvatarFallback>
-                                        </Avatar>
-                                        <div className="flex-1">
-                                            <div className="flex items-center gap-2">
-                                                <h3 className="font-bold text-lg">{acceptedProvider.name}</h3>
-                                                <CheckCircle2 className="w-5 h-5 text-green-600" />
-                                            </div>
-                                            <div className="flex items-center gap-1 mt-1">
-                                                <Star className="w-4 h-4 fill-yellow-400 text-yellow-400" />
-                                                <span className="text-sm font-semibold">{acceptedProvider.rating}</span>
-                                                <span className="text-xs text-gray-500">
-                                                    ({acceptedProvider.reviewsCount} reviews)
-                                                </span>
-                                            </div>
-                                            <p className="text-sm text-gray-600 mt-2">{acceptedProvider.phone}</p>
-                                            {acceptedProvider.distance > 0 && (
-                                                <p className="text-xs text-gray-500 mt-1">
-                                                    📍 {acceptedProvider.distance.toFixed(1)} km away
-                                                </p>
-                                            )}
-                                        </div>
-                                    </div>
-                                </CardContent>
-                            </Card>
-
-                            <Button
-                                className="w-full bg-green-600 hover:bg-green-700 text-white font-semibold"
-                                onClick={handleProceedToPayment}
-                            >
-                                Proceed to Payment
-                            </Button>
-                        </div>
-                    ) : null}
-                </DialogContent>
-            </Dialog>
         </div>
     );
 }

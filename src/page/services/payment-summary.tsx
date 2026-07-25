@@ -12,90 +12,131 @@ import {
 } from "@/components/ui/breadcrumb.tsx";
 import { Label } from "@/components/ui/label.tsx";
 import { Button } from "@/components/ui/button.tsx";
-import { useLocation, useNavigate } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { useState, useEffect } from "react";
 import { useAuth } from "@/context/auth-context";
 import { httpsCallable } from "firebase/functions";
-import { functions } from "@/config/firebase";
+import { db, functions } from "@/config/firebase";
+import { doc, getDoc } from "firebase/firestore";
 import { toast } from "sonner";
-import { Loader2 } from "lucide-react";
+import { Loader2, AlertCircle } from "lucide-react";
 import { Card, CardContent } from "@/components/ui/card";
 
-interface CartItem {
-    id: string;
+// Fee constants (single source of truth for the service payment maths).
+const VAT_PERCENTAGE = 0.075; // 7.5% VAT
+const TRANSPORT_BASE = 1000; // Base transport cost (₦)
+const TRANSPORT_PER_KM = 50; // ₦50 per km
+
+interface RequestService {
+    serviceId: string;
     serviceName: string;
+    subcategoryId: string;
     subcategoryName: string;
+    subServiceId: string;
     subServiceName: string;
     price: number;
     duration: string;
     description?: string;
 }
 
-interface BookingDetails {
-    date: string;
-    time: string;
-    address: string;
-    phone: string;
-    notes: string;
+interface PaymentRequest {
+    services: RequestService[];
+    totalAmount: number;
+    cartIds: string[];
+    acceptedByName: string;
+    acceptedByProfileImage: string;
+    acceptedByRating: number;
+    acceptedByDistance: number;
+    preferredDate: string;
+    preferredTime: string;
+    userAddress: string;
+    status: string;
+    paymentStatus: string;
 }
 
-interface Provider {
-    id: string;
-    name: string;
-    phone: string;
-    email: string;
-    profileImage?: string;
-    rating: number;
-    reviewsCount: number;
-    distance: number;
+type LoadState = "loading" | "ready" | "error";
+
+interface PaymentInitResult {
+    success: boolean;
+    authorization_url: string;
+    access_code?: string;
+    reference?: string;
 }
 
 function PaymentSummary() {
     const navigate = useNavigate();
-    const location = useLocation();
+    const [searchParams] = useSearchParams();
     const { user } = useAuth();
 
+    const requestId = searchParams.get("requestId");
+
+    const [loadState, setLoadState] = useState<LoadState>("loading");
+    const [request, setRequest] = useState<PaymentRequest | null>(null);
     const [loading, setLoading] = useState(false);
     const [promoCode, setPromoCode] = useState("");
-    const [cartItems, setCartItems] = useState<CartItem[]>([]);
-    const [totalAmount, setTotalAmount] = useState(0);
-    const [bookingDetails, setBookingDetails] = useState<BookingDetails | null>(null);
-    const [provider, setProvider] = useState<Provider | null>(null);
-    const [requestId, setRequestId] = useState<string | null>(null);
 
-    // VAT and transport calculation
-    const VAT_PERCENTAGE = 0.075; // 7.5% VAT
-    const TRANSPORT_BASE = 1000; // Base transport cost
-    const TRANSPORT_PER_KM = 50; // ₦50 per km
-
+    // Load the service request by id so the page survives a refresh (no router state).
     useEffect(() => {
-        // Get data from navigation state
-        const state = location.state as any;
-
-        if (!state || !state.cartItems || !state.requestId) {
-            toast.error("Invalid payment data");
-            navigate('/services');
+        if (!requestId) {
+            setLoadState("error");
             return;
         }
 
-        setCartItems(state.cartItems);
-        setTotalAmount(state.totalAmount);
-        setBookingDetails(state.bookingDetails);
-        setProvider(state.provider);
-        setRequestId(state.requestId);
-    }, [location.state]);
+        let active = true;
 
-    // Calculate costs
-    const bookingFee = totalAmount;
-    const transportCost = provider
-        ? TRANSPORT_BASE + (provider.distance * TRANSPORT_PER_KM)
-        : TRANSPORT_BASE;
+        (async () => {
+            try {
+                const snap = await getDoc(doc(db, "serviceRequests", requestId));
+                if (!active) return;
+
+                if (!snap.exists()) {
+                    setLoadState("error");
+                    return;
+                }
+
+                const data = snap.data();
+                // Only accepted (or already confirmed) requests can be paid for.
+                if (data.status !== "accepted" && data.status !== "confirmed") {
+                    setLoadState("error");
+                    return;
+                }
+
+                setRequest({
+                    services: data.services || [],
+                    totalAmount: data.totalAmount || 0,
+                    cartIds: data.cartIds || [],
+                    acceptedByName: data.acceptedByName || "Provider",
+                    acceptedByProfileImage: data.acceptedByProfileImage || "",
+                    acceptedByRating: data.acceptedByRating || 0,
+                    acceptedByDistance: data.acceptedByDistance || 0,
+                    preferredDate: data.preferredDate || "",
+                    preferredTime: data.preferredTime || "",
+                    userAddress: data.userAddress || data.userLocation?.address || "",
+                    status: data.status,
+                    paymentStatus: data.paymentStatus || "unpaid",
+                });
+                setLoadState("ready");
+            } catch (error) {
+                console.error("PaymentSummary: failed to load request:", error);
+                if (active) setLoadState("error");
+            }
+        })();
+
+        return () => {
+            active = false;
+        };
+    }, [requestId]);
+
+    // Calculate costs from the request's stored distance (never a recomputed guess).
+    const bookingFee = request?.totalAmount ?? 0;
+    const distance = request?.acceptedByDistance ?? 0;
+    const transportCost = TRANSPORT_BASE + distance * TRANSPORT_PER_KM;
     const subtotal = bookingFee + transportCost;
     const vat = subtotal * VAT_PERCENTAGE;
     const finalTotal = subtotal + vat;
 
     const handleProceedToCheckout = async () => {
-        if (!user || !requestId) {
+        if (!user || !requestId || !request) {
             toast.error("Please login to continue");
             return;
         }
@@ -103,44 +144,67 @@ function PaymentSummary() {
         setLoading(true);
 
         try {
-            // Call cloud function to initialize payment
-            const initializePayment = httpsCallable(functions, 'initializePayment');
+            const initializePayment = httpsCallable<
+                Record<string, unknown>,
+                PaymentInitResult
+            >(functions, "initializePayment");
 
             const result = await initializePayment({
                 requestId: requestId,
-                cartIds: cartItems.map(item => item.id),
+                cartIds: request.cartIds,
                 amount: Math.round(finalTotal), // Round to nearest naira
-                email: user.email || '',
+                email: user.email || "",
                 origin: window.location.origin, // so the function redirects back to the right site (local vs Vercel)
                 metadata: {
-                    userName: user.displayName || 'User',
-                    services: cartItems.map(item => item.subServiceName).join(', '),
-                    bookingDate: bookingDetails?.date,
-                    bookingTime: bookingDetails?.time,
-                    providerName: provider?.name,
+                    userName: user.displayName || "User",
+                    services: request.services.map((item) => item.subServiceName).join(", "),
+                    bookingDate: request.preferredDate,
+                    bookingTime: request.preferredTime,
+                    providerName: request.acceptedByName,
                     transportCost: Math.round(transportCost),
                     vat: Math.round(vat),
-                    bookingFee: bookingFee
-                }
-            }) as any;
+                    bookingFee: bookingFee,
+                },
+            });
 
             if (result.data.success) {
                 window.location.href = result.data.authorization_url;
             } else {
                 toast.error("Failed to initialize payment");
             }
-        } catch (error: any) {
-            console.error("Payment initialization error:", error);
-            toast.error(error.message || "Failed to initialize payment");
+        } catch (error) {
+            console.error("PaymentSummary: payment initialization error:", error);
+            const message = error instanceof Error ? error.message : "Failed to initialize payment";
+            toast.error(message);
         } finally {
             setLoading(false);
         }
     };
 
-    if (!cartItems.length) {
+    if (loadState === "loading") {
         return (
             <div className="flex items-center justify-center h-screen">
                 <Loader2 className="w-8 h-8 animate-spin text-[#FFDB58]" />
+            </div>
+        );
+    }
+
+    if (loadState === "error" || !request) {
+        return (
+            <div className="max-w-md mx-auto px-5 py-20 text-center">
+                <AlertCircle className="w-12 h-12 text-amber-500 mx-auto mb-4" />
+                <h2 className="text-xl font-bold text-gray-900 mb-2">
+                    We couldn't load this payment
+                </h2>
+                <p className="text-sm text-gray-500 mb-8">
+                    This request is missing, not ready for payment, or the link is invalid.
+                </p>
+                <Button
+                    className="bg-[#FFDB58] text-gray-800 hover:bg-[#E6C34F] font-semibold"
+                    onClick={() => navigate("/services")}
+                >
+                    Back to Services
+                </Button>
             </div>
         );
     }
@@ -174,34 +238,34 @@ function PaymentSummary() {
 
             <div className="max-w-2xl mx-auto">
                 {/* Service Provider Info */}
-                {provider && (
-                    <Card className="mb-6">
-                        <CardContent className="p-4">
-                            <h3 className="font-semibold mb-2">Service Provider</h3>
-                            <div className="flex items-center gap-3">
-                                <img
-                                    src={provider.profileImage || 'https://placehold.co/48x48'}
-                                    alt={provider.name}
-                                    className="w-12 h-12 rounded-full object-cover"
-                                />
-                                <div>
-                                    <p className="font-medium">{provider.name}</p>
-                                    <p className="text-sm text-gray-600">
-                                        ⭐ {provider.rating} ({provider.reviewsCount} reviews)
-                                    </p>
+                <Card className="mb-6">
+                    <CardContent className="p-4">
+                        <h3 className="font-semibold mb-2">Service Provider</h3>
+                        <div className="flex items-center gap-3">
+                            <img
+                                src={request.acceptedByProfileImage || "https://placehold.co/48x48"}
+                                alt={request.acceptedByName}
+                                className="w-12 h-12 rounded-full object-cover"
+                            />
+                            <div>
+                                <p className="font-medium">{request.acceptedByName}</p>
+                                <p className="text-sm text-gray-600">
+                                    ⭐ {request.acceptedByRating.toFixed(1)}
+                                </p>
+                                {distance > 0 && (
                                     <p className="text-xs text-gray-500">
-                                        📍 {provider.distance.toFixed(1)} km away
+                                        📍 {distance.toFixed(1)} km away
                                     </p>
-                                </div>
+                                )}
                             </div>
-                        </CardContent>
-                    </Card>
-                )}
+                        </div>
+                    </CardContent>
+                </Card>
 
                 {/* Services */}
                 <div className="mb-6">
                     <h2 className="text-xl font-bold mb-4">Services</h2>
-                    {cartItems.map((item, index) => (
+                    {request.services.map((item, index) => (
                         <Card key={index} className="mb-3">
                             <CardContent className="p-4">
                                 <div className="flex justify-between">
@@ -218,29 +282,27 @@ function PaymentSummary() {
                 </div>
 
                 {/* Booking Details */}
-                {bookingDetails && (
-                    <Card className="mb-6">
-                        <CardContent className="p-4">
-                            <h3 className="font-semibold mb-3">Booking Details</h3>
-                            <div className="space-y-2 text-sm">
-                                <div className="flex justify-between">
-                                    <span className="text-gray-600">Date:</span>
-                                    <span className="font-medium">{bookingDetails.date}</span>
-                                </div>
-                                <div className="flex justify-between">
-                                    <span className="text-gray-600">Time:</span>
-                                    <span className="font-medium">{bookingDetails.time}</span>
-                                </div>
-                                <div className="flex justify-between">
-                                    <span className="text-gray-600">Address:</span>
-                                    <span className="font-medium text-right max-w-[200px]">
-                                        {bookingDetails.address}
-                                    </span>
-                                </div>
+                <Card className="mb-6">
+                    <CardContent className="p-4">
+                        <h3 className="font-semibold mb-3">Booking Details</h3>
+                        <div className="space-y-2 text-sm">
+                            <div className="flex justify-between">
+                                <span className="text-gray-600">Date:</span>
+                                <span className="font-medium">{request.preferredDate}</span>
                             </div>
-                        </CardContent>
-                    </Card>
-                )}
+                            <div className="flex justify-between">
+                                <span className="text-gray-600">Time:</span>
+                                <span className="font-medium">{request.preferredTime}</span>
+                            </div>
+                            <div className="flex justify-between">
+                                <span className="text-gray-600">Address:</span>
+                                <span className="font-medium text-right max-w-[200px]">
+                                    {request.userAddress}
+                                </span>
+                            </div>
+                        </div>
+                    </CardContent>
+                </Card>
 
                 {/* Promo Code */}
                 <div className="mb-6">
@@ -268,11 +330,9 @@ function PaymentSummary() {
                             <div className="flex justify-between text-sm">
                                 <span className="text-gray-600">
                                     Transportation Cost
-                                    {provider && (
-                                        <span className="text-xs text-gray-500 ml-1">
-                                            (Base ₦{TRANSPORT_BASE} + {provider.distance.toFixed(1)}km × ₦{TRANSPORT_PER_KM})
-                                        </span>
-                                    )}
+                                    <span className="text-xs text-gray-500 ml-1">
+                                        (Base ₦{TRANSPORT_BASE} + {distance.toFixed(1)}km × ₦{TRANSPORT_PER_KM})
+                                    </span>
                                 </span>
                                 <span className="font-medium">₦{Math.round(transportCost).toLocaleString()}</span>
                             </div>

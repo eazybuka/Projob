@@ -31,6 +31,7 @@ import Services from "@/page/services/services.tsx";
 import ServiceDetails from "@/page/services/service-details.tsx";
 import BookServicePage from "@/page/services/book-service.tsx";
 import PaymentSummary from "@/page/services/payment-summary.tsx";
+import ServiceMatchResult from "@/page/services/service-match-result.tsx";
 import EventPage from "@/page/event/event.tsx";
 import EventDetailsPage from "@/page/event/event-details.tsx";
 import EventDetailPage from "@/page/order/event-details.tsx";
@@ -259,6 +260,7 @@ function App() {
                                 <Route index element={<Services/>} />
                                 <Route path={'book-service'} element={<BookServicePage/>}/>
                                 <Route path={'payment-summary'} element={<PaymentSummary/>}/>
+                                <Route path={'match-result/:id'} element={<ServiceMatchResult/>}/>
                                 <Route path={'service/:id'} element={<ServiceDetails/>}/>
                             </Route>
 
