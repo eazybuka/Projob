@@ -2,12 +2,44 @@ import { Header } from "@/components/ui/header.tsx";
 import { Button } from "@/components/ui/button.tsx";
 import { Card, CardContent } from "@/components/ui/card.tsx";
 import { useNavigate } from "react-router-dom";
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { useServiceProvider, updateBookingStatus } from "@/hooks/use-service-provider.tsx";
 import { toast } from "sonner";
 import { useAuth } from "@/context/auth-context.tsx";
-import { Loader2, PackageOpen, MapPin, Phone, Clock, Calendar, DollarSign, User, MessageSquare, Navigation } from "lucide-react";
+import { Loader2, PackageOpen, MapPin, Phone, Clock, Calendar, DollarSign, User, MessageSquare, Navigation, CalendarDays } from "lucide-react";
 import type { Booking } from "../../../interfaces/interfaces.ts";
+import type { Order } from "@/pages/bookings/bookings.tsx";
+import { ServicesCalendar, type ScheduledService } from "@/components/services-calendar.tsx";
+
+// Friendly labels for the calendar summary, mirroring the order detail page.
+const ORDER_STATUS_LABEL: Record<string, string> = {
+    confirmed: "Confirmed",
+    provider_en_route: "En Route",
+    service_started: "In Progress",
+    completed: "Completed",
+    approved: "Approved",
+};
+
+// Resolve the day an order is due: prefer the dueDate timestamp, fall back to the
+// preferred-date string the client picked at booking time.
+const resolveOrderDate = (order: Order): Date | null => {
+    if (order.dueDate && typeof (order.dueDate as any).toDate === "function") {
+        return (order.dueDate as any).toDate();
+    }
+    if (order.preferredDate) {
+        const d = new Date(order.preferredDate);
+        if (!isNaN(d.getTime())) return d;
+    }
+    return null;
+};
+
+// Millis of a Firestore Timestamp, tolerant of the plain { seconds } shape.
+const timestampToMillis = (ts: any): number | null => {
+    if (!ts) return null;
+    if (typeof ts.toMillis === "function") return ts.toMillis();
+    if (typeof ts.seconds === "number") return ts.seconds * 1000;
+    return null;
+};
 
 function ServiceProviderPage() {
     const navigate = useNavigate();
@@ -17,13 +49,46 @@ function ServiceProviderPage() {
 
     const {
         incomingBookings,
-        upcomingBookings,
+        awaitingPaymentBookings,
+        upcomingOrders,
         loading,
         error,
         service
     } = useServiceProvider(providerId);
 
     const [processingBookings, setProcessingBookings] = useState<{ [key: string]: boolean }>({});
+
+    // Tick on a clock so an incoming card whose expiresAt has passed disappears the
+    // instant it expires, not only when the next Firestore write re-runs the query.
+    const [nowMs, setNowMs] = useState(Date.now());
+    useEffect(() => {
+        const id = setInterval(() => setNowMs(Date.now()), 1000);
+        return () => clearInterval(id);
+    }, []);
+
+    const liveIncomingBookings = incomingBookings.filter((b) => {
+        const expMs = timestampToMillis(b.expiresAt);
+        return expMs === null || expMs > nowMs;
+    });
+
+    // Map paid, confirmed jobs into the generic shape the calendar consumes. Only
+    // orders with a resolvable date land on the calendar.
+    const scheduledServices: ScheduledService[] = upcomingOrders
+        .map((order): ScheduledService | null => {
+            const date = resolveOrderDate(order);
+            if (!date) return null;
+            return {
+                id: order.id,
+                date,
+                title: order.service?.subServiceName || order.service?.serviceName || "Service",
+                clientName: order.userName,
+                time: order.preferredTime,
+                amount: order.totalAmount,
+                status: order.orderStatus,
+                statusLabel: ORDER_STATUS_LABEL[order.orderStatus] || order.orderStatus,
+            };
+        })
+        .filter((s): s is ScheduledService => s !== null);
 
     /**
      * Handle accepting a booking
@@ -261,15 +326,47 @@ function ServiceProviderPage() {
     };
 
     /**
-     * Render upcoming booking card
+     * Render upcoming (paid) order card. Sourced from the orders collection, so the
+     * card navigates to the order's own id, which the details route loads.
      */
-    const renderUpcomingBookingCard = (booking: Booking) => {
+    const renderUpcomingOrderCard = (order: Order) => {
         return (
             <Card
-                key={booking.id}
+                key={order.id}
                 className="cursor-pointer hover:shadow-md transition-shadow"
-                onClick={() => navigate(`/bookings/services/${booking.requestId || booking.id}`)}
+                onClick={() => navigate(`/bookings/services/${order.id}`)}
             >
+                <CardContent className="p-4">
+                    <div className="flex items-center gap-3">
+                        <div className="rounded-full overflow-hidden w-10 h-10">
+                            <img
+                                src={(order as any).userProfileImage || 'https://placehold.co/40x40'}
+                                alt={order.userName}
+                                className="object-cover w-full h-full"
+                            />
+                        </div>
+                        <div className="flex-1">
+                            <p className="font-medium">{order.userName}</p>
+                            <p className="text-sm text-gray-600">{order.service?.subServiceName || 'Service'}</p>
+                            <div className="flex justify-between items-center mt-2 text-xs text-gray-500">
+                                <span>{order.preferredDate}</span>
+                                <span className="font-medium">{order.preferredTime}</span>
+                            </div>
+                        </div>
+                    </div>
+                </CardContent>
+            </Card>
+        );
+    };
+
+    /**
+     * Render a read-only "Awaiting payment" card: this provider accepted, but the
+     * user has not paid yet. No navigation and no actions — it just confirms the
+     * acceptance took effect while it waits to become a paid order.
+     */
+    const renderAwaitingPaymentCard = (booking: Booking) => {
+        return (
+            <Card key={booking.id} className="border-l-4 border-l-amber-400">
                 <CardContent className="p-4">
                     <div className="flex items-center gap-3">
                         <div className="rounded-full overflow-hidden w-10 h-10">
@@ -287,6 +384,9 @@ function ServiceProviderPage() {
                                 <span className="font-medium">{booking.time}</span>
                             </div>
                         </div>
+                        <span className="text-xs font-semibold text-amber-700 bg-amber-100 px-2 py-1 rounded-full whitespace-nowrap">
+                            Awaiting payment
+                        </span>
                     </div>
                 </CardContent>
             </Card>
@@ -385,7 +485,7 @@ function ServiceProviderPage() {
                         <Card>
                             <CardContent className="flex flex-col gap-2">
                                 <h1 className="text-xs text-start">Upcoming Bookings</h1>
-                                <p className="text-2xl text-start">{upcomingBookings.length}</p>
+                                <p className="text-2xl text-start">{upcomingOrders.length}</p>
                             </CardContent>
                         </Card>
 
@@ -404,17 +504,56 @@ function ServiceProviderPage() {
                         Add service
                     </Button>
 
+                    {/* Service Schedule — calendar of upcoming, confirmed jobs.
+                        The card hugs the calendar (w-fit) and floats with a
+                        golden-tinted shadow for depth; content is left-aligned. */}
+                    <Card className="my-6 w-fit max-w-full border-[#E6C34F]/30 shadow-[0_18px_40px_-16px_rgba(230,195,79,0.55)] transition-transform duration-300 hover:-translate-y-0.5">
+                        <CardContent className="p-6">
+                            <div className="flex items-start gap-3 mb-6 text-left">
+                                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-[#F5D97B] to-[#D9B33C] shadow-inner">
+                                    <CalendarDays className="h-5 w-5 text-white drop-shadow-sm" />
+                                </div>
+                                <div className="text-left">
+                                    <h2 className="text-lg font-semibold text-gray-900 text-left">Service Schedule</h2>
+                                    <p className="text-sm text-gray-500 text-left max-w-xs">
+                                        Days you have upcoming services. Hover a date for a summary, click to open it.
+                                    </p>
+                                </div>
+                            </div>
+
+                            {scheduledServices.length === 0 ? (
+                                <div className="flex flex-col items-start justify-center py-10 text-left">
+                                    <CalendarDays className="h-12 w-12 text-gray-300 mb-2" />
+                                    <p className="text-gray-600">No scheduled services yet</p>
+                                    <p className="text-sm text-gray-500 mt-1">
+                                        Confirmed bookings will show up on this calendar
+                                    </p>
+                                </div>
+                            ) : (
+                                <ServicesCalendar
+                                    services={scheduledServices}
+                                    onSelectService={(s) => navigate(`/bookings/services/${s.id}`)}
+                                    onSelectDay={(date) => {
+                                        // Local YYYY-MM-DD so the bookings list filters to this exact day.
+                                        const key = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+                                        navigate(`/bookings?date=${key}`);
+                                    }}
+                                />
+                            )}
+                        </CardContent>
+                    </Card>
+
                     {/* Bookings Section */}
                     <div className="w-full flex lg:flex-row flex-col gap-6 justify-between items-start py-10">
                         {/* Incoming Bookings */}
                         <div className="w-full lg:flex-[2]">
                             <div className="flex items-center justify-between mb-4">
                                 <h1 className="text-lg font-semibold">
-                                    Incoming Bookings ({incomingBookings.length})
+                                    Incoming Bookings ({liveIncomingBookings.length})
                                 </h1>
                             </div>
 
-                            {incomingBookings.length === 0 ? (
+                            {liveIncomingBookings.length === 0 ? (
                                 <Card>
                                     <CardContent className="flex flex-col items-center justify-center py-12">
                                         <PackageOpen className="h-12 w-12 text-gray-400 mb-2" />
@@ -426,40 +565,57 @@ function ServiceProviderPage() {
                                 </Card>
                             ) : (
                                 <div className="flex flex-col gap-4">
-                                    {incomingBookings.map(booking => renderIncomingBookingCard(booking))}
+                                    {liveIncomingBookings.map(booking => renderIncomingBookingCard(booking))}
                                 </div>
                             )}
                         </div>
 
-                        {/* Upcoming Bookings */}
-                        <div className="w-full lg:flex-1">
-                            <div className="flex items-center justify-between mb-4">
-                                <h1 className="text-lg font-semibold">
-                                    Upcoming Bookings ({upcomingBookings.length})
-                                </h1>
-                                {upcomingBookings.length > 0 && (
-                                    <Button
-                                        variant="link"
-                                        className="text-[#E6C34F]"
-                                        onClick={() => navigate('/bookings')}
-                                    >
-                                        View all
-                                    </Button>
-                                )}
-                            </div>
-
-                            {upcomingBookings.length === 0 ? (
-                                <Card>
-                                    <CardContent className="flex flex-col items-center justify-center py-12">
-                                        <PackageOpen className="h-12 w-12 text-gray-400 mb-2" />
-                                        <p className="text-gray-600 text-sm">No upcoming bookings</p>
-                                    </CardContent>
-                                </Card>
-                            ) : (
-                                <div className="flex flex-col gap-3">
-                                    {upcomingBookings.slice(0, 5).map(booking => renderUpcomingBookingCard(booking))}
+                        {/* Awaiting payment + Upcoming (paid) */}
+                        <div className="w-full lg:flex-1 flex flex-col gap-8">
+                            {/* Awaiting payment — accepted but not yet paid (read only) */}
+                            {awaitingPaymentBookings.length > 0 && (
+                                <div>
+                                    <div className="flex items-center justify-between mb-4">
+                                        <h1 className="text-lg font-semibold">
+                                            Awaiting payment ({awaitingPaymentBookings.length})
+                                        </h1>
+                                    </div>
+                                    <div className="flex flex-col gap-3">
+                                        {awaitingPaymentBookings.map(booking => renderAwaitingPaymentCard(booking))}
+                                    </div>
                                 </div>
                             )}
+
+                            {/* Upcoming Bookings — paid, confirmed orders */}
+                            <div>
+                                <div className="flex items-center justify-between mb-4">
+                                    <h1 className="text-lg font-semibold">
+                                        Upcoming Bookings ({upcomingOrders.length})
+                                    </h1>
+                                    {upcomingOrders.length > 0 && (
+                                        <Button
+                                            variant="link"
+                                            className="text-[#E6C34F]"
+                                            onClick={() => navigate('/bookings')}
+                                        >
+                                            View all
+                                        </Button>
+                                    )}
+                                </div>
+
+                                {upcomingOrders.length === 0 ? (
+                                    <Card>
+                                        <CardContent className="flex flex-col items-center justify-center py-12">
+                                            <PackageOpen className="h-12 w-12 text-gray-400 mb-2" />
+                                            <p className="text-gray-600 text-sm">No upcoming bookings</p>
+                                        </CardContent>
+                                    </Card>
+                                ) : (
+                                    <div className="flex flex-col gap-3">
+                                        {upcomingOrders.slice(0, 5).map(order => renderUpcomingOrderCard(order))}
+                                    </div>
+                                )}
+                            </div>
                         </div>
                     </div>
                 </>

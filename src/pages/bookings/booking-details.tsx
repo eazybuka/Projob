@@ -23,7 +23,12 @@ import {
     SheetTrigger,
 } from "@/components/ui/sheet";
 import { Badge } from "@/components/ui/badge.tsx";
-import { CheckCircle } from "lucide-react";
+import {
+    Tooltip,
+    TooltipContent,
+    TooltipTrigger,
+} from "@/components/ui/tooltip.tsx";
+import { CheckCircle, Lock } from "lucide-react";
 import type {Order} from "@/pages/bookings/bookings.tsx";
 import {useProviderLocationTracker} from "@/hooks/useProviderLocationTracker.ts";
 
@@ -65,6 +70,29 @@ const formatTimestamp = (ts: Timestamp | null | undefined): string => {
 };
 
 const formatCurrency = (n: number) => `₦${n.toLocaleString("en-NG")}`;
+
+// Resolve the order's due day: prefer the dueDate timestamp, fall back to the
+// preferred-date string the client chose at booking time.
+const resolveDueDate = (order: Order): Date | null => {
+    if (order.dueDate?.toDate) return order.dueDate.toDate();
+    if (order.preferredDate) {
+        const d = new Date(order.preferredDate);
+        if (!isNaN(d.getTime())) return d;
+    }
+    return null;
+};
+
+// Tracking is only meaningful from the service's due day onward. Jobs already in
+// motion stay trackable, and orders without a resolvable date aren't blocked.
+const isTrackingUnlocked = (order: Order): boolean => {
+    if (order.orderStatus === "provider_en_route" || order.orderStatus === "service_started") {
+        return true;
+    }
+    const due = resolveDueDate(order);
+    if (!due) return true;
+    const startOfDueDay = new Date(due.getFullYear(), due.getMonth(), due.getDate());
+    return Date.now() >= startOfDueDay.getTime();
+};
 
 const STATUS_COLOR: Record<Order["orderStatus"], string> = {
     confirmed: "bg-yellow-100 text-yellow-800",
@@ -212,6 +240,8 @@ function OrderDetailsPage() {
     }
 
     const nextStatusLabel = NEXT_STATUS_LABEL[order.orderStatus];
+    const trackingUnlocked = isTrackingUnlocked(order);
+    const dueDate = resolveDueDate(order);
 
     return (
         <div>
@@ -232,6 +262,30 @@ function OrderDetailsPage() {
             <Header
                 Title="Order Details"
                 Buttons={
+                    !trackingUnlocked ? (
+                        // Before the due day, tracking is locked to avoid confusion.
+                        <Tooltip>
+                            <TooltipTrigger asChild>
+                                {/* span wrapper so the tooltip still fires on a disabled button */}
+                                <span className="inline-block">
+                                    <Button
+                                        variant="outline"
+                                        disabled
+                                        className="border-[#FFDB58] border-2 text-[#FFDB58] opacity-60"
+                                    >
+                                        <Lock className="mr-2 h-4 w-4" />
+                                        Track Order
+                                    </Button>
+                                </span>
+                            </TooltipTrigger>
+                            <TooltipContent side="bottom">
+                                Tracking opens on the service due date
+                                {dueDate
+                                    ? ` (${dueDate.toLocaleDateString("en-GB", { day: "numeric", month: "long" })})`
+                                    : ""}
+                            </TooltipContent>
+                        </Tooltip>
+                    ) : (
                     <Sheet>
                         <SheetTrigger asChild>
                             <Button variant="outline" className="border-[#FFDB58] border-2 text-[#FFDB58]">
@@ -270,6 +324,7 @@ function OrderDetailsPage() {
                             </SheetFooter>
                         </SheetContent>
                     </Sheet>
+                    )
                 }
             />
 

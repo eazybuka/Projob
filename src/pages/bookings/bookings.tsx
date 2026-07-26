@@ -7,8 +7,9 @@ import { Button } from "@/components/ui/button.tsx";
 import { Card, CardContent } from "@/components/ui/card.tsx";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { DataTable } from "@/components/ui/table.tsx";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { useServicesColumns, useConsultationColumns, useCoursesColumns } from "@/lib/table/columns.tsx";
+import { X } from "lucide-react";
 
 export interface Order {
     id: string;
@@ -37,8 +38,23 @@ export interface Order {
     createdAt: Timestamp;
 }
 
+// Local YYYY-MM-DD key for an order's scheduled day: prefer the dueDate
+// timestamp, fall back to the preferred-date string chosen at booking time.
+const orderDayKey = (order: Order): string | null => {
+    let date: Date | null = null;
+    if (order.dueDate?.toDate) date = order.dueDate.toDate();
+    else if (order.preferredDate) {
+        const d = new Date(order.preferredDate);
+        if (!isNaN(d.getTime())) date = d;
+    }
+    if (!date) return null;
+    return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+};
+
 function OrdersPage() {
     const navigate = useNavigate();
+    const [searchParams, setSearchParams] = useSearchParams();
+    const dateFilter = searchParams.get("date"); // YYYY-MM-DD, set by the dashboard calendar
     const auth = getAuth();
     const providerId = auth.currentUser?.uid;
 
@@ -62,9 +78,27 @@ function OrdersPage() {
         return () => unsub();
     }, [providerId]);
 
-    const serviceOrders = orders.filter((o) => o.orderType === "service");
+    const allServiceOrders = orders.filter((o) => o.orderType === "service");
+    // When the dashboard calendar deep-links a day, narrow the services list to it.
+    const serviceOrders = dateFilter
+        ? allServiceOrders.filter((o) => orderDayKey(o) === dateFilter)
+        : allServiceOrders;
     const consultationOrders = orders.filter((o) => o.orderType === "consultation");
     const courseOrders = orders.filter((o) => o.orderType === "course");
+
+    // Pretty label for the active date filter banner, e.g. "12 August 2026".
+    const dateFilterLabel = (() => {
+        if (!dateFilter) return null;
+        const d = new Date(`${dateFilter}T00:00:00`);
+        if (isNaN(d.getTime())) return dateFilter;
+        return d.toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" });
+    })();
+
+    const clearDateFilter = () => {
+        const next = new URLSearchParams(searchParams);
+        next.delete("date");
+        setSearchParams(next, { replace: true });
+    };
 
     const upcoming = orders.filter((o) =>
         ["confirmed", "provider_en_route", "service_started"].includes(o.orderStatus)
@@ -112,7 +146,22 @@ function OrdersPage() {
 
             {/* Table — same tab structure as BookingsPage */}
             <div className="pt-20 overflow-hidden">
-                <h1 className="text-start text-2xl mb-4">Orders</h1>
+                <div className="flex flex-wrap items-center gap-3 mb-4">
+                    <h1 className="text-start text-2xl">Orders</h1>
+                    {dateFilterLabel && (
+                        <span className="inline-flex items-center gap-2 rounded-full bg-[#FFDB58]/20 border border-[#FFDB58] px-3 py-1 text-sm text-gray-800">
+                            Services on {dateFilterLabel}
+                            <button
+                                type="button"
+                                onClick={clearDateFilter}
+                                className="rounded-full p-0.5 hover:bg-[#FFDB58]/40 transition-colors"
+                                aria-label="Clear date filter"
+                            >
+                                <X className="h-3.5 w-3.5" />
+                            </button>
+                        </span>
+                    )}
+                </div>
                 <Tabs defaultValue="services" className="">
                     <TabsList>
                         <TabsTrigger value="services">Services</TabsTrigger>

@@ -2,15 +2,20 @@ import { useState, useEffect } from 'react';
 import {
     subscribeToServiceProvider,
     subscribeToIncomingBookings,
-    subscribeToUpcomingBookings,
+    subscribeToAwaitingPaymentBookings,
+    subscribeToProviderOrders,
     updateBookingStatus as updateBookingStatusService,
 } from '@/services/services.tsx';
 import type { Service, Booking } from "../../interfaces/interfaces.ts";
+import type { Order } from '@/pages/bookings/bookings.tsx';
 
 export const useServiceProvider = (providerId: string) => {
     const [service, setService] = useState<Service | null>(null);
     const [incomingBookings, setIncomingBookings] = useState<Booking[]>([]);
-    const [upcomingBookings, setUpcomingBookings] = useState<Booking[]>([]);
+    // Accepted but not yet paid — shown in a read-only "Awaiting payment" strip.
+    const [awaitingPaymentBookings, setAwaitingPaymentBookings] = useState<Booking[]>([]);
+    // Paid, confirmed jobs sourced from the orders collection — the real "Upcoming".
+    const [upcomingOrders, setUpcomingOrders] = useState<Order[]>([]);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState<string | null>(null);
 
@@ -22,7 +27,8 @@ export const useServiceProvider = (providerId: string) => {
 
         let unsubscribeService: (() => void) | undefined;
         let unsubscribeIncoming: (() => void) | undefined;
-        let unsubscribeUpcoming: (() => void) | undefined;
+        let unsubscribeAwaiting: (() => void) | undefined;
+        let unsubscribeOrders: (() => void) | undefined;
 
         // Subscribe to service provider document
         unsubscribeService = subscribeToServiceProvider(
@@ -45,7 +51,6 @@ export const useServiceProvider = (providerId: string) => {
         unsubscribeIncoming = subscribeToIncomingBookings(
             providerId,
             (bookings) => {
-                console.log('✅ Incoming bookings updated:', bookings);
                 setIncomingBookings(bookings);
             },
             (err) => {
@@ -54,16 +59,25 @@ export const useServiceProvider = (providerId: string) => {
             }
         );
 
-        // Subscribe to upcoming bookings (accepted status)
-
-        unsubscribeUpcoming = subscribeToUpcomingBookings(
+        // Subscribe to accepted-but-unpaid bookings (awaiting the user's payment)
+        unsubscribeAwaiting = subscribeToAwaitingPaymentBookings(
             providerId,
             (bookings) => {
-                console.log('✅ Upcoming bookings updated:', bookings);
-                setUpcomingBookings(bookings);
+                setAwaitingPaymentBookings(bookings);
             },
             (err) => {
-                console.error('❌ Error fetching upcoming bookings:', err);
+                console.error('❌ Error fetching awaiting-payment bookings:', err);
+            }
+        );
+
+        // Subscribe to paid, confirmed jobs from the orders collection (Upcoming)
+        unsubscribeOrders = subscribeToProviderOrders(
+            providerId,
+            (orders) => {
+                setUpcomingOrders(orders);
+            },
+            (err) => {
+                console.error('❌ Error fetching provider orders:', err);
             }
         );
 
@@ -71,14 +85,16 @@ export const useServiceProvider = (providerId: string) => {
         return () => {
             if (unsubscribeService) unsubscribeService();
             if (unsubscribeIncoming) unsubscribeIncoming();
-            if (unsubscribeUpcoming) unsubscribeUpcoming();
+            if (unsubscribeAwaiting) unsubscribeAwaiting();
+            if (unsubscribeOrders) unsubscribeOrders();
         };
     }, [providerId]);
 
     return {
         service,
         incomingBookings,
-        upcomingBookings,
+        awaitingPaymentBookings,
+        upcomingOrders,
         loading,
         error
     };

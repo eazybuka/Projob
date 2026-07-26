@@ -22,3 +22,14 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+# AI agent tooling / scaffolding (local only, not part of the app)
+.claude/
+.agents/
+skills-lock.json
+
+# AI context & planning docs (kept out of the app repo)
+CLAUDE.md
+AGENTS.md
+/context/
+/docs/

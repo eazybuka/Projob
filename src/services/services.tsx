@@ -10,6 +10,15 @@ import type {Service , Booking , FieldExpert} from "../../interfaces/interfaces.
 import { doc, getDoc, updateDoc, serverTimestamp , collection , query , where} from 'firebase/firestore';
 import { ref, uploadBytes, getDownloadURL } from 'firebase/storage';
 import type { UploadCourseData, Course, CourseDetailsData, Exam , UploadConsultationData, ConsultationOffering, ConsultationBooking} from '../../interfaces/interfaces.ts';
+import type { Order } from '@/pages/bookings/bookings.tsx';
+
+// Millis of a Firestore Timestamp, tolerant of the plain { seconds } shape.
+const timestampToMillis = (ts: any): number | null => {
+    if (!ts) return null;
+    if (typeof ts.toMillis === 'function') return ts.toMillis();
+    if (typeof ts.seconds === 'number') return ts.seconds * 1000;
+    return null;
+};
 
 
 
@@ -94,14 +103,22 @@ export const subscribeToIncomingBookings = (
                 bookings.push(booking);
             });
 
+            // Drop any request whose 60s window has already passed, so a provider is
+            // never offered a dead request even before the cron sweep flips its status.
+            const nowMs = Date.now();
+            const liveBookings = bookings.filter((b) => {
+                const expMs = timestampToMillis(b.expiresAt);
+                return expMs === null || expMs > nowMs;
+            });
+
             // Sort by creation time (newest first)
-            bookings.sort((a, b) => {
+            liveBookings.sort((a, b) => {
                 const timeA = a.createdAt?.seconds || 0;
                 const timeB = b.createdAt?.seconds || 0;
                 return timeB - timeA;
             });
 
-            callback(bookings);
+            callback(liveBookings);
         },
         (error) => {
             console.error('Error listening to incoming bookings:', error);
@@ -112,8 +129,11 @@ export const subscribeToIncomingBookings = (
     return unsubscribe;
 };
 
-// Subscribe to upcoming bookings (accepted bookings)
-export const subscribeToUpcomingBookings = (
+// Subscribe to "awaiting payment" bookings: this provider accepted, but the user
+// has not paid yet (subdocument status is still 'accepted'; it becomes 'confirmed'
+// once paid). Read only on the dashboard; the real paid jobs come from the orders
+// collection via subscribeToProviderOrders below.
+export const subscribeToAwaitingPaymentBookings = (
     providerId: string,
     callback: (bookings: Booking[]) => void,
     onError?: (error: Error) => void
@@ -167,6 +187,35 @@ export const subscribeToUpcomingBookings = (
         },
         (error) => {
             console.error('Error listening to upcoming bookings:', error);
+            if (onError) onError(error as Error);
+        }
+    );
+
+    return unsubscribe;
+};
+
+// Subscribe to the provider's paid, upcoming jobs from the orders collection.
+// Same source and bucket the Bookings page calls "upcoming": query by providerId
+// (single equality, no composite index) then filter the active order statuses in
+// JS. Each order is returned with its own doc id, which the details route needs.
+export const subscribeToProviderOrders = (
+    providerId: string,
+    callback: (orders: Order[]) => void,
+    onError?: (error: Error) => void
+) => {
+    const q = query(collection(db, 'orders'), where('providerId', '==', providerId));
+
+    const unsubscribe = onSnapshot(
+        q,
+        (snapshot) => {
+            const orders = snapshot.docs.map((d) => ({ id: d.id, ...d.data() } as Order));
+            const upcoming = orders.filter((o) =>
+                ['confirmed', 'provider_en_route', 'service_started'].includes(o.orderStatus)
+            );
+            callback(upcoming);
+        },
+        (error) => {
+            console.error('Error listening to provider orders:', error);
             if (onError) onError(error as Error);
         }
     );
