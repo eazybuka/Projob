@@ -11,6 +11,7 @@
 |---|---|
 | [Service match result page](#service-match-result-page) | in-progress |
 | [Booking curfew (10 PM)](#booking-curfew-10-pm) | in-progress |
+| [Order tracking, live location, and reviews](#order-tracking-live-location-and-reviews) | in-progress |
 
 ---
 
@@ -57,3 +58,25 @@ server-side so it cannot be bypassed.
   - [x] Lock `serviceRequests` creation to the backend in `firestore.rules`
 - [ ] Verify it: /check verify booking-curfew
 - [ ] Test it: /test booking-curfew
+
+---
+
+## Order tracking, live location, and reviews
+
+**Intent:** Fix the flaws in the order/booking tracking flow and make it trustworthy, then add live
+provider location tracking and user reviews with real provider and service ratings. Services only for
+now (consultations and events keep their current pages).
+
+**Done when:** Orders can only be changed through Cloud Functions (no direct client writes); a provider
+cannot mark a job started before its scheduled time; the user has a clear Approve or Report a problem
+step with an auto approve safety net; the provider's position shows as a smooth, rotating, live marker
+with Moving / Stopped / Arrived; after approval the user can rate the provider and the service and those
+ratings replace the hardcoded stars; and every state change that matters sends a push notification.
+
+- [x] Design it (spec): [0003](../specs/0003-order-tracking-reviews/index.md)
+- [x] Build it: /develop order-tracking-reviews — code in `functions/src/index.ts` (updateOrderStatus, autoApproveCompletedOrders, submitReview), `firestore.rules`, `firestore.indexes.json`, `src/page/order/{order,order-details}.tsx`, `src/page/services/{service-details,service-match-result}.tsx`, `src/components/ui/textarea.tsx`
+  - [x] Tracking lifecycle (spec 0003a): lock `orders` to backend writes, gate `service_started` to the due time, prominent Approve + Report a problem with an auto approve scheduler, and the notification audit, covers AC-U1, AC-U4
+  - [x] Live location (spec 0003b): the `liveLocations` channel and its rules, plus a smooth rotating marker with Moving / Stopped / Arrived, covers AC-U2
+  - [x] Reviews and ratings (spec 0003c): `submitReview`, aggregation into provider and catalog-service ratings, and public display, covers AC-U3
+- [ ] Verify it: /check verify order-tracking-reviews
+- [ ] Test it: /test order-tracking-reviews

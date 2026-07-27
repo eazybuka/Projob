@@ -10,7 +10,7 @@ import { Breadcrumb, BreadcrumbItem, BreadcrumbLink, BreadcrumbList, BreadcrumbP
 import { FaSearch } from "react-icons/fa";
 import { useNavigate, useParams } from "react-router-dom";
 import { db } from "@/config/firebase.ts";
-import { collection, addDoc, deleteDoc, query, where, getDocs, serverTimestamp, doc, getDoc } from "firebase/firestore";
+import { collection, addDoc, deleteDoc, query, where, getDocs, serverTimestamp, doc, getDoc, orderBy, limit, Timestamp } from "firebase/firestore";
 import { useAuth } from "@/context/auth-context";
 import { toast } from "sonner";
 
@@ -37,6 +37,17 @@ interface Service {
     serviceName: string;
     description: string;
     subcategories: Subcategory[];
+    rating: number | null;
+    reviewsCount: number;
+}
+
+interface ReviewItem {
+    id: string;
+    userName: string;
+    providerRating: number;
+    serviceRating: number;
+    comment: string;
+    createdAt: Timestamp | null;
 }
 
 interface CartItem {
@@ -61,6 +72,7 @@ function ServiceDetailsPage() {
     const [loading, setLoading] = useState(false);
     const [fetchingService, setFetchingService] = useState(true);
     const [service, setService] = useState<Service | null>(null);
+    const [reviews, setReviews] = useState<ReviewItem[]>([]);
     const navigate = useNavigate();
     const { id: serviceId } = useParams();
     const { user } = useAuth();
@@ -86,8 +98,11 @@ function ServiceDetailsPage() {
                     image:data?.image || '',
                     serviceName: data.serviceName || '',
                     description: data.description || '',
-                    subcategories: data.subcategories || []
+                    subcategories: data.subcategories || [],
+                    rating: typeof data.rating === 'number' ? data.rating : null,
+                    reviewsCount: data.serviceRatingCount || 0,
                 } as Service);
+                fetchReviews();
             } else {
                 toast.error('Service not found');
                 navigate('/services');
@@ -98,6 +113,25 @@ function ServiceDetailsPage() {
             navigate('/services');
         } finally {
             setFetchingService(false);
+        }
+    };
+
+    // Load the public reviews for this catalog service (most recent first).
+    const fetchReviews = async () => {
+        if (!serviceId) return;
+        try {
+            const q = query(
+                collection(db, "reviews"),
+                where("serviceId", "==", serviceId),
+                orderBy("createdAt", "desc"),
+                limit(20),
+            );
+            const snap = await getDocs(q);
+            setReviews(snap.docs.map((d) => ({ id: d.id, ...d.data() } as ReviewItem)));
+        } catch (error) {
+            // The review list is an enhancement; a missing index or read error must
+            // not break the page, so we log and show the page without it.
+            console.error("Error fetching reviews:", error);
         }
     };
 
@@ -328,8 +362,12 @@ function ServiceDetailsPage() {
                                 <div className="flex items-center gap-2">
                                     <div className="flex items-center gap-1 bg-white/20 backdrop-blur-sm px-3 py-1.5 rounded-full">
                                         <Star className="w-5 h-5 fill-yellow-400 text-yellow-400" />
-                                        <span className="font-semibold text-lg">4.9</span>
-                                        <span className="text-sm opacity-90">(768 reviews)</span>
+                                        <span className="font-semibold text-lg">
+                                            {service.rating != null ? service.rating.toFixed(1) : "New"}
+                                        </span>
+                                        <span className="text-sm opacity-90">
+                                            ({service.reviewsCount} {service.reviewsCount === 1 ? "review" : "reviews"})
+                                        </span>
                                     </div>
                                 </div>
                             </div>
@@ -437,6 +475,41 @@ function ServiceDetailsPage() {
                                                         )}
                                                     </div>
                                                 )}
+                                            </CardContent>
+                                        </Card>
+                                    ))}
+                                </div>
+                            )}
+                        </div>
+
+                        {/* Reviews */}
+                        <div className="p-4 md:p-6 bg-white border-t border-amber-100">
+                            <div className="flex items-center gap-2 mb-4">
+                                <h2 className="text-2xl font-bold text-gray-800">Reviews</h2>
+                                {service.reviewsCount > 0 && (
+                                    <span className="inline-flex items-center gap-1 text-sm font-semibold text-gray-700">
+                                        <Star className="w-4 h-4 fill-yellow-400 text-yellow-400" />
+                                        {service.rating != null ? service.rating.toFixed(1) : "—"}
+                                        <span className="font-normal text-gray-500">({service.reviewsCount})</span>
+                                    </span>
+                                )}
+                            </div>
+
+                            {reviews.length === 0 ? (
+                                <p className="text-gray-500 py-4">No reviews yet. Be the first to book and rate this service.</p>
+                            ) : (
+                                <div className="space-y-3">
+                                    {reviews.map((r) => (
+                                        <Card key={r.id} className="border border-amber-100">
+                                            <CardContent className="p-4">
+                                                <div className="flex items-center justify-between gap-2 mb-1">
+                                                    <span className="font-semibold text-gray-800">{r.userName || "Anonymous"}</span>
+                                                    <span className="inline-flex items-center gap-1 text-sm font-semibold text-gray-700">
+                                                        <Star className="w-4 h-4 fill-yellow-400 text-yellow-400" />
+                                                        {r.serviceRating}
+                                                    </span>
+                                                </div>
+                                                {r.comment && <p className="text-sm text-gray-600">{r.comment}</p>}
                                             </CardContent>
                                         </Card>
                                     ))}

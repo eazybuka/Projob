@@ -477,7 +477,15 @@ function ServiceMatchResult() {
                                     longitude: p.location.longitude,
                                 });
                             }
-                            setReviewsCount(p.reviewsCount || 0);
+                            // Prefer the provider's real aggregated rating (written by
+                            // submitReview) over the acceptedByRating snapshot copied at
+                            // accept time. Fall back to the snapshot for legacy providers.
+                            if (typeof p.rating === "number") {
+                                setRequest((prev) =>
+                                    prev ? { ...prev, provider: { ...prev.provider, rating: p.rating } } : prev
+                                );
+                            }
+                            setReviewsCount(p.ratingCount ?? p.reviewsCount ?? 0);
                         }
                     } catch (error) {
                         // The map pin and review count are enhancements; a failure here must

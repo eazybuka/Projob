@@ -20,7 +20,7 @@ firestore.settings({
 });
 
 
-const DEMO_MODE = true;
+const DEMO_MODE = false;
 
 // Maximum straight-line distance (km) a provider may be from the user and still
 // be notified about a request. Providers farther than this are considered
@@ -52,23 +52,46 @@ function resolveCallbackUrl(requestedOrigin?: string): string {
     return `${chosen}/payment/callback`;
 }
 
+// Payment reminder cadence after a provider accepts. Two nudges then a hard
+// cancel: reminder 1, reminder 2, then release the provider. The *_TEXT values
+// are the time the user still has left at each reminder (expiry minus milestone).
 const TIMING = DEMO_MODE
     ? {
-        PAYMENT_WARNING_AFTER_MS: 2 * 60 * 1000,
+        // Short timings for local testing (1 min, 2 min, cancel at 3 min).
+        PAYMENT_REMINDER_1_AFTER_MS: 1 * 60 * 1000,
+        PAYMENT_REMINDER_2_AFTER_MS: 2 * 60 * 1000,
         PAYMENT_EXPIRY_AFTER_MS: 3 * 60 * 1000,
-        PAYMENT_WARNING_TEXT: "1 minute",
+        PAYMENT_REMINDER_1_TEXT: "2 minutes",
+        PAYMENT_REMINDER_2_TEXT: "1 minute",
         PROVIDER_REMINDER_BEFORE_MS: 5 * 60 * 1000,
         SCHEDULER_PAYMENT: "every 1 minutes",
         SCHEDULER_REMINDER: "every 2 minutes",
+        // Auto-approve a completed order after this long with no user action.
+        AUTO_APPROVE_AFTER_MS: 3 * 60 * 1000,
+        SCHEDULER_AUTO_APPROVE: "every 1 minutes",
     }
     : {
-        PAYMENT_WARNING_AFTER_MS: 20 * 60 * 1000,
+        // Real production cadence: remind at 10 min, again at 20 min, cancel at 30 min.
+        PAYMENT_REMINDER_1_AFTER_MS: 10 * 60 * 1000,
+        PAYMENT_REMINDER_2_AFTER_MS: 20 * 60 * 1000,
         PAYMENT_EXPIRY_AFTER_MS: 30 * 60 * 1000,
-        PAYMENT_WARNING_TEXT: "10 minutes",
+        PAYMENT_REMINDER_1_TEXT: "20 minutes",
+        PAYMENT_REMINDER_2_TEXT: "10 minutes",
         PROVIDER_REMINDER_BEFORE_MS: 30 * 60 * 1000,
         SCHEDULER_PAYMENT: "every 2 minutes",
         SCHEDULER_REMINDER: "every 15 minutes",
+        // Auto-approve a completed order after 24h with no user action.
+        AUTO_APPROVE_AFTER_MS: 24 * 60 * 60 * 1000,
+        SCHEDULER_AUTO_APPROVE: "every 15 minutes",
     };
+
+// How early before its scheduled dueDate a provider may mark a job "started".
+// Not demo-dependent: a fixed grace so a provider a few minutes early is not blocked.
+const SERVICE_START_GRACE_MS = 15 * 60 * 1000;
+
+// The admin account that receives dispute alerts. Mirrors the isAdmin() uid in
+// firestore.rules; keep the two in sync.
+const ADMIN_UID = "hrYD5ThwGlR43wNRQtR9hG0Dsv13";
 
 // =============================================================================
 // 📋 STATUS REFERENCE
@@ -404,7 +427,10 @@ export const notifyNearbyProviders = onDocumentCreated(
                     status: "pending",
                     paymentStatus: "unpaid",
                     createdAt: admin.firestore.FieldValue.serverTimestamp(),
-                    expiresAt: admin.firestore.Timestamp.fromDate(new Date(Date.now() + 30 * 60 * 1000)),
+                    // 60 seconds: an unaccepted request should fail fast for a live
+                    // dispatch feel. autoExpireRequests sweeps these once a minute and
+                    // the provider client also drops any card past its expiresAt.
+                    expiresAt: admin.firestore.Timestamp.fromDate(new Date(Date.now() + 60 * 1000)),
                 };
 
                 providerRequests.push(
@@ -505,6 +531,10 @@ export const notifyUserOnAcceptance = onDocumentUpdated(
                 acceptedByDistance: afterData.distance || 0,
                 acceptedAt: admin.firestore.FieldValue.serverTimestamp(),
                 updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+                // paymentReminderCount drives the reminder milestones (0 = none sent,
+                // 1 = 10-min reminder sent, 2 = 20-min reminder sent). The legacy
+                // paymentReminderSent boolean is kept one release for in-flight docs.
+                paymentReminderCount: 0,
                 paymentReminderSent: false,
                 paymentReminderSentAt: null,
             });
@@ -547,10 +577,12 @@ export const notifyUserOnAcceptance = onDocumentUpdated(
 // FUNCTION 3: Auto-expire old incoming booking requests
 // =============================================================================
 export const autoExpireRequests = onSchedule(
-    { schedule: "every 5 minutes", region: "us-central1", timeZone: "Africa/Lagos" },
+    { schedule: "every 1 minutes", region: "us-central1", timeZone: "Africa/Lagos" },
     async () => {
         try {
             const now = admin.firestore.Timestamp.now();
+
+            // 1) Expire stale pending provider copies whose 60s window has passed.
             const expiredSnapshot = await firestore
                 .collectionGroup("incomingBookings")
                 .where("status", "==", "pending")
@@ -560,12 +592,78 @@ export const autoExpireRequests = onSchedule(
             const updates = expiredSnapshot.docs.map((doc) =>
                 doc.ref.update({
                     status: "expired",
-                    expiredReason: "Request timed out (30 minutes)",
+                    expiredReason: "Request timed out (no acceptance)",
                     expiredAt: admin.firestore.FieldValue.serverTimestamp(),
                     updatedAt: admin.firestore.FieldValue.serverTimestamp(),
                 })
             );
             await Promise.all(updates);
+
+            // 2) Sweep parent serviceRequests still "pending" ~60s+ after creation.
+            //    createdAt is stamped synchronously in createServiceRequest, so it is
+            //    always present; notificationSentAt is written later and may be absent,
+            //    so it is not the source of truth here. This absorbs the old
+            //    notifyUserNoProviders trigger, which never fired reliably.
+            const staleThreshold = admin.firestore.Timestamp.fromMillis(Date.now() - 60 * 1000);
+            const stalePendingSnapshot = await firestore
+                .collection("serviceRequests")
+                .where("status", "==", "pending")
+                .where("createdAt", "<=", staleThreshold)
+                .get();
+
+            for (const reqDoc of stalePendingSnapshot.docs) {
+                const requestId = reqDoc.id;
+                const data = reqDoc.data();
+
+                // Already handled (also guards two overlapping sweep runs).
+                if (data.noProvidersNotificationSent === true) continue;
+
+                // Load-bearing re-check: a provider may have accepted in the last
+                // second while their notifyUserOnAcceptance trigger is still
+                // propagating. Never cancel a request any copy has accepted/confirmed.
+                const acceptedSnapshot = await firestore
+                    .collectionGroup("incomingBookings")
+                    .where("requestId", "==", requestId)
+                    .where("status", "in", ["accepted", "confirmed"])
+                    .limit(1)
+                    .get();
+                if (!acceptedSnapshot.empty) continue;
+
+                // Move any still-pending provider copies to expired.
+                const pendingCopies = await firestore
+                    .collectionGroup("incomingBookings")
+                    .where("requestId", "==", requestId)
+                    .where("status", "==", "pending")
+                    .get();
+                await Promise.all(
+                    pendingCopies.docs.map((d) =>
+                        d.ref.update({
+                            status: "expired",
+                            expiredReason: "No provider accepted in time",
+                            expiredAt: admin.firestore.FieldValue.serverTimestamp(),
+                            updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+                        })
+                    )
+                );
+
+                // Notify the user once.
+                const userDoc = await firestore.collection("users").doc(data.userId).get();
+                const userData = userDoc.data();
+                if (userData?.fcmToken) {
+                    await sendPushNotification(
+                        data.userId, userData.fcmToken,
+                        "⏰ No Provider Available",
+                        "No providers are currently available for your request. Please try again later.",
+                        { requestId, type: "no_providers_available", click_action: "OPEN_SERVICE_REQUEST" }
+                    );
+                }
+
+                await reqDoc.ref.update({
+                    status: "no_providers_available",
+                    noProvidersNotificationSent: true,
+                    updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+                });
+            }
         } catch (error) {
             logger.error("❌ autoExpireRequests error:", error);
             throw error;
@@ -576,51 +674,16 @@ export const autoExpireRequests = onSchedule(
 // =============================================================================
 // FUNCTION 4: Notify user if no provider accepts within timeout
 // =============================================================================
+// Neutered: the no-provider timeout now lives in autoExpireRequests (the
+// scheduled sweep), which fires reliably ~60s after createdAt. This trigger
+// gated on time since notificationSentAt, but nothing updates the request again
+// after it is stamped, so the gate was never satisfied and the branch never
+// fired on its own. Kept as a no-op export (not deleted) so `firebase deploy`
+// does not prompt to confirm a function deletion.
 export const notifyUserNoProviders = onDocumentUpdated(
     { document: "serviceRequests/{requestId}", region: "us-central1" },
-    async (event) => {
-        const beforeData = event.data?.before.data();
-        const afterData = event.data?.after.data();
-        if (!beforeData || !afterData || !event.data) return;
-
-        const requestId = event.params.requestId;
-        if (afterData.status !== "pending" || !afterData.notificationSentAt) return;
-        if (afterData.noProvidersNotificationSent === true) return;
-
-        try {
-            const notificationTime = afterData.notificationSentAt.toDate();
-            const tenMinutesAgo = new Date(Date.now() - 2 * 60 * 1000);
-            if (notificationTime > tenMinutesAgo) return;
-
-            const acceptedSnapshot = await firestore
-                .collectionGroup("incomingBookings")
-                .where("requestId", "==", requestId)
-                .where("status", "==", "accepted")
-                .limit(1)
-                .get();
-
-            if (!acceptedSnapshot.empty) return;
-
-            const userDoc = await firestore.collection("users").doc(afterData.userId).get();
-            const userData = userDoc.data();
-
-            if (userData?.fcmToken) {
-                await sendPushNotification(
-                    afterData.userId, userData.fcmToken,
-                    "⏰ No Provider Available",
-                    "No providers are currently available for your request. Please try again later.",
-                    { requestId, type: "no_providers_available", click_action: "OPEN_SERVICE_REQUEST" }
-                );
-            }
-
-            await event.data.after.ref.update({
-                noProvidersNotificationSent: true,
-                status: "no_providers_available",
-                updatedAt: admin.firestore.FieldValue.serverTimestamp(),
-            });
-        } catch (error) {
-            logger.error("❌ notifyUserNoProviders error:", error);
-        }
+    async () => {
+        return;
     }
 );
 
@@ -632,91 +695,114 @@ export const enforcePaymentTimeout = onSchedule(
     async () => {
         const now = Date.now();
 
-        const warningThreshold = admin.firestore.Timestamp.fromMillis(now - TIMING.PAYMENT_WARNING_AFTER_MS);
-        const needsReminderSnapshot = await firestore
+        // One query for everything past the first milestone: accepted + unpaid +
+        // acceptedAt at least PAYMENT_REMINDER_1_AFTER_MS ago. Then branch per doc
+        // by elapsed time and the reminder count so each milestone fires once.
+        const firstMilestone = admin.firestore.Timestamp.fromMillis(now - TIMING.PAYMENT_REMINDER_1_AFTER_MS);
+        const snapshot = await firestore
             .collection("serviceRequests")
             .where("status", "==", "accepted")
             .where("paymentStatus", "==", "unpaid")
-            .where("paymentReminderSent", "==", false)
-            .where("acceptedAt", "<=", warningThreshold)
+            .where("acceptedAt", "<=", firstMilestone)
             .get();
 
-        for (const doc of needsReminderSnapshot.docs) {
-            const data = doc.data();
-            const userDoc = await firestore.collection("users").doc(data.userId).get();
-            const userData = userDoc.data();
-
-            if (userData?.fcmToken) {
-                await sendPushNotification(
-                    data.userId, userData.fcmToken,
-                    "⏰ Payment Reminder",
-                    `Please complete payment — you have ${TIMING.PAYMENT_WARNING_TEXT} remaining or it will be cancelled.`,
-                    { requestId: doc.id, type: "payment_reminder", click_action: "OPEN_PAYMENT" }
-                );
-            }
-
-            await doc.ref.update({
-                paymentReminderSent: true,
-                paymentReminderSentAt: admin.firestore.FieldValue.serverTimestamp(),
-                updatedAt: admin.firestore.FieldValue.serverTimestamp(),
-            });
-        }
-
-        const cancelThreshold = admin.firestore.Timestamp.fromMillis(now - TIMING.PAYMENT_EXPIRY_AFTER_MS);
-        const overdueSnapshot = await firestore
-            .collection("serviceRequests")
-            .where("status", "==", "accepted")
-            .where("paymentStatus", "==", "unpaid")
-            .where("paymentReminderSent", "==", true)
-            .where("acceptedAt", "<=", cancelThreshold)
-            .get();
-
-        for (const doc of overdueSnapshot.docs) {
+        for (const doc of snapshot.docs) {
             const data = doc.data();
             const requestId = doc.id;
 
-            await doc.ref.update({
-                status: "cancelled",
-                paymentStatus: "unpaid",
-                cancelledReason: "Payment not completed within time limit",
-                cancelledAt: admin.firestore.FieldValue.serverTimestamp(),
-                updatedAt: admin.firestore.FieldValue.serverTimestamp(),
-            });
+            const acceptedAtMs = data.acceptedAt?.toMillis?.();
+            if (typeof acceptedAtMs !== "number") continue;
+            const elapsed = now - acceptedAtMs;
 
-            if (data.acceptedBy) {
-                await firestore.collection("users").doc(data.acceptedBy)
-                    .collection("incomingBookings").doc(requestId)
-                    .update({
-                        status: "cancelled",
-                        paymentStatus: "unpaid",
-                        cancelledReason: "User did not complete payment",
-                        cancelledAt: admin.firestore.FieldValue.serverTimestamp(),
-                        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
-                    });
-            }
+            // Missing count reads as 0; a legacy paymentReminderSent === true counts
+            // as 1 so in-flight docs are not re-reminded from zero.
+            const count = typeof data.paymentReminderCount === "number"
+                ? data.paymentReminderCount
+                : (data.paymentReminderSent === true ? 1 : 0);
 
-            const userDoc = await firestore.collection("users").doc(data.userId).get();
-            const userData = userDoc.data();
-            if (userData?.fcmToken) {
-                await sendPushNotification(data.userId, userData.fcmToken, "❌ Booking Cancelled",
-                    "Your booking has been cancelled because payment was not completed in time.",
-                    { requestId, type: "booking_cancelled_no_payment", click_action: "OPEN_HOME" }
-                );
-            }
+            // Cancel at the expiry milestone: release the provider, notify both sides.
+            if (elapsed >= TIMING.PAYMENT_EXPIRY_AFTER_MS) {
+                await doc.ref.update({
+                    status: "cancelled",
+                    paymentStatus: "unpaid",
+                    cancelledReason: "Payment not completed within time limit",
+                    cancelledAt: admin.firestore.FieldValue.serverTimestamp(),
+                    updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+                });
 
-            if (data.acceptedBy) {
-                const providerDoc = await firestore.collection("users").doc(data.acceptedBy).get();
-                const providerData = providerDoc.data();
-                if (providerData?.fcmToken) {
-                    await sendPushNotification(data.acceptedBy, providerData.fcmToken, "❌ Booking Cancelled",
-                        "A booking has been cancelled because the customer did not complete payment.",
+                if (data.acceptedBy) {
+                    await firestore.collection("users").doc(data.acceptedBy)
+                        .collection("incomingBookings").doc(requestId)
+                        .update({
+                            status: "cancelled",
+                            paymentStatus: "unpaid",
+                            cancelledReason: "User did not complete payment",
+                            cancelledAt: admin.firestore.FieldValue.serverTimestamp(),
+                            updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+                        });
+                }
+
+                const userDoc = await firestore.collection("users").doc(data.userId).get();
+                const userData = userDoc.data();
+                if (userData?.fcmToken) {
+                    await sendPushNotification(data.userId, userData.fcmToken, "❌ Booking Cancelled",
+                        "Your booking has been cancelled because payment was not completed in time.",
                         { requestId, type: "booking_cancelled_no_payment", click_action: "OPEN_HOME" }
                     );
                 }
+
+                if (data.acceptedBy) {
+                    const providerDoc = await firestore.collection("users").doc(data.acceptedBy).get();
+                    const providerData = providerDoc.data();
+                    if (providerData?.fcmToken) {
+                        await sendPushNotification(data.acceptedBy, providerData.fcmToken, "❌ Booking Cancelled",
+                            "A booking has been cancelled because the customer did not complete payment.",
+                            { requestId, type: "booking_cancelled_no_payment", click_action: "OPEN_HOME" }
+                        );
+                    }
+                }
+                continue;
+            }
+
+            // Second reminder at ~20 min: only if not already sent (count < 2).
+            if (elapsed >= TIMING.PAYMENT_REMINDER_2_AFTER_MS && count < 2) {
+                await sendPaymentReminder(data.userId, requestId, TIMING.PAYMENT_REMINDER_2_TEXT);
+                await doc.ref.update({
+                    paymentReminderCount: 2,
+                    paymentReminderSent: true,
+                    paymentReminderSentAt: admin.firestore.FieldValue.serverTimestamp(),
+                    updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+                });
+                continue;
+            }
+
+            // First reminder at ~10 min: only if none sent yet (count < 1).
+            if (elapsed >= TIMING.PAYMENT_REMINDER_1_AFTER_MS && count < 1) {
+                await sendPaymentReminder(data.userId, requestId, TIMING.PAYMENT_REMINDER_1_TEXT);
+                await doc.ref.update({
+                    paymentReminderCount: 1,
+                    paymentReminderSent: true,
+                    paymentReminderSentAt: admin.firestore.FieldValue.serverTimestamp(),
+                    updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+                });
+                continue;
             }
         }
     }
 );
+
+// Send one payment reminder push to the user, telling them how long they have left.
+async function sendPaymentReminder(userId: string, requestId: string, remainingText: string): Promise<void> {
+    const userDoc = await firestore.collection("users").doc(userId).get();
+    const userData = userDoc.data();
+    if (!userData?.fcmToken) return;
+    await sendPushNotification(
+        userId, userData.fcmToken,
+        "⏰ Payment Reminder",
+        `Please complete payment — you have ${remainingText} remaining or it will be cancelled.`,
+        { requestId, type: "payment_reminder", click_action: "OPEN_PAYMENT" }
+    );
+}
 
 // =============================================================================
 // FUNCTION 6: Provider Service Reminder
@@ -1142,6 +1228,15 @@ export const verifyPayment = onCall(
 );
 
 
+// The only writer of orders.orderStatus. Orders are backend-write-only (see
+// firestore.rules), so every gate below is the single enforced path — the
+// provider and client apps must call this callable, they cannot write orders.
+//
+// State machine (see spec 0003 shared contract):
+//   confirmed → provider_en_route → service_started → completed → approved
+//                                                      completed → disputed
+// Ownership: provider drives en_route/started/completed; client drives
+// approved/disputed, and only from completed.
 export const updateOrderStatus = onCall(
     { region: "us-central1" },
     async (request) => {
@@ -1149,12 +1244,12 @@ export const updateOrderStatus = onCall(
             if (!request.auth) throw new Error("User must be authenticated");
 
             const callerId = request.auth.uid;
-            const { orderId, newStatus } = request.data;
+            const { orderId, newStatus, disputeReason } = request.data;
 
             if (!orderId || !newStatus) throw new Error("orderId and newStatus are required");
 
             const PROVIDER_STATUSES = ["provider_en_route", "service_started", "completed"];
-            const CLIENT_STATUSES = ["approved"];
+            const CLIENT_STATUSES = ["approved", "disputed"];
             const ALL_VALID = [...PROVIDER_STATUSES, ...CLIENT_STATUSES];
 
             if (!ALL_VALID.includes(newStatus)) {
@@ -1165,30 +1260,60 @@ export const updateOrderStatus = onCall(
             if (!orderDoc.exists) throw new Error("Order not found");
 
             const orderData = orderDoc.data()!;
+            const currentStatus = orderData.orderStatus;
 
+            // Authorization by acting party.
             if (PROVIDER_STATUSES.includes(newStatus) && orderData.providerId !== callerId) {
                 throw new Error("Unauthorized: only the assigned provider can update this order");
             }
-
             if (CLIENT_STATUSES.includes(newStatus) && orderData.userId !== callerId) {
-                throw new Error("Unauthorized: only the client can approve the order");
+                throw new Error("Unauthorized: only the client can approve or dispute the order");
             }
 
-            // Update status + stamp the history entry
-            await firestore.collection("orders").doc(orderId).update({
+            // Status may only advance along the state machine; reject any other jump.
+            const VALID_TRANSITIONS: Record<string, string[]> = {
+                confirmed: ["provider_en_route"],
+                provider_en_route: ["service_started"],
+                service_started: ["completed"],
+                completed: ["approved", "disputed"],
+            };
+            const allowedNext = VALID_TRANSITIONS[currentStatus] || [];
+            if (!allowedNext.includes(newStatus)) {
+                throw new Error(
+                    `Invalid transition: ${currentStatus} → ${newStatus}`
+                );
+            }
+
+            // Due-time gate on service_started: a provider may not mark a job started
+            // before its scheduled dueDate (minus a fixed grace). Fails open with a
+            // warning when dueDate is null (a parse failure upstream) rather than
+            // blocking a real job over a missing timestamp.
+            if (newStatus === "service_started") {
+                const dueMs = orderData.dueDate?.toMillis?.();
+                if (typeof dueMs !== "number") {
+                    logger.warn(`⚠️ Order ${orderId} has no dueDate; allowing service_started (gate fails open).`);
+                } else if (Date.now() < dueMs - SERVICE_START_GRACE_MS) {
+                    throw new Error("Too early: this service cannot be started before its scheduled time.");
+                }
+            }
+
+            // Build the update. Dispute carries a reason and stamps disputedAt so the
+            // auto-approve scheduler leaves it alone.
+            const updatePayload: Record<string, any> = {
                 orderStatus: newStatus,
                 [`statusHistory.${newStatus}`]: admin.firestore.FieldValue.serverTimestamp(),
                 updatedAt: admin.firestore.FieldValue.serverTimestamp(),
-            });
+            };
+            if (newStatus === "disputed") {
+                updatePayload.disputeReason = (typeof disputeReason === "string" && disputeReason.trim())
+                    ? disputeReason.trim()
+                    : "No reason provided";
+                updatePayload.disputedAt = admin.firestore.FieldValue.serverTimestamp();
+            }
 
-            // Notify the other party
-            const notifyUserId = PROVIDER_STATUSES.includes(newStatus)
-                ? orderData.userId
-                : orderData.providerId;
+            await firestore.collection("orders").doc(orderId).update(updatePayload);
 
-            const notifyUserDoc = await firestore.collection("users").doc(notifyUserId).get();
-            const notifyUserData = notifyUserDoc.data();
-
+            // Notify the party who needs to know (see the notification matrix in 0003a).
             const statusMessages: Record<string, { title: string; body: string }> = {
                 provider_en_route: {
                     title: "🚗 Provider On The Way!",
@@ -1206,7 +1331,19 @@ export const updateOrderStatus = onCall(
                     title: "🎉 Order Approved!",
                     body: `${orderData.userName} approved the service. Great work!`,
                 },
+                disputed: {
+                    title: "⚠️ Problem Reported",
+                    body: `${orderData.userName} reported a problem with the service. Please review.`,
+                },
             };
+
+            // Provider statuses notify the client; approved/disputed notify the provider.
+            const notifyUserId = PROVIDER_STATUSES.includes(newStatus)
+                ? orderData.userId
+                : orderData.providerId;
+
+            const notifyUserDoc = await firestore.collection("users").doc(notifyUserId).get();
+            const notifyUserData = notifyUserDoc.data();
 
             if (notifyUserData?.fcmToken && statusMessages[newStatus]) {
                 await sendPushNotification(
@@ -1216,6 +1353,23 @@ export const updateOrderStatus = onCall(
                     statusMessages[newStatus].body,
                     { orderId, type: "order_status_update", newStatus, click_action: "OPEN_ORDER_DETAILS" }
                 );
+            }
+
+            // A dispute also alerts the admin, so it never sits unseen.
+            if (newStatus === "disputed") {
+                const adminDoc = await firestore.collection("users").doc(ADMIN_UID).get();
+                const adminToken = adminDoc.data()?.fcmToken;
+                if (adminToken) {
+                    await sendPushNotification(
+                        ADMIN_UID,
+                        adminToken,
+                        "⚠️ Order Disputed",
+                        `Order ${orderId} was disputed by ${orderData.userName}.`,
+                        { orderId, type: "order_disputed", click_action: "OPEN_ORDER_DETAILS" }
+                    );
+                } else {
+                    logger.warn(`⚠️ Dispute on order ${orderId}: admin has no fcmToken, alert skipped.`);
+                }
             }
 
             logger.log(`✅ Order ${orderId} → ${newStatus} by ${callerId}`);
@@ -1229,6 +1383,200 @@ export const updateOrderStatus = onCall(
 );
 
 
+// Auto-approve safety net: a completed order the user never acts on must not hang
+// the provider's payout forever. Approves orders that sat in `completed` past
+// AUTO_APPROVE_AFTER_MS with no user action, setting autoApproved: true. Each order
+// is re-read inside a transaction and only written if it is STILL completed, so a
+// dispute that lands after the query cannot be stomped back to approved.
+export const autoApproveCompletedOrders = onSchedule(
+    { schedule: TIMING.SCHEDULER_AUTO_APPROVE, region: "us-central1", timeZone: "Africa/Lagos" },
+    async () => {
+        const now = Date.now();
+        const threshold = now - TIMING.AUTO_APPROVE_AFTER_MS;
+
+        // Single-equality query (no index needed); the age filter is applied in code
+        // against statusHistory.completed.
+        const snapshot = await firestore
+            .collection("orders")
+            .where("orderStatus", "==", "completed")
+            .get();
+
+        for (const docSnap of snapshot.docs) {
+            const data = docSnap.data();
+            const completedMs = data.statusHistory?.completed?.toMillis?.();
+            if (typeof completedMs !== "number") continue;
+            if (completedMs > threshold) continue; // not old enough yet
+
+            let approved = false;
+            try {
+                await firestore.runTransaction(async (tx) => {
+                    const fresh = await tx.get(docSnap.ref);
+                    if (!fresh.exists) return;
+                    // Re-check inside the transaction: a late approve/dispute wins.
+                    if (fresh.data()!.orderStatus !== "completed") return;
+                    tx.update(docSnap.ref, {
+                        orderStatus: "approved",
+                        autoApproved: true,
+                        "statusHistory.approved": admin.firestore.FieldValue.serverTimestamp(),
+                        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+                    });
+                    approved = true;
+                });
+            } catch (error: any) {
+                logger.error(`❌ autoApprove failed for order ${docSnap.id}:`, error.message);
+                continue;
+            }
+
+            if (!approved) continue;
+            logger.log(`✅ Order ${docSnap.id} auto-approved after window.`);
+
+            // Notify both parties that the order auto-approved.
+            const targets = [
+                { uid: data.userId, body: "Your order was automatically approved after the review window." },
+                { uid: data.providerId, body: `${data.userName || "The customer"}'s order auto-approved. Payment will be released.` },
+            ];
+            for (const t of targets) {
+                if (!t.uid) continue;
+                const uDoc = await firestore.collection("users").doc(t.uid).get();
+                const token = uDoc.data()?.fcmToken;
+                if (token) {
+                    await sendPushNotification(
+                        t.uid, token,
+                        "✅ Order Auto-Approved",
+                        t.body,
+                        { orderId: docSnap.id, type: "order_auto_approved", click_action: "OPEN_ORDER_DETAILS" }
+                    );
+                }
+            }
+        }
+    }
+);
+
+
+
+
+// After a service is approved, the client rates the provider and the service.
+// The only writer of reviews and of the rating aggregates on users/services-catalog,
+// so those stay backend-write-only. One review per order (doc id = orderId), and the
+// order stamp plus both aggregate increments run in one transaction that re-reads the
+// order and aborts if it is already rated, so a double tap cannot double count.
+export const submitReview = onCall(
+    { region: "us-central1" },
+    async (request) => {
+        try {
+            if (!request.auth) throw new Error("User must be authenticated");
+            const callerId = request.auth.uid;
+
+            const { orderId, providerRating, serviceRating, comment } = request.data;
+            if (!orderId) throw new Error("orderId is required");
+
+            const inRange = (n: any) => typeof n === "number" && Number.isFinite(n) && n >= 1 && n <= 5;
+            if (!inRange(providerRating) || !inRange(serviceRating)) {
+                throw new Error("providerRating and serviceRating must be numbers between 1 and 5");
+            }
+
+            const orderRef = firestore.collection("orders").doc(orderId);
+            const orderSnap = await orderRef.get();
+            if (!orderSnap.exists) throw new Error("Order not found");
+            const order = orderSnap.data()!;
+
+            if (order.userId !== callerId) {
+                throw new Error("Unauthorized: only the order's client can review it");
+            }
+            if (order.orderStatus !== "approved") {
+                throw new Error("Only an approved order can be reviewed");
+            }
+            if (order.rating != null) {
+                throw new Error("This order has already been reviewed");
+            }
+
+            const providerId = order.providerId;
+            const serviceId = order.service?.serviceId;
+            if (!serviceId) {
+                throw new Error("This order has no service id; cannot aggregate the service rating");
+            }
+
+            // userName for public display, read once outside the transaction.
+            const userDoc = await firestore.collection("users").doc(order.userId).get();
+            const userName = userDoc.data()?.name || order.userName || "Anonymous";
+
+            const reviewRef = firestore.collection("reviews").doc(orderId);
+            const providerRef = firestore.collection("users").doc(providerId);
+            const catalogRef = firestore.collection("services-catalog").doc(serviceId);
+
+            const cleanComment = typeof comment === "string" ? comment.trim().slice(0, 1000) : "";
+
+            await firestore.runTransaction(async (tx) => {
+                // All reads first (Firestore transaction rule).
+                const freshOrder = await tx.get(orderRef);
+                if (!freshOrder.exists) throw new Error("Order not found");
+                if (freshOrder.data()!.rating != null) {
+                    throw new Error("This order has already been reviewed");
+                }
+                const providerSnap = await tx.get(providerRef);
+                const catalogSnap = await tx.get(catalogRef);
+
+                const provSum = (providerSnap.data()?.ratingSum || 0) + providerRating;
+                const provCount = (providerSnap.data()?.ratingCount || 0) + 1;
+                const svcSum = (catalogSnap.data()?.serviceRatingSum || 0) + serviceRating;
+                const svcCount = (catalogSnap.data()?.serviceRatingCount || 0) + 1;
+
+                // reviews/{orderId}: one per order by construction.
+                tx.set(reviewRef, {
+                    orderId,
+                    userId: order.userId,
+                    providerId,
+                    serviceId,
+                    providerRating,
+                    serviceRating,
+                    comment: cleanComment,
+                    userName,
+                    createdAt: admin.firestore.FieldValue.serverTimestamp(),
+                });
+
+                // Stamp the order so the prompt disappears and re-submits are blocked.
+                tx.update(orderRef, {
+                    rating: providerRating,
+                    serviceRating,
+                    review: cleanComment,
+                    ratedAt: admin.firestore.FieldValue.serverTimestamp(),
+                    updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+                });
+
+                // Running counters (merge so first-ever review creates the fields).
+                tx.set(providerRef, {
+                    ratingSum: provSum,
+                    ratingCount: provCount,
+                    rating: provSum / provCount,
+                }, { merge: true });
+
+                tx.set(catalogRef, {
+                    serviceRatingSum: svcSum,
+                    serviceRatingCount: svcCount,
+                    rating: svcSum / svcCount,
+                }, { merge: true });
+            });
+
+            // Notify the provider they received a rating.
+            const providerDoc = await firestore.collection("users").doc(providerId).get();
+            const providerToken = providerDoc.data()?.fcmToken;
+            if (providerToken) {
+                await sendPushNotification(
+                    providerId, providerToken,
+                    "⭐ New Review",
+                    `${userName} rated your service ${providerRating}/5.`,
+                    { orderId, type: "review_received", click_action: "OPEN_ORDER_DETAILS" }
+                );
+            }
+
+            logger.log(`✅ Review submitted for order ${orderId} by ${callerId}`);
+            return { success: true, reviewId: orderId };
+        } catch (error: any) {
+            logger.error("❌ submitReview error:", error);
+            throw new Error(error.message || "Failed to submit review");
+        }
+    }
+);
 
 
 export const initializeConsultationPayment = onCall(

@@ -179,4 +179,32 @@ describe("ServiceMatchResult", () => {
         unmount();
         expect(h.unsub).toHaveBeenCalled();
     });
+
+    it("prefers the provider's real aggregated rating and count from the users doc", async () => {
+        // covers: AC-5 (spec 0003c) — real rating replaces the accept-time snapshot
+        h.getDoc.mockResolvedValue({
+            exists: () => true,
+            data: () => ({ location: { latitude: 9.1, longitude: 7.1 }, rating: 4.8, ratingCount: 30 }),
+        });
+        render(<ServiceMatchResult />);
+        await emit(acceptedData({ acceptedByRating: 4.5 }));
+
+        expect(await screen.findByText("Ada Provider")).toBeInTheDocument();
+        expect(screen.getByText("4.8")).toBeInTheDocument();
+        expect(screen.getByText(/\(30 reviews\)/)).toBeInTheDocument();
+        expect(screen.queryByText("4.5")).not.toBeInTheDocument();
+    });
+
+    it("falls back to the accept-time rating when the provider has no aggregate yet", async () => {
+        // covers: AC-5 (spec 0003c) — legacy provider without ratingSum/ratingCount
+        h.getDoc.mockResolvedValue({
+            exists: () => true,
+            data: () => ({ location: { latitude: 9.1, longitude: 7.1 } }),
+        });
+        render(<ServiceMatchResult />);
+        await emit(acceptedData({ acceptedByRating: 4.2 }));
+
+        expect(await screen.findByText("Ada Provider")).toBeInTheDocument();
+        expect(screen.getByText("4.2")).toBeInTheDocument();
+    });
 });

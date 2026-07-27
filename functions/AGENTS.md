@@ -11,13 +11,13 @@ is one file today.
 
 | File | Owns |
 |---|---|
-| `src/index.ts` | Every function (17 exports): matching, payments, orders, notifications, schedulers |
+| `src/index.ts` | Every function (19 exports): matching, payments, orders, notifications, schedulers, reviews |
 | `package.json` | Node 24 runtime; deps: firebase-admin, firebase-functions v2, axios, paystack-api, nodemailer |
 | `.env` | Local function env (not committed values); secrets come from Firebase (`PAYSTACK_SECRET_KEY`) |
 
 Service flow: `createServiceRequest`, `notifyNearbyProviders`, `notifyUserOnAcceptance`,
 `autoExpireRequests`, `notifyUserNoProviders`, `enforcePaymentTimeout`, `sendProviderServiceReminder`,
-`initializePayment`, `verifyPayment`, `updateOrderStatus`.
+`initializePayment`, `verifyPayment`, `updateOrderStatus`, `autoApproveCompletedOrders`, `submitReview`.
 Consultation flow: `notifyNearbyFieldExperts`, `notifyUserOnExpertAcceptance`,
 `createConsultationRequest`, `getConsultationMatchStatus`, `notifyUserNoFieldExperts`,
 `initializeConsultationPayment`, `verifyConsultationPayment`.
@@ -52,6 +52,8 @@ npm run logs
 
 ## Related specs
 
-None yet. Deep backend reference: `../context/architecture.md` (data model, status machines, per-function responsibilities).
+- Spec 0003 (order tracking, live location, reviews): `../docs/specs/0003-order-tracking-reviews/`. `updateOrderStatus` now enforces the order state machine + a `service_started` due-time gate + a `disputed` client action; `autoApproveCompletedOrders` (scheduler) settles stale `completed` orders in a transaction; `submitReview` writes `reviews/{orderId}` and the running rating aggregates on `users` and `services-catalog`. Orders are backend-write-only (no client writes); new collections `liveLocations` (provider streams position) and `reviews` (backend-only writes).
+
+Deep backend reference: `../context/architecture.md` (data model, status machines, per-function responsibilities).
 
 _Drafted by /audit from the repo, worth a quick human pass. Edit freely: once a line stops matching this draft, later runs treat it as curated and will flag rather than overwrite it._

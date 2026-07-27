@@ -18,12 +18,13 @@ export interface Order {
     bookingId: string;
     trackOrderId: string;
     orderType: "service" | "event" | "consultation";
-    orderStatus: "confirmed" | "provider_en_route" | "service_started" | "completed" | "approved";
+    orderStatus: "confirmed" | "provider_en_route" | "service_started" | "completed" | "approved" | "disputed";
     paymentStatus: "paid" | "unpaid";
     service: {
         serviceName: string;
         subcategoryName: string;
         subServiceName: string;
+        serviceId?: string;
         price: number;
         duration: string;
     };
@@ -31,13 +32,21 @@ export interface Order {
     dueDate: Timestamp | null;
     preferredDate: string;
     preferredTime: string;
+    userId?: string;
     userName: string;
     userPhone: string;
+    providerId?: string;
     providerName: string;
     location: string;
     userLocation: { latitude: number; longitude: number } | null;
     providerLocation?: { latitude: number; longitude: number } | null;
     rating: number | null;
+    serviceRating?: number | null;
+    review?: string | null;
+    ratedAt?: Timestamp | null;
+    autoApproved?: boolean;
+    disputeReason?: string | null;
+    disputedAt?: Timestamp | null;
     createdAt: Timestamp;
     statusHistory?: Record<string, Timestamp>;
 }
