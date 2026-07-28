@@ -271,7 +271,7 @@ function App() {
                             </Route>
 
 
-                            <Route path={'/payment/callback'} element={<DashboardLayout />}>
+                            <Route path= {'/payment/callback'} element={<DashboardLayout />}>
                                 <Route index element={<PaymentCallback/>} />
                             </Route>
 
