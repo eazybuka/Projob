@@ -16,8 +16,13 @@ export interface Order {
     bookingId: string;
     trackOrderId: string;
     orderType: "service" | "consultation" | "course";
-    orderStatus: "confirmed" | "provider_en_route" | "service_started" | "completed" | "approved";
+    orderStatus: "confirmed" | "provider_en_route" | "service_started" | "completed" | "approved" | "disputed";
     paymentStatus: "paid" | "unpaid";
+    // Set by the client via updateOrderStatus when they report a problem.
+    disputeReason?: string;
+    // Set by the auto-approve scheduler when the client never acted in the window.
+    autoApproved?: boolean;
+    statusHistory?: Record<string, Timestamp>;
     service?: {
         serviceName: string;
         subcategoryName: string;
@@ -33,7 +38,7 @@ export interface Order {
     userPhone: string;
     providerName: string;
     location: string;
-    duration:any;
+    duration?: string | number;
     rating: number | null;
     createdAt: Timestamp;
 }
@@ -103,11 +108,17 @@ function OrdersPage() {
     const upcoming = orders.filter((o) =>
         ["confirmed", "provider_en_route", "service_started"].includes(o.orderStatus)
     );
+    // Past = anything the provider can no longer advance: completed (awaiting the
+    // client), approved (done), and disputed (closed pending admin review). Without
+    // "disputed" here a reported order would vanish from every count card.
     const past = orders.filter((o) =>
-        ["completed", "approved"].includes(o.orderStatus)
+        ["completed", "approved", "disputed"].includes(o.orderStatus)
     );
+    const disputed = orders.filter((o) => o.orderStatus === "disputed");
 
-    const handleView = (row: any, url: string) => {
+    // Row comes from the table, whose column types expose an optional id; every
+    // order in these tables has one, so this just narrows to what we navigate with.
+    const handleView = (row: { id?: string }, url: string) => {
         navigate(`${url}/${row.id}`);
     };
 
@@ -121,6 +132,16 @@ function OrdersPage() {
                     </Button>
                 }
             />
+
+            {/* Disputed orders need the provider's attention — surface them up top. */}
+            {disputed.length > 0 && (
+                <div className="mb-4 flex items-center gap-3 rounded-md border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800 lg:w-[75%]">
+                    <span className="font-medium">
+                        {disputed.length} order{disputed.length > 1 ? "s" : ""} reported a problem.
+                    </span>
+                    <span className="text-red-700/80">Open the order to see what the client said.</span>
+                </div>
+            )}
 
             {/* Cards — same layout as BookingsPage */}
             <div className="grid lg:grid-cols-3 md:grid-cols-2 grid-cols-1 gap-4 lg:w-[75%]">
@@ -188,7 +209,7 @@ function OrdersPage() {
                             searchPlaceholder="Search consultations, or status..."
                             pageSize={5}
                             enableActions={true}
-                            onView={(row) => handleView(row, "/orders")}
+                            onView={(row) => handleView(row, "consultations")}
                             className="mb-8 w-full"
                         />
                     </TabsContent>
@@ -200,7 +221,7 @@ function OrdersPage() {
                             searchPlaceholder="Search courses, or status..."
                             pageSize={5}
                             enableActions={true}
-                            onView={(row) => handleView(row, "/orders")}
+                            onView={(row) => handleView(row, "course")}
                             className="mb-8 w-full"
                         />
                     </TabsContent>

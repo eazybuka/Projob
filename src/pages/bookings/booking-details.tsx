@@ -28,7 +28,8 @@ import {
     TooltipContent,
     TooltipTrigger,
 } from "@/components/ui/tooltip.tsx";
-import { CheckCircle, Lock } from "lucide-react";
+import { CheckCircle, Lock, AlertTriangle } from "lucide-react";
+import { toast } from "sonner";
 import type {Order} from "@/pages/bookings/bookings.tsx";
 import {useProviderLocationTracker} from "@/hooks/useProviderLocationTracker.ts";
 
@@ -82,6 +83,28 @@ const resolveDueDate = (order: Order): Date | null => {
     return null;
 };
 
+// Mirrors SERVICE_START_GRACE_MS in the backend's updateOrderStatus (user repo,
+// functions/src/index.ts): a provider may start a job at most this long before
+// its scheduled dueDate. Keep these two in sync.
+const SERVICE_START_GRACE_MS = 15 * 60 * 1000;
+
+// The earliest instant "Start Service" is allowed: dueDate − grace. Null when the
+// order has no resolvable due date (the backend fails open in that case too).
+const earliestServiceStart = (order: Order): Date | null => {
+    const due = resolveDueDate(order);
+    if (!due) return null;
+    return new Date(due.getTime() - SERVICE_START_GRACE_MS);
+};
+
+// Whether the backend would accept a service_started transition right now. Fails
+// open (returns true) when there is no due date, exactly like the server gate, so
+// a missing timestamp never blocks a real job.
+const canStartServiceNow = (order: Order): boolean => {
+    const earliest = earliestServiceStart(order);
+    if (!earliest) return true;
+    return Date.now() >= earliest.getTime();
+};
+
 // Tracking is only meaningful from the service's due day onward. Jobs already in
 // motion stay trackable, and orders without a resolvable date aren't blocked.
 const isTrackingUnlocked = (order: Order): boolean => {
@@ -100,6 +123,7 @@ const STATUS_COLOR: Record<Order["orderStatus"], string> = {
     service_started: "bg-purple-100 text-purple-800",
     completed: "bg-green-100 text-green-800",
     approved: "bg-emerald-100 text-emerald-800",
+    disputed: "bg-red-100 text-red-800",
 };
 
 const STATUS_LABEL: Record<Order["orderStatus"], string> = {
@@ -108,6 +132,14 @@ const STATUS_LABEL: Record<Order["orderStatus"], string> = {
     service_started: "In Progress",
     completed: "Completed",
     approved: "Approved",
+    disputed: "Disputed",
+};
+
+// Human-readable toast for a successful advance, matching what the client is told.
+const ADVANCE_TOAST: Partial<Record<Order["orderStatus"], string>> = {
+    provider_en_route: "Client notified you're on your way.",
+    service_started: "Service marked as started — client notified.",
+    completed: "Marked complete. Waiting for the client to approve.",
 };
 
 
@@ -116,7 +148,6 @@ const STATUS_LABEL: Record<Order["orderStatus"], string> = {
 function OrderDetailsPage() {
     // trackOrderId is the Firestore document ID of the order
     const { id } = useParams<{ id: string }>();
- console.log('track id', id)
     const [order, setOrder] = useState<(Order & { statusHistory?: Record<string, Timestamp> }) | null>(null);
     const [loading, setLoading] = useState(true);
     const [updating, setUpdating] = useState(false);
@@ -135,9 +166,8 @@ function OrderDetailsPage() {
 
         const unsub = onSnapshot(doc(db, "orders", id), (snap) => {
             if (snap.exists()) {
-                setOrder({ id: snap.id, ...snap.data() } as any);
+                setOrder({ id: snap.id, ...snap.data() } as Order & { statusHistory?: Record<string, Timestamp> });
             }
-            console.log('order' , order)
             setLoading(false);
         });
 
@@ -157,9 +187,17 @@ function OrderDetailsPage() {
             const updateOrderStatus = httpsCallable(functions, "updateOrderStatus");
             await updateOrderStatus({ orderId: id, newStatus: nextStatus });
             // No need to update local state — the onSnapshot listener above
-            // will fire automatically when Firestore updates.
-        } catch (err: any) {
-            console.error("Failed to update order status:", err.message);
+            // will fire automatically when Firestore updates. Confirm to the
+            // provider; the client is notified server-side by updateOrderStatus.
+            toast.success(ADVANCE_TOAST[nextStatus] ?? "Order updated.");
+        } catch (err: unknown) {
+            // Surface the backend's real message (e.g. "Too early: this service
+            // cannot be started before its scheduled time"). Firebase callables
+            // throw an Error subclass, so the message is on err.message; fall back
+            // to a generic line for anything non-Error.
+            const message = err instanceof Error ? err.message : "";
+            console.error("Failed to update order status:", message);
+            toast.error(message || "Couldn't update the order. Please try again.");
         } finally {
             setUpdating(false);
         }
@@ -169,12 +207,22 @@ function OrderDetailsPage() {
 
     // ── Tracker component ────────────────────────────────────────────────────
     const OrderTracker = () => {
-        const currentStepIndex = ORDER_STEPS.findIndex((s) => s.status === order?.orderStatus);
+        const isDisputed = order?.orderStatus === "disputed";
+
+        // A disputed order branches off `completed`: show the first four steps as
+        // reached, then a red "Problem Reported" node in place of "Order Approved".
+        const steps: { status: string; title: string }[] = isDisputed
+            ? [...ORDER_STEPS.slice(0, 4), { status: "disputed", title: "Problem Reported" }]
+            : ORDER_STEPS;
+        const currentStepIndex = isDisputed
+            ? steps.length - 1
+            : ORDER_STEPS.findIndex((s) => s.status === order?.orderStatus);
 
         return (
             <div className="flex flex-col space-y-4 px-4">
-                {ORDER_STEPS.map((step, index) => {
-                    const isCompleted = index <= currentStepIndex;
+                {steps.map((step, index) => {
+                    const isReached = index <= currentStepIndex;
+                    const isDisputeNode = step.status === "disputed";
                     const timestampForStep = order?.statusHistory?.[step.status];
 
                     return (
@@ -183,18 +231,22 @@ function OrderDetailsPage() {
                             <div className="flex flex-col items-center">
                                 <div
                                     className={`w-8 h-8 rounded-full flex items-center justify-center border-2 ${
-                                        isCompleted
-                                            ? "bg-green-500 border-green-500"
-                                            : "bg-gray-200 border-gray-300"
+                                        isDisputeNode
+                                            ? "bg-red-500 border-red-500"
+                                            : isReached
+                                                ? "bg-green-500 border-green-500"
+                                                : "bg-gray-200 border-gray-300"
                                     }`}
                                 >
-                                    {isCompleted && <CheckCircle className="w-5 h-5 text-white" />}
+                                    {isDisputeNode
+                                        ? <AlertTriangle className="w-5 h-5 text-white" />
+                                        : isReached && <CheckCircle className="w-5 h-5 text-white" />}
                                 </div>
                                 {/* Connecting line */}
-                                {index < ORDER_STEPS.length - 1 && (
+                                {index < steps.length - 1 && (
                                     <div
                                         className={`w-px h-12 mt-2 ${
-                                            isCompleted ? "bg-green-500" : "bg-gray-300"
+                                            isReached ? "bg-green-500" : "bg-gray-300"
                                         }`}
                                     />
                                 )}
@@ -203,13 +255,15 @@ function OrderDetailsPage() {
                             {/* Step content */}
                             <div className="flex-1 pb-8">
                                 <div className="flex flex-col space-y-1">
-                                    <h4 className={`font-medium ${isCompleted ? "text-gray-900" : "text-gray-500"}`}>
+                                    <h4 className={`font-medium ${
+                                        isDisputeNode ? "text-red-700" : isReached ? "text-gray-900" : "text-gray-500"
+                                    }`}>
                                         {step.title}
                                     </h4>
                                     <p className="text-sm text-gray-500">
                                         {timestampForStep
                                             ? formatTimestamp(timestampForStep)
-                                            : isCompleted
+                                            : isReached
                                                 ? "—"
                                                 : "Pending"}
                                     </p>
@@ -240,8 +294,15 @@ function OrderDetailsPage() {
     }
 
     const nextStatusLabel = NEXT_STATUS_LABEL[order.orderStatus];
+    const nextStatus = NEXT_STATUS[order.orderStatus];
     const trackingUnlocked = isTrackingUnlocked(order);
     const dueDate = resolveDueDate(order);
+
+    // Match the backend gate exactly: "Start Service" (service_started) is blocked
+    // until dueDate − grace. Disabling the button here turns the previously silent
+    // server rejection into a clear, up-front reason instead of a failed click.
+    const startTooEarly = nextStatus === "service_started" && !canStartServiceNow(order);
+    const earliestStart = earliestServiceStart(order);
 
     return (
         <div>
@@ -311,10 +372,39 @@ function OrderDetailsPage() {
                                     <Button
                                         className="w-full bg-blue-600 hover:bg-blue-700"
                                         onClick={handleAdvanceStatus}
-                                        disabled={updating}
+                                        disabled={updating || startTooEarly}
                                     >
                                         {updating ? "Updating..." : nextStatusLabel}
                                     </Button>
+                                )}
+                                {/* Explain the disabled Start button so the provider isn't
+                                    left guessing why it won't press — the backend would
+                                    reject a start before dueDate − 15 min. */}
+                                {startTooEarly && (
+                                    <p className="text-center text-sm text-gray-500">
+                                        You can start this service from{" "}
+                                        {earliestStart
+                                            ? earliestStart.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })
+                                            : "its scheduled time"}
+                                        {earliestStart && dueDate && earliestStart.toDateString() !== new Date().toDateString()
+                                            ? ` on ${earliestStart.toLocaleDateString("en-GB", { day: "numeric", month: "long" })}`
+                                            : ""}
+                                        .
+                                    </p>
+                                )}
+                                {/* Once marked complete the provider can't advance further —
+                                    approval is the client's to give. Say so instead of showing
+                                    a dead footer with no button. */}
+                                {order.orderStatus === "completed" && (
+                                    <p className="text-center text-sm text-gray-500">
+                                        Waiting for the client to approve. They have a short review
+                                        window, after which the order auto-approves.
+                                    </p>
+                                )}
+                                {order.orderStatus === "disputed" && (
+                                    <p className="text-center text-sm text-red-600">
+                                        The client reported a problem. Our team has been notified.
+                                    </p>
                                 )}
                                 <SheetClose asChild>
                                     <Button variant="outline" className="w-full">
@@ -327,6 +417,19 @@ function OrderDetailsPage() {
                     )
                 }
             />
+
+            {/* Dispute banner — shows the client's reason so the provider has context
+                the moment they open a reported order (they also get a push). */}
+            {order.orderStatus === "disputed" && (
+                <div className="mb-6 flex items-start gap-3 rounded-md border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800 lg:w-[65%]">
+                    <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+                    <span>
+                        The client reported a problem with this order
+                        {order.disputeReason ? `: “${order.disputeReason}”` : ""}. Our team has been
+                        notified and will be in touch.
+                    </span>
+                </div>
+            )}
 
             <div className="flex flex-col gap-10 lg:w-[65%] text-sm md:text-md lg:text-md">
                 {/* Row 1 — Identifiers */}
@@ -347,6 +450,7 @@ function OrderDetailsPage() {
                         <p>Order Status</p>
                         <Badge className={STATUS_COLOR[order.orderStatus]}>
                             {STATUS_LABEL[order.orderStatus]}
+                            {order.autoApproved && order.orderStatus === "approved" ? " (auto)" : ""}
                         </Badge>
                     </div>
                     <div className="flex items-center justify-between gap-2 py-4 px-2 bg-[#FFFEF9] shadow-sm rounded-md">

@@ -32,7 +32,7 @@ export interface ServicesProps {
     bookingId: string;
     trackOrderId: string;
     orderType: "service" | "consultation" | "course";
-    orderStatus: "confirmed" | "provider_en_route" | "service_started" | "completed" | "approved";
+    orderStatus: "confirmed" | "provider_en_route" | "service_started" | "completed" | "approved" | "disputed";
     paymentStatus: "paid" | "unpaid";
     service?: {
         serviceName: string;

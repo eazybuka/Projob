@@ -7,6 +7,8 @@ import {
     getSortedRowModel,
     flexRender,
     type ColumnDef,
+    type SortingState,
+    type Row,
 } from '@tanstack/react-table';
 import { ChevronLeft, ChevronRight, Search, ArrowUpDown, MoreHorizontal, Eye } from 'lucide-react';
 import {
@@ -39,6 +41,8 @@ export const StatusBadge = ({ status }: { status: string }) => {
                 return 'bg-yellow-100 text-yellow-800 border-yellow-200';
             case 'failed':
                 return 'bg-red-100 text-red-800 border-red-200';
+            case 'disputed':
+                return 'bg-red-100 text-red-800 border-red-200';
             default:
                 return 'bg-gray-100 text-gray-800 border-gray-200';
         }
@@ -60,6 +64,11 @@ interface ActionMenuItem<T> {
 
 interface DataTableProps<T> {
     data: T[];
+    // Each column carries its own value type, so a shared array is heterogeneous;
+    // tanstack's ColumnDef is invariant in its value generic, meaning `unknown`
+    // here would reject every real column set. `any` is the sanctioned looseness
+    // (this mirrors shadcn's own DataTable signature).
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
     columns: ColumnDef<T, any>[];
     searchPlaceholder?: string;
     pageSize?: number;
@@ -80,7 +89,7 @@ export const DataTable = <T,>({
                                   onView
                               }: DataTableProps<T>) => {
     const [globalFilter, setGlobalFilter] = useState('');
-    const [sorting, setSorting] = useState<any[]>([]);
+    const [sorting, setSorting] = useState<SortingState>([]);
 
     // Create default action items if onView is provided
     const defaultActionItems: ActionMenuItem<T>[] = onView ? [
@@ -98,7 +107,7 @@ export const DataTable = <T,>({
         {
             id: 'actions',
             header: '',
-            cell: ({ row }: { row: any }) => (
+            cell: ({ row }: { row: Row<T> }) => (
                 <div className="flex justify-end">
                     <DropdownMenu>
                         <DropdownMenuTrigger asChild>

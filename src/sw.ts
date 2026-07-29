@@ -61,9 +61,17 @@ onBackgroundMessage(messaging, (payload) => {
     self.registration.showNotification(notificationTitle, notificationOptions);
 });
 
-// Focus an existing window on notification click, or open a new one.
+// Focus an existing window on notification click, or open a new one. Order
+// pushes carry { orderId, click_action: "OPEN_ORDER_DETAILS" } so we can deep-link
+// straight to the order the notification is about instead of dumping on the root.
 self.addEventListener("notificationclick", (event) => {
     event.notification.close();
+
+    const data = (event.notification.data || {}) as { orderId?: string; click_action?: string };
+    const target =
+        data.click_action === "OPEN_ORDER_DETAILS" && data.orderId
+            ? `/bookings/services/${data.orderId}`
+            : "/";
 
     event.waitUntil(
         self.clients
@@ -71,11 +79,12 @@ self.addEventListener("notificationclick", (event) => {
             .then((clientList) => {
                 for (const client of clientList) {
                     if (client.url.includes(self.location.origin) && "focus" in client) {
-                        return client.focus();
+                        // Route the already-open window to the order, then focus it.
+                        return (client as WindowClient).navigate(target).then((c) => c?.focus());
                     }
                 }
                 if (self.clients.openWindow) {
-                    return self.clients.openWindow("/");
+                    return self.clients.openWindow(target);
                 }
             }),
     );
