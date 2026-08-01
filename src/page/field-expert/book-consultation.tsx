@@ -23,31 +23,27 @@ import {
 import { ChevronDownIcon } from "lucide-react";
 import { useSearchParams } from "react-router-dom";
 import { doc, getDoc } from "firebase/firestore";
-import { db } from "@/config/firebase";
-import { getFunctions, httpsCallable } from "firebase/functions";
+import { db, functions } from "@/config/firebase";
+import { httpsCallable } from "firebase/functions";
 import { getAuth } from "firebase/auth";
 import { minutesToTimeStr, earliestStartMinutes, validateBookingTime } from "@/lib/curfew";
+import { formatNaira } from "@/lib/consultation-pricing.ts";
 
-
-interface Consultation {
-    id: string;
-    title: string;
-    bio: string;
-    price: number;
-    category: string;
-    imageUrl: string;
-    rating: number;
-}
-
-interface FieldExpert {
+// The accepted consultation request the booking is built from. The expert
+// already accepted these hours; the price is server-authoritative.
+interface AcceptedRequest {
     userId: string;
-    userName: string;
-    phoneNumber: string;
-    consultations: Consultation[];
+    status: string;
+    expertiseType: string;
+    acceptedByName: string;
+    acceptedByProfileImage?: string;
+    acceptedByRating?: number;
+    preferences: { reason: string; experience: string; hours: number; sessionType: "online" | "physical" };
+    ratePerHour: number;
+    quotedSubtotal: number;
+    quotedVat: number;
+    quotedAmount: number;
 }
-
-
-const formatPrice = (price: number) => `₦${price.toLocaleString("en-NG")}`;
 
 // Local calendar date as "YYYY-MM-DD" (the curfew helpers compare wall-clock dates).
 const toDateStr = (d: Date) =>
@@ -56,9 +52,7 @@ const toDateStr = (d: Date) =>
 
 function BookConsultationPage() {
     const [searchParams] = useSearchParams();
-
-    const providerId = searchParams.get("providerId") ?? "";
-    const consultationId = searchParams.get("consultationId") ?? "";
+    const requestId = searchParams.get("requestId") ?? "";
 
     // Form state
     const [open, setOpen] = useState(false);
@@ -68,36 +62,50 @@ function BookConsultationPage() {
     const [address, setAddress] = useState("");
     const [contactNumber, setContactNumber] = useState("");
 
-    const [_ , setExpert] = useState<FieldExpert | null>(null);
-    const [consultation, setConsultation] = useState<Consultation | null>(null);
+    const [req, setReq] = useState<AcceptedRequest | null>(null);
     const [loadingData, setLoadingData] = useState(true);
+    const [loadError, setLoadError] = useState<string | null>(null);
 
     const [paying, setPaying] = useState(false);
     const [error, setError] = useState<string | null>(null);
 
-    // ── Fetch expert + consultation ──────────────────────────────────────────
+    // ── Load the accepted request by requestId ──────────────────────────────
     useEffect(() => {
-        if (!providerId || !consultationId) return;
+        if (!requestId) {
+            setLoadError("This booking link is missing its request. Please start again.");
+            setLoadingData(false);
+            return;
+        }
 
         (async () => {
             try {
-                const snap = await getDoc(doc(db, "field-experts", providerId));
-                if (!snap.exists()) return;
+                const snap = await getDoc(doc(db, "consultationRequests", requestId));
+                if (!snap.exists()) {
+                    setLoadError("Consultation request not found.");
+                    return;
+                }
+                const data = snap.data() as AcceptedRequest;
 
-                const data = snap.data() as FieldExpert;
-                setExpert(data);
+                if (data.status !== "accepted") {
+                    setLoadError(
+                        data.status === "confirmed"
+                            ? "This consultation is already booked."
+                            : "No expert has accepted this request yet.",
+                    );
+                    return;
+                }
 
-                const found = (data.consultations ?? []).find((c) => c.id === consultationId);
-                setConsultation(found ?? null);
-
-                if (data.phoneNumber) setContactNumber(data.phoneNumber);
+                setReq(data);
+                // Default the session type to the preference chosen in the dialog.
+                if (data.preferences?.sessionType) setConsultationType(data.preferences.sessionType);
             } catch (e) {
                 console.error("BookConsultationPage fetch error:", e);
+                setLoadError("Could not load this consultation. Please try again.");
             } finally {
                 setLoadingData(false);
             }
         })();
-    }, [providerId, consultationId]);
+    }, [requestId]);
 
     useEffect(() => {
         const user = getAuth().currentUser;
@@ -108,7 +116,7 @@ function BookConsultationPage() {
             if (!userSnap.exists()) return;
             const userData = userSnap.data();
             if (userData?.address) setAddress(userData.address);
-            if (userData?.phoneNumber && !contactNumber) setContactNumber(userData.phoneNumber);
+            if (userData?.phoneNumber) setContactNumber((c) => c || userData.phoneNumber);
         })();
     }, []);
 
@@ -116,10 +124,10 @@ function BookConsultationPage() {
     const handleProceedToPayment = async () => {
         setError(null);
 
+        if (!req) return;
         if (!date) { setError("Please select a date."); return; }
         if (!time) { setError("Please select a time."); return; }
         if (!contactNumber) { setError("Please enter a contact number."); return; }
-        if (!consultation) return;
 
         // Curfew: physical consultations must start by 10:00 PM (online is unrestricted).
         // Mirrored authoritatively in the initializeConsultationPayment function.
@@ -138,23 +146,21 @@ function BookConsultationPage() {
         try {
             setPaying(true);
 
-            const functions = getFunctions();
             const initFn = httpsCallable<any, {
                 success: boolean;
                 authorization_url: string;
                 reference: string;
             }>(functions, "initializeConsultationPayment");
 
+            // No amount is sent — the server prices from the stored request quote.
             const result = await initFn({
-                providerId,
-                consultationId,
-                amount: consultation.price,
+                requestId,
                 email: user.email,
                 origin: window.location.origin, // so the function redirects back to the right site (local vs Vercel)
                 metadata: {
                     preferredDate: date.toISOString(),
                     preferredTime: time,
-                    consultationType,
+                    sessionType: consultationType,
                     address,
                     contactNumber,
                     userName: user.displayName || "",
@@ -162,8 +168,6 @@ function BookConsultationPage() {
             });
 
             if (result.data.success) {
-
-
                 window.location.href = result.data.authorization_url;
             }
         } catch (e: any) {
@@ -181,13 +185,15 @@ function BookConsultationPage() {
         );
     }
 
-    if (!consultation) {
+    if (loadError || !req) {
         return (
             <div className="flex items-center justify-center h-48 text-muted-foreground">
-                Consultation not found.
+                {loadError ?? "Consultation not found."}
             </div>
         );
     }
+
+    const hours = req.preferences.hours;
 
     return (
         <div>
@@ -217,13 +223,31 @@ function BookConsultationPage() {
             </div>
 
             <div>
-                {/* Consultation summary */}
+                {/* Matched expert + quote summary */}
                 <div className="flex flex-col gap-2 items-start pt-4">
-                    <h1 className="text-xl font-bold">{consultation.title}</h1>
-                    <p className="text-sm text-black/70">{consultation.bio}</p>
-                    <p className="text-sm text-black">
-                        Price: {formatPrice(consultation.price)}
+                    <h1 className="text-xl font-bold">{req.expertiseType} consultation</h1>
+                    <p className="text-sm text-black/70">
+                        with <span className="font-medium">{req.acceptedByName}</span>
                     </p>
+
+                    {/* Read-only hours + quote (the expert accepted these hours). */}
+                    <div className="mt-3 w-full md:max-w-[35%] rounded-xl border border-[#F3F4F6] bg-white p-4 text-sm">
+                        <div className="flex justify-between text-black/70">
+                            <span>{hours} {hours === 1 ? "hour" : "hours"} × {formatNaira(req.ratePerHour)}/hour</span>
+                            <span>{formatNaira(req.quotedSubtotal)}</span>
+                        </div>
+                        <div className="flex justify-between text-black/70 mt-1">
+                            <span>VAT (7.5%)</span>
+                            <span>{formatNaira(req.quotedVat)}</span>
+                        </div>
+                        <div className="flex justify-between font-bold text-black mt-2 pt-2 border-t border-[#F3F4F6]">
+                            <span>Total</span>
+                            <span>{formatNaira(req.quotedAmount)}</span>
+                        </div>
+                        <p className="text-xs text-black/50 mt-2">
+                            Hours were set when you requested this expert and can't be changed here.
+                        </p>
+                    </div>
                 </div>
 
                 {/* Form */}
@@ -353,7 +377,7 @@ function BookConsultationPage() {
                         onClick={handleProceedToPayment}
                         disabled={paying}
                     >
-                        {paying ? "Processing..." : `Pay ${formatPrice(consultation.price)}`}
+                        {paying ? "Processing..." : `Pay ${formatNaira(req.quotedAmount)}`}
                     </Button>
                 </div>
             </div>

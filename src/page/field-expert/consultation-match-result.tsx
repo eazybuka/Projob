@@ -1,6 +1,7 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useParams, useNavigate } from "react-router-dom";
 import { getFirestore, doc, onSnapshot } from "firebase/firestore";
+import { CLIENT_MATCH_TIMEOUT_MS } from "@/lib/consultation-pricing.ts";
 import { Header } from "@/components/ui/header.tsx";
 import {
     Breadcrumb, BreadcrumbItem, BreadcrumbLink,
@@ -279,7 +280,7 @@ function MatchedExpertProfile({ expert, requestId }: { expert: MatchedExpert; re
                 zIndex: 40, boxShadow: "0 -4px 20px rgba(0,0,0,0.07)",
             }}>
                 <button
-                    onClick={() => navigate(`/messages?expertId=${expert.expertId}&requestId=${requestId}`)}
+                    onClick={() => navigate(`/field-experts/message-expert?requestId=${requestId}`)}
                     style={btnSecondary}
                     onMouseEnter={e => (e.currentTarget.style.borderColor = YELLOW)}
                     onMouseLeave={e => (e.currentTarget.style.borderColor = "#E5E7EB")}
@@ -287,10 +288,10 @@ function MatchedExpertProfile({ expert, requestId }: { expert: MatchedExpert; re
                     <span style={{ fontSize: 18 }}>💬</span> Message
                 </button>
                 <button
-                    onClick={() => navigate(`/field-experts/book-consultation?providerId=${expert.expertId}&requestId=${requestId}`)}
+                    onClick={() => navigate(`/field-experts/book-consultation?requestId=${requestId}`)}
                     style={{ ...btnPrimary, flex: 2 }}
                 >
-                    <span style={{ fontSize: 18 }}>📅</span> Book Consultation
+                    <span style={{ fontSize: 18 }}>📅</span> Book
                 </button>
             </div>
         </div>
@@ -452,14 +453,24 @@ const blueChip: React.CSSProperties = {
 function ConsultationMatchResult() {
     const {id} = useParams<{ id: string }>();
     const navigate = useNavigate();
-console.log("request id for matched result", id)
     const [status, setStatus] = useState<MatchStatus>("listening");
     const [matchedExpert, setMatchedExpert] = useState<MatchedExpert | null>(null);
+    const timedOutRef = useRef(false);
 
     useEffect(() => {
         if (!id) return;
 
         const db = getFirestore();
+
+        // Client safety timeout (AC-8): if nobody accepts and the server verdict
+        // hasn't landed, stop spinning and show the "no expert available" state so
+        // the page never hangs forever. A real match/verdict clears it.
+        const timeoutId = setTimeout(() => {
+            timedOutRef.current = true;
+            setStatus((prev) =>
+                prev === "listening" || prev === "pending" ? "no_experts_available" : prev,
+            );
+        }, CLIENT_MATCH_TIMEOUT_MS);
 
         // onSnapshot fires immediately with the current value, then again on every change.
         // This replaces all the polling logic.
@@ -472,7 +483,6 @@ console.log("request id for matched result", id)
                 }
 
                 const data = snapshot.data();
-console.log("data for the matched expert", data)
                 if (data.status === "accepted" && data.acceptedBy) {
                     setMatchedExpert({
                         expertId:           data.acceptedBy,
@@ -488,7 +498,8 @@ console.log("data for the matched expert", data)
                         expertConsultations:data.acceptedByConsultations|| [],
                     });
                     setStatus("accepted");
-                } else {
+                    timedOutRef.current = false; // a real match wins the race
+                } else if (!timedOutRef.current) {
                     setStatus(data.status ?? "pending");
                 }
             },
@@ -498,7 +509,10 @@ console.log("data for the matched expert", data)
             }
         );
 
-        return () => unsubscribe();
+        return () => {
+            clearTimeout(timeoutId);
+            unsubscribe();
+        };
     }, [id]);
 
     return (

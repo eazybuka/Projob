@@ -1,6 +1,15 @@
 import { useEffect, useState } from "react";
 import { useParams, useNavigate } from "react-router-dom";
-import { doc, getDoc } from "firebase/firestore";
+import {
+    doc,
+    getDoc,
+    getDocs,
+    collection,
+    query,
+    where,
+    orderBy,
+    limit,
+} from "firebase/firestore";
 import { getFunctions, httpsCallable } from "firebase/functions";
 import { getAuth } from "firebase/auth";
 import { db } from "@/config/firebase";
@@ -14,6 +23,14 @@ import {
     BreadcrumbSeparator,
 } from "@/components/ui/breadcrumb.tsx";
 import { Button } from "@/components/ui/button.tsx";
+import {
+    MIN_HOURS,
+    MAX_HOURS,
+    MIN_FIELD_EXPERTS,
+    DEFAULT_CONSULTATION_RATE,
+    computeConsultationQuote,
+    formatNaira,
+} from "@/lib/consultation-pricing.ts";
 
 /* ─────────────────────────────────────────────
    Types
@@ -41,25 +58,30 @@ interface ServiceCatalog {
     description: string;
     image: string;
     subcategories: Subcategory[];
+    consultationRatePerHour?: number;
 }
 
-interface MockExpert {
+interface TopExpert {
     id: string;
-    name: string;
-    initials: string;
-    specialty: string;
+    userName: string;
+    profileImage?: string;
     rating: number;
-    reviews: number;
-    startingPrice: number;
-    badge: string;
+    ratingCount: number;
+    expertise: { id: string; name: string }[];
+}
+
+interface ReviewItem {
+    id: string;
+    userName: string;
+    rating: number;
+    comment: string;
 }
 
 interface MatchForm {
-    need: string;
-    level: string;
-    budget: string;
-    sessionType: string;
-    urgency: string;
+    reason: string;
+    experience: string;
+    hours: number;
+    sessionType: "online" | "physical" | "";
 }
 
 /* ─────────────────────────────────────────────
@@ -68,18 +90,6 @@ interface MatchForm {
 const YELLOW = "#FFDB58";
 const YELLOW_DARK = "#D4A900";
 const YELLOW_LIGHT = "#FFF7D6";
-
-const MOCK_EXPERTS: MockExpert[] = [
-    { id: "1", name: "Adaeze Okonkwo", initials: "AO", specialty: "Hair Styling & Extensions", rating: 4.9, reviews: 128, startingPrice: 8000, badge: "Top Rated" },
-    { id: "2", name: "Chinyere Madu", initials: "CM", specialty: "Weaves & Braids Specialist", rating: 4.8, reviews: 94, startingPrice: 6500, badge: "Popular" },
-    { id: "3", name: "Funmi Adeola", initials: "FA", specialty: "Natural Hair Coach", rating: 4.7, reviews: 76, startingPrice: 5000, badge: "" },
-];
-
-const MOCK_REVIEWS = [
-    { name: "Ngozi A.", rating: 5, text: "Absolutely transformed my hair game. Booking again next month!" },
-    { name: "Temi O.", rating: 5, text: "The expert was professional, punctual, and incredibly skilled." },
-    { name: "Aisha M.", rating: 4, text: "Great service, very detailed consultation. Highly recommended." },
-];
 
 const formatPrice = (price: number, currency = "NGN") =>
     currency === "NGN" ? `₦${price.toLocaleString("en-NG")}` : `${currency} ${price.toLocaleString()}`;
@@ -105,51 +115,61 @@ function Stars({ rating }: { rating: number }) {
 /* ─────────────────────────────────────────────
    Matchmaking Modal (preference gathering)
 ───────────────────────────────────────────── */
+const REASON_PRESETS = [
+    "Getting expert advice",
+    "A specific problem to solve",
+    "Learning something new",
+    "A second opinion",
+];
+const EXPERIENCE_PRESETS = ["Beginner", "Intermediate", "Experienced"];
+
 function MatchModal({
                         serviceName,
+                        ratePerHour,
                         onClose,
                         onSubmit,
                     }: {
     serviceName: string;
+    ratePerHour: number;
     onClose: () => void;
     onSubmit: (form: MatchForm) => void;
 }) {
     const [step, setStep] = useState(1);
-    const [form, setForm] = useState<MatchForm>({ need: "", level: "", budget: "", sessionType: "", urgency: "" });
+    const [form, setForm] = useState<MatchForm>({ reason: "", experience: "", hours: MIN_HOURS, sessionType: "" });
 
-    const set = (key: keyof MatchForm, val: string) => setForm((f) => ({ ...f, [key]: val }));
+    const setReason = (val: string) => setForm((f) => ({ ...f, reason: val }));
+    const setExperience = (val: string) => setForm((f) => ({ ...f, experience: val }));
+    const setSessionType = (val: "online" | "physical") => setForm((f) => ({ ...f, sessionType: val }));
+    const setHours = (val: number) =>
+        setForm((f) => ({ ...f, hours: Math.max(MIN_HOURS, Math.min(MAX_HOURS, Math.round(val || MIN_HOURS))) }));
 
-    const chips = (opts: string[], key: keyof MatchForm, label: string) => (
-        <div style={{ marginBottom: 20 }}>
-            <p style={{ fontSize: 13, color: "#6B7280", marginBottom: 8, fontWeight: 500 }}>{label}</p>
-            <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
-                {opts.map((o) => (
-                    <button
-                        key={o}
-                        onClick={() => set(key, o)}
-                        style={{
-                            padding: "8px 16px",
-                            borderRadius: 999,
-                            border: `1.5px solid ${form[key] === o ? YELLOW_DARK : "#E5E7EB"}`,
-                            background: form[key] === o ? YELLOW_LIGHT : "#fff",
-                            color: form[key] === o ? YELLOW_DARK : "#374151",
-                            fontSize: 13,
-                            fontWeight: form[key] === o ? 600 : 400,
-                            cursor: "pointer",
-                            transition: "all 0.15s",
-                        }}
-                    >
-                        {o}
-                    </button>
-                ))}
-            </div>
-        </div>
+    // Live preview only; the server recomputes and stores the real quote.
+    const quote = computeConsultationQuote(form.hours, ratePerHour);
+
+    const chip = (label: string, active: boolean, onClick: () => void) => (
+        <button
+            key={label}
+            onClick={onClick}
+            style={{
+                padding: "8px 16px",
+                borderRadius: 999,
+                border: `1.5px solid ${active ? YELLOW_DARK : "#E5E7EB"}`,
+                background: active ? YELLOW_LIGHT : "#fff",
+                color: active ? YELLOW_DARK : "#374151",
+                fontSize: 13,
+                fontWeight: active ? 600 : 400,
+                cursor: "pointer",
+                transition: "all 0.15s",
+            }}
+        >
+            {label}
+        </button>
     );
 
     const canNext = (s: number) => {
-        if (s === 1) return form.need !== "";
-        if (s === 2) return form.level !== "" && form.budget !== "";
-        if (s === 3) return form.sessionType !== "" && form.urgency !== "";
+        if (s === 1) return form.reason.trim() !== "";
+        if (s === 2) return form.experience !== "" && form.hours >= MIN_HOURS && form.hours <= MAX_HOURS;
+        if (s === 3) return form.sessionType !== "";
         return true;
     };
 
@@ -197,27 +217,94 @@ function MatchModal({
 
                 {step === 1 && (
                     <>
-                        <p style={{ fontSize: 18, fontWeight: 700, marginBottom: 4 }}>What do you need help with?</p>
-                        <p style={{ fontSize: 13, color: "#6B7280", marginBottom: 20 }}>Tell us about your {serviceName} goals</p>
-                        {chips(["Getting a new hairstyle", "Hair growth & care", "Weave installation", "Wig customization", "Hair damage repair"], "need", "Select your primary need")}
+                        <p style={{ fontSize: 18, fontWeight: 700, marginBottom: 4 }}>Why do you need this consultation?</p>
+                        <p style={{ fontSize: 13, color: "#6B7280", marginBottom: 20 }}>Tell the {serviceName} expert what you're after</p>
+                        <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginBottom: 16 }}>
+                            {REASON_PRESETS.map((o) => chip(o, form.reason === o, () => setReason(o)))}
+                        </div>
+                        <textarea
+                            value={form.reason}
+                            onChange={(e) => setReason(e.target.value)}
+                            placeholder="Or describe it in your own words…"
+                            rows={3}
+                            style={{
+                                width: "100%", borderRadius: 12, border: "1.5px solid #E5E7EB",
+                                padding: "10px 14px", fontSize: 13, resize: "vertical", fontFamily: "inherit",
+                            }}
+                        />
                     </>
                 )}
 
                 {step === 2 && (
                     <>
-                        <p style={{ fontSize: 18, fontWeight: 700, marginBottom: 4 }}>A bit about you</p>
-                        <p style={{ fontSize: 13, color: "#6B7280", marginBottom: 20 }}>Help us match you with the right expert</p>
-                        {chips(["Beginner", "Intermediate", "Experienced"], "level", "Your experience level")}
-                        {chips(["Under ₦5,000", "₦5,000 – ₦15,000", "₦15,000 – ₦30,000", "₦30,000+"], "budget", "Budget range")}
+                        <p style={{ fontSize: 18, fontWeight: 700, marginBottom: 4 }}>Your experience and time</p>
+                        <p style={{ fontSize: 13, color: "#6B7280", marginBottom: 20 }}>This sets how long the session runs and what you pay</p>
+
+                        <p style={{ fontSize: 13, color: "#6B7280", marginBottom: 8, fontWeight: 500 }}>Your experience level</p>
+                        <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginBottom: 22 }}>
+                            {EXPERIENCE_PRESETS.map((o) => chip(o, form.experience === o, () => setExperience(o)))}
+                        </div>
+
+                        <p style={{ fontSize: 13, color: "#6B7280", marginBottom: 8, fontWeight: 500 }}>
+                            How many hours do you need? ({MIN_HOURS}–{MAX_HOURS})
+                        </p>
+                        <div style={{ display: "flex", alignItems: "center", gap: 14, marginBottom: 18 }}>
+                            <button
+                                onClick={() => setHours(form.hours - 1)}
+                                disabled={form.hours <= MIN_HOURS}
+                                aria-label="Decrease hours"
+                                style={{
+                                    width: 40, height: 40, borderRadius: 10, border: "1.5px solid #E5E7EB",
+                                    background: "#fff", fontSize: 20, fontWeight: 700,
+                                    cursor: form.hours <= MIN_HOURS ? "not-allowed" : "pointer",
+                                    color: form.hours <= MIN_HOURS ? "#D1D5DB" : "#1F2937",
+                                }}
+                            >
+                                −
+                            </button>
+                            <span style={{ fontSize: 22, fontWeight: 800, minWidth: 64, textAlign: "center" }}>
+                                {form.hours} {form.hours === 1 ? "hour" : "hours"}
+                            </span>
+                            <button
+                                onClick={() => setHours(form.hours + 1)}
+                                disabled={form.hours >= MAX_HOURS}
+                                aria-label="Increase hours"
+                                style={{
+                                    width: 40, height: 40, borderRadius: 10, border: "1.5px solid #E5E7EB",
+                                    background: "#fff", fontSize: 20, fontWeight: 700,
+                                    cursor: form.hours >= MAX_HOURS ? "not-allowed" : "pointer",
+                                    color: form.hours >= MAX_HOURS ? "#D1D5DB" : "#1F2937",
+                                }}
+                            >
+                                +
+                            </button>
+                        </div>
+
+                        <div style={{ background: YELLOW_LIGHT, borderRadius: 12, padding: "12px 16px" }}>
+                            <div style={{ display: "flex", justifyContent: "space-between", fontSize: 13, color: "#6B7280" }}>
+                                <span>{form.hours} × {formatNaira(ratePerHour)}/hour</span>
+                                <span>{formatNaira(quote.subtotal)}</span>
+                            </div>
+                            <div style={{ display: "flex", justifyContent: "space-between", fontSize: 13, color: "#6B7280", marginTop: 4 }}>
+                                <span>VAT (7.5%)</span>
+                                <span>{formatNaira(quote.vat)}</span>
+                            </div>
+                            <div style={{ display: "flex", justifyContent: "space-between", fontSize: 15, fontWeight: 800, marginTop: 8, color: "#111827" }}>
+                                <span>Estimated total</span>
+                                <span>{formatNaira(quote.amount)}</span>
+                            </div>
+                        </div>
                     </>
                 )}
 
                 {step === 3 && (
                     <>
-                        <p style={{ fontSize: 18, fontWeight: 700, marginBottom: 4 }}>Final touches</p>
-                        <p style={{ fontSize: 13, color: "#6B7280", marginBottom: 20 }}>Almost done — just 2 more preferences</p>
-                        {chips(["Video call", "Chat only", "In-person"], "sessionType", "Preferred session type")}
-                        {chips(["ASAP", "Within 3 days", "This week", "Flexible"], "urgency", "When do you need this?")}
+                        <p style={{ fontSize: 18, fontWeight: 700, marginBottom: 4 }}>How would you like to meet?</p>
+                        <p style={{ fontSize: 13, color: "#6B7280", marginBottom: 20 }}>Pick your preferred session type</p>
+                        <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+                            {chip("Online", form.sessionType === "online", () => setSessionType("online"))}
+                            {chip("Physical", form.sessionType === "physical", () => setSessionType("physical"))}
+                        </div>
                     </>
                 )}
 
@@ -354,10 +441,17 @@ function MatchingLoadingModal() {
 /* ─────────────────────────────────────────────
    Expert Card
 ───────────────────────────────────────────── */
-function ExpertCard({ expert }: { expert: MockExpert }) {
+function ExpertCard({ expert, ratePerHour }: { expert: TopExpert; ratePerHour: number }) {
     const colors = ["#FEF3C7", "#DBEAFE", "#D1FAE5", "#FCE7F3", "#EDE9FE"];
     const textColors = ["#92400E", "#1E40AF", "#065F46", "#9D174D", "#5B21B6"];
-    const idx = parseInt(expert.id) % colors.length;
+    const idx = (expert.id.charCodeAt(0) || 0) % colors.length;
+    const initials = (expert.userName || "?")
+        .split(" ")
+        .map((n) => n[0])
+        .join("")
+        .slice(0, 2)
+        .toUpperCase();
+    const specialty = expert.expertise?.map((e) => e.name).filter(Boolean).slice(0, 2).join(", ") || "Field expert";
 
     return (
         <div
@@ -382,32 +476,29 @@ function ExpertCard({ expert }: { expert: MockExpert }) {
                 <div
                     style={{
                         width: 48, height: 48, borderRadius: "50%",
-                        background: colors[idx],
+                        background: expert.profileImage ? "transparent" : colors[idx],
                         display: "flex", alignItems: "center", justifyContent: "center",
                         fontSize: 15, fontWeight: 700, color: textColors[idx],
-                        flexShrink: 0,
+                        flexShrink: 0, overflow: "hidden",
                     }}
                 >
-                    {expert.initials}
+                    {expert.profileImage
+                        ? <img src={expert.profileImage} alt={expert.userName} style={{ width: "100%", height: "100%", objectFit: "cover" }} />
+                        : initials}
                 </div>
                 <div style={{ flex: 1 }}>
-                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start" }}>
-                        <p style={{ fontWeight: 600, fontSize: 14, margin: 0 }}>{expert.name}</p>
-                        {expert.badge && (
-                            <span style={{ fontSize: 11, background: YELLOW_LIGHT, color: YELLOW_DARK, padding: "2px 8px", borderRadius: 999, fontWeight: 600 }}>
-                                {expert.badge}
-                            </span>
-                        )}
-                    </div>
-                    <p style={{ fontSize: 12, color: "#6B7280", margin: "2px 0 0" }}>{expert.specialty}</p>
+                    <p style={{ fontWeight: 600, fontSize: 14, margin: 0 }}>{expert.userName}</p>
+                    <p style={{ fontSize: 12, color: "#6B7280", margin: "2px 0 0" }}>{specialty}</p>
                 </div>
             </div>
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
                 <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
                     <Stars rating={expert.rating} />
-                    <span style={{ fontSize: 12, color: "#6B7280" }}>{expert.rating} ({expert.reviews})</span>
+                    <span style={{ fontSize: 12, color: "#6B7280" }}>
+                        {expert.rating ? expert.rating.toFixed(1) : "New"} ({expert.ratingCount})
+                    </span>
                 </div>
-                <p style={{ fontSize: 13, fontWeight: 600, margin: 0 }}>from {formatPrice(expert.startingPrice)}</p>
+                <p style={{ fontSize: 13, fontWeight: 600, margin: 0 }}>from {formatPrice(ratePerHour)}/hr</p>
             </div>
         </div>
     );
@@ -425,6 +516,10 @@ function FieldExpertDetailsPage() {
     const [matchError, setMatchError] = useState<string | null>(null);
     const [activeTab, setActiveTab] = useState<"overview" | "courses">("overview");
 
+    const [topExperts, setTopExperts] = useState<TopExpert[]>([]);
+    const [reviews, setReviews] = useState<ReviewItem[]>([]);
+    const [discoveryLoading, setDiscoveryLoading] = useState(true);
+
     useEffect(() => {
         if (!id) return;
         const fetch = async () => {
@@ -439,6 +534,77 @@ function FieldExpertDetailsPage() {
         };
         fetch();
     }, [id]);
+
+    // Live Top Experts + reviews for this field (AC-4, AC-5). No hardcoded data.
+    useEffect(() => {
+        if (!service) return;
+        const fieldName = (service.serviceName || "").toLowerCase();
+        const fieldId = service.id;
+
+        (async () => {
+            setDiscoveryLoading(true);
+            try {
+                // Bounded top-rated experts who offer consultations, then filter to
+                // this field with a global fallback when too few match.
+                const expertsSnap = await getDocs(
+                    query(
+                        collection(db, "field-experts"),
+                        where("verified", "==", true),
+                        where("offersConsultation", "==", true),
+                        orderBy("rating", "desc"),
+                        limit(20),
+                    ),
+                );
+                const all: TopExpert[] = expertsSnap.docs.map((d) => {
+                    const data = d.data() as any;
+                    return {
+                        id: d.id,
+                        userName: data.userName || "",
+                        profileImage: data.profileImage || "",
+                        rating: data.rating || 0,
+                        ratingCount: data.ratingCount || 0,
+                        expertise: data.expertise || [],
+                    };
+                });
+                const byRating = (a: TopExpert, b: TopExpert) =>
+                    b.rating - a.rating || b.ratingCount - a.ratingCount;
+                const matching = all
+                    .filter((e) =>
+                        e.expertise.some(
+                            (x) => (x.name || "").toLowerCase() === fieldName || (x.id || "") === fieldId,
+                        ),
+                    )
+                    .sort(byRating);
+                const chosen = matching.length >= MIN_FIELD_EXPERTS ? matching : [...all].sort(byRating);
+                setTopExperts(chosen.slice(0, 6));
+
+                // Real reviews for this field, most recent first.
+                const reviewsSnap = await getDocs(
+                    query(
+                        collection(db, "consultationReviews"),
+                        where("expertiseType", "==", service.serviceName),
+                        orderBy("createdAt", "desc"),
+                        limit(20),
+                    ),
+                );
+                setReviews(
+                    reviewsSnap.docs.map((d) => {
+                        const data = d.data() as any;
+                        return {
+                            id: d.id,
+                            userName: data.userName || "Anonymous",
+                            rating: data.rating || 0,
+                            comment: data.comment || "",
+                        };
+                    }),
+                );
+            } catch (e) {
+                console.error("Failed to load top experts / reviews:", e);
+            } finally {
+                setDiscoveryLoading(false);
+            }
+        })();
+    }, [service]);
 
     const handleMatchSubmit = async (form: MatchForm) => {
         setShowModal(false);
@@ -462,16 +628,16 @@ function FieldExpertDetailsPage() {
             const expertiseType = service?.serviceName ?? "General";
 
             const result = await createConsultationRequest({
+                fieldId: service?.id ?? id,
                 userName: currentUser.displayName || "",
                 userEmail: currentUser.email || "",
                 userProfileImage: currentUser.photoURL || "",
                 expertiseType,
                 preferences: {
-                    need: form.need,
-                    level: form.level,
-                    budget: form.budget,
+                    reason: form.reason,
+                    experience: form.experience,
+                    hours: form.hours,
                     sessionType: form.sessionType,
-                    urgency: form.urgency,
                 },
                 additionalNotes: "",
             });
@@ -509,7 +675,9 @@ function FieldExpertDetailsPage() {
     }
 
     const allSubServices = service.subcategories?.flatMap((sc) => sc.subServices ?? []) ?? [];
-    const lowestPrice = allSubServices.length > 0 ? Math.min(...allSubServices.map((s) => s.price)) : null;
+    // System hourly rate for this field's consultations (AC-3); falls back to the
+    // default when the field has none authored. The server is authoritative.
+    const ratePerHour = service.consultationRatePerHour ?? DEFAULT_CONSULTATION_RATE;
 
     return (
         <div style={{ fontFamily: "inherit", minHeight: "100vh" }}>
@@ -607,7 +775,7 @@ function FieldExpertDetailsPage() {
                 <div style={{ display: "flex", flexWrap: "wrap", gap: 12, marginBottom: 28 }}>
                     {[
                         { label: "Total options", value: `${allSubServices.length} services` },
-                        { label: "Starting from", value: lowestPrice ? formatPrice(lowestPrice) : "—" },
+                        { label: "Consultation", value: `from ${formatNaira(ratePerHour)}/hour` },
                         { label: "Categories", value: `${service.subcategories?.length ?? 0} categories` },
                         { label: "Expert match", value: "Available" },
                     ].map((s) => (
@@ -736,23 +904,41 @@ function FieldExpertDetailsPage() {
                                     Find my match →
                                 </button>
                             </div>
-                            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: 14 }}>
-                                {MOCK_EXPERTS.map((e) => <ExpertCard key={e.id} expert={e} />)}
-                            </div>
+                            {discoveryLoading ? (
+                                <p style={{ fontSize: 13, color: "#9CA3AF" }}>Loading experts…</p>
+                            ) : topExperts.length > 0 ? (
+                                <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: 14 }}>
+                                    {topExperts.map((e) => <ExpertCard key={e.id} expert={e} ratePerHour={ratePerHour} />)}
+                                </div>
+                            ) : (
+                                <p style={{ fontSize: 13, color: "#9CA3AF" }}>
+                                    No experts are available for this field yet. Tap “Find Expert” to be matched.
+                                </p>
+                            )}
                         </div>
 
                         {/* ── REVIEWS */}
                         <div>
                             <p style={{ fontWeight: 700, fontSize: 15, marginBottom: 16 }}>What clients say</p>
-                            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: 14 }}>
-                                {MOCK_REVIEWS.map((r, i) => (
-                                    <div key={i} style={{ background: "#fff", borderRadius: 14, padding: 18, border: "1px solid #F3F4F6", boxShadow: "0 1px 3px rgba(0,0,0,0.05)" }}>
-                                        <Stars rating={r.rating} />
-                                        <p style={{ fontSize: 13, color: "#374151", margin: "10px 0 12px", lineHeight: 1.6 }}>"{r.text}"</p>
-                                        <p style={{ fontSize: 12, fontWeight: 600, color: "#9CA3AF", margin: 0 }}>— {r.name}</p>
-                                    </div>
-                                ))}
-                            </div>
+                            {discoveryLoading ? (
+                                <p style={{ fontSize: 13, color: "#9CA3AF" }}>Loading reviews…</p>
+                            ) : reviews.length > 0 ? (
+                                <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: 14 }}>
+                                    {reviews.map((r) => (
+                                        <div key={r.id} style={{ background: "#fff", borderRadius: 14, padding: 18, border: "1px solid #F3F4F6", boxShadow: "0 1px 3px rgba(0,0,0,0.05)" }}>
+                                            <Stars rating={r.rating} />
+                                            {r.comment && (
+                                                <p style={{ fontSize: 13, color: "#374151", margin: "10px 0 12px", lineHeight: 1.6 }}>"{r.comment}"</p>
+                                            )}
+                                            <p style={{ fontSize: 12, fontWeight: 600, color: "#9CA3AF", margin: 0 }}>— {r.userName}</p>
+                                        </div>
+                                    ))}
+                                </div>
+                            ) : (
+                                <p style={{ fontSize: 13, color: "#9CA3AF" }}>
+                                    No reviews yet. Be the first to book and rate an expert in this field.
+                                </p>
+                            )}
                         </div>
                     </>
                 )}
@@ -783,8 +969,8 @@ function FieldExpertDetailsPage() {
                 }}
             >
                 <div>
-                    <p style={{ fontSize: 11, color: "#9CA3AF", margin: 0 }}>Starting from</p>
-                    <p style={{ fontSize: 16, fontWeight: 800, margin: 0 }}>{lowestPrice ? formatPrice(lowestPrice) : "—"}</p>
+                    <p style={{ fontSize: 11, color: "#9CA3AF", margin: 0 }}>Consultation</p>
+                    <p style={{ fontSize: 16, fontWeight: 800, margin: 0 }}>from {formatNaira(ratePerHour)}/hour</p>
                 </div>
                 <button
                     onClick={() => setShowModal(true)}
@@ -802,6 +988,7 @@ function FieldExpertDetailsPage() {
             {showModal && (
                 <MatchModal
                     serviceName={service.serviceName}
+                    ratePerHour={ratePerHour}
                     onClose={() => setShowModal(false)}
                     onSubmit={handleMatchSubmit}
                 />

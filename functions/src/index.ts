@@ -4,13 +4,18 @@ import { onDocumentCreated, onDocumentUpdated } from "firebase-functions/v2/fire
 import * as logger from "firebase-functions/logger";
 import { onSchedule } from "firebase-functions/v2/scheduler";
 import { onCall } from "firebase-functions/https";
+import { StreamClient } from "@stream-io/node-sdk";
 import axios from "axios";
 
 // Cap max instances across every function. 2nd-gen functions reserve CPU on Cloud
 // Run, and the region's "total allowable CPU" quota = sum of (maxInstances × cpu)
-// over all functions. The default (high) cap × ~17 functions blew past the quota
-// and broke deploys; 10 each keeps us well under it and is plenty for this scale.
-setGlobalOptions({ maxInstances: 10 });
+// over all functions. As the function count grew (~26 in source + 5 orphaned
+// deployed functions still in the project), a cap of 5 tipped the region over
+// quota during deploy — each function briefly runs old+new revisions at once,
+// doubling demand — and initializeConsultationPayment / notifyUserOnExpertAcceptance
+// / submitReview failed to update. 2 keeps total vCPU well under quota and is
+// still plenty here (each 2nd-gen instance serves ~80 concurrent requests).
+setGlobalOptions({ maxInstances: 2 });
 
 admin.initializeApp();
 
@@ -92,6 +97,37 @@ const SERVICE_START_GRACE_MS = 15 * 60 * 1000;
 // The admin account that receives dispute alerts. Mirrors the isAdmin() uid in
 // firestore.rules; keep the two in sync.
 const ADMIN_UID = "hrYD5ThwGlR43wNRQtR9hG0Dsv13";
+
+// =============================================================================
+// Consultation hours-based pricing (spec 0004). Authoritative; the client mirror
+// lives in src/lib/consultation-pricing.ts — keep the two in sync.
+// =============================================================================
+const CONSULTATION_VAT = 0.075;      // Nigerian VAT, same rate as services.
+const MIN_HOURS = 1;                 // Bounds on booked hours (dialog + server).
+const MAX_HOURS = 8;
+// Fallback naira/hour when a field has no consultationRatePerHour authored.
+// Placeholder until per-field rates are set in admin/expert tooling (migration
+// phase 3); a field left unset silently bills this default.
+const DEFAULT_CONSULTATION_RATE = 5000;
+
+// The single window an expert has to accept a consultation request. Shared by
+// the incomingConsultations expiresAt (Function 1) AND the no-experts sweep
+// (notifyUserNoFieldExperts), so the two never disagree (spec 0004 invariant).
+const MATCH_WINDOW_MS = 1 * 60 * 1000; // 1 minute
+
+// hours × ratePerHour × (1 + VAT). `quotedAmount` is rounded to the nearest
+// whole naira exactly once, here at create time; every later step reads that
+// stored integer (Paystack kobo and the order total), never re-rounds.
+function computeConsultationQuote(hours: number, ratePerHour: number): {
+    quotedSubtotal: number;
+    quotedVat: number;
+    quotedAmount: number;
+} {
+    const quotedSubtotal = hours * ratePerHour;
+    const quotedVat = quotedSubtotal * CONSULTATION_VAT;
+    const quotedAmount = Math.round(quotedSubtotal + quotedVat);
+    return { quotedSubtotal, quotedVat, quotedAmount };
+}
 
 // =============================================================================
 // 📋 STATUS REFERENCE
@@ -1586,44 +1622,65 @@ export const initializeConsultationPayment = onCall(
             if (!request.auth) throw new Error("User must be authenticated");
 
             const userId = request.auth.uid;
-            const { providerId, consultationId, amount, email, metadata, origin } = request.data;
+            const { requestId, email, metadata, origin } = request.data;
 
-            if (!providerId || !consultationId || !amount || !email) {
-                throw new Error("Missing required fields: providerId, consultationId, amount, email");
+            if (!requestId || !email) {
+                throw new Error("Missing required fields: requestId, email");
+            }
+
+            // Load the accepted request; the price comes from it, never from the
+            // client (AC-2). Verify ownership and that an expert has accepted.
+            const requestDoc = await firestore.collection("consultationRequests").doc(requestId).get();
+            if (!requestDoc.exists) throw new Error("Consultation request not found");
+            const requestData = requestDoc.data()!;
+
+            if (requestData.userId !== userId) {
+                throw new Error("Unauthorized: this consultation request is not yours");
+            }
+            if (requestData.status !== "accepted" || !requestData.acceptedBy) {
+                throw new Error("This request has not been accepted by an expert yet");
+            }
+
+            const quotedAmount = requestData.quotedAmount;
+            if (typeof quotedAmount !== "number" || quotedAmount <= 0) {
+                throw new Error("This request has no valid quote; cannot take payment");
             }
 
             // Curfew: physical consultations must start by 10 PM (online is unrestricted).
             // Throws before any Paystack init, so no payment is created for an invalid booking.
-            if (metadata?.consultationType === "physical") {
+            // The booking page's finalized session type wins; falls back to the dialog preference.
+            const sessionType = metadata?.sessionType || requestData.preferences?.sessionType || "physical";
+            if (sessionType === "physical") {
                 const violation = curfewViolation(
-                    metadata.preferredDate || "",
-                    metadata.preferredTime || "",
+                    metadata?.preferredDate || "",
+                    metadata?.preferredTime || "",
                     "start-by",
                 );
                 if (violation) throw new Error(violation);
             }
 
+            const expertId = requestData.acceptedBy;
             const paystackSecretKey = process.env.PAYSTACK_SECRET_KEY || "";
-            const reference = `consultation_${consultationId}_${userId}_${Date.now()}`;
+            const reference = `consultation_${requestId}_${userId}_${Date.now()}`;
 
             const response = await axios.post(
                 "https://api.paystack.co/transaction/initialize",
                 {
                     email,
-                    amount: amount * 100, // kobo
+                    amount: quotedAmount * 100, // kobo, from the stored quote only
                     currency: "NGN",
                     reference,
                     callback_url: resolveCallbackUrl(origin),
                     metadata: {
                         userId,
-                        providerId,
-                        consultationId,
+                        requestId,
+                        expertId,
                         paymentType: "consultation",
                         custom_fields: [
                             {
-                                display_name: "Consultation",
-                                variable_name: "consultation_id",
-                                value: consultationId,
+                                display_name: "Consultation Request",
+                                variable_name: "request_id",
+                                value: requestId,
                             },
                         ],
                         ...metadata,
@@ -1642,9 +1699,9 @@ export const initializeConsultationPayment = onCall(
                 // Persist payment record for verification later
                 await firestore.collection("payments").doc(reference).set({
                     userId,
-                    providerId,
-                    consultationId,
-                    amount,
+                    requestId,
+                    expertId,
+                    amount: quotedAmount,
                     reference,
                     access_code: response.data.data.access_code,
                     status: "pending",
@@ -1700,15 +1757,37 @@ export const verifyConsultationPayment = onCall(
             if (!paymentDoc.exists) throw new Error("Consultation payment record not found");
 
             const paymentData = paymentDoc.data()!;
-            const { providerId, consultationId } = paymentData;
+            const { requestId, expertId } = paymentData;
 
-            // 3. Idempotency guard
+            // 3a. Reference-level idempotency: this exact payment already booked.
             if (paymentData.status === "success" && paymentData.bookingId) {
                 logger.log(`⚠️ Consultation payment ${reference} already verified — returning existing booking`);
                 return {
                     success: true,
                     message: "Payment already verified",
                     bookingId: paymentData.bookingId,
+                };
+            }
+
+            // 3b. Request-level idempotency: the request is already confirmed (e.g.
+            // a second init from another tab). Return the existing booking; never
+            // create a second order for the same request.
+            const requestRef = firestore.collection("consultationRequests").doc(requestId);
+            const preSnap = await requestRef.get();
+            if (!preSnap.exists) throw new Error("Consultation request not found");
+            const preData = preSnap.data()!;
+            if (preData.status === "confirmed" && preData.bookingId) {
+                await firestore.collection("payments").doc(reference).update({
+                    status: "success",
+                    bookingId: preData.bookingId,
+                    verifiedAt: admin.firestore.FieldValue.serverTimestamp(),
+                    paystackResponse: response.data.data,
+                });
+                logger.log(`⚠️ Request ${requestId} already confirmed — returning existing booking`);
+                return {
+                    success: true,
+                    message: "Consultation already booked",
+                    bookingId: preData.bookingId,
                 };
             }
 
@@ -1719,88 +1798,156 @@ export const verifyConsultationPayment = onCall(
                 paystackResponse: response.data.data,
             });
 
-            // 5. Fetch provider + consultation details
-            const providerDoc = await firestore.collection("field-experts").doc(providerId).get();
-            if (!providerDoc.exists) throw new Error("Provider not found in field-experts");
+            // 5. Fetch expert (for display) — no consultations[] lookup any more.
+            const expertDoc = await firestore.collection("field-experts").doc(expertId).get();
+            const expertData = expertDoc.data() || {};
 
-            const providerData = providerDoc.data()!;
-            const consultations: any[] = providerData.consultations || [];
-            const consultation = consultations.find((c: any) => c.id === consultationId);
-            if (!consultation) throw new Error("Consultation not found on provider document");
-
-            // 6. Fetch user profile
+            // 6. Fetch user profile + read booking metadata from the request/payment.
             const meta = response.data.data.metadata || {};
             const userDoc = await firestore.collection("users").doc(userId).get();
             const userData = userDoc.data() || {};
 
+            const hours: number = preData.preferences?.hours || 0;
+            const ratePerHour: number = preData.ratePerHour || 0;
+            const subtotal: number = preData.quotedSubtotal || 0;
+            const vat: number = preData.quotedVat || 0;
+            const totalAmount: number = preData.quotedAmount || paymentData.amount || 0;
+            // Booking-page choice wins; falls back to the dialog preference.
+            const sessionType: "online" | "physical" =
+                (meta.sessionType || preData.preferences?.sessionType) === "online" ? "online" : "physical";
+            const preferredDate = meta.preferredDate || "";
+            const preferredTime = meta.preferredTime || "";
 
-            const nowISO = new Date().toISOString();
+            // sessionEndsAt = preferred start (WAT) + booked hours. Drives the
+            // time-based review unlock (AC-10).
+            const startInstant = toWatInstant(preferredDate, preferredTime);
+            const sessionEndsAt = startInstant
+                ? admin.firestore.Timestamp.fromMillis(startInstant.getTime() + hours * 60 * 60 * 1000)
+                : null;
+
+            const clientName = userData.firstName
+                ? `${userData.firstName} ${userData.lastName || ""}`.trim()
+                : meta.userName || preData.userName || "";
+            const expertName = expertData.userName || preData.acceptedByName || "Your expert";
+
             const bookingRef = firestore.collection("orders").doc();
             const bookingId = bookingRef.id;
 
-            const upcomingEntry = {
-                bookingId,
-                consultationId,
-                userId,
-                userName: userData.firstName
-                    ? `${userData.firstName} ${userData.lastName || ""}`.trim()
-                    : meta.userName || "",
-                userEmail: userData.email || meta.email || "",
-                userPhone: userData.phoneNumber || meta.contactNumber || "",
-                userProfileImage: userData.profileImage || "",
-                consultationTitle: consultation.title || "",
-                consultationBio: consultation.bio || "",
-                consultationPrice: consultation.price || 0,
-                amount: paymentData.amount,
-                preferredDate: meta.preferredDate || "",
-                preferredTime: meta.preferredTime || "",
-                consultationType: meta.consultationType || "physical",
-                address: meta.address || "",
-                contactNumber: meta.contactNumber || "",
-                paymentReference: reference,
-                status: "upcoming",
-                createdAt: nowISO,
-            };
-
-            // 8. Push to provider's upcomingConsultations array (atomic)
-            await firestore.collection("field-experts").doc(providerId).update({
-                upcomingConsultations: admin.firestore.FieldValue.arrayUnion(upcomingEntry),
-                updatedAt: admin.firestore.FieldValue.serverTimestamp(),
-            });
-
-            // 9. Create consultationOrders doc for the user to track
-            //    This is a top-level doc so serverTimestamp() is fine here
+            // 7. Create the consultation order the user tracks under Orders.
             await bookingRef.set({
-                ...upcomingEntry,
-                providerId,
-                providerName: providerData.userName || "",
-                providerPhone: providerData.phoneNumber || "",
-                providerBio: providerData.bio || "",
-                providerRating: providerData.rating || 0,
+                bookingId: requestId,
+                requestId,
+                trackOrderId: bookingId,
                 orderType: "consultation",
                 orderStatus: "upcoming",
                 paymentStatus: "paid",
+
+                // Display fields the Orders → Consultations table reads.
+                consultationName: preData.expertiseType || "Consultation",
+                mode: sessionType,
+                duration: `${hours} ${hours === 1 ? "hour" : "hours"}`,
+                date: preferredDate,
+                time: preferredTime,
+
+                // Money (from the request quote snapshot; nothing re-rounds).
+                hours,
+                ratePerHour,
+                subtotal,
+                vat,
+                totalAmount,
+                amount: totalAmount,
+
+                sessionType,
+                sessionEndsAt,
+                preferredDate,
+                preferredTime,
+                address: meta.address || "",
+                contactNumber: meta.contactNumber || userData.phoneNumber || "",
+
+                userId,
+                userName: clientName,
+                userEmail: userData.email || meta.email || "",
+                userPhone: userData.phoneNumber || meta.contactNumber || "",
+                userProfileImage: userData.profileImage || "",
+
+                expertId,
+                expertName,
+                expertPhone: expertData.phoneNumber || "",
+                expertProfileImage: expertData.profileImage || "",
+                expertBio: expertData.bio || "",
+                expertiseType: preData.expertiseType || "",
+
+                // Mirror the expert as the "provider" so the expert/provider app —
+                // which reads the orders collection keyed on providerId, exactly like
+                // a service order — can see the booked consultation. The spec-0004
+                // refactor switched to expertId-only, which is what hid consultations
+                // from the provider side. Keep both id fields for compatibility.
+                providerId: expertId,
+                providerName: expertName,
+                providerPhone: expertData.phoneNumber || "",
+                providerProfileImage: expertData.profileImage || "",
+                providerBio: expertData.bio || "",
+                providerRating: expertData.rating || 0,
+                // Some provider-side order lists filter on `status` rather than
+                // `orderStatus`; mirror it so neither shape misses the booking.
+                status: "upcoming",
+
+                paymentReference: reference,
+                rating: null,
+                review: null,
+                ratedAt: null,
                 createdAt: admin.firestore.FieldValue.serverTimestamp(),
                 updatedAt: admin.firestore.FieldValue.serverTimestamp(),
             });
 
-            // 10. Store bookingId on payment doc for idempotency
+            // 8. Confirm the request and stamp the bookingId (request-level guard).
+            await requestRef.update({
+                status: "confirmed",
+                paymentStatus: "paid",
+                bookingId,
+                paymentReference: reference,
+                paymentCompletedAt: admin.firestore.FieldValue.serverTimestamp(),
+                updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+            });
+
+            // 9. Feed the expert's dashboard queue (kept for the expert app).
+            await firestore.collection("field-experts").doc(expertId).update({
+                upcomingConsultations: admin.firestore.FieldValue.arrayUnion({
+                    bookingId,
+                    requestId,
+                    userId,
+                    userName: clientName,
+                    expertiseType: preData.expertiseType || "",
+                    hours,
+                    sessionType,
+                    totalAmount,
+                    preferredDate,
+                    preferredTime,
+                    address: meta.address || "",
+                    contactNumber: meta.contactNumber || "",
+                    paymentReference: reference,
+                    status: "upcoming",
+                    createdAt: new Date().toISOString(),
+                }),
+                updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+            });
+
+            // 10. Store bookingId on payment doc for reference-level idempotency.
             await firestore.collection("payments").doc(reference).update({ bookingId });
 
-            // 11. Send FCM push to provider
-            const providerUserDoc = await firestore.collection("users").doc(providerId).get();
-            const providerUserData = providerUserDoc.data();
+            // 11. Send FCM push to the expert.
+            const expertUserDoc = await firestore.collection("users").doc(expertId).get();
+            const expertUserData = expertUserDoc.data();
 
-            if (providerUserData?.fcmToken) {
-                const clientName = upcomingEntry.userName || "A client";
+            if (expertUserData?.fcmToken) {
                 await sendPushNotification(
-                    providerId,
-                    providerUserData.fcmToken,
+                    expertId,
+                    expertUserData.fcmToken,
                     "📅 New Consultation Booked!",
-                    `${clientName} just booked your "${consultation.title}" consultation.`,
+                    `${clientName || "A client"} booked a ${hours}-hour ${sessionType} consultation with you.`,
                     {
                         bookingId,
-                        consultationId,
+                        requestId,
                         userId,
                         type: "consultation_booked",
                         click_action: "OPEN_CONSULTATION_DETAILS",
@@ -1809,7 +1956,7 @@ export const verifyConsultationPayment = onCall(
                 );
             }
 
-            logger.log(`✅ Consultation booking created: ${bookingId} for provider ${providerId}`);
+            logger.log(`✅ Consultation booking created: ${bookingId} for expert ${expertId}`);
 
             return {
                 success: true,
@@ -1958,19 +2105,13 @@ export const notifyNearbyFieldExperts = onDocumentCreated(
 
 
 
-                // Check expertise match
+                // Match on expertise + offersConsultation only (the same source of
+                // truth the Top Experts list uses). The old fixed-price
+                // consultations[].category gate is gone with hours-based pricing —
+                // an expert no longer needs a predefined offering to be matched.
                 const expertise: any[] = expert.expertise || [];
                 const offersExpertise = checkExpertiseMatch(request.expertiseType, expertise);
                 if (!offersExpertise) continue;
-
-                // Check they have at least one consultation available
-                const consultations: any[] = expert.consultations || [];
-                const matchingConsultations = consultations.filter(
-                    (c: any) =>
-                        (c.category || "").toLowerCase() ===
-                        (request.expertiseType || "").toLowerCase()
-                );
-                if (matchingConsultations.length === 0) continue;
 
                 matchedCount++;
 
@@ -1990,7 +2131,7 @@ export const notifyNearbyFieldExperts = onDocumentCreated(
                     paymentStatus: "unpaid",
                     createdAt: admin.firestore.FieldValue.serverTimestamp(),
                     expiresAt: admin.firestore.Timestamp.fromDate(
-                        new Date(Date.now() + 30 * 60 * 1000) // 30-min window
+                        new Date(Date.now() + MATCH_WINDOW_MS) // shared accept window
                     ),
                 };
 
@@ -2112,26 +2253,49 @@ export const notifyUserOnExpertAcceptance = onDocumentUpdated(
                     : "") ||
                 "An expert";
 
-            // Update the main consultationRequests doc
-            await firestore.collection("consultationRequests").doc(requestId).update({
-                status: "accepted",
-                paymentStatus: "unpaid",
-                acceptedBy: expertId,
-                acceptedByName: expertName,
-                acceptedByEmail: expertData.email || expertUserData?.email || "",
-                acceptedByPhone: expertData.phoneNumber || expertUserData?.phoneNumber || "",
-                acceptedByProfileImage: expertData.profileImage || expertUserData?.profileImage || "",
-                acceptedByRating: expertData.rating || 0,
-                acceptedByBio: expertData.bio || "",
-                acceptedByEducation: expertData.education || "",
-                acceptedByExpertise: expertData.expertise || [],
-                acceptedByCourses: expertData.courses || [],
-                acceptedByConsultations: expertData.consultations || [],
-                acceptedAt: admin.firestore.FieldValue.serverTimestamp(),
-                updatedAt: admin.firestore.FieldValue.serverTimestamp(),
-                paymentReminderSent: false,
-                paymentReminderSentAt: null,
+            // Claim the request only if it is STILL pending. A transaction blocks a
+            // late acceptance from resurrecting a request that another expert already
+            // took, or that already became no_experts_available / cancelled / confirmed
+            // (spec 0004 invariant). Stamps acceptedAt + paymentReminderCount for the
+            // payment-timeout cron.
+            const requestRef = firestore.collection("consultationRequests").doc(requestId);
+            const claimed = await firestore.runTransaction(async (tx) => {
+                const snap = await tx.get(requestRef);
+                if (!snap.exists || snap.data()!.status !== "pending") return false;
+                tx.update(requestRef, {
+                    status: "accepted",
+                    paymentStatus: "unpaid",
+                    acceptedBy: expertId,
+                    acceptedByName: expertName,
+                    acceptedByEmail: expertData.email || expertUserData?.email || "",
+                    acceptedByPhone: expertData.phoneNumber || expertUserData?.phoneNumber || "",
+                    acceptedByProfileImage: expertData.profileImage || expertUserData?.profileImage || "",
+                    acceptedByRating: expertData.rating || 0,
+                    acceptedByBio: expertData.bio || "",
+                    acceptedByEducation: expertData.education || "",
+                    acceptedByExpertise: expertData.expertise || [],
+                    acceptedByCourses: expertData.courses || [],
+                    acceptedByConsultations: expertData.consultations || [],
+                    acceptedAt: admin.firestore.FieldValue.serverTimestamp(),
+                    updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+                    paymentReminderCount: 0,
+                    paymentReminderSent: false,
+                    paymentReminderSentAt: null,
+                });
+                return true;
             });
+
+            if (!claimed) {
+                // The request was already resolved; this expert accepted too late.
+                // Expire their incoming doc and stop — don't notify the user.
+                await event.data!.after.ref.update({
+                    status: "expired",
+                    expiredReason: "This request was already handled.",
+                    updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+                }).catch(() => undefined);
+                logger.log(`⏭️ Late acceptance for ${requestId} by ${expertId} ignored (already resolved).`);
+                return;
+            }
 
             // Notify the user
             if (userData.fcmToken) {
@@ -2204,12 +2368,34 @@ export const createConsultationRequest = onCall(
             if (!request.auth) throw new Error("User must be authenticated");
 
             const userId = request.auth.uid;
-            const { userName, userEmail, expertiseType, preferences, additionalNotes, userProfileImage } =
+            const { fieldId, userName, userEmail, expertiseType, preferences, additionalNotes, userProfileImage } =
                 request.data;
 
             if (!expertiseType) throw new Error("expertiseType is required");
+            if (!fieldId) throw new Error("fieldId is required");
+
+            // Hours drive the price, so validate them server side (AC-1). The
+            // client bounds the input too, but never trust it.
+            const hours = Number(preferences?.hours);
+            if (!Number.isFinite(hours) || hours < MIN_HOURS || hours > MAX_HOURS) {
+                throw new Error(`Hours must be between ${MIN_HOURS} and ${MAX_HOURS}.`);
+            }
+
+            const sessionType = preferences?.sessionType === "online" ? "online" : "physical";
 
             const firestore = admin.firestore();
+
+            // Resolve the field's system hourly rate; fall back to the default when
+            // the field has none authored yet (AC-3). Price is never client set.
+            const fieldDoc = await firestore.collection("services-catalog").doc(fieldId).get();
+            const ratePerHour =
+                typeof fieldDoc.data()?.consultationRatePerHour === "number"
+                    ? fieldDoc.data()!.consultationRatePerHour
+                    : DEFAULT_CONSULTATION_RATE;
+
+            // Snapshot the quote once, at create time. quotedAmount is authoritative
+            // for payment; nothing downstream recomputes or re-rounds it.
+            const { quotedSubtotal, quotedVat, quotedAmount } = computeConsultationQuote(hours, ratePerHour);
 
             const requestRef = firestore.collection("consultationRequests").doc();
             const requestId = requestRef.id;
@@ -2217,12 +2403,22 @@ export const createConsultationRequest = onCall(
             await requestRef.set({
                 requestId,
                 userId,
+                fieldId,
                 userName: userName || "",
                 userEmail: userEmail || "",
                 userProfileImage: userProfileImage || "",
                 expertiseType,
                 category: expertiseType,
-                preferences: preferences || {},
+                preferences: {
+                    reason: preferences?.reason || "",
+                    experience: preferences?.experience || "",
+                    hours,
+                    sessionType,
+                },
+                ratePerHour,
+                quotedSubtotal,
+                quotedVat,
+                quotedAmount,
                 additionalNotes: additionalNotes || "",
                 status: "pending",
                 paymentStatus: "unpaid",
@@ -2322,10 +2518,12 @@ export const getConsultationMatchStatus = onCall(
 
 
 export const notifyUserNoFieldExperts = onSchedule(
-    { schedule: "every 3 minutes", region: "us-central1", timeZone: "Africa/Lagos" },
+    { schedule: "every 1 minutes", region: "us-central1", timeZone: "Africa/Lagos" },
     async () => {
-        const twoMinutesAgo = admin.firestore.Timestamp.fromMillis(
-            Date.now() - 2 * 60 * 1000
+        // Sweep requests whose accept window (the same MATCH_WINDOW_MS the incoming
+        // docs expire on) has passed with nobody accepting.
+        const windowAgo = admin.firestore.Timestamp.fromMillis(
+            Date.now() - MATCH_WINDOW_MS
         );
 
         try {
@@ -2333,7 +2531,7 @@ export const notifyUserNoFieldExperts = onSchedule(
                 .collection("consultationRequests")
                 .where("status", "==", "pending")
                 .where("noExpertsNotificationSent", "==", false)
-                .where("notificationSentAt", "<=", twoMinutesAgo)
+                .where("notificationSentAt", "<=", windowAgo)
                 .get();
 
             if (snapshot.empty) {
@@ -2394,6 +2592,353 @@ export const notifyUserNoFieldExperts = onSchedule(
             await Promise.allSettled(tasks);
         } catch (error) {
             logger.error("❌ notifyUserNoFieldExperts error:", error);
+        }
+    }
+);
+
+// =============================================================================
+// Consultation payment timeout — parity with the service enforcePaymentTimeout.
+// After an expert accepts, the user has TIMING.PAYMENT_EXPIRY_AFTER_MS to pay.
+// Two reminders, then cancel the request and release the expert, notifying both.
+// =============================================================================
+export const enforceConsultationPaymentTimeout = onSchedule(
+    { schedule: TIMING.SCHEDULER_PAYMENT, region: "us-central1", timeZone: "Africa/Lagos" },
+    async () => {
+        const now = Date.now();
+
+        const firstMilestone = admin.firestore.Timestamp.fromMillis(now - TIMING.PAYMENT_REMINDER_1_AFTER_MS);
+        const snapshot = await firestore
+            .collection("consultationRequests")
+            .where("status", "==", "accepted")
+            .where("paymentStatus", "==", "unpaid")
+            .where("acceptedAt", "<=", firstMilestone)
+            .get();
+
+        for (const doc of snapshot.docs) {
+            const data = doc.data();
+            const requestId = doc.id;
+
+            const acceptedAtMs = data.acceptedAt?.toMillis?.();
+            if (typeof acceptedAtMs !== "number") continue;
+            const elapsed = now - acceptedAtMs;
+
+            const count = typeof data.paymentReminderCount === "number"
+                ? data.paymentReminderCount
+                : (data.paymentReminderSent === true ? 1 : 0);
+
+            // Cancel at expiry: release the expert, notify both sides.
+            if (elapsed >= TIMING.PAYMENT_EXPIRY_AFTER_MS) {
+                await doc.ref.update({
+                    status: "cancelled",
+                    paymentStatus: "unpaid",
+                    cancelledReason: "Payment not completed within time limit",
+                    cancelledAt: admin.firestore.FieldValue.serverTimestamp(),
+                    updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+                });
+
+                // Release the expert's incoming doc so it leaves their active queue.
+                if (data.acceptedBy) {
+                    await firestore.collection("users").doc(data.acceptedBy)
+                        .collection("incomingConsultations").doc(requestId)
+                        .update({
+                            status: "cancelled",
+                            cancelledReason: "User did not complete payment",
+                            updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+                        })
+                        .catch(() => undefined);
+                }
+
+                const userDoc = await firestore.collection("users").doc(data.userId).get();
+                const userData = userDoc.data();
+                if (userData?.fcmToken) {
+                    await sendPushNotificationFieldExpert(
+                        firestore, data.userId, userData.fcmToken,
+                        "❌ Consultation Cancelled",
+                        "Your consultation was cancelled because payment was not completed in time.",
+                        { requestId, type: "consultation_cancelled_no_payment", click_action: "OPEN_HOME" }
+                    );
+                }
+
+                if (data.acceptedBy) {
+                    const expertUserDoc = await firestore.collection("users").doc(data.acceptedBy).get();
+                    const expertUserData = expertUserDoc.data();
+                    if (expertUserData?.fcmToken) {
+                        await sendPushNotificationFieldExpert(
+                            firestore, data.acceptedBy, expertUserData.fcmToken,
+                            "❌ Consultation Cancelled",
+                            "A consultation was cancelled because the client did not complete payment.",
+                            { requestId, type: "consultation_cancelled_no_payment", click_action: "OPEN_HOME" }
+                        );
+                    }
+                }
+                continue;
+            }
+
+            // Second reminder.
+            if (elapsed >= TIMING.PAYMENT_REMINDER_2_AFTER_MS && count < 2) {
+                await sendConsultationPaymentReminder(data.userId, requestId, TIMING.PAYMENT_REMINDER_2_TEXT);
+                await doc.ref.update({
+                    paymentReminderCount: 2,
+                    paymentReminderSent: true,
+                    paymentReminderSentAt: admin.firestore.FieldValue.serverTimestamp(),
+                    updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+                });
+                continue;
+            }
+
+            // First reminder.
+            if (elapsed >= TIMING.PAYMENT_REMINDER_1_AFTER_MS && count < 1) {
+                await sendConsultationPaymentReminder(data.userId, requestId, TIMING.PAYMENT_REMINDER_1_TEXT);
+                await doc.ref.update({
+                    paymentReminderCount: 1,
+                    paymentReminderSent: true,
+                    paymentReminderSentAt: admin.firestore.FieldValue.serverTimestamp(),
+                    updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+                });
+                continue;
+            }
+        }
+    }
+);
+
+// One payment reminder push to the user, telling them how long they have left.
+async function sendConsultationPaymentReminder(userId: string, requestId: string, remainingText: string): Promise<void> {
+    const userDoc = await firestore.collection("users").doc(userId).get();
+    const userData = userDoc.data();
+    if (!userData?.fcmToken) return;
+    await sendPushNotificationFieldExpert(
+        firestore, userId, userData.fcmToken,
+        "⏰ Payment Reminder",
+        `Complete your consultation payment — you have ${remainingText} left or it will be cancelled.`,
+        { requestId, type: "consultation_payment_reminder", click_action: "OPEN_PAYMENT" }
+    );
+}
+
+// =============================================================================
+// Submit a consultation review (callable). The order's client may rate the
+// expert once, only after the session end time has passed (AC-10). Writes
+// consultationReviews/{orderId}, stamps the order, and aggregates the expert's
+// running rating in a transaction. Backend-only writes keep ratings unforgeable.
+// =============================================================================
+export const submitConsultationReview = onCall(
+    { region: "us-central1" },
+    async (request) => {
+        try {
+            if (!request.auth) throw new Error("User must be authenticated");
+            const callerId = request.auth.uid;
+
+            const { orderId, rating, comment } = request.data;
+            if (!orderId) throw new Error("orderId is required");
+
+            const inRange = (n: any) => typeof n === "number" && Number.isFinite(n) && n >= 1 && n <= 5;
+            if (!inRange(rating)) throw new Error("rating must be a number between 1 and 5");
+
+            const orderRef = firestore.collection("orders").doc(orderId);
+            const orderSnap = await orderRef.get();
+            if (!orderSnap.exists) throw new Error("Order not found");
+            const order = orderSnap.data()!;
+
+            if (order.orderType !== "consultation") {
+                throw new Error("This order is not a consultation");
+            }
+            if (order.userId !== callerId) {
+                throw new Error("Unauthorized: only the order's client can review it");
+            }
+            if (order.rating != null) {
+                throw new Error("This consultation has already been reviewed");
+            }
+
+            // Time-based unlock: only after the session end time has passed.
+            const endsAtMs = order.sessionEndsAt?.toMillis?.();
+            if (typeof endsAtMs !== "number") {
+                throw new Error("This consultation has no session end time; cannot review yet");
+            }
+            if (Date.now() < endsAtMs) {
+                throw new Error("You can rate this expert after the session has ended");
+            }
+
+            const expertId = order.expertId;
+            if (!expertId) throw new Error("This order has no expert; cannot aggregate the rating");
+            const expertiseType = order.expertiseType || "";
+
+            const userDoc = await firestore.collection("users").doc(order.userId).get();
+            const userName = userDoc.data()?.name || order.userName || "Anonymous";
+
+            const reviewRef = firestore.collection("consultationReviews").doc(orderId);
+            const expertRef = firestore.collection("field-experts").doc(expertId);
+            const cleanComment = typeof comment === "string" ? comment.trim().slice(0, 1000) : "";
+
+            await firestore.runTransaction(async (tx) => {
+                const freshOrder = await tx.get(orderRef);
+                if (!freshOrder.exists) throw new Error("Order not found");
+                if (freshOrder.data()!.rating != null) {
+                    throw new Error("This consultation has already been reviewed");
+                }
+                const expertSnap = await tx.get(expertRef);
+
+                const sum = (expertSnap.data()?.ratingSum || 0) + rating;
+                const cnt = (expertSnap.data()?.ratingCount || 0) + 1;
+
+                tx.set(reviewRef, {
+                    orderId,
+                    userId: order.userId,
+                    expertId,
+                    expertiseType,
+                    rating,
+                    comment: cleanComment,
+                    userName,
+                    createdAt: admin.firestore.FieldValue.serverTimestamp(),
+                });
+
+                tx.update(orderRef, {
+                    rating,
+                    review: cleanComment,
+                    ratedAt: admin.firestore.FieldValue.serverTimestamp(),
+                    updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+                });
+
+                tx.set(expertRef, {
+                    ratingSum: sum,
+                    ratingCount: cnt,
+                    rating: sum / cnt,
+                }, { merge: true });
+            });
+
+            // Notify the expert of the new rating.
+            const expertUserDoc = await firestore.collection("users").doc(expertId).get();
+            const expertToken = expertUserDoc.data()?.fcmToken;
+            if (expertToken) {
+                await sendPushNotificationFieldExpert(
+                    firestore, expertId, expertToken,
+                    "⭐ New Review",
+                    `${userName} rated your consultation ${rating}/5.`,
+                    { orderId, type: "consultation_review_received", click_action: "OPEN_CONSULTATION_DETAILS" }
+                );
+            }
+
+            logger.log(`✅ Consultation review submitted for order ${orderId} by ${callerId}`);
+            return { success: true, reviewId: orderId };
+        } catch (error: any) {
+            logger.error("❌ submitConsultationReview error:", error);
+            throw new Error(error.message || "Failed to submit consultation review");
+        }
+    }
+);
+
+// =============================================================================
+// Consultation chat — new-message fan-out (trigger).
+//
+// Triggered when: conversations/{conversationId}/messages/{messageId} is created.
+// The conversation is a shared thread between the user and the matched field
+// expert (conversationId == the consultation requestId). Clients write their own
+// messages directly (guarded by security rules); this trigger is the privileged
+// side that (1) maintains the parent conversation's last-message summary — which
+// clients are NOT allowed to write — and (2) pushes an FCM notification to the
+// recipient (the participant who did not send the message).
+// =============================================================================
+export const onConsultationMessageCreated = onDocumentCreated(
+    { document: "conversations/{conversationId}/messages/{messageId}", region: "us-central1" },
+    async (event) => {
+        try {
+            const snap = event.data;
+            if (!snap) return;
+            const message = snap.data();
+            const conversationId = event.params.conversationId;
+
+            const senderId: string = message.senderId;
+            const text: string = typeof message.text === "string" ? message.text : "";
+            if (!senderId) return;
+
+            const convRef = firestore.collection("conversations").doc(conversationId);
+            const convSnap = await convRef.get();
+            if (!convSnap.exists) return;
+            const conv = convSnap.data()!;
+
+            // 1. Maintain the last-message summary the client cannot write itself.
+            await convRef.update({
+                lastMessage: text.slice(0, 120),
+                lastMessageAt: admin.firestore.FieldValue.serverTimestamp(),
+                lastSenderId: senderId,
+                updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+            });
+
+            // 2. Notify the OTHER participant.
+            const participants: string[] = Array.isArray(conv.participants) ? conv.participants : [];
+            const recipientId = participants.find((p) => p !== senderId);
+            if (!recipientId) return;
+
+            const senderName = senderId === conv.expertId
+                ? (conv.expertName || "Your expert")
+                : (conv.userName || "Your client");
+
+            const recipientDoc = await firestore.collection("users").doc(recipientId).get();
+            const recipientToken = recipientDoc.data()?.fcmToken;
+            if (recipientToken) {
+                await sendPushNotificationFieldExpert(
+                    firestore, recipientId, recipientToken,
+                    senderName,
+                    text.slice(0, 120) || "Sent you a message",
+                    { conversationId, type: "consultation_message", click_action: "OPEN_CONVERSATION" }
+                );
+            }
+
+            logger.log(`✅ onConsultationMessageCreated: ${conversationId} ${senderId}→${recipientId}`);
+        } catch (error: any) {
+            logger.error("❌ onConsultationMessageCreated error:", error);
+        }
+    }
+);
+
+/**
+ * Mints a short-lived Stream Video user token for the signed-in client so they
+ * can join the consultation call. The API secret never leaves the server; the
+ * caller must own the consultation order (parity with the "no privileged writes
+ * on the client" rule). Token validity tracks the booked session length so a
+ * token can't outlive the paid window by much.
+ */
+export const getStreamVideoToken = onCall(
+    { region: "us-central1", secrets: ["STREAM_API_KEY", "STREAM_API_SECRET"] },
+    async (request: any) => {
+        try {
+            if (!request.auth) throw new Error("User must be authenticated");
+            const userId = request.auth.uid;
+
+            const { orderId } = request.data || {};
+            if (!orderId) throw new Error("Missing orderId");
+
+            const orderSnap = await firestore.collection("orders").doc(orderId).get();
+            if (!orderSnap.exists) throw new Error("Order not found");
+            const order = orderSnap.data()!;
+            if (order.orderType !== "consultation") throw new Error("Not a consultation order");
+            if (order.userId !== userId) throw new Error("You do not own this consultation");
+
+            // .trim(): a secret set on Windows via `echo key | firebase ... secrets:set`
+            // carries a trailing \r\n, which Stream rejects (WS closes 1006). Strip it
+            // at read time so a dirty secret value still works.
+            const apiKey = (process.env.STREAM_API_KEY || "").trim();
+            const apiSecret = (process.env.STREAM_API_SECRET || "").trim();
+            if (!apiKey || !apiSecret) throw new Error("Video calling is not configured");
+
+            const client = new StreamClient(apiKey, apiSecret);
+
+            // Keep the Stream-side display name fresh; never block token issuance on it.
+            try {
+                await client.upsertUsers([
+                    { id: userId, name: order.userName || "User", role: "user" },
+                ]);
+            } catch (e: any) {
+                logger.error("⚠️ getStreamVideoToken upsertUser failed (non-fatal):", e);
+            }
+
+            // Booked window + 30 min buffer, clamped to [1h, 24h].
+            const hours = Number(order.hours) > 0 ? Number(order.hours) : 1;
+            const validity = Math.min(Math.max(hours * 3600 + 1800, 3600), 86400);
+            const token = client.generateUserToken({ user_id: userId, validity_in_seconds: validity });
+
+            return { success: true, apiKey, token, userId };
+        } catch (error: any) {
+            logger.error("❌ getStreamVideoToken error:", error);
+            throw new Error(error?.message || "Could not start the video call");
         }
     }
 );

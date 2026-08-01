@@ -12,6 +12,7 @@
 | [Service match result page](#service-match-result-page) | in-progress |
 | [Booking curfew (10 PM)](#booking-curfew-10-pm) | in-progress |
 | [Order tracking, live location, and reviews](#order-tracking-live-location-and-reviews) | in-progress |
+| [Field expert consultations: match, hours pricing, reviews](#field-expert-consultations-match-hours-pricing-reviews) | in-progress |
 
 ---
 
@@ -80,3 +81,41 @@ ratings replace the hardcoded stars; and every state change that matters sends a
   - [x] Reviews and ratings (spec 0003c): `submitReview`, aggregation into provider and catalog-service ratings, and public display, covers AC-U3
 - [ ] Verify it: /check verify order-tracking-reviews
 - [ ] Test it: /test order-tracking-reviews
+
+---
+
+## Field expert consultations: match, hours pricing, reviews
+
+**Intent:** Make the user side field expert flow actually complete and bill by time. A user picks a
+field, sees real top experts and real client reviews, opens a three step dialog (why they need help;
+experience and how many hours; preferred session type), is matched to an expert with the same behind
+the scenes crons as the service flow, pays hours times a system set rate for the field plus VAT, and
+tracks the booking under Orders. After the session they can rate the expert. Replaces the old fixed
+price model, which was broken end to end.
+
+**Done when:** The dialog collects reason, experience, hours, and session type; the charge is
+`hours × system-rate-per-field + 7.5% VAT` computed server side; a matched expert can be booked and
+paid for (the current match to booking handoff is fixed); no expert and payment timeout are handled by
+crons like services; consultation bookings show under Orders; top experts and client reviews are real
+(no hardcoded data); and after the session end time the user can rate the expert once.
+
+- [x] Design it (spec): [0004](../specs/0004-consultation-match-hours/index.md)
+- [x] Build it: /develop consultation-match-hours — code in `src/lib/consultation-pricing.ts`,
+  `functions/src/index.ts` (createConsultationRequest, notifyNearbyFieldExperts, notifyUserOnExpertAcceptance,
+  initialize/verifyConsultationPayment, enforceConsultationPaymentTimeout, notifyUserNoFieldExperts,
+  submitConsultationReview), `firestore.rules`, `firestore.indexes.json`,
+  `src/page/field-expert/{field-expert-details,consultation-match-result,book-consultation}.tsx`,
+  `src/page/order/consultation details.tsx`
+  - [x] Hours pricing core: pricing module + `consultationRatePerHour` on the catalog, the redesigned
+    three step dialog, and `createConsultationRequest` storing the rounded quote, covers AC-1, AC-2, AC-3
+  - [x] Match to booking to payment thread: fix the `requestId` handoff + safety timeout, rebuild the
+    booking page (read only hours), and modify `initialize`/`verifyConsultationPayment` (server priced,
+    idempotent, sets `confirmed`), covers AC-6, AC-7, AC-11
+  - [x] Cron parity: `enforceConsultationPaymentTimeout`, the pending guard on acceptance, the shared
+    match window, plus the new Firestore indexes, covers AC-8, AC-9
+  - [x] Reviews + discovery: time based review unlock on the consultation order page with
+    `submitConsultationReview`, and live Top Experts + reviews on the field page, covers AC-4, AC-5, AC-10
+  - [x] Harden rules: `consultationRequests` backend create + owner read, `consultationReviews` block,
+    covers AC-12
+- [ ] Verify it: /check verify consultation-match-hours
+- [ ] Test it: /test consultation-match-hours

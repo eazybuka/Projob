@@ -13,14 +13,16 @@ is one file today.
 |---|---|
 | `src/index.ts` | Every function (19 exports): matching, payments, orders, notifications, schedulers, reviews |
 | `package.json` | Node 24 runtime; deps: firebase-admin, firebase-functions v2, axios, paystack-api, nodemailer |
-| `.env` | Local function env (not committed values); secrets come from Firebase (`PAYSTACK_SECRET_KEY`) |
+| `.env` | Local function env (not committed values); secrets come from Firebase (`PAYSTACK_SECRET_KEY`, `STREAM_API_KEY`, `STREAM_API_SECRET`) |
 
 Service flow: `createServiceRequest`, `notifyNearbyProviders`, `notifyUserOnAcceptance`,
 `autoExpireRequests`, `notifyUserNoProviders`, `enforcePaymentTimeout`, `sendProviderServiceReminder`,
 `initializePayment`, `verifyPayment`, `updateOrderStatus`, `autoApproveCompletedOrders`, `submitReview`.
 Consultation flow: `notifyNearbyFieldExperts`, `notifyUserOnExpertAcceptance`,
 `createConsultationRequest`, `getConsultationMatchStatus`, `notifyUserNoFieldExperts`,
-`initializeConsultationPayment`, `verifyConsultationPayment`.
+`initializeConsultationPayment`, `verifyConsultationPayment`, `getStreamVideoToken` (mints a Stream
+Video user token for the order owner; secrets `STREAM_API_KEY`/`STREAM_API_SECRET`; both apps join
+call type `default`, id `consult-{requestId}`).
 
 ## Commands
 

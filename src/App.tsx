@@ -10,7 +10,7 @@ import ForgotPassword from "@/page/auth/forgot-password.tsx";
 import { Toaster } from "@/components/ui/sonner.tsx";
 import { SidebarProvider, useSidebar } from "@/components/ui/sidebar.tsx";
 import { AppSidebar } from "@/components/ui/app-sidebar.tsx";
-import { Suspense } from "react";
+import { lazy, Suspense } from "react";
 import { FaUserCircle, FaWallet, FaUniversity, FaCog, FaGift, FaSignOutAlt} from "react-icons/fa";
 import {
     RiMenuLine,
@@ -39,6 +39,9 @@ import FieldExpertPage from "@/page/field-expert/field-expert.tsx";
 import FieldExpertDetails from "@/page/field-expert/field-expert-details.tsx";
 import BookConsultationPage from "@/page/field-expert/book-consultation.tsx";
 import MessageExpert from "@/page/field-expert/message-expert.tsx";
+// Lazy — pulls in the heavy Stream Video SDK only when a call actually starts,
+// keeping it out of the main bundle (and the PWA precache).
+const ConsultationCall = lazy(() => import("@/page/field-expert/consultation-call.tsx"));
 import OrderPage from "@/page/order/order.tsx";
 import OrderDetailsPage from "@/page/order/order-details.tsx";
 import ConsultationDetails from "@/page/order/consultation details.tsx";
@@ -283,6 +286,10 @@ function App() {
                                 <Route path={'message-expert'} element={<MessageExpert/>}/>
                                 <Route path={'match-result/:id'} element={<ConsultationMatchResult/>}/>
                             </Route>
+
+                            {/* Bare full-screen route (no DashboardLayout chrome) so the
+                                Stream video call renders edge-to-edge like the provider app. */}
+                            <Route path={'/field-experts/consultation-call'} element={<ConsultationCall/>}/>
 
 
                             <Route path={'/order'} element={<DashboardLayout />}>
