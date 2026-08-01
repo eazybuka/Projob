@@ -18,47 +18,20 @@ export const useFieldExpert = (providerId: string) => {
     const [incomingConsultations, setIncomingConsultations] = useState<ConsultationBooking[]>([]);
     const [upcomingConsultations, setUpcomingConsultations] = useState<ConsultationBooking[]>([]);
 
-
-
-
-        let unsubscribeExpert: (() => void) | undefined;
-        let unsubscribeIncoming: (() => void) | undefined;
-        let unsubscribeUpcoming: (() => void) | undefined;
-
     useEffect(() => {
         if (!providerId) {
             setLoading(false);
             return;
         }
 
-        const unsubscribe = subscribeToFieldExpert(
+        // Keep the unsubscribe handles local to this effect run. Hoisting them to
+        // module scope (as this hook used to) shares them across every mounted
+        // instance, so one unmount can drop another's listeners — the kind of
+        // listener churn that trips Firestore's internal watch-stream assertion.
+        const unsubscribeExpert = subscribeToFieldExpert(
             providerId,
             (data) => {
-                if (data) {
-                    console.log('field expert' , data)
-                    setFieldExpert(data);
-
-                } else {
-                    setFieldExpert(null);
-                }
-                setLoading(false);
-            },
-            (err) => {
-                setError(err.message);
-                setLoading(false);
-            }
-        );
-
-
-        //yio
-        unsubscribeExpert = subscribeToFieldExpert(
-            providerId,
-            (data) => {
-                if (data) {
-                    setFieldExpert(data);
-                } else {
-                    setFieldExpert(null);
-                }
+                setFieldExpert(data ?? null);
                 setLoading(false);
             },
             (err) => {
@@ -68,10 +41,9 @@ export const useFieldExpert = (providerId: string) => {
         );
 
         // Subscribe to incoming consultation requests (pending)
-        unsubscribeIncoming = subscribeToIncomingConsultations(
+        const unsubscribeIncoming = subscribeToIncomingConsultations(
             providerId,
             (bookings) => {
-                console.log('✅ Incoming consultations updated:', bookings);
                 setIncomingConsultations(bookings);
             },
             (err) => {
@@ -81,22 +53,21 @@ export const useFieldExpert = (providerId: string) => {
         );
 
         // Subscribe to upcoming consultations (accepted)
-        unsubscribeUpcoming = subscribeToUpcomingConsultations(
+        const unsubscribeUpcoming = subscribeToUpcomingConsultations(
             providerId,
             (bookings) => {
-                console.log('✅ Upcoming consultations updated:', bookings);
                 setUpcomingConsultations(bookings);
             },
             (err) => {
                 console.error('❌ Error fetching upcoming consultations:', err);
             }
         );
-        return () =>{
-            if (unsubscribeExpert) unsubscribeExpert();
-            if (unsubscribeIncoming) unsubscribeIncoming();
-            if (unsubscribeUpcoming) unsubscribeUpcoming();
-            unsubscribe();
-        }
+
+        return () => {
+            unsubscribeExpert();
+            unsubscribeIncoming();
+            unsubscribeUpcoming();
+        };
     }, [providerId]);
 
     return {

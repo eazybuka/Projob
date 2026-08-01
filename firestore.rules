@@ -2,63 +2,264 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
 
-    // Helper function to check if user is authenticated
-    function isAuthenticated() {
+    // NOTE: This file was reconciled to match the DEPLOYED production rules
+    // (the previous committed version was stale and missing many collections),
+    // then hardened. Review carefully before `firebase deploy`.
+
+    // THE ADMIN UID - REPLACE WITH YOUR ACTUAL ADMIN UID
+    function isAdmin() {
+      return request.auth != null && request.auth.uid == 'hrYD5ThwGlR43wNRQtR9hG0Dsv13';
+    }
+
+    // Check if user is authenticated
+    function isSignedIn() {
       return request.auth != null;
     }
 
-    // Helper function to check if user owns the document
+    // Check if user owns the document (for collections where docId = userId)
     function isOwner(userId) {
-      return isAuthenticated() && request.auth.uid == userId;
+      return request.auth.uid == userId;
     }
 
-    // Users collection - users can read and write their own data
+    // Check if user owns the document (for collections where userId is a field)
+    function isDocOwner() {
+      return request.auth.uid == resource.data.userId;
+    }
+
+    // Check if user will own the document they're creating
+    function willBeOwner() {
+      return request.auth.uid == request.resource.data.userId;
+    }
+
+    // For orders where the acting party is the provider
+    function isOrderProvider() {
+      return request.auth.uid == resource.data.providerId;
+    }
+
+    // ==========================================
+    // ADMIN HAS FULL ACCESS TO EVERYTHING
+    // ==========================================
+    match /{document=**} {
+      allow read, write: if isAdmin();
+    }
+
+    // ==========================================
+    // REGULAR USER RULES
+    // ==========================================
+
+    // Admins collection.
+    // HARDENED: previously any signed-in user could WRITE here (privilege-
+    // escalation trap). Reads stay open so the client can check admin status;
+    // writes are admin-only.
+    match /admins/{adminId} {
+      allow read: if isSignedIn();
+      allow write: if isAdmin();
+    }
+
+    // Users collection.
+    // Cross-user reads are intentionally allowed because provider matching needs
+    // to read other users' profiles. WARNING: Firestore read rules are
+    // all-or-nothing per document, so this exposes EVERY field (including the
+    // precise `location` GeoPoint and email) to any signed-in user. Recommended
+    // follow-up: move publicly-needed fields into a separate `provider-profiles`
+    // collection and restrict `/users` reads to the owner.
     match /users/{userId} {
-      allow read: if isAuthenticated();
-      allow write: if isOwner(userId);
-      allow create: if isAuthenticated() && request.auth.uid == userId;
+      allow read: if isSignedIn();
+      allow create, update, delete: if isSignedIn() && isOwner(userId);
+
+      // A provider's inbound booking queue. The provider (owner) manages it;
+      // other signed-in users may only create a new request in it.
+      // TODO: validate request.resource.data shape and stamp the sender's uid.
+      match /incomingBookings/{bookingId} {
+        allow read, write: if isSignedIn() && isOwner(userId);
+        allow create: if isSignedIn();
+      }
+
+      // A provider's inbound consultation queue (same pattern as above).
+      match /incomingConsultations/{requestId} {
+        allow read, write: if isSignedIn() && isOwner(userId);
+        allow create: if isSignedIn();
+      }
     }
 
-    // Services collection - users can read all, write their own
-    match /services/{userId} {
-      allow read: if isAuthenticated();
-      allow write: if isOwner(userId);
-      allow create: if isAuthenticated() && request.auth.uid == userId;
+    // Collection-group access for incomingConsultations.
+    // HARDENED: previously `allow write: if isSignedIn()` let any signed-in user
+    // overwrite/delete ANY provider's consultation docs across the whole DB.
+    // This rule now only enables cross-parent collectionGroup READS; all writes
+    // are authorized by the per-parent subcollection rules above (owner manages,
+    // others create).
+    match /{path=**}/incomingConsultations/{requestId} {
+      allow read: if isSignedIn();
     }
 
-    // Field Experts collection - users can read all, write their own
-    match /fieldExperts/{userId} {
-      allow read: if isAuthenticated();
-      allow write: if isOwner(userId);
-      allow create: if isAuthenticated() && request.auth.uid == userId;
+    // Services collection - anyone signed in can read, only owner can modify
+    match /services/{serviceId} {
+      allow read: if isSignedIn();
+      allow create: if isSignedIn() && willBeOwner();
+      allow update, delete: if isSignedIn() && isDocOwner();
     }
 
-    // Events collection - users can read all, write their own
-    match /events/{userId} {
-      allow read: if isAuthenticated();
-      allow write: if isOwner(userId);
-      allow create: if isAuthenticated() && request.auth.uid == userId;
+    // Field experts collection - anyone signed in can read, only owner can modify
+    match /field-experts/{expertId} {
+      allow read: if isSignedIn();
+      allow create: if isSignedIn() && willBeOwner();
+      allow update, delete: if isSignedIn() && isDocOwner();
     }
 
-    // Bookings collection - users can read all, write their own
-    match /bookings/{userId} {
-      allow read: if isAuthenticated();
-      allow write: if isOwner(userId);
-      allow create: if isAuthenticated() && request.auth.uid == userId;
+    // Events collection - anyone signed in can read, only owner can modify
+    match /events/{eventId} {
+      allow read: if isSignedIn();
+      allow create: if isSignedIn() && willBeOwner();
+      allow update, delete: if isSignedIn() && isDocOwner();
     }
 
-    // Wallets collection - users can read their own, admin can write
+    // Bookings collection - anyone signed in can read, only owner can modify
+    match /bookings/{bookingId} {
+      allow read: if isSignedIn();
+      allow create: if isSignedIn() && willBeOwner();
+      allow update, delete: if isSignedIn() && isDocOwner();
+    }
+
+    // Verification (KYC) collection.
+    // HARDENED: previously readable by any signed-in user. These docs describe
+    // identity/verification data, so reads are now owner-only (admin still has
+    // full access via the catch-all above).
+    match /verification/{docId} {
+      allow read: if isSignedIn() && isDocOwner();
+      allow create: if isSignedIn() && willBeOwner();
+      allow update, delete: if isSignedIn() && isDocOwner();
+    }
+
+    // Services catalog - anyone signed in can read, only owner can modify
+    match /services-catalog/{docId} {
+      allow read: if isSignedIn();
+      allow create: if isSignedIn() && willBeOwner();
+      allow update, delete: if isSignedIn() && isDocOwner();
+    }
+
+    // Cart - document ID is userId.
+    // HARDENED: reads restricted to the owner (was any signed-in user).
+    match /cart/{userId} {
+      allow read: if isSignedIn() && (isOwner(userId) || isDocOwner());
+      allow create: if isSignedIn() && willBeOwner();
+      allow update, delete: if isSignedIn() && isDocOwner();
+    }
+
+    // Service requests.
+    // HARDENED: reads restricted to the owner (was any signed-in user).
+    // Creation is backend-only (the createServiceRequest Cloud Function stamps the
+    // owner and enforces the 10 PM curfew before the doc exists), mirroring orders
+    // below. Client create is intentionally omitted so it can't be bypassed.
+    match /serviceRequests/{requestId} {
+      allow read: if isSignedIn() && isDocOwner();
+      allow update, delete: if isSignedIn() && isDocOwner();
+    }
+
+    // Consultation requests.
+    // HARDENED: reads restricted to the owner (was any signed-in user). Creation
+    // is backend-only (the createConsultationRequest Cloud Function stamps the
+    // owner and computes the quote before the doc exists), mirroring
+    // serviceRequests. Client create is intentionally omitted so the price and
+    // ownership can't be forged. See spec 0004 AC-12.
+    match /consultationRequests/{requestId} {
+      allow read: if isSignedIn() && isDocOwner();
+      allow update, delete: if isSignedIn() && isDocOwner();
+    }
+
+    // Orders - read-only for the owning client or the assigned provider.
+    // ALL writes (create, update, delete) are intentionally omitted so orders can
+    // only be changed by the backend (updateOrderStatus / submitReview / the
+    // auto-approve scheduler; Admin SDK bypasses these rules). This closes the
+    // direct-write bypass: every status change and rating must go through a Cloud
+    // Function where the gates and ownership checks live. See spec 0003a AC-1.
+    match /orders/{orderId} {
+      allow read: if isSignedIn() && (isDocOwner() || isOrderProvider());
+    }
+
+    // Live provider location - a dedicated per-order channel the assigned provider
+    // streams to (about every 10s) while en route, so location updates don't rewrite
+    // the whole (now backend-only) order. Read is limited to the order's two parties.
+    // Writes are pinned to the real order via get(): the writer must be the order's
+    // provider AND the doc's userId must match the order's client, so a provider can
+    // neither forge the userId (which the read rule trusts) nor point the doc at
+    // another order. See spec 0003b AC-6.
+    match /liveLocations/{orderId} {
+      allow read: if isSignedIn() &&
+        (request.auth.uid == resource.data.userId || request.auth.uid == resource.data.providerId);
+      allow create, update: if isSignedIn()
+        && request.resource.data.orderId == orderId
+        && request.auth.uid == request.resource.data.providerId
+        && get(/databases/$(database)/documents/orders/$(orderId)).data.providerId == request.auth.uid
+        && get(/databases/$(database)/documents/orders/$(orderId)).data.userId == request.resource.data.userId;
+    }
+
+    // Reviews - one per order (doc id = orderId). Readable by any signed-in user
+    // (they render on public service and provider surfaces); writes are backend-only
+    // (submitReview via the Admin SDK), so a client cannot forge a review or rating.
+    // See spec 0003c AC-7.
+    match /reviews/{orderId} {
+      allow read: if isSignedIn();
+    }
+
+    // Consultation reviews - one per consultation order (doc id = orderId).
+    // Readable by any signed-in user (they render on public field pages); writes
+    // are backend-only (submitConsultationReview via the Admin SDK), so a client
+    // cannot forge a consultation review or an expert rating. See spec 0004 AC-12.
+    match /consultationReviews/{orderId} {
+      allow read: if isSignedIn();
+    }
+
+    // Consultation chat - one conversation per consultation request
+    // (conversationId == requestId). A shared thread the user and the matched
+    // expert both read/write, mirroring the liveLocations pattern: client-direct
+    // writes to a per-request channel, guarded by participant membership. The
+    // conversation doc's lastMessage/updatedAt are maintained ONLY by the backend
+    // trigger (onConsultationMessageCreated via the Admin SDK), so client update is
+    // intentionally omitted; the user seeds the doc on first open.
+    function convParticipants(conversationId) {
+      return get(/databases/$(database)/documents/conversations/$(conversationId)).data.participants;
+    }
+    match /conversations/{conversationId} {
+      allow read: if isSignedIn() && request.auth.uid in resource.data.participants;
+      // Either party may open the thread (the user does in this app; the expert
+      // app may seed it too). The creator must be one of exactly two participants,
+      // and both the userId and expertId must be members — so a thread can't be
+      // pointed at people the creator isn't part of.
+      allow create: if isSignedIn()
+        && request.resource.data.participants.size() == 2
+        && request.auth.uid in request.resource.data.participants
+        && request.resource.data.userId in request.resource.data.participants
+        && request.resource.data.expertId in request.resource.data.participants;
+
+      // Messages are immutable and readable only by the thread's participants;
+      // a sender may only write a message stamped with their own uid.
+      match /messages/{messageId} {
+        allow read: if isSignedIn() && request.auth.uid in convParticipants(conversationId);
+        allow create: if isSignedIn()
+          && request.auth.uid == request.resource.data.senderId
+          && request.auth.uid in convParticipants(conversationId);
+      }
+
+      // Ephemeral typing presence: one doc per participant (docId == uid). A
+      // participant may only write their OWN typing doc; either participant reads.
+      match /typing/{uid} {
+        allow read: if isSignedIn() && request.auth.uid in convParticipants(conversationId);
+        allow write: if isSignedIn()
+          && request.auth.uid == uid
+          && request.auth.uid in convParticipants(conversationId);
+      }
+    }
+
+    // Wallets - document ID is userId.
+    // HARDENED: client is now READ-ONLY. Balances must be mutated only by the
+    // backend (Admin SDK), otherwise a user could set their own balance.
     match /wallets/{userId} {
-      allow read: if isOwner(userId);
-      allow write: if isOwner(userId);
-      allow create: if isAuthenticated() && request.auth.uid == userId;
+      allow read: if isSignedIn() && isOwner(userId);
     }
 
-    // Settings collection - users can read and write their own
+    // Settings - document ID is userId; owner has full access
     match /settings/{userId} {
-      allow read: if isOwner(userId);
-      allow write: if isOwner(userId);
-      allow create: if isAuthenticated() && request.auth.uid == userId;
+      allow read, write: if isSignedIn() && isOwner(userId);
     }
   }
 }

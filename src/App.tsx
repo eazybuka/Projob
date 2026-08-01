@@ -1,4 +1,5 @@
-import { BrowserRouter as Router, Navigate, Outlet, Route, Routes } from "react-router-dom";
+import { BrowserRouter as Router, Navigate, Outlet, Route, Routes, Link } from "react-router-dom";
+import { Bell } from "lucide-react";
 import {SignInPage} from "@/pages/auth/sign-in.tsx";
 import SignUpPage from "@/pages/auth/sign-up.tsx";
 import ForgotPasswordPage from "@/pages/auth/forgot-password.tsx";
@@ -46,6 +47,10 @@ import BookingDetailsPage from "@/pages/bookings/booking-details.tsx";
 import CourseDetails from "@/pages/bookings/course-details.tsx";
 import GradeCandidatePage from "@/pages/bookings/grade-candidate.tsx";
 import MessageClientPage from "@/pages/bookings/message-client.tsx";
+import ConsultationCallPage from "@/pages/bookings/consultation-call.tsx";
+import AllConsultationsPage from "@/pages/field-expert/consultations.tsx";
+import MessagesInboxPage from "@/pages/messages/inbox.tsx";
+import NotificationsPage from "@/pages/notifications/notifications.tsx";
 import ServicesCourse from "@/pages/field-expert/services-course.tsx";
 import CreateConsultation from "@/pages/field-expert/create-consultation.tsx";
 import CreateTicket from "@/pages/events/create-ticket.tsx";
@@ -62,9 +67,11 @@ import {useAuth} from "@/context/auth-context.tsx";
 import ProtectedRoute from "@/components/protected-route.tsx";
 import PublicRoute from "@/components/public-route.tsx";
 import {requestNotificationPermission , listenToForegroundMessages} from "@/services/fcmServices.ts";
+import { useProviderBadges } from "@/hooks/use-provider-badges.tsx";
 function DashboardHeader() {
 
     const { user } = useAuth();
+    const { notificationsCount } = useProviderBadges();
 
     useEffect(() => {
         if (user?.uid) {
@@ -141,9 +148,19 @@ function DashboardHeader() {
                     </h1>
                 </div>
 
-                {/* Right side - Three dots dropdown */}
-                {
-                    isMobile && (<div className="flex items-center">
+                {/* Right side - notification bell + (mobile) quick-actions menu */}
+                <div className="flex items-center gap-1">
+                    <Link to="/notifications" className="relative" aria-label="Notifications">
+                        <Button variant="ghost" size="icon" className="h-9 w-9 rounded-lg text-gray-700 hover:bg-gray-100">
+                            <Bell className="w-5 h-5" />
+                        </Button>
+                        {notificationsCount > 0 && (
+                            <span className="absolute top-0.5 right-0.5 min-w-[18px] h-[18px] px-1 rounded-full bg-red-500 text-white text-[10px] font-semibold flex items-center justify-center">
+                                {notificationsCount > 9 ? "9+" : notificationsCount}
+                            </span>
+                        )}
+                    </Link>
+                    {isMobile && (
                         <DropdownMenu>
                             <DropdownMenuTrigger asChild>
 
@@ -177,8 +194,8 @@ function DashboardHeader() {
 
                             </DropdownMenuContent>
                         </DropdownMenu>
-                    </div>)
-                }
+                    )}
+                </div>
 
             </div>
         </header>
@@ -260,6 +277,7 @@ function App() {
                         {/*field expert*/}
                         <Route path={'/field-experts'} element={<DashboardLayout />}>
                             <Route index element={<FieldExpertPage />} />
+                            <Route path={'/field-experts/consultations'} element={<AllConsultationsPage />}/>
                             <Route path={'/field-experts/service-verification'}>
                                 <Route index element={<SelectExpertise/>}/>
                                 <Route path={'/field-experts/service-verification/add-details'} element={<AddDetailsPage/>}/>
@@ -312,6 +330,17 @@ function App() {
                             <Route path={'course/:id'} element={<CourseDetails/>}/>
                             <Route path={'grade-candidate'} element={<GradeCandidatePage/>}/>
                             <Route path={'message-client'} element={<MessageClientPage/>}/>
+                            <Route path={'consultation-call'} element={<ConsultationCallPage/>}/>
+                        </Route>
+
+                        {/*messages inbox route*/}
+                        <Route path={'/messages'} element={<DashboardLayout />}>
+                            <Route index element={<MessagesInboxPage/>}/>
+                        </Route>
+
+                        {/*notifications route*/}
+                        <Route path={'/notifications'} element={<DashboardLayout />}>
+                            <Route index element={<NotificationsPage/>}/>
                         </Route>
 
 

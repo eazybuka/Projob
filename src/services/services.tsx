@@ -7,13 +7,15 @@ import {
 } from 'firebase/firestore';
 import { db , storage } from '../config/firebase';
 import type {Service , Booking , FieldExpert} from "../../interfaces/interfaces.ts";
-import { doc, getDoc, updateDoc, serverTimestamp , collection , query , where} from 'firebase/firestore';
+import { doc, getDoc, getDocs, updateDoc, serverTimestamp , collection , query , where} from 'firebase/firestore';
 import { ref, uploadBytes, getDownloadURL } from 'firebase/storage';
 import type { UploadCourseData, Course, CourseDetailsData, Exam , UploadConsultationData, ConsultationOffering, ConsultationBooking} from '../../interfaces/interfaces.ts';
 import type { Order } from '@/pages/bookings/bookings.tsx';
 
 // Millis of a Firestore Timestamp, tolerant of the plain { seconds } shape.
-const timestampToMillis = (ts: any): number | null => {
+const timestampToMillis = (
+    ts: { toMillis?: () => number; seconds?: number } | null | undefined
+): number | null => {
     if (!ts) return null;
     if (typeof ts.toMillis === 'function') return ts.toMillis();
     if (typeof ts.seconds === 'number') return ts.seconds * 1000;
@@ -223,6 +225,127 @@ export const subscribeToProviderOrders = (
     return unsubscribe;
 };
 
+// Subscribe to a single order by its doc id (realtime). The booking-detail routes
+// pass the order id in the URL; the details page needs the live doc to show status
+// and to resolve the chat thread (requestId) + the client's phone for calling.
+export const subscribeToOrder = (
+    orderId: string,
+    callback: (order: Order | null) => void,
+    onError?: (error: Error) => void
+) => {
+    const ref = doc(db, 'orders', orderId);
+
+    const unsubscribe = onSnapshot(
+        ref,
+        (snap) => {
+            if (!snap.exists()) {
+                callback(null);
+                return;
+            }
+            callback({ id: snap.id, ...snap.data() } as Order);
+        },
+        (error) => {
+            console.error('Error listening to order:', error);
+            if (onError) onError(error as Error);
+        }
+    );
+
+    return unsubscribe;
+};
+
+// Subscribe to all of the provider's consultation orders (any status) for the
+// field-expert calendar. Single equality on providerId (no composite index); the
+// consultation orderType is filtered in JS.
+export const subscribeToProviderConsultationOrders = (
+    providerId: string,
+    callback: (orders: Order[]) => void,
+    onError?: (error: Error) => void
+) => {
+    const q = query(collection(db, 'orders'), where('providerId', '==', providerId));
+
+    const unsubscribe = onSnapshot(
+        q,
+        (snapshot) => {
+            const orders = snapshot.docs
+                .map((d) => ({ id: d.id, ...d.data() } as Order))
+                .filter((o) => o.orderType === 'consultation');
+            callback(orders);
+        },
+        (error) => {
+            console.error('Error listening to provider consultation orders:', error);
+            if (onError) onError(error as Error);
+        }
+    );
+
+    return unsubscribe;
+};
+
+// One-shot: resolve a consultation requestId to its order doc id for a given provider.
+// Field-expert dashboard cards live under users/{expertId}/incomingConsultations and are
+// keyed by requestId, but the paid order lives in `orders` under its own doc id — which
+// the details/call flow needs. Queries by providerId (single equality: rules-safe and no
+// composite index) and matches the requestId in JS. Returns null when there's no order
+// yet (e.g. an accepted request the client hasn't paid for).
+export const resolveConsultationOrderId = async (
+    providerId: string,
+    requestId: string
+): Promise<string | null> => {
+    if (!providerId || !requestId) return null;
+    const q = query(collection(db, 'orders'), where('providerId', '==', providerId));
+    const snapshot = await getDocs(q);
+    const match = snapshot.docs.find((d) => (d.data() as Order).requestId === requestId);
+    return match ? match.id : null;
+};
+
+// A conversation summary row for the provider's messages inbox.
+export interface ProviderConversation {
+    id: string;
+    requestId: string;
+    orderId: string | null;
+    userId: string;
+    userName: string;
+    userProfileImage?: string;
+    title: string;
+    lastMessage?: string;
+    lastMessageAt?: Timestamp | null;
+    lastSenderId?: string;
+}
+
+// Subscribe to every consultation thread this expert is a participant in, newest
+// activity first. array-contains is a single-field condition (no composite index);
+// ordering by lastMessageAt is done in JS so no index is required.
+export const subscribeToProviderConversations = (
+    expertId: string,
+    callback: (conversations: ProviderConversation[]) => void,
+    onError?: (error: Error) => void
+) => {
+    const q = query(
+        collection(db, 'conversations'),
+        where('participants', 'array-contains', expertId)
+    );
+
+    const unsubscribe = onSnapshot(
+        q,
+        (snapshot) => {
+            const rows = snapshot.docs.map(
+                (d) => ({ id: d.id, ...d.data() } as ProviderConversation)
+            );
+            rows.sort((a, b) => {
+                const ta = timestampToMillis(a.lastMessageAt) ?? 0;
+                const tb = timestampToMillis(b.lastMessageAt) ?? 0;
+                return tb - ta;
+            });
+            callback(rows);
+        },
+        (error) => {
+            console.error('Error listening to provider conversations:', error);
+            if (onError) onError(error as Error);
+        }
+    );
+
+    return unsubscribe;
+};
+
 // Update booking status in the subcollection
 export const updateBookingStatus = async (
     providerId: string,
@@ -422,7 +545,7 @@ export const uploadCourse = async (
             success: true,
             courseId: courseId,
         };
-    } catch (error: any) {
+    } catch (error: unknown) {
         console.error('Error uploading course:', error);
         if (error instanceof Error) {
             throw error;
@@ -713,7 +836,7 @@ export  const uploadConsultation = async (
             success: true,
             consultationId: consultationId,
         };
-    } catch (error: any) {
+    } catch (error: unknown) {
         console.error('Error uploading consultation:', error);
         if (error instanceof Error) {
             throw error;
@@ -753,16 +876,21 @@ export const subscribeToIncomingConsultations = (
     callback: (bookings: ConsultationBooking[]) => void,
     onError?: (error: Error) => void
 ) => {
+    // Listen on the whole subcollection and drop the "no experts available" sentinel
+    // in JS. The equivalent Firestore `!=` filter builds an inequality target that,
+    // when subscribed by several components at once (this hook + the nav badge hook)
+    // and torn down on navigation, is a known trigger for Firestore's internal
+    // watch-stream assertion. A plain collection listener avoids that code path.
     const ref = collection(db, 'users', expertId, 'incomingConsultations');
-    const q = query(ref, where('status', '!=', 'no_experts_available'));
 
     const unsubscribe = onSnapshot(
-        q,
+        ref,
         (snapshot) => {
             const bookings: ConsultationBooking[] = [];
 
             snapshot.forEach((docSnap) => {
                 const data = docSnap.data();
+                if (data.status === 'no_experts_available') return;
                 bookings.push({
                     id: docSnap.id,
                     requestId: data.requestId || docSnap.id,

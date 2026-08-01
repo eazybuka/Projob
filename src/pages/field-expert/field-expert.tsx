@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button.tsx";
 import { Header } from "@/components/ui/header.tsx";
 import { Link, useNavigate } from "react-router-dom";
 import { Card, CardContent } from "@/components/ui/card.tsx";
-import { Calendar } from "@/components/ui/calendar.tsx";
+import { FieldExpertCalendar } from "@/components/field-expert-calendar.tsx";
 import { useAuth } from "@/context/auth-context.tsx";
 import {useFieldExpert ,  updateConsultationStatus } from "@/hooks/use-field-expert.tsx"
 import { toast } from "sonner";
@@ -41,8 +41,6 @@ function FieldExpertPage() {
         [key: string]: boolean;
     }>({});
 
-    const [date, setDate] = useState<Date | undefined>(new Date());
-
     // ─── Accept ────────────────────────────────────────────────────────────────
     const handleAcceptConsultation = async (booking: ConsultationBooking) => {
         if (!expertId) {
@@ -60,10 +58,10 @@ function FieldExpertPage() {
             toast.success(`Request accepted! ${booking.userName} will be notified.`, {
                 description: `Category: ${booking.category}`,
             });
-        } catch (err: any) {
+        } catch (err: unknown) {
             console.error("Error accepting consultation:", err);
             toast.error("Failed to accept consultation", {
-                description: err?.message || "Please try again",
+                description: err instanceof Error ? err.message : "Please try again",
             });
         } finally {
             setProcessingConsultations((prev) => ({ ...prev, [booking.id]: false }));
@@ -85,10 +83,10 @@ function FieldExpertPage() {
             toast.success("Request declined", {
                 description: `${booking.userName}'s request has been declined`,
             });
-        } catch (err: any) {
+        } catch (err: unknown) {
             console.error("Error declining consultation:", err);
             toast.error("Failed to decline request", {
-                description: err?.message || "Please try again",
+                description: err instanceof Error ? err.message : "Please try again",
             });
         } finally {
             setProcessingConsultations((prev) => ({ ...prev, [booking.id]: false }));
@@ -282,6 +280,68 @@ function FieldExpertPage() {
         );
     };
 
+    // ─── Booked consultation actions ───────────────────────────────────────────
+    // The in-app call is launched from the consultation's order page (it needs the
+    // paid order + booked hours to mint a Stream token and cap the duration), so both
+    // actions funnel through the details page rather than opening a call directly.
+    const openConsultationDetails = (booking: ConsultationBooking) => {
+        const key = booking.requestId || booking.id;
+        navigate(`/bookings/consultations/${key}`);
+    };
+
+    // ─── Booked consultation card (accepted client session) ────────────────────
+    const renderBookedConsultationCard = (booking: ConsultationBooking) => {
+        return (
+            <Card key={booking.id} className="text-md">
+                <CardContent>
+                    <div className="flex flex-col gap-4 justify-start">
+                        <div className="flex items-center gap-3">
+                            <div className="rounded-full overflow-hidden w-12 h-12 bg-gradient-to-br from-amber-100 to-yellow-200 flex items-center justify-center flex-shrink-0">
+                                {booking.userProfileImage ? (
+                                    <img
+                                        src={booking.userProfileImage}
+                                        alt={booking.userName}
+                                        className="object-cover w-full h-full"
+                                    />
+                                ) : (
+                                    <User className="w-6 h-6 text-amber-600" />
+                                )}
+                            </div>
+                            <div className="min-w-0">
+                                <h2 className="text-lg text-start truncate">{booking.userName}</h2>
+                                <p className="text-start text-sm text-gray-600 truncate">
+                                    {booking.category || booking.expertiseType}
+                                </p>
+                            </div>
+                        </div>
+
+                        <div className="flex items-center gap-2 text-sm text-gray-500">
+                            <Clock className="w-4 h-4" />
+                            <span>{booking.preferences?.availability || "Flexible"}</span>
+                        </div>
+
+                        <div className="flex flex-row justify-between items-center gap-2 mt-2">
+                            <Button
+                                variant="outline"
+                                className="border-[#E6C34F] border-1 text-[#E6C34F] flex-1"
+                                onClick={() => openConsultationDetails(booking)}
+                            >
+                                Join Now
+                            </Button>
+                            <Button
+                                variant="default"
+                                className="bg-[#E6C34F] text-white flex-1"
+                                onClick={() => openConsultationDetails(booking)}
+                            >
+                                View Details
+                            </Button>
+                        </div>
+                    </div>
+                </CardContent>
+            </Card>
+        );
+    };
+
     // ─── Upcoming consultation card ────────────────────────────────────────────
     const renderUpcomingConsultationCard = (booking: ConsultationBooking) => {
         return (
@@ -457,6 +517,14 @@ function FieldExpertPage() {
                                     <h1 className="text-lg text-start">
                                         Incoming Requests ({pendingConsultations.length})
                                     </h1>
+                                    {pendingConsultations.length > 0 && (
+                                        <Link
+                                            to="/field-experts/consultations?tab=incoming"
+                                            className="text-sm text-[#CCAB46]"
+                                        >
+                                            View All
+                                        </Link>
+                                    )}
                                 </div>
 
                                 {pendingConsultations.length === 0 ? (
@@ -471,7 +539,7 @@ function FieldExpertPage() {
                                     </Card>
                                 ) : (
                                     <div className="flex flex-col gap-4">
-                                        {pendingConsultations.map((booking) =>
+                                        {pendingConsultations.slice(0, 3).map((booking) =>
                                             renderIncomingConsultationCard(booking)
                                         )}
                                     </div>
@@ -480,8 +548,18 @@ function FieldExpertPage() {
 
                             {/* ── Consultations (existing) ────────────────────── */}
                             <div>
-                                <div className="flex items-center justify-between pb-3">
-                                    <h1 className="text-lg text-start">Consultation</h1>
+                                <div className="flex items-center justify-between pb-3 gap-3">
+                                    <div className="flex items-center gap-3">
+                                        <h1 className="text-lg text-start">Consultation</h1>
+                                        {upcomingConsultations.length > 4 && (
+                                            <Link
+                                                to="/field-experts/consultations?tab=upcoming"
+                                                className="text-sm text-[#CCAB46]"
+                                            >
+                                                View All
+                                            </Link>
+                                        )}
+                                    </div>
                                     <Button
                                         className="bg-[#E6C34F] lg:px-6 lg:py-5"
                                         onClick={() => navigate("/field-experts/create-consultation")}
@@ -490,7 +568,7 @@ function FieldExpertPage() {
                                     </Button>
                                 </div>
 
-                                {fieldExpert?.upcomingConsultations?.length === 0 ? (
+                                {upcomingConsultations.length === 0 ? (
                                     <Card>
                                         <CardContent className="flex flex-col items-center justify-center py-8">
                                             <PackageOpen className="h-12 w-12 text-gray-400 mb-2" />
@@ -499,59 +577,9 @@ function FieldExpertPage() {
                                     </Card>
                                 ) : (
                                     <div className="grid lg:grid-cols-2 grid-cols-1 gap-3">
-                                        {fieldExpert?.upcomingConsultations?.map((item) => (
-                                            <Link
-                                                to={`/field-experts/consultation-details/${expertId}`}
-                                                key={item?.id}
-                                            >
-                                                <Card className="text-md">
-                                                    <CardContent>
-                                                        <div className="flex flex-col gap-2 justify-start">
-                                                            <div className="overflow-hidden">
-                                                                <img
-                                                                    src={item.url || "https://placehold.co/534x200"}
-                                                                    alt="img"
-                                                                    className="object-cover w-full h-full"
-                                                                />
-                                                            </div>
-                                                            <div className="flex flex-col gap-6 pt-5 justify-start">
-                                                                <h2 className="text-lg text-start">
-                                                                    {item?.name}
-                                                                </h2>
-                                                                <p className="text-start text-sm">
-                                                                    {item?.price}
-                                                                </p>
-                                                                <p className="text-start text-sm">
-                                                                    {item?.mode}
-                                                                </p>
-                                                                <p className="text-start text-sm">
-                                                                    {item?.duration}
-                                                                </p>
-                                                            </div>
-                                                            <div className="flex flex-row justify-between items-center gap-2 mt-2">
-                                                                <Button
-                                                                    variant="outline"
-                                                                    className="border-[#E6C34F] border-1 text-[#E6C34F] flex-1"
-                                                                >
-                                                                    Join Now
-                                                                </Button>
-                                                                <Button
-                                                                    variant="default"
-                                                                    className="bg-[#E6C34F] text-white flex-1"
-                                                                    onClick={() =>
-                                                                        navigate(
-                                                                            "/bookings/consultations/83021"
-                                                                        )
-                                                                    }
-                                                                >
-                                                                    View Details
-                                                                </Button>
-                                                            </div>
-                                                        </div>
-                                                    </CardContent>
-                                                </Card>
-                                            </Link>
-                                        ))}
+                                        {upcomingConsultations.slice(0, 4).map((booking) =>
+                                            renderBookedConsultationCard(booking)
+                                        )}
                                     </div>
                                 )}
                             </div>
@@ -572,15 +600,9 @@ function FieldExpertPage() {
                                     </Button>
                                 </div>
 
-                                {/* Calendar */}
-                                <div className="p-4 shadow-lg rounded-lg lg:w-[50%] md:self-end">
-                                    <Calendar
-                                        mode="single"
-                                        selected={date}
-                                        onSelect={setDate}
-                                        className="rounded-md [&_.rdp-day_selected]:bg-[#FFDB58] [&_.rdp-day_selected]:text-white [&_.rdp-day]:hover:bg-[#FFF4D6] w-full"
-                                        captionLayout="dropdown"
-                                    />
+                                {/* Scheduling calendar — consultations now, exams (courses) stubbed */}
+                                <div className="lg:w-[60%] md:self-end">
+                                    <FieldExpertCalendar expertId={expertId} />
                                 </div>
                             </div>
                         </div>
@@ -589,7 +611,7 @@ function FieldExpertPage() {
                         <div className="flex-1 w-full">
                             <div className="flex items-center justify-between pb-4 pt-6 lg:pt-0">
                                 <h1 className="text-md">Upcoming Bookings</h1>
-                                <Link to="/" className="text-sm text-[#CCAB46]">
+                                <Link to="/field-experts/consultations?tab=upcoming" className="text-sm text-[#CCAB46]">
                                     View All
                                 </Link>
                             </div>

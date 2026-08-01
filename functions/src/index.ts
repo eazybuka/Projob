@@ -6,6 +6,8 @@ import * as logger from "firebase-functions/logger";
 
 // Import Google Cloud Vision
 import { ImageAnnotatorClient } from '@google-cloud/vision';
+// Stream Video server SDK — used to mint short-lived user tokens for in-app calls.
+import { StreamClient } from '@stream-io/node-sdk';
 admin.initializeApp();
 
 const firestore = admin.firestore();
@@ -565,6 +567,103 @@ export const extractDateFromDocument = onCall<ExtractTextData>(
                 'Failed to extract dates',
                 error.message
             );
+        }
+    }
+);
+
+// ==========================================
+// STREAM VIDEO — token minting for in-app consultation calls
+// ==========================================
+// The web app never sees the Stream API secret; it calls this to get a short-lived
+// user token (plus the public API key). Issuance is gated to the order's participants
+// (client or the assigned expert/provider), so only a real party can join the call.
+//
+// Requires two secrets, set the same way as PAYSTACK_SECRET_KEY:
+//   npx firebase functions:secrets:set STREAM_API_KEY
+//   npx firebase functions:secrets:set STREAM_API_SECRET
+//
+// Cross-app contract: both apps join Stream call type "default", id
+// `consult-<requestId>`, each minting its own token for its own uid via this callable.
+
+interface StreamTokenData {
+    orderId: string;
+}
+
+export const getStreamVideoToken = onCall<StreamTokenData>(
+    {
+        region: "us-central1",
+        secrets: ["STREAM_API_KEY", "STREAM_API_SECRET"],
+    },
+    async (request) => {
+        if (!request.auth) {
+            throw new HttpsError("unauthenticated", "User must be authenticated");
+        }
+
+        const userId = request.auth.uid;
+        const { orderId } = request.data;
+
+        if (!orderId) {
+            throw new HttpsError("invalid-argument", "orderId is required");
+        }
+
+        try {
+            const snap = await firestore.collection("orders").doc(orderId).get();
+            if (!snap.exists) {
+                throw new HttpsError("not-found", "Order not found");
+            }
+            const order = snap.data() as Record<string, any>;
+
+            if (order.orderType !== "consultation") {
+                throw new HttpsError("failed-precondition", "Not a consultation order");
+            }
+
+            // Ownership gate: the caller must be a party to this order. Consultation
+            // orders carry the client as `userId` and the expert as `expertId` /
+            // `providerId` (field naming varies across older docs), so accept any.
+            const isParticipant =
+                userId === order.userId ||
+                userId === order.expertId ||
+                userId === order.providerId;
+            if (!isParticipant) {
+                throw new HttpsError("permission-denied", "Not a participant in this order");
+            }
+
+            // Trim: secrets set via the CLI often pick up a trailing newline (e.g. a
+            // piped value on Windows), which would corrupt both the WS api_key query
+            // param and the JWT signature.
+            const apiKey = (process.env.STREAM_API_KEY || "").trim();
+            const apiSecret = (process.env.STREAM_API_SECRET || "").trim();
+            if (!apiKey || !apiSecret) {
+                throw new HttpsError("failed-precondition", "Stream credentials are not configured");
+            }
+
+            const client = new StreamClient(apiKey, apiSecret);
+
+            // Keep the Stream-side display name fresh, but don't let a failure here block
+            // the token (the call can still proceed with a stale/absent name).
+            const displayName =
+                userId === order.userId
+                    ? order.userName || "User"
+                    : order.expertName || order.providerName || "Expert";
+            try {
+                await client.upsertUsers([{ id: userId, name: displayName, role: "user" }]);
+            } catch (e) {
+                logger.warn("getStreamVideoToken: upsertUsers failed (non-fatal):", e);
+            }
+
+            // Validity = booked window + 30 min buffer, clamped to [1h, 24h].
+            const hours = Number(order.hours) > 0 ? Number(order.hours) : 1;
+            const validity = Math.min(Math.max(hours * 3600 + 1800, 3600), 86400);
+            const token = client.generateUserToken({
+                user_id: userId,
+                validity_in_seconds: validity,
+            });
+
+            return { apiKey, token, userId };
+        } catch (e: any) {
+            if (e instanceof HttpsError) throw e;
+            logger.error("❌ getStreamVideoToken error:", e);
+            throw new HttpsError("internal", "Failed to create video token");
         }
     }
 );

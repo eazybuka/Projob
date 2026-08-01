@@ -15,6 +15,14 @@ export interface Order {
     id: string;
     bookingId: string;
     trackOrderId: string;
+    // Present on consultation orders: the shared chat thread is keyed by requestId,
+    // and userId is the client half of the conversation participants array.
+    requestId?: string;
+    userId?: string;
+    userProfileImage?: string;
+    // Consultation display fields used by the details/chat header.
+    consultationName?: string;
+    mode?: string;
     orderType: "service" | "consultation" | "course";
     orderStatus: "confirmed" | "provider_en_route" | "service_started" | "completed" | "approved" | "disputed";
     paymentStatus: "paid" | "unpaid";
