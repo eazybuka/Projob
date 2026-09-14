@@ -2910,7 +2910,16 @@ export const getStreamVideoToken = onCall(
             if (!orderSnap.exists) throw new Error("Order not found");
             const order = orderSnap.data()!;
             if (order.orderType !== "consultation") throw new Error("Not a consultation order");
-            if (order.userId !== userId) throw new Error("You do not own this consultation");
+            // Both sides of the call join with the same token endpoint: the client
+            // (order.userId) and the expert (mirrored on the order as both expertId
+            // and providerId). The old gate only accepted order.userId, so the expert
+            // was rejected with a 500 and could never join. Accept every participant.
+            const isParticipant =
+                userId === order.userId ||
+                userId === order.expertId ||
+                userId === order.providerId;
+            if (!isParticipant) throw new Error("You are not a participant in this consultation");
+            const isClient = userId === order.userId;
 
             // .trim(): a secret set on Windows via `echo key | firebase ... secrets:set`
             // carries a trailing \r\n, which Stream rejects (WS closes 1006). Strip it
@@ -2922,9 +2931,20 @@ export const getStreamVideoToken = onCall(
             const client = new StreamClient(apiKey, apiSecret);
 
             // Keep the Stream-side display name fresh; never block token issuance on it.
+            // Label the caller by who they actually are — the client's name for the
+            // client, the expert's name for the expert — so the other side of the call
+            // doesn't see the wrong name on the tile.
+            const streamName = isClient
+                ? order.userName || "User"
+                : order.expertName || order.providerName || "Expert";
+            // Both sides join with Stream's built-in "user" role. A custom "expert"
+            // role is not defined in the Stream dashboard (or has permissions that deny
+            // join/create-call), so minting the expert with role "expert" got their
+            // join rejected on-device — the token returned fine but the call could
+            // never be established. Keep everyone on the built-in role.
             try {
                 await client.upsertUsers([
-                    { id: userId, name: order.userName || "User", role: "user" },
+                    { id: userId, name: streamName, role: "user" },
                 ]);
             } catch (e: any) {
                 logger.error("⚠️ getStreamVideoToken upsertUser failed (non-fatal):", e);
