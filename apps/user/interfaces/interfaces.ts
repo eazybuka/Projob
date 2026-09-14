@@ -1,0 +1,90 @@
+import  {type ReactNode} from "react";
+import * as React from "react";
+import {
+
+    Timestamp
+} from 'firebase/firestore';
+export interface HeaderProps {
+    leftSide ?: ReactNode | ReactNode[] |string | null;
+    rightSide?: ReactNode | ReactNode[] |string | null;
+    leftStyle ?: string ;
+    rightStyle  ?: string ;
+    EnableProfile ?: boolean;
+}
+
+export interface InputProps extends React.ComponentProps<"input"> {
+    leftIcon?: React.ReactNode;
+    rightIcon?: React.ReactNode;
+    icon?: React.ReactNode;
+}
+
+
+export interface ServicesProps {
+    id?: number,
+    image?: string;
+    bookingId: string;
+    trackOrderId: string;
+    orderType: "service" | "consultation" | "course";
+    orderStatus: "confirmed" | "provider_en_route" | "service_started" | "completed" | "approved";
+    paymentStatus: "paid" | "unpaid";
+    service: {
+        serviceName: string;
+        subcategoryName: string;
+        subServiceName: string;
+        price: number;
+        duration: string;
+    };
+    totalAmount: number;
+    dueDate: Timestamp | null;
+    preferredDate: string;
+    preferredTime: string;
+    userName: string;
+    userPhone: string;
+    providerName: string;
+    location: string;
+    rating: number | null;
+    createdAt: Timestamp;
+}
+
+
+export interface EventProps {
+    id: number,
+    image: string;
+    eventName: string;
+   ticketId: string;
+   Address:string;
+    NumberOfTicket: string;
+    date: string;
+    time: string;
+    duration: string
+}
+
+
+
+export interface LocationData {
+    latitude: number;
+    longitude: number;
+    accuracy: number;
+}
+
+
+export interface UserProps {
+    user: object;
+}
+
+
+
+export interface User {
+    uid?:string
+    role?:string
+}
+
+
+export interface ConsultationProps {
+    id: number,
+    consultationName: string;
+   mode:string;
+    duration: string;
+    date: string;
+    time: string;
+}
