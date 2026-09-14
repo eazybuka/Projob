@@ -4,8 +4,11 @@ import { onDocumentCreated, onDocumentUpdated } from "firebase-functions/v2/fire
 import * as logger from "firebase-functions/logger";
 import { onSchedule } from "firebase-functions/v2/scheduler";
 import { onCall } from "firebase-functions/https";
+import { HttpsError } from "firebase-functions/v2/https";
 import { StreamClient } from "@stream-io/node-sdk";
 import axios from "axios";
+import * as nodemailer from "nodemailer";
+import { ImageAnnotatorClient } from "@google-cloud/vision";
 
 // Cap max instances across every function. 2nd-gen functions reserve CPU on Cloud
 // Run, and the region's "total allowable CPU" quota = sum of (maxInstances × cpu)
@@ -2959,6 +2962,571 @@ export const getStreamVideoToken = onCall(
         } catch (error: any) {
             logger.error("❌ getStreamVideoToken error:", error);
             throw new Error(error?.message || "Could not start the video call");
+        }
+    }
+);
+
+// ==========================================================================
+// PROVIDER-SIDE FUNCTIONS (merged from the provider repo during monorepo
+// consolidation, 2026-09-14). These were previously deployed from the
+// provider app's own functions/ codebase; they now live here so a single
+// `firebase deploy` manages the whole backend. See getStreamVideoToken above
+// for the shared consultation-call token (the provider's duplicate copy was
+// dropped in favour of this app's fixed version).
+// ==========================================================================
+
+// Gmail transporter for transactional email (welcome email).
+// TODO(secrets): this Gmail app password is hardcoded and must be rotated and
+// moved to a Cloud Functions secret (like STREAM_API_SECRET) — same follow-up
+// as the removed service-account.json key.
+const emailTransporter = nodemailer.createTransport({
+    service: "gmail",
+    auth: {
+        user: "eazybuka@gmail.com",
+        pass: "avng paeb ktvb nshb",
+    },
+});
+
+// Google Cloud Vision client, lazily initialised (OCR for document verification).
+let visionClient: ImageAnnotatorClient | null = null;
+function getVisionClient(): ImageAnnotatorClient {
+    if (!visionClient) {
+        visionClient = new ImageAnnotatorClient();
+    }
+    return visionClient;
+}
+
+// Send welcome email when a new user document is created
+export const sendWelcomeEmail = onDocumentCreated(
+    {
+        document: "users/{userId}",
+        region: "us-central1"
+    },
+    async (event) => {
+        const snapshot = event.data;
+        if (!snapshot) {
+            logger.log("No data associated with the event");
+            return;
+        }
+
+        const userData = snapshot.data();
+        const email = userData.email;
+        const displayName = `${userData.firstName} ${userData.lastName}` || "User";
+
+        if (!email) {
+            logger.log("No email for user");
+            return;
+        }
+
+        const mailOptions = {
+            from: "Easy Buka <eazybuka@gmail.com>",
+            to: email,
+            subject: "Welcome to Easy Buka! 🎉",
+            html: `
+      <!DOCTYPE html>
+      <html>
+        <head>
+          <style>
+            body {
+              font-family: Arial, sans-serif;
+              line-height: 1.6;
+              color: #333;
+            }
+            .container {
+              max-width: 600px;
+              margin: 0 auto;
+              padding: 20px;
+              background-color: #f9f9f9;
+            }
+            .header {
+              background-color: #FFDB58;
+              padding: 30px;
+              text-align: center;
+              border-radius: 10px 10px 0 0;
+            }
+            .content {
+              background-color: white;
+              padding: 30px;
+              border-radius: 0 0 10px 10px;
+            }
+            .button {
+              display: inline-block;
+              padding: 12px 30px;
+              background-color: #FFDB58;
+              color: #333;
+              text-decoration: none;
+              border-radius: 5px;
+              margin-top: 20px;
+            }
+          </style>
+        </head>
+        <body>
+          <div class="container">
+            <div class="header">
+              <h1 style="margin: 0; color: #333;">Welcome to Easy Buka!</h1>
+            </div>
+            <div class="content">
+              <p>Hi ${displayName},</p>
+              <p>Welcome to Easy Buka! We're thrilled to have you on board.</p>
+              <p>You've successfully created your account and can now access all our amazing services.</p>
+              <p>Here's what you can do next:</p>
+              <ul>
+                <li>Complete your profile</li>
+                <li>Browse available services</li>
+                <li>Book field experts</li>
+                <li>Manage your bookings and wallet</li>
+              </ul>
+              <p>If you have any questions or need assistance, feel free to reach out to our support team.</p>
+              <a href="https://your-app-url.com/dashboard" class="button">Go to Dashboard</a>
+              <p style="margin-top: 30px;">Best regards,<br>The Easy Buka Team</p>
+            </div>
+          </div>
+        </body>
+      </html>
+    `,
+        };
+
+        try {
+            await emailTransporter.sendMail(mailOptions);
+            logger.log("Welcome email sent to:", email);
+        } catch (error) {
+            logger.error("Error sending welcome email:", error);
+        }
+    }
+);
+
+interface CreateUserCollectionsData {
+    firstName: string;
+    lastName: string;
+    email: string;
+    phoneNumber: string;
+    gender?: string;
+    referralCode?: string;
+    location: {
+        latitude: number;
+        longitude: number;
+        accuracy: number;
+    };
+    locationEnabled: boolean;
+    notificationsEnabled: boolean;
+    role: string;
+}
+
+export const createUserCollections = onCall<CreateUserCollectionsData>(
+    {
+        region: "us-central1"
+    },
+    async (request) => {
+        if (!request.auth) {
+            throw new HttpsError(
+                "unauthenticated",
+                "User must be authenticated"
+            );
+        }
+
+        const {
+            firstName,
+            lastName,
+            email,
+            phoneNumber,
+            gender,
+            referralCode,
+            location,
+            locationEnabled,
+            notificationsEnabled,
+            role,
+        } = request.data;
+
+        // Validate required permissions
+        if (!locationEnabled || !notificationsEnabled) {
+            throw new HttpsError(
+                "failed-precondition",
+                "Location and notifications must be enabled to continue"
+            );
+        }
+
+        // Validate location data
+        if (!location || isNaN(location.latitude) ||
+            isNaN(location.longitude)) {
+            throw new HttpsError(
+                "invalid-argument",
+                "Valid location coordinates are required"
+            );
+        }
+
+        if (location.latitude < -90 || location.latitude > 90) {
+            throw new HttpsError(
+                "invalid-argument",
+                "Invalid latitude value"
+            );
+        }
+
+        if (location.longitude < -180 || location.longitude > 180) {
+            throw new HttpsError(
+                "invalid-argument",
+                "Invalid longitude value"
+            );
+        }
+
+        const userId = request.auth.uid;
+        const batch = firestore.batch();
+
+        try {
+            const geoPoint = new admin.firestore.GeoPoint(
+                location.latitude,
+                location.longitude
+            );
+
+            const userRef = firestore.collection("users").doc(userId);
+            batch.set(userRef, {
+                userId,
+                firstName,
+                lastName,
+                email,
+                role,
+                phoneNumber,
+                gender: gender || null,
+                referralCode: referralCode || null,
+
+                // Location data
+                location: geoPoint,
+                locationAccuracy: location.accuracy,
+                locationUpdatedAt: admin.firestore.FieldValue.serverTimestamp(),
+
+                verified: false,
+                locationEnabled,
+                notificationsEnabled,
+                createdAt: admin.firestore.FieldValue.serverTimestamp(),
+                updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+                isActive: true,
+                profileComplete: false,
+            });
+
+            const servicesRef = firestore.collection("services").doc(userId);
+            batch.set(servicesRef, {
+                userId,
+                verified: false,
+                verifying: false,
+                verifiedServices: [],
+                amountEarned: 0,
+                upcomingBookingsCount: 0,
+                completedBookingsCount: 0,
+                incomingBookings: [],
+                upcomingBookings: [],
+                createdAt: admin.firestore.FieldValue.serverTimestamp(),
+                updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+            });
+
+            const fieldExpertRef = firestore.collection("field-experts").doc(userId);
+            batch.set(fieldExpertRef, {
+                userId,
+                expertise: [],
+                rating: 0,
+                totalReviews: 0,
+                verified: false,
+                amountEarned: 0,
+                courses: [],
+                upcomingConsultations: [],
+                upcomingExams: [],
+                bookings: [],
+                completedExams: [],
+                completedConsultations: [],
+                createdAt: admin.firestore.FieldValue.serverTimestamp(),
+                updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+            });
+
+            const eventsRef = firestore.collection("events").doc(userId);
+            batch.set(eventsRef, {
+                userId,
+                events: [],
+                createdAt: admin.firestore.FieldValue.serverTimestamp(),
+                updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+            });
+
+            const bookingsRef = firestore.collection("bookings").doc(userId);
+            batch.set(bookingsRef, {
+                userId,
+                bookings: [],
+                totalBookings: 0,
+                activeBookings: 0,
+                completedBookings: 0,
+                cancelledBookings: 0,
+                createdAt: admin.firestore.FieldValue.serverTimestamp(),
+                updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+            });
+
+            const walletRef = firestore.collection("wallets").doc(userId);
+            batch.set(walletRef, {
+                userId,
+                balance: 0,
+                currency: "NGN",
+                transactions: [],
+                totalEarnings: 0,
+                totalSpending: 0,
+                createdAt: admin.firestore.FieldValue.serverTimestamp(),
+                updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+            });
+
+            const settingsRef = firestore.collection("settings").doc(userId);
+            batch.set(settingsRef, {
+                userId,
+                notifications: {
+                    email: true,
+                    push: notificationsEnabled,
+                    sms: false,
+                },
+                privacy: {
+                    profileVisibility: "public",
+                    showEmail: false,
+                    showPhoneNumber: false,
+                },
+                language: "en",
+                theme: "light",
+                locationServices: locationEnabled,
+                createdAt: admin.firestore.FieldValue.serverTimestamp(),
+                updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+            });
+
+            // If provider, create active provider entry for faster nearby queries
+            if (role === "provider") {
+                const activeProviderRef = firestore.collection("activeProviders").doc(userId);
+                batch.set(activeProviderRef, {
+                    userId,
+                    location: geoPoint,
+                    isAvailable: true,
+                    isOnline: false,
+                    locationUpdatedAt: admin.firestore.FieldValue.serverTimestamp(),
+                    createdAt: admin.firestore.FieldValue.serverTimestamp(),
+                });
+            }
+
+            await batch.commit();
+
+            logger.log(`User collections created for ${userId} with location: ${location.latitude}, ${location.longitude}`);
+
+            return {
+                success: true,
+                message: "User collections created successfully",
+                userId,
+            };
+        } catch (error) {
+            logger.error("Error creating user collections:", error);
+            throw new HttpsError(
+                "internal",
+                "Failed to create user collections"
+            );
+        }
+    }
+);
+
+interface UpdateUserEmailData {
+    email: string;
+}
+
+// Update user email after phone verification
+export const updateUserEmail = onCall<UpdateUserEmailData>(
+    {
+        region: "us-central1"
+    },
+    async (request) => {
+        if (!request.auth) {
+            throw new HttpsError(
+                "unauthenticated",
+                "User must be authenticated"
+            );
+        }
+
+        const { email } = request.data;
+        const userId = request.auth.uid;
+
+        try {
+            await admin.auth().updateUser(userId, { email });
+
+            await firestore.collection("users").doc(userId).update({
+                email,
+                updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+            });
+
+            return { success: true };
+        } catch (error) {
+            logger.error("Error updating email:", error);
+            throw new HttpsError(
+                "internal",
+                "Failed to update email"
+            );
+        }
+    }
+);
+
+interface ExtractTextData {
+    imageBase64: string;
+}
+
+// Extract text from image using Google Cloud Vision
+export const extractTextFromImage = onCall<ExtractTextData>(
+    {
+        region: "us-central1"
+    },
+    async (request) => {
+        if (!request.auth) {
+            throw new HttpsError(
+                "unauthenticated",
+                "User must be authenticated to use OCR"
+            );
+        }
+
+        const { imageBase64 } = request.data;
+
+        if (!imageBase64) {
+            throw new HttpsError(
+                "invalid-argument",
+                "Image data is required"
+            );
+        }
+
+        try {
+            logger.log(`Processing OCR for user: ${request.auth.uid}`);
+
+            // Get Vision client (lazy initialization)
+            const client = getVisionClient();
+
+            // Prepare the image for Vision API
+            const visionRequest = {
+                image: {
+                    content: imageBase64,
+                },
+                features: [
+                    {
+                        type: 'DOCUMENT_TEXT_DETECTION',
+                        maxResults: 1,
+                    },
+                ],
+            };
+
+            // Call Vision API
+            const [result] = await client.annotateImage(visionRequest);
+            const fullTextAnnotation = result.fullTextAnnotation;
+
+            if (!fullTextAnnotation) {
+                logger.log("No text detected in image");
+                return {
+                    success: false,
+                    text: '',
+                    message: 'No text detected in image',
+                };
+            }
+
+            const extractedText = fullTextAnnotation.text;
+
+            return {
+                success: true,
+                text: extractedText,
+                message: 'Text extracted successfully',
+            };
+
+        } catch (error: any) {
+            logger.error('Vision API Error:', error);
+            throw new HttpsError(
+                'internal',
+                'Failed to extract text from image',
+                error.message
+            );
+        }
+    }
+);
+
+// Extract date from document image using Google Cloud Vision
+export const extractDateFromDocument = onCall<ExtractTextData>(
+    {
+        region: "us-central1"
+    },
+    async (request) => {
+        if (!request.auth) {
+            throw new HttpsError(
+                "unauthenticated",
+                "User must be authenticated"
+            );
+        }
+
+        const { imageBase64 } = request.data;
+
+        if (!imageBase64) {
+            throw new HttpsError(
+                "invalid-argument",
+                "Image data is required"
+            );
+        }
+
+        try {
+            logger.log(`Processing date extraction for user: ${request.auth.uid}`);
+
+            // Get Vision client (lazy initialization)
+            const client = getVisionClient();
+
+            // Call Vision API
+            const visionRequest = {
+                image: { content: imageBase64 },
+                features: [{ type: 'DOCUMENT_TEXT_DETECTION' }],
+            };
+
+            const [result] = await client.annotateImage(visionRequest);
+            const text = result.fullTextAnnotation?.text || '';
+
+            if (!text) {
+                logger.log("No text detected");
+                return {
+                    success: false,
+                    text: '',
+                    dates: [],
+                    message: 'No text detected in image',
+                };
+            }
+
+            logger.log(`Extracted text length: ${text.length} characters`);
+
+            // Extract dates using regex patterns
+            const datePatterns = [
+                // Expiry patterns
+                /(?:exp(?:iry)?\.?\s*(?:date)?\.?\s*:?\s*)(\d{1,2}[\s/-]*\d{1,2}(?:[\s/-]*\d{2,4})?)/gi,
+                /(?:valid\s+until|expires?|expiry)[\s:]+(\d{1,2}[\s/-]*\d{1,2}(?:[\s/-]*\d{2,4})?)/gi,
+                // General date patterns
+                /(\d{1,2}[\s/-]+\d{1,2}[\s/-]+\d{2,4})/g,
+                /(\d{2}[\s/-]+\d{2})/g, // MM/YY format
+            ];
+
+            const foundDates: string[] = [];
+
+            datePatterns.forEach(pattern => {
+                const matches = text.matchAll(pattern);
+                for (const match of matches) {
+                    const dateStr = match[1] || match[0];
+                    if (dateStr && dateStr.trim()) {
+                        foundDates.push(dateStr.trim());
+                    }
+                }
+            });
+
+            // Remove duplicates
+            const uniqueDates = [...new Set(foundDates)];
+
+            logger.log(`Found ${uniqueDates.length} potential dates`);
+
+            return {
+                success: true,
+                text: text,
+                dates: uniqueDates,
+                message: uniqueDates.length > 0
+                    ? `Found ${uniqueDates.length} potential date(s)`
+                    : 'No dates detected',
+            };
+
+        } catch (error: any) {
+            logger.error('Vision API Error:', error);
+            throw new HttpsError(
+                'internal',
+                'Failed to extract dates',
+                error.message
+            );
         }
     }
 );
