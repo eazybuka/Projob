@@ -23,6 +23,7 @@ import { ArrowLeft } from "lucide-react";
 import { toast } from "sonner";
 import { auth, db, functions } from "@/config/firebase";
 import { Button } from "@/components/ui/button.tsx";
+import { CALL_TYPE, callIdFor } from "@easybuka/shared";
 
 type CallMode = "audio" | "video";
 
@@ -269,7 +270,7 @@ function ConsultationCallPage() {
                 });
                 localClient = streamClient;
 
-                const streamCall = streamClient.call("default", `consult-${requestId}`);
+                const streamCall = streamClient.call(CALL_TYPE, callIdFor(requestId));
                 localCall = streamCall;
                 await streamCall.join({ create: true });
                 if (mode === "audio") await streamCall.camera.disable().catch(() => undefined);

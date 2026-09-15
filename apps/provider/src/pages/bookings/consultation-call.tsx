@@ -23,17 +23,17 @@ import "./consultation-call.css";
 import { ArrowLeft } from "lucide-react";
 import { auth, db, functions } from "@/config/firebase";
 import { Button } from "@/components/ui/button";
+import { CALL_TYPE, callIdFor } from "@easybuka/shared";
 
 // In-app consultation call, powered by Stream Video. This is the expert side; the
 // user app joins the same call by id, so the id scheme must stay identical across
-// both apps: call type "default", id `consult-<requestId>`.
+// both apps: call type "default", id `consult-<requestId>`. CALL_TYPE + callIdFor
+// come from @easybuka/shared so this app and the user app can never disagree.
 //
 // The call is bootstrapped from a paid consultation order (?orderId=...). We mint a
 // Stream user token from a Cloud Function (never the API secret on the client), then
 // join. The call is capped to the order's booked hours — CallStage counts it down and
 // auto-ends, landing back on the order's details page. mode=audio joins camera-off.
-const CALL_TYPE = "default";
-const callIdFor = (requestId: string) => `consult-${requestId}`;
 
 type TokenResponse = { apiKey: string; token: string; userId: string };
 
