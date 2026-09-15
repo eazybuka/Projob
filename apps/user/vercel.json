@@ -1,4 +1,6 @@
 {
+  "buildCommand": "npx turbo run build --filter=user",
+  "outputDirectory": "dist",
   "rewrites": [
     { "source": "/(.*)", "destination": "/index.html" }
   ],
