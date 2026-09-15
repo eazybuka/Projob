@@ -2975,17 +2975,23 @@ export const getStreamVideoToken = onCall(
 // dropped in favour of this app's fixed version).
 // ==========================================================================
 
-// Gmail transporter for transactional email (welcome email).
-// TODO(secrets): this Gmail app password is hardcoded and must be rotated and
-// moved to a Cloud Functions secret (like STREAM_API_SECRET) — same follow-up
-// as the removed service-account.json key.
-const emailTransporter = nodemailer.createTransport({
-    service: "gmail",
-    auth: {
-        user: "eazybuka@gmail.com",
-        pass: "avng paeb ktvb nshb",
-    },
-});
+// Gmail transporter for transactional email (welcome email). The app password
+// lives in the EMAIL_PASSWORD Cloud Functions secret (declared on
+// sendWelcomeEmail below), never in source. Built lazily so it reads the secret
+// from the runtime env on first use rather than at module load.
+let emailTransporter: ReturnType<typeof nodemailer.createTransport> | null = null;
+function getEmailTransporter(): ReturnType<typeof nodemailer.createTransport> {
+    if (!emailTransporter) {
+        emailTransporter = nodemailer.createTransport({
+            service: "gmail",
+            auth: {
+                user: "eazybuka@gmail.com",
+                pass: process.env.EMAIL_PASSWORD || "",
+            },
+        });
+    }
+    return emailTransporter;
+}
 
 // Google Cloud Vision client, lazily initialised (OCR for document verification).
 let visionClient: ImageAnnotatorClient | null = null;
@@ -3000,7 +3006,8 @@ function getVisionClient(): ImageAnnotatorClient {
 export const sendWelcomeEmail = onDocumentCreated(
     {
         document: "users/{userId}",
-        region: "us-central1"
+        region: "us-central1",
+        secrets: ["EMAIL_PASSWORD"]
     },
     async (event) => {
         const snapshot = event.data;
@@ -3087,7 +3094,7 @@ export const sendWelcomeEmail = onDocumentCreated(
         };
 
         try {
-            await emailTransporter.sendMail(mailOptions);
+            await getEmailTransporter().sendMail(mailOptions);
             logger.log("Welcome email sent to:", email);
         } catch (error) {
             logger.error("Error sending welcome email:", error);
