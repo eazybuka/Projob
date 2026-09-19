@@ -86,7 +86,7 @@ function CoursesPage() {
     }, [courses, search, selectedCategory]);
 
     return (
-        <div className="pb-12 max-w-7xl mx-auto px-2 sm:px-4">
+        <div className="pb-12 max-w-7xl mx-auto px-2.5 sm:px-4 md:px-6">
             {/* Search Header */}
             <Header
                 leftSide={

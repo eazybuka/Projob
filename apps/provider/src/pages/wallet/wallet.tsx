@@ -79,7 +79,7 @@ function WalletPage() {
     }, [providerId]);
 
     return (
-        <div className="w-full px-2 sm:px-4 md:px-6 pb-12 overflow-x-hidden">
+        <div className="w-full px-2.5 sm:px-4 md:px-6 pb-12 overflow-x-hidden">
             <Header Title="My Wallet" />
 
             <div className="grid grid-cols-1 md:grid-cols-3 gap-5">

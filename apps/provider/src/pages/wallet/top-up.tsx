@@ -72,7 +72,7 @@ function TopUpPage() {
     };
 
     return (
-        <div className="max-w-xl pb-16">
+        <div className="max-w-xl pb-16 px-2.5 sm:px-4 md:px-6">
             <div className="pb-3">
                 <Breadcrumb>
                     <BreadcrumbList>

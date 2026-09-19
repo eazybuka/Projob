@@ -166,7 +166,7 @@ function EventCheckoutPage() {
     }
 
     return (
-        <div className="w-full pb-16">
+        <div className="w-full pb-16 px-2.5 sm:px-4 md:px-6">
             <div className="py-3">
                 <Breadcrumb>
                     <BreadcrumbList>

@@ -263,7 +263,7 @@ function BookConsultationPage() {
     const hours = req.preferences.hours;
 
     return (
-        <div>
+        <div className="px-2.5 sm:px-4 md:px-6 pb-16">
             <Header
                 leftSide={
                     <Input

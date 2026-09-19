@@ -307,12 +307,12 @@ function OrderDetailsPage() {
     const earliestStart = earliestServiceStart(order);
 
     return (
-        <div>
+        <div className="w-full pb-16 px-2.5 sm:px-4 md:px-6">
             <div className="py-3">
                 <Breadcrumb>
                     <BreadcrumbList>
                         <BreadcrumbItem>
-                            <BreadcrumbLink href="/orders">My Orders</BreadcrumbLink>
+                            <BreadcrumbLink href="/bookings">My Orders</BreadcrumbLink>
                         </BreadcrumbItem>
                         <BreadcrumbSeparator />
                         <BreadcrumbItem>

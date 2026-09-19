@@ -142,7 +142,7 @@ function EventDetailPage() {
     const isCheckedIn = ticket.status === "checked_in";
 
     return (
-        <div className="w-full pb-20">
+        <div className="w-full pb-20 px-2.5 sm:px-4 md:px-6">
             {/* Scoped CSS for print & save as PDF */}
             <style>{`
                 @media print {

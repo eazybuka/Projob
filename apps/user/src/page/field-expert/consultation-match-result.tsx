@@ -124,7 +124,7 @@ function MatchedExpertProfile({ expert, requestId }: { expert: MatchedExpert; re
     const ci = expert.expertId.charCodeAt(0) % avatarBg.length;
 
     return (
-        <div style={{ maxWidth: 860, margin: "0 auto", padding: "24px 20px 120px" }}>
+        <div className="max-w-[860px] mx-auto px-2.5 sm:px-4 md:px-6 pt-6 pb-32">
 
             {/* Success banner */}
             <div style={{

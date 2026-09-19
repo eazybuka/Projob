@@ -358,7 +358,7 @@ function HomePage() {
     };
 
     return (
-        <div className="px-2 sm:px-4 md:px-6 pb-12">
+        <div className="px-2.5 sm:px-4 md:px-6 pb-12">
             {/* Dynamic Time-Aware Partner Hero Banner */}
             <div className="relative overflow-hidden rounded-2xl sm:rounded-3xl bg-gradient-to-br from-amber-500/15 via-yellow-500/10 to-transparent border border-amber-300/60 p-3.5 sm:p-6 md:p-8 mb-6 sm:mb-8 shadow-xs">
                 <div className="ambient-glow-amber pointer-events-none absolute -right-20 -top-20 h-64 w-64 opacity-60 rounded-full blur-3xl" />

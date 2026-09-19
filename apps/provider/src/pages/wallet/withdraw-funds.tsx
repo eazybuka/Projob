@@ -293,7 +293,7 @@ function WithdrawFundsPage() {
     };
 
     return (
-        <div className="max-w-2xl pb-16">
+        <div className="max-w-2xl pb-16 px-2.5 sm:px-4 md:px-6">
             {/* Breadcrumbs */}
             <div className="pb-3">
                 <Breadcrumb>

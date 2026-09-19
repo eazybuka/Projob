@@ -253,7 +253,7 @@ function MatchedProviderView({
             : null;
 
     return (
-        <div className="max-w-3xl mx-auto px-5 pt-6 pb-32">
+        <div className="max-w-3xl mx-auto px-2.5 sm:px-4 md:px-6 pt-6 pb-32">
             {/* Success banner */}
             <div className="flex items-center gap-3 rounded-2xl border border-[#FFDB58] bg-gradient-to-br from-amber-50 to-yellow-50 px-5 py-4 mb-6">
                 <CheckCircle2 className="w-7 h-7 text-green-600 shrink-0" />

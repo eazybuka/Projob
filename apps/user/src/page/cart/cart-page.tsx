@@ -65,7 +65,7 @@ export default function CartPage() {
     };
 
     return (
-        <div className="px-2 sm:px-4 md:px-6 lg:px-8 pb-20 max-w-7xl mx-auto space-y-8">
+        <div className="px-2.5 sm:px-4 md:px-6 pb-20 max-w-7xl mx-auto space-y-8">
             {/* Breadcrumb & Title */}
             <div className="pt-2">
                 <Breadcrumb className="mb-3">

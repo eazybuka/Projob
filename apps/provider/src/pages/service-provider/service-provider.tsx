@@ -428,7 +428,7 @@ function ServiceProviderPage() {
     const isVerified = service?.verified ?? false;
     const hasServices = service?.verifiedServices && service.verifiedServices.length > 0;
     return (
-        <div className="w-full px-2 sm:px-4 md:px-6 pb-12">
+        <div className="w-full px-2.5 sm:px-4 md:px-6 pb-12">
             <Header
                 Title="Services Management"
                 Buttons={

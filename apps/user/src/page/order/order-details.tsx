@@ -496,7 +496,7 @@ function OrderDetailsPage() {
         (order.orderStatus === "confirmed" || order.orderStatus === "provider_en_route") && beforeDue;
 
     return (
-        <div>
+        <div className="px-2.5 sm:px-4 md:px-6 pb-16">
             <div className="py-3">
                 <Breadcrumb>
                     <BreadcrumbList>

@@ -550,7 +550,7 @@ function AddDetailsPage() {
     };
 
     return (
-        <div className={"py-4 lg:w-[65%]"}>
+        <div className="py-4 pb-12 px-2.5 sm:px-4 md:px-6 lg:w-[65%]">
             <div>
                 <Breadcrumb>
                     <BreadcrumbList>

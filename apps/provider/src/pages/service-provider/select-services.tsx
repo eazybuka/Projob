@@ -135,7 +135,7 @@ function SelectServicesPage() {
     }
 
     return (
-        <div className={'py-4'}>
+        <div className="py-4 pb-12 px-2.5 sm:px-4 md:px-6">
             <div>
                 <Breadcrumb>
                     <BreadcrumbList>

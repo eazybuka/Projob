@@ -436,7 +436,7 @@ function UploadCoursePage() {
     const verifiedServices = service?.verifiedServices || [];
 
     return (
-        <div className="py-6 max-w-5xl mx-auto px-4 space-y-8">
+        <div className="py-6 max-w-5xl mx-auto px-2.5 sm:px-4 md:px-6 space-y-8">
             <Header Title="Create & Publish Course" />
 
             {/* Stepper Wizard Bar */}

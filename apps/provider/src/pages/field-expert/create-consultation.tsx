@@ -132,7 +132,7 @@ function CreateConsultation() {
     const hasVerifiedServices = verifiedServices.length > 0;
 
     return (
-        <div className={'py-4 lg:w-[45%]'}>
+        <div className="py-4 pb-12 px-2.5 sm:px-4 md:px-6 lg:w-[45%]">
             <Header Title={'Create Consultation'} />
 
             {error && (

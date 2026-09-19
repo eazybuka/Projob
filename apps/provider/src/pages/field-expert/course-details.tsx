@@ -143,7 +143,7 @@ function CourseDetailsPage() {
     );
 
     return (
-        <div className="w-full pb-16 space-y-6">
+        <div className="w-full pb-16 space-y-6 px-2.5 sm:px-4 md:px-6">
             {/* Breadcrumb Navigation */}
             <div>
                 <Breadcrumb>

@@ -206,7 +206,7 @@ export function WalletPage() {
     };
 
     return (
-        <div className="w-full min-h-screen pb-16 px-2 sm:px-4 md:px-8 max-w-7xl mx-auto">
+        <div className="w-full min-h-screen pb-16 px-2.5 sm:px-4 md:px-6 max-w-7xl mx-auto">
             {/* Header */}
             <Header leftSide={<h1 className="text-2xl font-bold text-gray-900">My Wallet</h1>} />
             <p className="text-sm text-gray-500 -mt-3 mb-6">

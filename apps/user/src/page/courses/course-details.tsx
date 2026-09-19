@@ -166,7 +166,7 @@ function CourseDetailsPage() {
     );
 
     return (
-        <div className="max-w-7xl mx-auto px-2 sm:px-4 pb-20 pt-2 sm:pt-4">
+        <div className="max-w-7xl mx-auto px-2.5 sm:px-4 md:px-6 pb-20 pt-2 sm:pt-4">
             {/* Breadcrumb Navigation */}
             <div className="mb-6">
                 <Breadcrumb>

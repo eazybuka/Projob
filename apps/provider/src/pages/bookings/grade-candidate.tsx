@@ -200,7 +200,7 @@ function GradeCandidatePage() {
     const passedCount = allEnrollments.filter((e) => e.passed).length;
 
     return (
-        <div className="py-4 max-w-5xl mx-auto px-4 space-y-6 pb-16">
+        <div className="py-4 max-w-5xl mx-auto px-2.5 sm:px-4 md:px-6 space-y-6 pb-16">
             {/* Breadcrumb Navigation */}
             <div className="py-2">
                 <Breadcrumb>
