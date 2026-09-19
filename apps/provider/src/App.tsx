@@ -142,15 +142,15 @@ function DashboardHeader() {
 
     return (
         <header className="fixed top-0 right-0 left-0 z-40 w-full border-b border-slate-200/80 bg-white/90 backdrop-blur-md supports-[backdrop-filter]:bg-white/75 shadow-xs transition-all">
-            <div className={`flex h-16 items-center justify-between ${isMobile ? 'px-4' : 'px-6'}`}>
+            <div className={`flex h-14 sm:h-16 items-center justify-between ${isMobile ? 'px-2.5 sm:px-4' : 'px-6'}`}>
                 {/* Left side: Hamburger Toggle + Branded Logo */}
-                <div className="flex items-center gap-3">
+                <div className="flex items-center gap-1.5 sm:gap-3">
                     <Button
                         variant="ghost"
                         size="icon"
                         onClick={toggleSidebar}
                         className={`
-                            h-9 w-9 rounded-xl transition-all duration-300 ease-in-out cursor-pointer
+                            h-8 w-8 sm:h-9 sm:w-9 rounded-xl transition-all duration-300 ease-in-out cursor-pointer shrink-0
                             ${isActuallyOpen
                                 ? 'hover:bg-red-50 text-red-600'
                                 : 'hover:bg-amber-50 text-gray-700 hover:text-amber-700'
@@ -158,10 +158,10 @@ function DashboardHeader() {
                         `}
                         aria-label={isActuallyOpen ? "Close sidebar" : "Open sidebar"}
                     >
-                        <div className="relative w-5 h-5 overflow-hidden">
+                        <div className="relative w-4.5 h-4.5 sm:w-5 sm:h-5 overflow-hidden">
                             <RiMenuLine
                                 className={`
-                                    absolute inset-0 w-5 h-5 
+                                    absolute inset-0 w-4.5 h-4.5 sm:w-5 sm:h-5 
                                     transition-all duration-300 ease-in-out
                                     ${isActuallyOpen
                                         ? 'opacity-0 rotate-90 scale-75 translate-x-2'
@@ -171,7 +171,7 @@ function DashboardHeader() {
                             />
                             <RiCloseLine
                                 className={`
-                                    absolute inset-0 w-5 h-5 
+                                    absolute inset-0 w-4.5 h-4.5 sm:w-5 sm:h-5 
                                     transition-all duration-300 ease-in-out
                                     ${isActuallyOpen
                                         ? 'opacity-100 rotate-0 scale-100 translate-x-0'
@@ -184,14 +184,14 @@ function DashboardHeader() {
 
                     <div
                         onClick={() => navigate("/dashboard")}
-                        className="flex items-center gap-2.5 cursor-pointer group select-none"
+                        className="flex items-center gap-2 cursor-pointer group select-none"
                     >
-                        <div className="w-8 h-8 rounded-xl bg-gradient-to-br from-[#FFDB58] via-amber-400 to-yellow-500 flex items-center justify-center shadow-xs group-hover:scale-105 transition-transform duration-200">
-                            <RiSparklingFill className="w-4 h-4 text-gray-950" />
+                        <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-xl bg-gradient-to-br from-[#FFDB58] via-amber-400 to-yellow-500 flex items-center justify-center shadow-xs group-hover:scale-105 transition-transform duration-200 shrink-0">
+                            <RiSparklingFill className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-gray-950" />
                         </div>
-                        <div className="flex items-center gap-2">
-                            <span className="text-lg font-extrabold tracking-tight text-gray-900 group-hover:text-amber-600 transition-colors">
-                                EasyBuka
+                        <div className="flex items-center gap-1.5 sm:gap-2">
+                            <span className="text-base sm:text-lg font-black tracking-tight text-gray-900 group-hover:text-amber-600 transition-colors">
+                                Projob
                             </span>
                             <span className="hidden sm:inline-block text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-amber-100/80 text-amber-900 border border-amber-200">
                                 Provider
@@ -201,16 +201,16 @@ function DashboardHeader() {
                 </div>
 
                 {/* Right side: Live Wallet Pill, Quick link, Notifications & Partner Profile Dropdown */}
-                <div className="flex items-center gap-2.5 sm:gap-4">
+                <div className="flex items-center gap-1.5 sm:gap-3">
                     {/* Live Wallet Pill */}
                     <button
                         onClick={() => navigate("/wallet")}
-                        className="flex items-center gap-2 px-3 sm:px-3.5 py-1.5 rounded-full bg-amber-50/90 hover:bg-amber-100 border border-amber-200/90 text-gray-950 transition-all text-xs sm:text-sm font-semibold cursor-pointer shadow-2xs hover:shadow-xs hover:scale-[1.02] active:scale-[0.98]"
+                        className="flex items-center gap-1 sm:gap-2 px-2 sm:px-3.5 py-1 sm:py-1.5 rounded-full bg-amber-50/90 hover:bg-amber-100 border border-amber-200/90 text-gray-950 transition-all text-[11px] sm:text-sm font-semibold cursor-pointer shadow-2xs hover:shadow-xs hover:scale-[1.02] active:scale-[0.98]"
                         title="View wallet & balance"
                     >
-                        <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-                        <FaWallet className="text-amber-600 w-3.5 h-3.5" />
-                        <span className="font-bold">
+                        <span className="hidden xs:inline-block w-1.5 h-1.5 sm:w-2 sm:h-2 rounded-full bg-emerald-500 animate-pulse shrink-0" />
+                        <FaWallet className="text-amber-600 w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0" />
+                        <span className="font-bold whitespace-nowrap">
                             {walletBalance === null ? "..." : `₦${walletBalance.toLocaleString("en-NG")}`}
                         </span>
                     </button>
@@ -226,12 +226,12 @@ function DashboardHeader() {
                     {/* Notification Bell */}
                     <button
                         onClick={() => navigate("/notifications")}
-                        className="relative p-2 rounded-xl text-gray-700 hover:bg-slate-100 transition-colors cursor-pointer"
+                        className="relative flex items-center justify-center w-8 h-8 sm:w-9 sm:h-9 rounded-full hover:bg-slate-100 text-gray-700 transition-colors cursor-pointer shrink-0"
                         aria-label="Notifications"
                     >
-                        <Bell className="w-4.5 h-4.5" />
+                        <Bell className="w-4 h-4 sm:w-4.5 sm:h-4.5" />
                         {notificationsCount > 0 && (
-                            <span className="absolute top-1 right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-red-500 text-white text-[10px] font-bold flex items-center justify-center shadow-xs animate-pulse">
+                            <span className="absolute top-0 right-0 min-w-[16px] sm:min-w-[18px] h-[16px] sm:h-[18px] px-1 rounded-full bg-red-500 text-white text-[9px] sm:text-[10px] font-bold flex items-center justify-center shadow-xs animate-pulse">
                                 {notificationsCount > 9 ? "9+" : notificationsCount}
                             </span>
                         )}
@@ -241,16 +241,16 @@ function DashboardHeader() {
                     <DropdownMenu>
                         <DropdownMenuTrigger asChild>
                             <button
-                                className="flex items-center gap-2 p-1 sm:px-2.5 sm:py-1.5 rounded-full hover:bg-gray-100 border border-transparent hover:border-gray-200 transition-all cursor-pointer focus:outline-hidden"
+                                className="flex items-center gap-1 sm:gap-2 p-0.5 sm:px-2.5 sm:py-1.5 rounded-full hover:bg-gray-100 border border-transparent hover:border-gray-200 transition-all cursor-pointer focus:outline-hidden shrink-0"
                                 aria-label="Partner menu"
                             >
                                 <div className="relative">
                                     <img
                                         src={avatarSrc}
                                         alt={displayName}
-                                        className="w-8 h-8 rounded-full object-cover ring-2 ring-amber-300"
+                                        className="w-7 h-7 sm:w-8 sm:h-8 rounded-full object-cover ring-1.5 sm:ring-2 ring-amber-300"
                                     />
-                                    <span className="absolute bottom-0 right-0 w-2.5 h-2.5 bg-emerald-500 rounded-full border-2 border-white" />
+                                    <span className="absolute bottom-0 right-0 w-2 h-2 sm:w-2.5 sm:h-2.5 bg-emerald-500 rounded-full border-2 border-white" />
                                 </div>
                                 <span className="hidden sm:inline text-xs font-bold text-gray-800 max-w-[100px] truncate">
                                     {displayName}

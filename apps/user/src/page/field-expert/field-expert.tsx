@@ -83,7 +83,7 @@ function FieldExpertPage() {
     }
 
     return (
-        <div>
+        <div className="w-full pb-16 px-2 sm:px-4 md:px-6 lg:px-8 max-w-7xl mx-auto">
             <Header
                 leftSide={
                     <Input

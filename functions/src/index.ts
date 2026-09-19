@@ -92,9 +92,9 @@ async function sendPendingPaymentEmail(
         const transporter = getEmailTransporter();
 
         const mailOptions = {
-            from: "Easy Buka <eazybuka@gmail.com>",
+            from: "Projob <eazybuka@gmail.com>",
             to: userEmail,
-            subject: "🎉 Provider Matched! Complete your payment to confirm your booking - EasyBuka",
+            subject: "🎉 Provider Matched! Complete your payment to confirm your booking - Projob",
             html: `
             <!DOCTYPE html>
             <html>
@@ -127,10 +127,10 @@ async function sendPendingPaymentEmail(
                     </div>
                     <p style="font-size: 14px; color: #475569;">Please complete your payment now to secure and confirm your appointment before your reservation window expires.</p>
                     <a href="${paymentUrl}" class="btn">Complete Payment Now →</a>
-                    <p style="font-size: 12px; color: #94a3b8; text-align: center; margin-top: 16px;">Protected by EasyBuka Escrow. Funds are released only after your service is completed and approved.</p>
+                    <p style="font-size: 12px; color: #94a3b8; text-align: center; margin-top: 16px;">Protected by Projob Escrow. Funds are released only after your service is completed and approved.</p>
                   </div>
                   <div class="footer">
-                    &copy; ${new Date().getFullYear()} EasyBuka Inc. All rights reserved.
+                    &copy; ${new Date().getFullYear()} Projob Inc. All rights reserved.
                   </div>
                 </div>
               </body>
@@ -158,9 +158,9 @@ async function sendPaymentReminderEmail(
         const transporter = getEmailTransporter();
 
         const mailOptions = {
-            from: "Easy Buka <eazybuka@gmail.com>",
+            from: "Projob <eazybuka@gmail.com>",
             to: userEmail,
-            subject: "⏰ Action Required: Complete payment for your EasyBuka booking",
+            subject: "⏰ Action Required: Complete payment for your Projob booking",
             html: `
             <!DOCTYPE html>
             <html>
@@ -182,12 +182,12 @@ async function sendPaymentReminderEmail(
                   </div>
                   <div class="content">
                     <p style="font-size: 16px; font-weight: 600; color: #0f172a;">Hi ${userName},</p>
-                    <p>You have <strong>${remainingText}</strong> remaining to complete payment for your EasyBuka service booking.</p>
+                    <p>You have <strong>${remainingText}</strong> remaining to complete payment for your Projob service booking.</p>
                     <p>If payment is not completed within this time, your reserved service provider will be released and the booking will be automatically cancelled.</p>
                     <a href="${paymentUrl}" class="btn">Pay Now to Confirm Booking →</a>
                   </div>
                   <div class="footer">
-                    &copy; ${new Date().getFullYear()} EasyBuka Inc.
+                    &copy; ${new Date().getFullYear()} Projob Inc.
                   </div>
                 </div>
               </body>
@@ -5896,7 +5896,7 @@ export const payWithWallet = onCall(
                     currency: "NGN",
                     status: "completed",
                     title: `Service Payment: ${serviceObject.subServiceName || serviceObject.serviceName || "Service"}`,
-                    description: `Paid with EasyBuka Wallet for booking ${requestId}`,
+                    description: `Paid with Projob Wallet for booking ${requestId}`,
                     reference: `wal_svc_${orderId}`,
                     createdAt: admin.firestore.FieldValue.serverTimestamp(),
                 });
@@ -6009,7 +6009,7 @@ export const payWithWallet = onCall(
                     currency: "NGN",
                     status: "completed",
                     title: `Course Enrollment: ${courseData.title || "Course"}`,
-                    description: `Enrolled in course using EasyBuka Wallet`,
+                    description: `Enrolled in course using Projob Wallet`,
                     reference: `wal_crs_${bookingRef.id}`,
                     createdAt: admin.firestore.FieldValue.serverTimestamp(),
                 });

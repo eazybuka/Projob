@@ -63,7 +63,7 @@ function EventPage() {
     };
 
     return (
-        <div className="w-full px-4 lg:px-6 pb-12">
+        <div className="w-full px-2 sm:px-4 md:px-6 pb-12">
             <Header
                 Title={"Events & Ticketing"}
                 Buttons={

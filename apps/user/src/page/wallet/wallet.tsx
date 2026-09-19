@@ -206,11 +206,11 @@ export function WalletPage() {
     };
 
     return (
-        <div className="w-full min-h-screen pb-16 px-4 md:px-8 max-w-7xl mx-auto">
+        <div className="w-full min-h-screen pb-16 px-2 sm:px-4 md:px-8 max-w-7xl mx-auto">
             {/* Header */}
             <Header leftSide={<h1 className="text-2xl font-bold text-gray-900">My Wallet</h1>} />
             <p className="text-sm text-gray-500 -mt-3 mb-6">
-                Manage your funds, view live balance, and enjoy instant checkout across all EasyBuka services.
+                Manage your funds, view live balance, and enjoy instant checkout across all Projob services.
             </p>
 
             {/* Top Cards Grid */}
@@ -218,7 +218,7 @@ export function WalletPage() {
                 {/* Available Balance Hero Card */}
                 <Card className="lg:col-span-2 relative overflow-hidden bg-gradient-to-br from-gray-900 via-gray-800 to-amber-950 text-white border-0 shadow-xl rounded-2xl">
                     <div className="absolute top-0 right-0 w-80 h-80 bg-amber-500/10 rounded-full blur-3xl pointer-events-none" />
-                    <CardContent className="p-7 relative z-10 flex flex-col justify-between h-full min-h-[200px]">
+                    <CardContent className="p-4 sm:p-7 relative z-10 flex flex-col justify-between h-full min-h-[200px]">
                         <div>
                             <div className="flex items-center justify-between">
                                 <span className="flex items-center gap-2 text-xs font-semibold tracking-wider uppercase text-amber-400">
@@ -469,7 +469,7 @@ export function WalletPage() {
                     <DialogHeader>
                         <DialogTitle className="text-lg font-bold flex items-center gap-2">
                             <Wallet className="w-5 h-5 text-amber-500" />
-                            Top Up EasyBuka Wallet
+                            Top Up Projob Wallet
                         </DialogTitle>
                         <DialogDescription className="text-xs">
                             Add funds to your wallet instantly using Paystack (Card, Bank Transfer, USSD).
@@ -592,7 +592,7 @@ export function WalletPage() {
                                     {Number(selectedTx.amount || 0).toLocaleString("en-NG")}
                                 </h2>
                                 <p className="text-xs text-gray-600 font-medium mt-1">
-                                    {selectedTx.title || "EasyBuka Wallet Activity"}
+                                    {selectedTx.title || "Projob Wallet Activity"}
                                 </p>
                             </div>
 

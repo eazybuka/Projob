@@ -217,7 +217,7 @@ function PaymentSummary() {
             });
 
             if (result.data?.success) {
-                toast.success("Service payment completed with EasyBuka Wallet!");
+                toast.success("Service payment completed with Projob Wallet!");
                 const returnedOrderId = result.data.orderId || result.data.trackOrderId;
                 navigate(returnedOrderId ? `/order/${returnedOrderId}` : "/order");
             } else {
@@ -419,7 +419,7 @@ function PaymentSummary() {
                                     <div className="w-8 h-8 rounded-lg bg-amber-100 flex items-center justify-center text-amber-600">
                                         <Wallet className="w-4 h-4" />
                                     </div>
-                                    <span className="font-bold text-sm text-gray-900">EasyBuka Wallet</span>
+                                    <span className="font-bold text-sm text-gray-900">Projob Wallet</span>
                                 </div>
                                 <div className={`w-5 h-5 rounded-full border flex items-center justify-center ${
                                     paymentMethod === "wallet" ? "border-amber-500 bg-amber-500 text-white" : "border-gray-300"

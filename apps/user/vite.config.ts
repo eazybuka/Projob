@@ -21,9 +21,9 @@ export default defineConfig({
                 'icons/favicon-64x64.png',
             ],
             manifest: {
-                name: 'EasyBuka',
-                short_name: 'EasyBuka',
-                description: 'EasyBuka - book nearby services, field experts, courses and events.',
+                name: 'Projob',
+                short_name: 'Projob',
+                description: 'Projob - book nearby services, field experts, courses and events.',
                 theme_color: '#FFDB58',
                 background_color: '#ffffff',
                 display: 'standalone',

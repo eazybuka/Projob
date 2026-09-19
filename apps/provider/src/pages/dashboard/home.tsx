@@ -358,16 +358,16 @@ function HomePage() {
     };
 
     return (
-        <div className="px-4 lg:px-6 pb-12">
+        <div className="px-2 sm:px-4 md:px-6 pb-12">
             {/* Dynamic Time-Aware Partner Hero Banner */}
-            <div className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-amber-500/15 via-yellow-500/10 to-transparent border border-amber-300/60 p-6 sm:p-8 mb-8 shadow-xs">
+            <div className="relative overflow-hidden rounded-2xl sm:rounded-3xl bg-gradient-to-br from-amber-500/15 via-yellow-500/10 to-transparent border border-amber-300/60 p-3.5 sm:p-6 md:p-8 mb-6 sm:mb-8 shadow-xs">
                 <div className="ambient-glow-amber pointer-events-none absolute -right-20 -top-20 h-64 w-64 opacity-60 rounded-full blur-3xl" />
 
                 <div className="relative z-10 flex flex-col md:flex-row md:items-center justify-between gap-6">
                     <div className="space-y-2 text-start">
                         <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-amber-200/60 border border-amber-300/80 text-amber-950 text-xs font-bold shadow-2xs">
                             <Sparkles className="w-3.5 h-3.5 text-amber-800" />
-                            <span>EasyBuka Verified Partner Network</span>
+                            <span>Projob Verified Partner Network</span>
                         </div>
                         <h1 className="text-2xl sm:text-4xl font-extrabold text-gray-950 tracking-tight flex flex-wrap items-center gap-2.5">
                             {getGreeting()}, {displayName}!

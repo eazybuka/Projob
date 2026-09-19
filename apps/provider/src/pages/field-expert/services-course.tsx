@@ -52,7 +52,7 @@ function ServicesCourse() {
     // Loading state
     if (loading) {
         return (
-            <div>
+            <div className="px-2 sm:px-4 md:px-6 pb-12">
                 <Header Title={"Courses & Curriculums"} />
                 <div className="flex flex-col items-center justify-center py-20">
                     <Loader2 className="h-10 w-10 animate-spin text-[#E6C34F]" />
@@ -65,7 +65,7 @@ function ServicesCourse() {
     // Error state
     if (error) {
         return (
-            <div>
+            <div className="px-2 sm:px-4 md:px-6 pb-12">
                 <Header Title={"Courses & Curriculums"} />
                 <Alert variant="destructive" className="my-6">
                     <AlertDescription>{error}</AlertDescription>
@@ -80,7 +80,7 @@ function ServicesCourse() {
     // Empty state - No courses
     if (courses.length === 0) {
         return (
-            <div>
+            <div className="px-2 sm:px-4 md:px-6 pb-12">
                 <Header Title={"Courses & Curriculums"} />
                 <Card className="my-6 border-dashed border-2 border-gray-200">
                     <CardContent className="flex flex-col items-center justify-center py-16 gap-4">
@@ -105,7 +105,7 @@ function ServicesCourse() {
 
     // Courses list
     return (
-        <div className="space-y-6 pb-12">
+        <div className="px-2 sm:px-4 md:px-6 space-y-6 pb-12">
             <Header Title={"Courses & Curriculums"} />
 
             <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 my-4">

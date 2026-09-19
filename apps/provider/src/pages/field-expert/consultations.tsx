@@ -60,7 +60,7 @@ function AllConsultationsPage() {
     );
 
     return (
-        <div className="w-full">
+        <div className="w-full px-2 sm:px-4 md:px-6 pb-12">
             <div className="py-3">
                 <Breadcrumb>
                     <BreadcrumbList>

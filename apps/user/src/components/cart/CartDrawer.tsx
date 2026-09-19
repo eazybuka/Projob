@@ -360,7 +360,7 @@ export function CartDrawer() {
 
                         <div className="flex items-center justify-center gap-1.5 text-[10px] text-gray-500 font-medium">
                             <ShieldAlert className="w-3 h-3 text-emerald-600" />
-                            <span>Protected by EasyBuka Escrow & Customer Guarantee</span>
+                            <span>Protected by Projob Escrow & Customer Guarantee</span>
                         </div>
                     </div>
                 )}

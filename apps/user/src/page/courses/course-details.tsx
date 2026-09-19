@@ -124,7 +124,7 @@ function CourseDetailsPage() {
                 courseTitle: course.title,
                 price: Number(course.price || 0),
                 thumbnailUrl: course.thumbnailUrl || "",
-                instructorName: (course as any).instructorName || (course as any).providerName || "EasyBuka Academy",
+                instructorName: (course as any).instructorName || (course as any).providerName || "Projob Academy",
             });
         } finally {
             setIsAddingToCart(false);
@@ -166,7 +166,7 @@ function CourseDetailsPage() {
     );
 
     return (
-        <div className="max-w-7xl mx-auto px-4 pb-20 pt-4">
+        <div className="max-w-7xl mx-auto px-2 sm:px-4 pb-20 pt-2 sm:pt-4">
             {/* Breadcrumb Navigation */}
             <div className="mb-6">
                 <Breadcrumb>
@@ -516,7 +516,7 @@ function CourseDetailsPage() {
                                 <div className="text-xs">
                                     <p className="font-bold text-gray-900">{course.providerName || "Verified Expert"}</p>
                                     <p className="text-gray-500 flex items-center gap-1">
-                                        <ShieldCheck className="w-3.5 h-3.5 text-blue-500" /> Certified EasyBuka Instructor
+                                        <ShieldCheck className="w-3.5 h-3.5 text-blue-500" /> Certified Projob Instructor
                                     </p>
                                 </div>
                             </div>

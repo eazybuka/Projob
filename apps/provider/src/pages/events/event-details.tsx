@@ -158,7 +158,7 @@ function EventDetailsPage() {
     }
 
     return (
-        <div className="w-full pb-12">
+        <div className="w-full pb-12 px-2 sm:px-4 md:px-6">
             <div className="pt-3">
                 <Breadcrumb>
                     <BreadcrumbList>
@@ -193,7 +193,7 @@ function EventDetailsPage() {
                     <div>
                         <h4 className="text-sm font-bold text-amber-900">Event Pending Admin Review</h4>
                         <p className="text-xs text-amber-700 mt-0.5">
-                            This event has been submitted and is awaiting approval by the EasyBuka moderation team. It will appear in the public catalog and can accept ticket bookings once approved.
+                            This event has been submitted and is awaiting approval by the Projob moderation team. It will appear in the public catalog and can accept ticket bookings once approved.
                         </p>
                     </div>
                 </div>

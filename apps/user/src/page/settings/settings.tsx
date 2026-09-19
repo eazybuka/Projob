@@ -385,8 +385,8 @@ export default function SettingsPage() {
         if (navigator.share) {
             try {
                 await navigator.share({
-                    title: "Join me on EasyBuka!",
-                    text: `Sign up on EasyBuka with my referral code ${referralCode} and enjoy seamless artisan bookings, courses, and ticketing!`,
+                    title: "Join me on Projob!",
+                    text: `Sign up on Projob with my referral code ${referralCode} and enjoy seamless artisan bookings, courses, and ticketing!`,
                     url: shareUrl,
                 });
                 return;
@@ -465,7 +465,7 @@ export default function SettingsPage() {
 
     const handleDeleteAccount = async () => {
         try {
-            toast.info("Signing you out of EasyBuka...");
+            toast.info("Signing you out of Projob...");
             setIsDeleteDialogOpen(false);
             await signOut();
             navigate("/");
@@ -480,7 +480,7 @@ export default function SettingsPage() {
         (user?.displayName ? user.displayName.slice(0, 2) : "U");
 
     return (
-        <div className="flex flex-col gap-6 pb-20 max-w-6xl mx-auto px-4 md:px-6">
+        <div className="flex flex-col gap-6 pb-20 max-w-6xl mx-auto px-2 sm:px-4 md:px-6">
             <Header
                 leftSide={
                     <div>
@@ -561,7 +561,7 @@ export default function SettingsPage() {
                                         <p className="font-semibold text-gray-900">
                                             {firstName || lastName
                                                 ? `${firstName} ${lastName}`
-                                                : user?.displayName || "EasyBuka Member"}
+                                                : user?.displayName || "Projob Member"}
                                         </p>
                                         <p className="text-xs text-gray-500 flex items-center gap-1.5">
                                             <Mail className="h-3.5 w-3.5" />
@@ -914,7 +914,7 @@ export default function SettingsPage() {
                             <div className="space-y-3 max-w-xl text-center md:text-left">
                                 <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-black/10 text-xs font-semibold">
                                     <Sparkles className="h-3.5 w-3.5" />
-                                    EasyBuka Referral Program
+                                    Projob Referral Program
                                 </div>
                                 <h2 className="text-2xl md:text-3xl font-bold tracking-tight">
                                     Invite Friends & Earn Rewards

@@ -103,7 +103,7 @@ function EventDetailsPage() {
             navigator
                 .share({
                     title: event?.title,
-                    text: `Check out ${event?.title} on EasyBuka!`,
+                    text: `Check out ${event?.title} on Projob!`,
                     url: window.location.href,
                 })
                 .catch(() => {});
@@ -139,7 +139,7 @@ function EventDetailsPage() {
     }
 
     return (
-        <div className="w-full pb-20">
+        <div className="w-full pb-20 px-2 sm:px-4 md:px-6 lg:px-8 max-w-7xl mx-auto">
             <div className="py-3">
                 <Breadcrumb>
                     <BreadcrumbList>

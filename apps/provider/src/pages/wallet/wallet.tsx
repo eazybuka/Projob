@@ -79,13 +79,13 @@ function WalletPage() {
     }, [providerId]);
 
     return (
-        <div className="w-full px-4 lg:px-6 pb-12 overflow-x-hidden">
+        <div className="w-full px-2 sm:px-4 md:px-6 pb-12 overflow-x-hidden">
             <Header Title="My Wallet" />
 
             <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
                 <Card className="card-modern relative overflow-hidden bg-gradient-to-br from-white via-amber-50/20 to-white border-amber-200/60">
                     <div className="absolute top-0 right-0 w-32 h-32 bg-amber-400/10 rounded-full blur-2xl pointer-events-none" />
-                    <CardContent className="flex items-center justify-between p-6 relative">
+                    <CardContent className="flex items-center justify-between p-4 sm:p-6 relative">
                         <div className="flex flex-col gap-1.5">
                             <span className="text-xs text-slate-500 font-medium flex items-center gap-1.5">
                                 <Wallet className="w-3.5 h-3.5 text-amber-600" />

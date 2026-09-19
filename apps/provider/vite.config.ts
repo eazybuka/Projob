@@ -21,9 +21,9 @@ export default defineConfig({
         'icons/favicon-64x64.png',
       ],
       manifest: {
-        name: 'EasyBuka Provider',
-        short_name: 'EB Provider',
-        description: 'EasyBuka for service providers — manage bookings, events, courses and payouts.',
+        name: 'Projob Provider',
+        short_name: 'Projob Provider',
+        description: 'Projob for service providers — manage bookings, events, courses and payouts.',
         // Navy, deliberately different from the yellow (#FFDB58) client app so
         // the two installed icons are easy to tell apart on a home screen.
         theme_color: '#233047',

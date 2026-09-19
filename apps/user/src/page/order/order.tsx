@@ -133,7 +133,7 @@ function OrderPage() {
     };
 
     return (
-        <div className="px-4 lg:px-8 pb-16 max-w-7xl mx-auto space-y-8">
+        <div className="px-2 sm:px-4 md:px-6 lg:px-8 pb-16 max-w-7xl mx-auto space-y-8">
             {/* Header */}
             <div className="pt-2">
                 <h1 className="text-2xl font-black text-gray-900 tracking-tight">Order Management & Bookings</h1>

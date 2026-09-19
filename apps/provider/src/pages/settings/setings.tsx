@@ -58,8 +58,7 @@ function SettingsPage() {
     };
 
     return(
-
-        <div className={' overflow-hide '} >
+        <div className="w-full px-2 sm:px-4 md:px-6 pb-12 overflow-x-hidden">
             <Header Title={'Settings'} />
             <Tabs defaultValue="profile" className="" >
                 <TabsList className={'overflow-scroll scrollbar-hide text-xs md:text-base pl-60 lg:pl-0'}>

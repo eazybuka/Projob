@@ -81,7 +81,7 @@ function NotificationsPage() {
     const loading = consultLoading || convLoading;
 
     return (
-        <div className="w-full">
+        <div className="w-full px-2 sm:px-4 md:px-6 pb-12">
             <Header Title="Notifications" />
 
             {loading ? (

@@ -65,7 +65,7 @@ export default function CartPage() {
     };
 
     return (
-        <div className="px-4 lg:px-8 pb-20 max-w-7xl mx-auto space-y-8">
+        <div className="px-2 sm:px-4 md:px-6 lg:px-8 pb-20 max-w-7xl mx-auto space-y-8">
             {/* Breadcrumb & Title */}
             <div className="pt-2">
                 <Breadcrumb className="mb-3">
@@ -375,7 +375,7 @@ export default function CartPage() {
                             </div>
                             <div className="flex items-center gap-2">
                                 <Wallet className="w-4 h-4 text-amber-600 shrink-0" />
-                                <span>Seamless payments via EasyBuka Wallet or Paystack</span>
+                                <span>Seamless payments via Projob Wallet or Paystack</span>
                             </div>
                         </div>
                     </div>
