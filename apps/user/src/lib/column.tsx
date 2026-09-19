@@ -243,7 +243,12 @@ export const useConsultationColumns = () => {
             ),
             enableSorting: true,
         }),
-
+        columnHelperConsultation.accessor('orderStatus', {
+            header: 'Status',
+            cell: (info) => <StatusBadge status={info.getValue()} />,
+            enableSorting: true,
+            filterFn: 'equals',
+        }),
     ], []);
 };
 

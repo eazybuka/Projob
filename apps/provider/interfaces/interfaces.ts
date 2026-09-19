@@ -32,7 +32,7 @@ export interface ServicesProps {
     bookingId: string;
     trackOrderId: string;
     orderType: "service" | "consultation" | "course";
-    orderStatus: "confirmed" | "provider_en_route" | "service_started" | "completed" | "approved" | "disputed";
+    orderStatus: "upcoming" | "confirmed" | "provider_en_route" | "service_started" | "completed" | "approved" | "disputed";
     paymentStatus: "paid" | "unpaid";
     service?: {
         serviceName: string;
@@ -147,10 +147,10 @@ export interface ConsultationBooking {
     expertiseType: string;
     category: string;
     preferences?: {
-        goal?: string;
+        reason?: string;
         experience?: string;
-        budget?: string;
-        availability?: string;
+        hours?: number;
+        sessionType?: "online" | "physical";
     };
     additionalNotes?: string;
     status: string;
@@ -207,7 +207,7 @@ export interface FieldExpert {
     userId: string;
     expertise: [];
     rating: number;
-    totalReviews: number;
+    ratingCount: number;
     verified: boolean;
     amountEarned: number;
     courses: Course[];

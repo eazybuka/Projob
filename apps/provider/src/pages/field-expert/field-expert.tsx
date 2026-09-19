@@ -1,6 +1,6 @@
 // src/pages/field-expert/FieldExpertPage.tsx
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button.tsx";
 import { Header } from "@/components/ui/header.tsx";
 import { Link, useNavigate } from "react-router-dom";
@@ -9,6 +9,8 @@ import { FieldExpertCalendar } from "@/components/field-expert-calendar.tsx";
 import { useAuth } from "@/context/auth-context.tsx";
 import {useFieldExpert ,  updateConsultationStatus } from "@/hooks/use-field-expert.tsx"
 import { toast } from "sonner";
+import { collection, getDocs, limit, orderBy, query, where, onSnapshot } from "firebase/firestore";
+import { db } from "@/config/firebase.ts";
 import {
     Loader2,
     PackageOpen,
@@ -20,8 +22,29 @@ import {
     Clock,
     Sparkles,
     ChevronRight,
+    Star,
 } from "lucide-react";
 import type { ConsultationBooking } from "../../../interfaces/interfaces.ts";
+
+interface ConsultationReview {
+    id: string;
+    userName: string;
+    rating: number;
+    comment: string;
+}
+
+function ReviewStars({ rating }: { rating: number }) {
+    return (
+        <div className="flex items-center gap-0.5">
+            {[1, 2, 3, 4, 5].map((s) => (
+                <Star
+                    key={s}
+                    className={`w-3.5 h-3.5 ${s <= Math.round(rating) ? "fill-[#E6C34F] text-[#E6C34F]" : "text-gray-300"}`}
+                />
+            ))}
+        </div>
+    );
+}
 
 function FieldExpertPage() {
     const navigate = useNavigate();
@@ -40,6 +63,109 @@ function FieldExpertPage() {
     const [processingConsultations, setProcessingConsultations] = useState<{
         [key: string]: boolean;
     }>({});
+
+    const [reviews, setReviews] = useState<ConsultationReview[]>([]);
+    const [reviewsLoading, setReviewsLoading] = useState(true);
+
+    const [liveCourseCount, setLiveCourseCount] = useState<number>(0);
+    const [liveExamsCount, setLiveExamsCount] = useState<number>(0);
+    const [recentCourses, setRecentCourses] = useState<any[]>([]);
+
+    // ─── Live Courses & Exams listener ─────────────────────────────────────────
+    useEffect(() => {
+        if (!expertId) return;
+
+        // 1. Listen to provider's courses
+        const qCourses = query(
+            collection(db, "courses"),
+            where("providerId", "==", expertId)
+        );
+        const unsubCourses = onSnapshot(
+            qCourses,
+            (snap) => {
+                const list = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+                if (list.length > 0) {
+                    setLiveCourseCount(list.length);
+                    setRecentCourses(list);
+                } else {
+                    const fallback = fieldExpert?.courses || [];
+                    setLiveCourseCount(fallback.length);
+                    setRecentCourses(fallback);
+                }
+            },
+            (err) => {
+                console.error("Error listening to courses:", err);
+                const fallback = fieldExpert?.courses || [];
+                setLiveCourseCount(fallback.length);
+                setRecentCourses(fallback);
+            }
+        );
+
+        // 2. Listen to provider's examinee enrollments (upcoming / needs grading)
+        const qEnrollments = query(
+            collection(db, "courseEnrollments"),
+            where("providerId", "==", expertId)
+        );
+        const unsubEnrollments = onSnapshot(
+            qEnrollments,
+            (snap) => {
+                let upcoming = 0;
+                snap.forEach((d) => {
+                    const data = d.data() as any;
+                    if (
+                        data.examSchedule?.status === "scheduled" ||
+                        data.examSchedule?.scheduledDate ||
+                        data.status === "exam_submitted" ||
+                        data.status === "needs_grading"
+                    ) {
+                        upcoming++;
+                    }
+                });
+                setLiveExamsCount(upcoming);
+            },
+            (err) => {
+                console.error("Error listening to course enrollments:", err);
+            }
+        );
+
+        return () => {
+            unsubCourses();
+            unsubEnrollments();
+        };
+    }, [expertId, fieldExpert?.courses]);
+
+    // ─── Client reviews ───────────────────────────────────────────────────────
+    useEffect(() => {
+        if (!expertId) return;
+        (async () => {
+            setReviewsLoading(true);
+            try {
+                const snap = await getDocs(
+                    query(
+                        collection(db, "consultationReviews"),
+                        where("expertId", "==", expertId),
+                        orderBy("createdAt", "desc"),
+                        limit(10),
+                    ),
+                );
+                setReviews(
+                    snap.docs.map((d) => {
+                        const data = d.data() as any;
+                        return {
+                            id: d.id,
+                            userName: data.userName || "Anonymous",
+                            rating: data.rating || 0,
+                            comment: data.comment || "",
+                        };
+                    }),
+                );
+            } catch (e) {
+                console.error("Failed to load consultation reviews:", e);
+            } finally {
+                setReviewsLoading(false);
+            }
+        })();
+    }, [expertId]);
 
     // ─── Accept ────────────────────────────────────────────────────────────────
     const handleAcceptConsultation = async (booking: ConsultationBooking) => {
@@ -190,13 +316,13 @@ function FieldExpertPage() {
                                 </p>
                             </div>
                             <div className="grid grid-cols-2 gap-2">
-                                {prefs.goal && (
-                                    <div className="bg-purple-50 border border-purple-100 rounded-xl p-3">
+                                {prefs.reason && (
+                                    <div className="bg-purple-50 border border-purple-100 rounded-xl p-3 col-span-2">
                                         <p className="text-xs text-purple-500 font-semibold uppercase tracking-wide mb-0.5">
-                                            Goal
+                                            Reason
                                         </p>
                                         <p className="text-sm font-semibold text-gray-800 leading-tight">
-                                            {prefs.goal}
+                                            {prefs.reason}
                                         </p>
                                     </div>
                                 )}
@@ -210,23 +336,23 @@ function FieldExpertPage() {
                                         </p>
                                     </div>
                                 )}
-                                {prefs.budget && (
+                                {typeof prefs.hours === "number" && (
                                     <div className="bg-blue-50 border border-blue-100 rounded-xl p-3">
                                         <p className="text-xs text-blue-500 font-semibold uppercase tracking-wide mb-0.5">
-                                            Budget
+                                            Duration
                                         </p>
                                         <p className="text-sm font-semibold text-gray-800 leading-tight">
-                                            {prefs.budget}
+                                            {prefs.hours} {prefs.hours === 1 ? "hour" : "hours"}
                                         </p>
                                     </div>
                                 )}
-                                {prefs.availability && (
-                                    <div className="bg-orange-50 border border-orange-100 rounded-xl p-3">
+                                {prefs.sessionType && (
+                                    <div className="bg-orange-50 border border-orange-100 rounded-xl p-3 col-span-2">
                                         <p className="text-xs text-orange-500 font-semibold uppercase tracking-wide mb-0.5">
-                                            Availability
+                                            Session Type
                                         </p>
-                                        <p className="text-sm font-semibold text-gray-800 leading-tight">
-                                            {prefs.availability}
+                                        <p className="text-sm font-semibold text-gray-800 leading-tight capitalize">
+                                            {prefs.sessionType}
                                         </p>
                                     </div>
                                 )}
@@ -315,9 +441,18 @@ function FieldExpertPage() {
                             </div>
                         </div>
 
-                        <div className="flex items-center gap-2 text-sm text-gray-500">
+                        <div className="flex items-center gap-2 text-sm text-gray-500 capitalize">
                             <Clock className="w-4 h-4" />
-                            <span>{booking.preferences?.availability || "Flexible"}</span>
+                            <span>
+                                {[
+                                    booking.preferences?.sessionType,
+                                    typeof booking.preferences?.hours === "number"
+                                        ? `${booking.preferences.hours}${booking.preferences.hours === 1 ? " hour" : " hours"}`
+                                        : null,
+                                ]
+                                    .filter(Boolean)
+                                    .join(" · ") || "Details pending"}
+                            </span>
                         </div>
 
                         <div className="flex flex-row justify-between items-center gap-2 mt-2">
@@ -369,8 +504,15 @@ function FieldExpertPage() {
                             <p className="font-medium">{booking.userName}</p>
                             <p className="text-sm text-gray-600">{booking.category}</p>
                             <div className="flex justify-between items-center mt-1">
-                                <span className="text-xs text-gray-400">
-                                    {booking.preferences?.availability || "Flexible"}
+                                <span className="text-xs text-gray-400 capitalize">
+                                    {[
+                                        booking.preferences?.sessionType,
+                                        typeof booking.preferences?.hours === "number"
+                                            ? `${booking.preferences.hours}${booking.preferences.hours === 1 ? " hour" : " hours"}`
+                                            : null,
+                                    ]
+                                        .filter(Boolean)
+                                        .join(" · ") || "Details pending"}
                                 </span>
                                 <ChevronRight className="w-4 h-4 text-gray-400" />
                             </div>
@@ -457,7 +599,7 @@ function FieldExpertPage() {
             ) : (
                 <>
                     {/* Stats cards */}
-                    <div className="grid lg:grid-cols-5 md:grid-cols-3 grid-cols-1 gap-3">
+                    <div className="grid lg:grid-cols-6 md:grid-cols-3 grid-cols-1 gap-3">
                         <Card>
                             <CardContent className="flex flex-col gap-2">
                                 <h1 className="text-xs text-start">Consultation Services</h1>
@@ -467,13 +609,14 @@ function FieldExpertPage() {
                             </CardContent>
                         </Card>
 
-                        <Link to="/field-experts/service-course">
-                            <Card className="h-full">
+                        <Link to="/field-experts/courses">
+                            <Card className="h-full hover:border-[#E6C34F] transition-all cursor-pointer">
                                 <CardContent className="flex flex-col gap-2">
                                     <h1 className="text-xs text-start">Courses</h1>
-                                    <p className="text-2xl text-start">
-                                        {fieldExpert?.courses?.length || 0}
+                                    <p className="text-2xl text-start font-bold text-gray-900">
+                                        {liveCourseCount}
                                     </p>
+                                    <span className="text-[10px] text-amber-700 font-semibold">Manage &rarr;</span>
                                 </CardContent>
                             </Card>
                         </Link>
@@ -496,11 +639,26 @@ function FieldExpertPage() {
                             </CardContent>
                         </Card>
 
+                        <Link to="/bookings/grade-candidate">
+                            <Card className="h-full hover:border-[#E6C34F] transition-all cursor-pointer">
+                                <CardContent className="flex flex-col gap-2">
+                                    <h1 className="text-xs text-start">Upcoming Exams</h1>
+                                    <p className="text-2xl text-start font-bold text-gray-900">
+                                        {liveExamsCount}
+                                    </p>
+                                    <span className="text-[10px] text-amber-700 font-semibold">Gradebook &rarr;</span>
+                                </CardContent>
+                            </Card>
+                        </Link>
+
                         <Card>
                             <CardContent className="flex flex-col gap-2">
-                                <h1 className="text-xs text-start">Upcoming Exams</h1>
+                                <h1 className="text-xs text-start">Rating</h1>
                                 <p className="text-2xl text-start">
-                                    {fieldExpert?.upcomingExams?.length || 0}
+                                    {fieldExpert?.rating ? fieldExpert.rating.toFixed(1) : "New"}
+                                </p>
+                                <p className="text-xs text-gray-500">
+                                    {fieldExpert?.ratingCount || 0} review{fieldExpert?.ratingCount === 1 ? "" : "s"}
                                 </p>
                             </CardContent>
                         </Card>
@@ -584,26 +742,87 @@ function FieldExpertPage() {
                                 )}
                             </div>
 
-                            {/* ── Courses (existing) ──────────────────────────── */}
+                            {/* ── Courses Section ──────────────────────────────── */}
                             <div>
                                 <div className="flex flex-row items-center justify-between py-2">
-                                    <h1 className="pb-3 text-lg text-start">Courses</h1>
-                                    <Button
-                                        className="bg-[#E6C34F] px-6 py-5"
-                                        onClick={() =>
-                                            navigate(
-                                                "/field-experts/service-verification/upload-course"
-                                            )
-                                        }
-                                    >
-                                        Add New Course
-                                    </Button>
+                                    <div>
+                                        <h1 className="text-lg font-bold text-start text-gray-900">
+                                            My Courses ({liveCourseCount})
+                                        </h1>
+                                        <p className="text-xs text-gray-500">
+                                            Manage modules, video lessons, and student exams.
+                                        </p>
+                                    </div>
+                                    <div className="flex items-center gap-2">
+                                        <Button
+                                            variant="outline"
+                                            className="text-xs font-semibold border-slate-300"
+                                            onClick={() => navigate("/bookings/grade-candidate")}
+                                        >
+                                            Gradebook
+                                        </Button>
+                                        <Button
+                                            className="bg-[#E6C34F] text-gray-950 font-bold px-4 py-2 hover:bg-yellow-400 shadow-sm"
+                                            onClick={() =>
+                                                navigate(
+                                                    "/field-experts/service-verification/upload-course"
+                                                )
+                                            }
+                                        >
+                                            Add New Course
+                                        </Button>
+                                    </div>
                                 </div>
 
-                                {/* Scheduling calendar — consultations now, exams (courses) stubbed */}
-                                <div className="lg:w-[60%] md:self-end">
-                                    <FieldExpertCalendar expertId={expertId} />
-                                </div>
+                                {recentCourses.length === 0 ? (
+                                    <Card className="mt-3 border-dashed border-2 bg-slate-50/50">
+                                        <CardContent className="flex flex-col items-center justify-center py-8">
+                                            <PackageOpen className="h-10 w-10 text-gray-400 mb-2" />
+                                            <p className="text-gray-700 font-medium">No courses published yet</p>
+                                            <p className="text-xs text-gray-500 mt-1 max-w-sm text-center">
+                                                Create your first course to start teaching learners, issuing certifications, and scheduling exams.
+                                            </p>
+                                        </CardContent>
+                                    </Card>
+                                ) : (
+                                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mt-3">
+                                        {recentCourses.slice(0, 4).map((c: any) => (
+                                            <Card
+                                                key={c.id}
+                                                className="hover:border-amber-400 hover:shadow-sm transition-all cursor-pointer overflow-hidden border"
+                                                onClick={() => navigate(`/field-experts/course-details/${c.id}`)}
+                                            >
+                                                <CardContent className="p-4 flex flex-col justify-between h-full">
+                                                    <div>
+                                                        <div className="flex items-center justify-between mb-1.5">
+                                                            <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-amber-100 text-amber-800">
+                                                                {c.category || "Course"}
+                                                            </span>
+                                                            <span className="text-xs font-bold text-gray-900">
+                                                                ₦{Number(c.price || 0).toLocaleString()}
+                                                            </span>
+                                                        </div>
+                                                        <h3 className="font-bold text-sm text-gray-900 line-clamp-1">
+                                                            {c.title}
+                                                        </h3>
+                                                        <p className="text-xs text-gray-500 line-clamp-2 mt-1">
+                                                            {c.description || "Comprehensive masterclass curriculum"}
+                                                        </p>
+                                                    </div>
+                                                    <div className="flex items-center justify-between pt-3 mt-3 border-t text-xs text-gray-600">
+                                                        <span>{c.enrolledCount || 0} enrolled</span>
+                                                        <span className="text-amber-600 font-medium">Manage Course &rarr;</span>
+                                                    </div>
+                                                </CardContent>
+                                            </Card>
+                                        ))}
+                                    </div>
+                                )}
+                            </div>
+
+                            {/* Scheduling calendar */}
+                            <div className="lg:w-[60%] w-full self-start pt-4">
+                                <FieldExpertCalendar expertId={expertId} />
                             </div>
                         </div>
 
@@ -628,6 +847,43 @@ function FieldExpertPage() {
                                     {upcomingConsultations.slice(0, 5).map((booking) =>
                                         renderUpcomingConsultationCard(booking)
                                     )}
+                                </div>
+                            )}
+
+                            {/* ── Client reviews ───────────────────────────────── */}
+                            <div className="flex items-center justify-between pb-4 pt-6">
+                                <h1 className="text-md">Client Reviews</h1>
+                            </div>
+
+                            {reviewsLoading ? (
+                                <div className="flex items-center justify-center py-8">
+                                    <Loader2 className="h-6 w-6 animate-spin text-[#E6C34F]" />
+                                </div>
+                            ) : reviews.length === 0 ? (
+                                <Card>
+                                    <CardContent className="flex flex-col items-center justify-center py-8">
+                                        <PackageOpen className="h-12 w-12 text-gray-400 mb-2" />
+                                        <p className="text-gray-600">No reviews yet</p>
+                                        <p className="text-sm text-gray-500 mt-1 text-center">
+                                            Client ratings from completed consultations will appear here
+                                        </p>
+                                    </CardContent>
+                                </Card>
+                            ) : (
+                                <div className="flex flex-col gap-3 w-full">
+                                    {reviews.map((r) => (
+                                        <Card key={r.id}>
+                                            <CardContent className="p-4">
+                                                <div className="flex items-center justify-between mb-1.5">
+                                                    <p className="font-medium text-sm">{r.userName}</p>
+                                                    <ReviewStars rating={r.rating} />
+                                                </div>
+                                                {r.comment && (
+                                                    <p className="text-sm text-gray-600">{r.comment}</p>
+                                                )}
+                                            </CardContent>
+                                        </Card>
+                                    ))}
                                 </div>
                             )}
                         </div>

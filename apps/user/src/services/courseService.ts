@@ -1,0 +1,323 @@
+import {
+    collection,
+    doc,
+    getDoc,
+    getDocs,
+    updateDoc,
+    serverTimestamp,
+} from "firebase/firestore";
+import { httpsCallable } from "firebase/functions";
+import { db, functions } from "@/config/firebase";
+import type {
+    CourseDocument,
+    CourseEnrollment,
+    CertificateDocument
+} from "@easybuka/shared";
+
+const COURSES_COLLECTION = "courses";
+const ENROLLMENTS_COLLECTION = "courseEnrollments";
+const CERTIFICATES_COLLECTION = "certificates";
+
+/**
+ * Fetch all available courses from Firestore
+ */
+export const getAllCourses = async (): Promise<CourseDocument[]> => {
+    try {
+        const snap = await getDocs(collection(db, COURSES_COLLECTION));
+        const courses: CourseDocument[] = [];
+
+        snap.forEach((doc) => {
+            const data = doc.data() as CourseDocument;
+            courses.push({
+                ...data,
+                id: doc.id,
+            });
+        });
+
+        // Also check if any courses are stored in field-experts array (legacy/fallback)
+        if (courses.length === 0) {
+            const expertsSnap = await getDocs(collection(db, "field-experts"));
+            expertsSnap.forEach((expDoc) => {
+                const data = expDoc.data();
+                const expCourses = data.courses || [];
+                expCourses.forEach((c: any) => {
+                    courses.push({
+                        id: c.id,
+                        providerId: expDoc.id,
+                        providerName: data.userName || "Expert Instructor",
+                        providerAvatar: data.profileImage || "",
+                        title: c.title,
+                        category: c.category,
+                        description: c.bio || "",
+                        price: c.price || 0,
+                        thumbnailUrl: c.videoUrl ? "" : "https://placehold.co/600x400/png?text=Course",
+                        trailerVideoUrl: c.videoUrl || "",
+                        durationHours: 2,
+                        level: "Beginner",
+                        modules: [
+                            {
+                                id: "mod_1",
+                                title: "Module 1: Introduction & Core Concepts",
+                                order: 1,
+                                lessons: [
+                                    {
+                                        id: "les_1",
+                                        title: "Lesson 1: Overview & Foundation",
+                                        durationMinutes: 15,
+                                        videoUrl: c.videoUrl || "",
+                                        inVideoQuestions: [
+                                            {
+                                                id: "q_1",
+                                                timestampSeconds: 30,
+                                                question: "What is the primary objective of this module?",
+                                                options: [
+                                                    "To establish core principles and workflows",
+                                                    "To skip right to certification",
+                                                    "To review unrelated concepts",
+                                                    "None of the above"
+                                                ],
+                                                correctOptionIndex: 0,
+                                                explanation: "Building a rock-solid foundation is essential for mastering advanced applications."
+                                            }
+                                        ]
+                                    }
+                                ]
+                            }
+                        ],
+                        examConfig: {
+                            examId: `exam_${c.id}`,
+                            title: `${c.title} Final Certification Exam`,
+                            durationMinutes: 30,
+                            passingScorePercentage: 70,
+                            maxAttempts: 3,
+                            cooldownHours: 24,
+                            scheduleType: "anytime",
+                            questions: [
+                                {
+                                    id: "ex_q1",
+                                    question: `What is the core takeaway of ${c.title}?`,
+                                    type: "multiple_choice",
+                                    options: [
+                                        "Professional mastery of fundamentals and standards",
+                                        "Theoretical concepts only",
+                                        "Random knowledge",
+                                        "None of the above"
+                                    ],
+                                    correctOptionIndex: 0,
+                                    points: 10,
+                                    explanation: "Professional excellence is rooted in disciplined fundamentals."
+                                }
+                            ]
+                        },
+                        certificationEnabled: true,
+                        enrolledCount: 0,
+                        rating: 5.0,
+                        ratingCount: 1,
+                        status: "published",
+                    });
+                });
+            });
+        }
+
+        return courses;
+    } catch (error) {
+        console.error("Error fetching courses:", error);
+        throw error;
+    }
+};
+
+/**
+ * Fetch single course by ID
+ */
+export const getCourseById = async (courseId: string): Promise<CourseDocument | null> => {
+    try {
+        const courseDoc = await getDoc(doc(db, COURSES_COLLECTION, courseId));
+        if (courseDoc.exists()) {
+            return {
+                id: courseDoc.id,
+                ...courseDoc.data()
+            } as CourseDocument;
+        }
+
+        // Check in field-experts array
+        const all = await getAllCourses();
+        const found = all.find((c) => c.id === courseId);
+        return found || null;
+    } catch (error) {
+        console.error("Error fetching course details:", error);
+        throw error;
+    }
+};
+
+/**
+ * Check if the current user is enrolled in this course
+ */
+export const getUserCourseEnrollment = async (
+    userId: string,
+    courseId: string
+): Promise<CourseEnrollment | null> => {
+    try {
+        const enrollmentId = `${userId}_${courseId}`;
+        const enrollDoc = await getDoc(doc(db, ENROLLMENTS_COLLECTION, enrollmentId));
+        if (enrollDoc.exists()) {
+            return {
+                id: enrollDoc.id,
+                ...enrollDoc.data()
+            } as CourseEnrollment;
+        }
+        return null;
+    } catch (error) {
+        console.error("Error fetching user enrollment:", error);
+        return null;
+    }
+};
+
+/**
+ * Initialize payment via Paystack for a course
+ */
+export const initializeCoursePayment = async (
+    courseId: string,
+    email: string
+): Promise<{ authorization_url: string; reference: string }> => {
+    try {
+        const initFn = httpsCallable(functions, "initializeCoursePayment");
+        const origin = window.location.origin;
+        const res: any = await initFn({ courseId, email, origin });
+        return res.data;
+    } catch (error: any) {
+        console.error("Error initializing course payment:", error);
+        throw error;
+    }
+};
+
+/**
+ * Update lesson completion and video progress
+ */
+export const updateCourseLessonProgress = async (
+    userId: string,
+    courseId: string,
+    lessonId: string,
+    moduleId: string,
+    totalLessonsCount: number
+): Promise<void> => {
+    try {
+        const enrollmentId = `${userId}_${courseId}`;
+        const ref = doc(db, ENROLLMENTS_COLLECTION, enrollmentId);
+        const snap = await getDoc(ref);
+
+        if (!snap.exists()) return;
+        const data = snap.data() as CourseEnrollment;
+        const currentCompleted = data.progress?.completedLessonIds || [];
+
+        const newCompleted = Array.from(new Set([...currentCompleted, lessonId]));
+        const percentage = totalLessonsCount > 0
+            ? Math.round((newCompleted.length / totalLessonsCount) * 100)
+            : 100;
+
+        await updateDoc(ref, {
+            "progress.completedLessonIds": newCompleted,
+            "progress.currentLessonId": lessonId,
+            "progress.currentModuleId": moduleId,
+            "progress.completionPercentage": percentage,
+            "progress.isCourseCompleted": percentage >= 100,
+            updatedAt: serverTimestamp(),
+        });
+    } catch (error) {
+        console.error("Error updating lesson progress:", error);
+    }
+};
+
+/**
+ * Save user's answer to an in-video question
+ */
+export const recordInVideoAnswer = async (
+    userId: string,
+    courseId: string,
+    questionId: string,
+    selectedOptionIndex: number,
+    isCorrect: boolean
+): Promise<void> => {
+    try {
+        const enrollmentId = `${userId}_${courseId}`;
+        const ref = doc(db, ENROLLMENTS_COLLECTION, enrollmentId);
+
+        await updateDoc(ref, {
+            [`progress.inVideoAnswers.${questionId}`]: {
+                selectedOptionIndex,
+                isCorrect,
+                answeredAt: new Date().toISOString(),
+            },
+            updatedAt: serverTimestamp(),
+        });
+    } catch (error) {
+        console.error("Error saving in-video answer:", error);
+    }
+};
+
+/**
+ * Schedule exam date and time
+ */
+export const scheduleCourseExam = async (
+    userId: string,
+    courseId: string,
+    date: string,
+    time: string
+): Promise<void> => {
+    try {
+        const enrollmentId = `${userId}_${courseId}`;
+        const ref = doc(db, ENROLLMENTS_COLLECTION, enrollmentId);
+
+        await updateDoc(ref, {
+            "examSchedule.status": "scheduled",
+            "examSchedule.scheduledDate": date,
+            "examSchedule.scheduledTime": time,
+            updatedAt: serverTimestamp(),
+        });
+    } catch (error) {
+        console.error("Error scheduling course exam:", error);
+        throw error;
+    }
+};
+
+/**
+ * Submit exam answers
+ */
+export const submitExamAnswers = async (
+    courseId: string,
+    answers: Record<string, any>
+): Promise<{
+    score: number;
+    passed: boolean;
+    hasSubjectiveQuestions: boolean;
+    certificateId: string | null;
+}> => {
+    try {
+        const submitFn = httpsCallable(functions, "submitCourseExam");
+        const res: any = await submitFn({ courseId, answers });
+        return res.data;
+    } catch (error) {
+        console.error("Error submitting exam:", error);
+        throw error;
+    }
+};
+
+/**
+ * Fetch certificate by ID
+ */
+export const getCertificateById = async (
+    certificateId: string
+): Promise<CertificateDocument | null> => {
+    try {
+        const certDoc = await getDoc(doc(db, CERTIFICATES_COLLECTION, certificateId));
+        if (certDoc.exists()) {
+            return {
+                id: certDoc.id,
+                ...certDoc.data()
+            } as CertificateDocument;
+        }
+        return null;
+    } catch (error) {
+        console.error("Error fetching certificate:", error);
+        return null;
+    }
+};

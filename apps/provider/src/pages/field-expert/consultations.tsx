@@ -111,6 +111,23 @@ function AllConsultationsPage() {
                                                     </p>
                                                 </div>
                                             </div>
+                                            {(b.preferences?.reason || b.preferences?.sessionType || typeof b.preferences?.hours === "number") && (
+                                                <div className="text-sm text-gray-600 mb-4 space-y-1">
+                                                    {b.preferences?.reason && (
+                                                        <p className="line-clamp-2">{b.preferences.reason}</p>
+                                                    )}
+                                                    <p className="text-xs text-gray-400 capitalize">
+                                                        {[
+                                                            b.preferences?.sessionType,
+                                                            typeof b.preferences?.hours === "number"
+                                                                ? `${b.preferences.hours}${b.preferences.hours === 1 ? " hour" : " hours"}`
+                                                                : null,
+                                                        ]
+                                                            .filter(Boolean)
+                                                            .join(" · ")}
+                                                    </p>
+                                                </div>
+                                            )}
                                             <div className="flex gap-2">
                                                 <Button
                                                     variant="outline"
@@ -158,8 +175,15 @@ function AllConsultationsPage() {
                                                 <p className="font-medium truncate">{b.userName}</p>
                                                 <p className="text-sm text-gray-500 truncate">{b.category}</p>
                                             </div>
-                                            <span className="text-xs text-gray-400 hidden sm:block">
-                                                {b.preferences?.availability || "Flexible"}
+                                            <span className="text-xs text-gray-400 hidden sm:block capitalize">
+                                                {[
+                                                    b.preferences?.sessionType,
+                                                    typeof b.preferences?.hours === "number"
+                                                        ? `${b.preferences.hours}${b.preferences.hours === 1 ? " hour" : " hours"}`
+                                                        : null,
+                                                ]
+                                                    .filter(Boolean)
+                                                    .join(" · ") || "Details pending"}
                                             </span>
                                             <ChevronRight className="w-4 h-4 text-gray-400 shrink-0" />
                                         </CardContent>

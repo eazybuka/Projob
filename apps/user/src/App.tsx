@@ -34,6 +34,7 @@ import PaymentSummary from "@/page/services/payment-summary.tsx";
 import ServiceMatchResult from "@/page/services/service-match-result.tsx";
 import EventPage from "@/page/event/event.tsx";
 import EventDetailsPage from "@/page/event/event-details.tsx";
+import EventCheckoutPage from "@/page/event/event-checkout.tsx";
 import EventDetailPage from "@/page/order/event-details.tsx";
 import FieldExpertPage from "@/page/field-expert/field-expert.tsx";
 import FieldExpertDetails from "@/page/field-expert/field-expert-details.tsx";
@@ -47,6 +48,10 @@ import OrderDetailsPage from "@/page/order/order-details.tsx";
 import ConsultationDetails from "@/page/order/consultation details.tsx";
 import CoursesPage from "@/page/courses/courses.tsx";
 import CourseDetailsPage from "@/page/courses/course-details.tsx";
+import CoursePlayerPage from "@/page/courses/course-player.tsx";
+import CourseExamPage from "@/page/courses/course-exam.tsx";
+import ExamResultPage from "@/page/courses/exam-result.tsx";
+import CertificateViewPage from "@/page/courses/certificate-view.tsx";
 import { requestNotificationPermission, listenToForegroundMessages } from '@/services/fcmServices.ts';
 import { useAuth } from '@/context/auth-context';
 import PaymentCallback from "@/payment/payment.tsx";
@@ -62,7 +67,7 @@ function DashboardHeader() {
             requestNotificationPermission(user.uid);
 
             // Listen for foreground messages
-            listenToForegroundMessages();
+            listenToForegroundMessages(navigate);
         }
     }, [user]);
 
@@ -270,7 +275,8 @@ function App() {
 
                             <Route path={'/events'} element={<DashboardLayout />}>
                                 <Route index element={<EventPage/>} />
-                                <Route path={'event:id'} element={<EventDetailsPage/>}/>
+                                <Route path={':id'} element={<EventDetailsPage/>}/>
+                                <Route path={'checkout/:id'} element={<EventCheckoutPage/>}/>
                             </Route>
 
 
@@ -304,8 +310,17 @@ function App() {
                                 <Route index element={<CoursesPage/>} />
                                 <Route path={':id'} element={<CourseDetailsPage/>}/>
                             </Route>
+
+                            {/* Full-bleed course classroom, exam & certificate routes */}
+                            <Route path={'/courses/:id/learn'} element={<CoursePlayerPage />} />
+                            <Route path={'/courses/:id/exam'} element={<CourseExamPage />} />
+                            <Route path={'/courses/:id/exam/result'} element={<ExamResultPage />} />
+                            <Route path={'/courses/:id/certificate'} element={<CertificateViewPage />} />
+                            <Route path={'/verify-certificate/:id'} element={<CertificateViewPage />} />
                         </Route>
 
+                        {/* Public verification fallback */}
+                        <Route path={'/verify-certificate/:id'} element={<CertificateViewPage />} />
 
                         {/* Unknown routes → back to sign-in */}
                         <Route path={'*'} element={<Navigate to="/" replace />} />

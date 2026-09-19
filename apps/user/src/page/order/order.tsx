@@ -57,6 +57,7 @@ function OrderPage() {
     const userId = auth.currentUser?.uid;
 
     const [orders, setOrders] = useState<Order[]>([]);
+    const [realEventOrders, setRealEventOrders] = useState<EventProps[]>([]);
     const [loading, setLoading] = useState(true);
     const [search, setSearch] = useState("");
 
@@ -78,8 +79,41 @@ function OrderPage() {
         return () => unsub();
     }, [userId]);
 
+    // Realtime listener on eventOrders collection
+    useEffect(() => {
+        if (!userId) return;
+
+        const q = query(
+            collection(db, "eventOrders"),
+            where("userId", "==", userId)
+        );
+
+        const unsub = onSnapshot(q, (snap) => {
+            const data: EventProps[] = snap.docs.map((d) => {
+                const item = d.data();
+                return {
+                    id: d.id,
+                    image: item.eventBannerUrl || "https://images.unsplash.com/photo-1501281668745-f7f57925c3b4?auto=format&fit=crop&w=1200&q=80",
+                    eventName: item.eventTitle || "Event",
+                    ticketId: d.id,
+                    Address: item.venueDisplay || "Venue TBA",
+                    NumberOfTicket: item.totalQuantity || 1,
+                    date: item.eventStartDateTime || (item.createdAt?.toDate ? item.createdAt.toDate().toISOString() : new Date().toISOString()),
+                    time: item.eventStartDateTime ? new Date(item.eventStartDateTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : "TBA",
+                    duration: "Standard",
+                };
+            });
+            setRealEventOrders(data);
+        }, (err) => {
+            console.warn("Could not listen to eventOrders:", err);
+        });
+
+        return () => unsub();
+    }, [userId]);
+
     const serviceOrders = orders.filter((o) => o.orderType === "service");
-    const eventOrders = orders.filter((o) => o.orderType === "event");
+    const legacyEventOrders = orders.filter((o) => o.orderType === "event");
+    const combinedEventOrders = [...realEventOrders, ...(legacyEventOrders as unknown as EventProps[])];
     const consultationOrders = orders.filter((o) => o.orderType === "consultation");
 
     const upcoming = orders.filter((o) =>
@@ -138,7 +172,7 @@ function OrderPage() {
 
                     <TabsContent value="event">
                         <DataTable
-                            data={eventOrders as unknown as EventProps[]}
+                            data={combinedEventOrders}
                             columns={useEventColumns()}
                             searchPlaceholder="Search services, names, or status..."
                             pageSize={5}

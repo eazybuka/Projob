@@ -1,4 +1,4 @@
-import { BrowserRouter as Router, Navigate, Outlet, Route, Routes, Link } from "react-router-dom";
+import { BrowserRouter as Router, Navigate, Outlet, Route, Routes, Link, useNavigate } from "react-router-dom";
 import { Bell } from "lucide-react";
 import {SignInPage} from "@/pages/auth/sign-in.tsx";
 import SignUpPage from "@/pages/auth/sign-up.tsx";
@@ -54,6 +54,7 @@ import NotificationsPage from "@/pages/notifications/notifications.tsx";
 import ServicesCourse from "@/pages/field-expert/services-course.tsx";
 import CreateConsultation from "@/pages/field-expert/create-consultation.tsx";
 import CreateTicket from "@/pages/events/create-ticket.tsx";
+import { EventCreationProvider } from "@/context/event-creation-context.tsx";
 import EditEventPage from "@/pages/events/edit-event1.tsx";
 import EditEventPage2 from "@/pages/events/edit-event2.tsx";
 import EditEventPage3 from "@/pages/events/edit-event3.tsx";
@@ -72,6 +73,7 @@ function DashboardHeader() {
 
     const { user } = useAuth();
     const { notificationsCount } = useProviderBadges();
+    const navigate = useNavigate();
 
     useEffect(() => {
         if (user?.uid) {
@@ -79,7 +81,7 @@ function DashboardHeader() {
             requestNotificationPermission(user.uid);
 
             // Listen for foreground messages
-            listenToForegroundMessages();
+            listenToForegroundMessages(navigate);
         }
     }, [user]);
 
@@ -288,8 +290,11 @@ function App() {
                             <Route path={'/field-experts/course-details/:id'} element={<CourseDetailsPage />}/>
                             <Route path={'/field-experts/consultation-details/:id'} element={<ConsultationDetailsPage />}/>
                             <Route path={'/field-experts/service-course'} element={<ServicesCourse />}/>
+                            <Route path={'/field-experts/courses'} element={<ServicesCourse />}/>
+                            <Route path={'/field-experts/upload-course'} element={<UploadCoursePage />}/>
                             <Route path={'/field-experts/create-consultation'} element={<CreateConsultation />}/>
                             <Route path={'/field-experts/edit-consultation'} element={<EditConsultation />}/>
+                            <Route path={'/field-experts/grade-candidate'} element={<GradeCandidatePage />}/>
 
                         </Route>
 
@@ -298,17 +303,18 @@ function App() {
 
 
                         {/*events*/}
-                        <Route path={'/events'} element={<DashboardLayout />}>
+                        <Route path={'/events'} element={<EventCreationProvider><DashboardLayout /></EventCreationProvider>}>
                             <Route index element={<EventPage />} />
 
                             <Route path={'/events/add-event'}>
-<Route index element={<AddEvent />}/>
+                                <Route index element={<AddEvent />}/>
                                 <Route path={'/events/add-event/step-2'} element={<AddEventPage2 />}/>
                                 <Route path={'/events/add-event/step-3'} element={<AddEventPage3 />}/>
                             </Route>
 
                             <Route path={'/events/event-details/:id'} element={<EventDetails />}/>
                             <Route path={'/events/check-in-guest'} element={<CheckInGuest />}/>
+                            <Route path={'/events/check-in-guest/:id'} element={<CheckInGuest />}/>
                             <Route path={'/events/create-ticket'} element={<CreateTicket />}/>
 
 

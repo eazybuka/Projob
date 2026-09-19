@@ -48,15 +48,15 @@ export interface ServicesProps {
 
 
 export interface EventProps {
-    id: number,
+    id: string | number;
     image: string;
     eventName: string;
-   ticketId: string;
-   Address:string;
-    NumberOfTicket: string;
+    ticketId: string;
+    Address: string;
+    NumberOfTicket: string | number;
     date: string;
     time: string;
-    duration: string
+    duration: string;
 }
 
 
@@ -83,8 +83,9 @@ export interface User {
 export interface ConsultationProps {
     id: number,
     consultationName: string;
-   mode:string;
+    mode: string;
     duration: string;
     date: string;
     time: string;
+    orderStatus?: any;
 }

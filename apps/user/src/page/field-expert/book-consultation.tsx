@@ -20,7 +20,7 @@ import {
     PopoverContent,
     PopoverTrigger,
 } from "@/components/ui/popover";
-import { ChevronDownIcon } from "lucide-react";
+import { ChevronDownIcon, Loader2, LocateFixed, MapPin } from "lucide-react";
 import { useSearchParams } from "react-router-dom";
 import { doc, getDoc } from "firebase/firestore";
 import { db, functions } from "@/config/firebase";
@@ -28,6 +28,9 @@ import { httpsCallable } from "firebase/functions";
 import { getAuth } from "firebase/auth";
 import { minutesToTimeStr, earliestStartMinutes, validateBookingTime } from "@/lib/curfew";
 import { formatNaira } from "@/lib/consultation-pricing.ts";
+import { getAccuratePosition } from "@/lib/geolocation.ts";
+import { reverseGeocode } from "@/lib/utils.ts";
+import { toast } from "sonner";
 
 // The accepted consultation request the booking is built from. The expert
 // already accepted these hours; the price is server-authoritative.
@@ -60,6 +63,12 @@ function BookConsultationPage() {
     const [time, setTime] = useState("10:00");
     const [consultationType, setConsultationType] = useState<"physical" | "online">("physical");
     const [address, setAddress] = useState("");
+    const [userLocation, setUserLocation] = useState<{
+        latitude: number;
+        longitude: number;
+        address?: string;
+    } | null>(null);
+    const [locating, setLocating] = useState(false);
     const [contactNumber, setContactNumber] = useState("");
 
     const [req, setReq] = useState<AcceptedRequest | null>(null);
@@ -107,19 +116,70 @@ function BookConsultationPage() {
         })();
     }, [requestId]);
 
+    // Pre-fill address and phone from user document (matching service booking logic)
     useEffect(() => {
         const user = getAuth().currentUser;
         if (!user) return;
 
         (async () => {
-            const userSnap = await getDoc(doc(db, "users", user.uid));
-            if (!userSnap.exists()) return;
-            const userData = userSnap.data();
-            if (userData?.address) setAddress(userData.address);
-            if (userData?.phoneNumber) setContactNumber((c) => c || userData.phoneNumber);
+            try {
+                const userSnap = await getDoc(doc(db, "users", user.uid));
+                if (!userSnap.exists()) return;
+                const userData = userSnap.data();
+
+                // Check location.address first, then address
+                if (userData?.location?.address) {
+                    setAddress(userData.location.address);
+                    if (userData.location.latitude && userData.location.longitude) {
+                        setUserLocation({
+                            latitude: userData.location.latitude,
+                            longitude: userData.location.longitude,
+                            address: userData.location.address,
+                        });
+                    }
+                } else if (userData?.address) {
+                    setAddress(userData.address);
+                }
+
+                // Pre-fill contact phone
+                const phone = userData?.phoneNumber || userData?.phone;
+                if (phone) {
+                    setContactNumber((c) => c || phone);
+                }
+            } catch (err) {
+                console.warn("Failed to load user profile for booking auto-fill:", err);
+            }
         })();
     }, []);
 
+    // Quick GPS location detection + reverse geocoding
+    const handleUseCurrentLocation = async () => {
+        setLocating(true);
+        try {
+            const best = await getAccuratePosition({ desiredAccuracyM: 50, timeoutMs: 12000 });
+            let formattedAddress = "";
+            try {
+                const geo = await reverseGeocode(best.latitude, best.longitude);
+                formattedAddress = geo.formattedAddress;
+            } catch {
+                formattedAddress = `${best.latitude.toFixed(5)}, ${best.longitude.toFixed(5)}`;
+            }
+            if (formattedAddress) {
+                setAddress(formattedAddress);
+            }
+            setUserLocation({
+                latitude: best.latitude,
+                longitude: best.longitude,
+                address: formattedAddress,
+            });
+            toast.success("Location updated from GPS");
+        } catch (e: any) {
+            console.error("Failed to detect location:", e);
+            toast.error("Could not retrieve your location. Please type your address manually.");
+        } finally {
+            setLocating(false);
+        }
+    };
 
     const handleProceedToPayment = async () => {
         setError(null);
@@ -127,7 +187,13 @@ function BookConsultationPage() {
         if (!req) return;
         if (!date) { setError("Please select a date."); return; }
         if (!time) { setError("Please select a time."); return; }
-        if (!contactNumber) { setError("Please enter a contact number."); return; }
+        if (!contactNumber.trim()) { setError("Please enter a contact number."); return; }
+
+        // Physical consultations REQUIRE the user's address so the provider knows where to meet.
+        if (consultationType === "physical" && !address.trim()) {
+            setError("Please enter your address for the physical meetup.");
+            return;
+        }
 
         // Curfew: physical consultations must start by 10:00 PM (online is unrestricted).
         // Mirrored authoritatively in the initializeConsultationPayment function.
@@ -158,11 +224,12 @@ function BookConsultationPage() {
                 email: user.email,
                 origin: window.location.origin, // so the function redirects back to the right site (local vs Vercel)
                 metadata: {
-                    preferredDate: date.toISOString(),
+                    preferredDate: toDateStr(date),
                     preferredTime: time,
                     sessionType: consultationType,
-                    address,
-                    contactNumber,
+                    address: address.trim(),
+                    userLocation: userLocation || null,
+                    contactNumber: contactNumber.trim(),
                     userName: user.displayName || "",
                 },
             });
@@ -279,7 +346,11 @@ function BookConsultationPage() {
                                             setDate(d);
                                             setOpen(false);
                                         }}
-                                        disabled={(d) => d < new Date()}
+                                        disabled={(d) => {
+                                            const today = new Date();
+                                            today.setHours(0, 0, 0, 0);
+                                            return d < today;
+                                        }}
                                     />
                                 </PopoverContent>
                             </Popover>
@@ -330,18 +401,48 @@ function BookConsultationPage() {
                     </div>
 
                     {/* Address */}
-                    <div>
+                    <div className="space-y-1.5">
                         <div className="flex justify-between items-center">
                             <Label>
-                                {consultationType === "physical" ? "Your Address" : "Online Meeting Link / Notes"}
+                                {consultationType === "physical" ? (
+                                    <span>Meetup Address <span className="text-red-500">*</span></span>
+                                ) : (
+                                    "Online Meeting Link / Notes (Optional)"
+                                )}
                             </Label>
-                            <Button
-                                variant="ghost"
-                                className="text-[#FFDB58]"
-                                onClick={() => setAddress("")}
-                            >
-                                Clear
-                            </Button>
+                            {consultationType === "physical" && (
+                                <div className="flex items-center gap-1">
+                                    <Button
+                                        type="button"
+                                        variant="ghost"
+                                        size="sm"
+                                        className="h-7 text-xs text-amber-700 hover:text-amber-800 hover:bg-amber-50 gap-1 px-2"
+                                        onClick={handleUseCurrentLocation}
+                                        disabled={locating}
+                                    >
+                                        {locating ? (
+                                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                        ) : (
+                                            <LocateFixed className="w-3.5 h-3.5" />
+                                        )}
+                                        {locating ? "Locating…" : "Use current location"}
+                                    </Button>
+                                    {address && (
+                                        <Button
+                                            type="button"
+                                            variant="ghost"
+                                            size="sm"
+                                            className="h-7 text-xs text-gray-500 hover:text-gray-700 px-2"
+                                            onClick={() => {
+                                                setAddress("");
+                                                setUserLocation(null);
+                                            }}
+                                        >
+                                            Clear
+                                        </Button>
+                                    )}
+                                </div>
+                            )}
                         </div>
                         <Input
                             value={address}
@@ -349,10 +450,22 @@ function BookConsultationPage() {
                             className="bg-background w-full"
                             placeholder={
                                 consultationType === "physical"
-                                    ? "Enter your address"
+                                    ? "e.g. 15 Admiralty Way, Lekki Phase 1, Lagos"
                                     : "Enter meeting link or notes"
                             }
                         />
+                        {consultationType === "physical" && (
+                            <p className="text-xs text-gray-500">
+                                {userLocation ? (
+                                    <span className="text-green-700 flex items-center gap-1">
+                                        <MapPin className="w-3.5 h-3.5 text-green-600 shrink-0" />
+                                        Location coordinates saved for expert route guidance.
+                                    </span>
+                                ) : (
+                                    "The expert will meet you at this location. Make sure it's accurate and accessible."
+                                )}
+                            </p>
+                        )}
                     </div>
 
                     {/* Contact */}

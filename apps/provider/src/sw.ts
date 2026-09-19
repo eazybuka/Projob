@@ -64,14 +64,22 @@ onBackgroundMessage(messaging, (payload) => {
 // Focus an existing window on notification click, or open a new one. Order
 // pushes carry { orderId, click_action: "OPEN_ORDER_DETAILS" } so we can deep-link
 // straight to the order the notification is about instead of dumping on the root.
+// Consultation-call rings carry { orderId, mode, click_action: "OPEN_CONSULTATION_CALL" }
+// and deep-link straight into the call instead of the order details.
 self.addEventListener("notificationclick", (event) => {
     event.notification.close();
 
-    const data = (event.notification.data || {}) as { orderId?: string; click_action?: string };
-    const target =
-        data.click_action === "OPEN_ORDER_DETAILS" && data.orderId
-            ? `/bookings/services/${data.orderId}`
-            : "/";
+    const data = (event.notification.data || {}) as {
+        orderId?: string;
+        click_action?: string;
+        mode?: string;
+    };
+    let target = "/";
+    if (data.click_action === "OPEN_CONSULTATION_CALL" && data.orderId) {
+        target = `/bookings/consultation-call?orderId=${data.orderId}&mode=${data.mode === "audio" ? "audio" : "video"}`;
+    } else if (data.click_action === "OPEN_ORDER_DETAILS" && data.orderId) {
+        target = `/bookings/services/${data.orderId}`;
+    }
 
     event.waitUntil(
         self.clients

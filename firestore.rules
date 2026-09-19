@@ -102,15 +102,76 @@ service cloud.firestore {
     // Field experts collection - anyone signed in can read, only owner can modify
     match /field-experts/{expertId} {
       allow read: if isSignedIn();
-      allow create: if isSignedIn() && willBeOwner();
-      allow update, delete: if isSignedIn() && isDocOwner();
+      allow create: if isSignedIn() && (isOwner(expertId) || willBeOwner());
+      allow update, delete: if isSignedIn() && (isOwner(expertId) || isDocOwner());
     }
 
-    // Events collection - anyone signed in can read, only owner can modify
+    // Events collection - anyone signed in can read; provider/creator or admin can modify
     match /events/{eventId} {
       allow read: if isSignedIn();
-      allow create: if isSignedIn() && willBeOwner();
-      allow update, delete: if isSignedIn() && isDocOwner();
+      allow create: if isSignedIn() && (
+        request.resource.data.providerId == request.auth.uid ||
+        request.resource.data.userId == request.auth.uid ||
+        willBeOwner()
+      );
+      allow update, delete: if isSignedIn() && (
+        resource.data.providerId == request.auth.uid ||
+        resource.data.userId == request.auth.uid ||
+        isDocOwner() ||
+        isAdmin()
+      );
+
+      // Event Attendees subcollection (legacy & direct attendee logs)
+      match /attendees/{attendeeId} {
+        allow read: if isSignedIn();
+        allow create, update: if isSignedIn();
+        allow delete: if isAdmin() || (
+          get(/databases/$(database)/documents/events/$(eventId)).data.providerId == request.auth.uid
+        );
+      }
+    }
+
+    // Event Orders - order summary and transaction record
+    match /eventOrders/{orderId} {
+      allow read: if isSignedIn();
+      allow create: if isSignedIn() && (
+        request.resource.data.userId == request.auth.uid ||
+        isAdmin()
+      );
+      allow update: if isSignedIn() && (
+        resource.data.userId == request.auth.uid ||
+        resource.data.providerId == request.auth.uid ||
+        isAdmin()
+      );
+    }
+
+    // Event Tickets - individual digital passes with QR validation status
+    match /eventTickets/{ticketId} {
+      allow read: if true;
+      allow create: if isSignedIn() && (
+        request.resource.data.userId == request.auth.uid ||
+        isAdmin()
+      );
+      // Provider can update check-in status at gate
+      allow update: if isSignedIn() && (
+        resource.data.providerId == request.auth.uid ||
+        resource.data.userId == request.auth.uid ||
+        isAdmin()
+      );
+    }
+
+    // Event Refund Requests
+    match /eventRefunds/{refundId} {
+      allow read: if isSignedIn() && (
+        resource.data.userId == request.auth.uid ||
+        resource.data.providerId == request.auth.uid ||
+        isAdmin()
+      );
+      allow create: if isSignedIn() && request.resource.data.userId == request.auth.uid;
+      allow update: if isSignedIn() && (
+        resource.data.providerId == request.auth.uid ||
+        isAdmin()
+      );
     }
 
     // Bookings collection - anyone signed in can read, only owner can modify
@@ -155,15 +216,20 @@ service cloud.firestore {
       allow update, delete: if isSignedIn() && isDocOwner();
     }
 
-    // Consultation requests.
-    // HARDENED: reads restricted to the owner (was any signed-in user). Creation
-    // is backend-only (the createConsultationRequest Cloud Function stamps the
-    // owner and computes the quote before the doc exists), mirroring
-    // serviceRequests. Client create is intentionally omitted so the price and
-    // ownership can't be forged. See spec 0004 AC-12.
+    // Consultation requests - read-only for the owner.
+    // HARDENED: reads restricted to the owner (was any signed-in user). ALL
+    // writes (create, update, delete) are intentionally omitted so the quote
+    // (quotedAmount/quotedSubtotal/quotedVat), status, and acceptedBy can't be
+    // forged client-side — initializeConsultationPayment charges Paystack
+    // straight off quotedAmount with no server-side recompute, so a client
+    // `update` here would have let a user rewrite their own price before
+    // paying. Creation is backend-only (the createConsultationRequest Cloud
+    // Function stamps the owner and computes the quote before the doc
+    // exists); acceptance/status changes are backend-only (Admin SDK bypasses
+    // these rules). Mirrors the hardened `orders` collection. See spec 0004
+    // AC-12.
     match /consultationRequests/{requestId} {
       allow read: if isSignedIn() && isDocOwner();
-      allow update, delete: if isSignedIn() && isDocOwner();
     }
 
     // Orders - read-only for the owning client or the assigned provider.
@@ -266,6 +332,38 @@ service cloud.firestore {
     // Settings - document ID is userId; owner has full access
     match /settings/{userId} {
       allow read, write: if isSignedIn() && isOwner(userId);
+    }
+
+    // Courses collection - anyone can read catalog; provider owns creation and updates
+    match /courses/{courseId} {
+      allow read: if true;
+      allow create: if isSignedIn() && (request.resource.data.providerId == request.auth.uid || isAdmin());
+      allow update, delete: if isSignedIn() && (resource.data.providerId == request.auth.uid || isAdmin());
+    }
+
+    // Course Enrollments - learner and provider can read; learner or provider can update progress/grading
+    match /courseEnrollments/{enrollmentId} {
+      allow read: if isSignedIn() && (
+        resource.data.userId == request.auth.uid || 
+        resource.data.providerId == request.auth.uid ||
+        isAdmin()
+      );
+      allow create: if isSignedIn() && (request.resource.data.userId == request.auth.uid || isAdmin());
+      allow update: if isSignedIn() && (
+        resource.data.userId == request.auth.uid || 
+        resource.data.providerId == request.auth.uid ||
+        isAdmin()
+      );
+    }
+
+    // Certificates - readable for public verification; writes by signed-in participants or backend
+    match /certificates/{certificateId} {
+      allow read: if true;
+      allow create, update: if isSignedIn() && (
+        request.resource.data.userId == request.auth.uid ||
+        request.resource.data.providerId == request.auth.uid ||
+        isAdmin()
+      );
     }
   }
 }

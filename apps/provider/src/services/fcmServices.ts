@@ -56,9 +56,26 @@ export const requestNotificationPermission = async (userId: string) => {
     }
 };
 
-export const listenToForegroundMessages = () => {
+export const listenToForegroundMessages = (navigate?: (path: string) => void) => {
     onMessage(messaging, (payload) => {
         console.log('📬 Foreground message:', payload);
+
+        // A consultation call ring: the app is already open (this is a foreground
+        // message), so the deep-link the service worker handles for background push
+        // never fires. Make the toast itself actionable instead.
+        if (payload.data?.type === 'consultation_call' && payload.data?.orderId && navigate) {
+            const orderId = payload.data.orderId;
+            const mode = payload.data.mode === 'audio' ? 'audio' : 'video';
+            toast.success(payload.notification?.title || 'Incoming call', {
+                description: payload.notification?.body,
+                duration: 20000,
+                action: {
+                    label: 'Join',
+                    onClick: () => navigate(`/bookings/consultation-call?orderId=${orderId}&mode=${mode}`),
+                },
+            });
+            return;
+        }
 
         toast.success(payload.notification?.title || 'New Notification', {
             description: payload.notification?.body,

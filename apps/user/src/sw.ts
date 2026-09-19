@@ -59,8 +59,20 @@ onBackgroundMessage(messaging, (payload) => {
 });
 
 // Focus an existing window on notification click, or open a new one.
+// Consultation-call rings carry { orderId, mode, click_action: "OPEN_CONSULTATION_CALL" }
+// so we can deep-link straight into the call instead of dumping on the root.
 self.addEventListener("notificationclick", (event) => {
     event.notification.close();
+
+    const data = (event.notification.data || {}) as {
+        orderId?: string;
+        click_action?: string;
+        mode?: string;
+    };
+    const target =
+        data.click_action === "OPEN_CONSULTATION_CALL" && data.orderId
+            ? `/field-experts/consultation-call?orderId=${data.orderId}&mode=${data.mode === "audio" ? "audio" : "video"}`
+            : "/";
 
     event.waitUntil(
         self.clients
@@ -68,11 +80,11 @@ self.addEventListener("notificationclick", (event) => {
             .then((clientList) => {
                 for (const client of clientList) {
                     if (client.url.includes(self.location.origin) && "focus" in client) {
-                        return client.focus();
+                        return (client as WindowClient).navigate(target).then((c) => c?.focus());
                     }
                 }
                 if (self.clients.openWindow) {
-                    return self.clients.openWindow("/");
+                    return self.clients.openWindow(target);
                 }
             }),
     );

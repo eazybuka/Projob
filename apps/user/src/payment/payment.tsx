@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { httpsCallable } from "firebase/functions";
 import { functions } from "@/config/firebase";
+import { useAuth } from "@/context/auth-context";
 import { toast } from "sonner";
 import { Loader2, CheckCircle, XCircle } from "lucide-react";
 import { Card, CardContent } from "@/components/ui/card";
@@ -10,14 +11,17 @@ import { Button } from "@/components/ui/button";
 function PaymentCallback() {
     const [searchParams] = useSearchParams();
     const navigate = useNavigate();
+    const { loading } = useAuth();
     const [status, setStatus] = useState<"verifying" | "success" | "failed">("verifying");
     const [message, setMessage] = useState("Verifying your payment...");
+    const [orderId, setOrderId] = useState<string | null>(null);
 
     const hasVerified = useRef(false);
 
     useEffect(() => {
+        // Wait until Firebase Auth restores session from storage
+        if (loading) return;
         if (hasVerified.current) return;
-        hasVerified.current = true;
 
         const reference = searchParams.get("reference");
 
@@ -27,21 +31,75 @@ function PaymentCallback() {
             return;
         }
 
-        // Consultation references are prefixed with "consultation_"
-        // (set in initializeConsultationPayment cloud function)
-        if (reference.startsWith("consultation_")) {
+        hasVerified.current = true;
+
+        // Route payment reference to appropriate verification endpoint
+        if (reference.startsWith("ticket_")) {
+            verifyTicketPaymentHandler(reference);
+        } else if (reference.startsWith("consultation_")) {
             verifyConsultationPayment(reference);
+        } else if (reference.startsWith("course_")) {
+            verifyCoursePayment(reference);
         } else {
             verifyServicePayment(reference);
         }
-    }, []);
+    }, [loading, searchParams]);
+
+    const verifyTicketPaymentHandler = async (reference: string) => {
+        try {
+            const verifyFn = httpsCallable(functions, "verifyTicketPayment");
+            const result = (await verifyFn({ reference })) as any;
+
+            if (result.data?.success) {
+                setStatus("success");
+                setMessage("Payment confirmed! Your event tickets and QR passes are ready.");
+                toast.success("Event tickets booked successfully!");
+                const returnedOrderId = result.data.orderId;
+                setOrderId(returnedOrderId);
+                setTimeout(() => navigate(returnedOrderId ? `/order/event/${returnedOrderId}` : "/order"), 2500);
+            } else {
+                setStatus("failed");
+                setMessage(result.data?.message || "Payment verification failed");
+                toast.error("Payment verification failed");
+            }
+        } catch (error: any) {
+            console.error("Ticket payment verification error:", error);
+            setStatus("failed");
+            setMessage(error.message || "Ticket payment verification failed");
+            toast.error("Payment verification failed");
+        }
+    };
+
+    const verifyCoursePayment = async (reference: string) => {
+        try {
+            const verifyFn = httpsCallable(functions, "verifyCoursePayment");
+            const result = (await verifyFn({ reference })) as any;
+
+            if (result.data?.success) {
+                setStatus("success");
+                setMessage("Payment confirmed! Your course is unlocked.");
+                toast.success("Course unlocked successfully!");
+                const courseId = result.data.courseId;
+                setTimeout(() => navigate(courseId ? `/courses/${courseId}/learn` : "/courses"), 2500);
+            } else {
+                setStatus("failed");
+                setMessage(result.data?.message || "Payment verification failed");
+                toast.error("Payment verification failed");
+            }
+        } catch (error: any) {
+            console.error("Course payment verification error:", error);
+            setStatus("failed");
+            setMessage(error.message || "Payment verification failed");
+            toast.error("Payment verification failed");
+        }
+    };
 
     const verifyServicePayment = async (reference: string) => {
         try {
             const verifyPaymentFunc = httpsCallable(functions, "verifyPayment");
-            const result = await verifyPaymentFunc({ reference }) as any;
+            const result = (await verifyPaymentFunc({ reference })) as any;
 
-            if (result.data.success) {
+            if (result.data?.success) {
                 setStatus("success");
                 setMessage("Payment successful! Your booking is confirmed.");
                 toast.success("Payment confirmed!");
@@ -62,16 +120,16 @@ function PaymentCallback() {
     const verifyConsultationPayment = async (reference: string) => {
         try {
             const verifyFn = httpsCallable(functions, "verifyConsultationPayment");
-            const result = await verifyFn({ reference }) as any;
+            const result = (await verifyFn({ reference })) as any;
 
-            if (result.data.success) {
+            if (result.data?.success) {
                 setStatus("success");
                 setMessage("Consultation booked! The expert has been notified.");
                 toast.success("Consultation confirmed!");
                 setTimeout(() => navigate(`/order`), 3000);
             } else {
                 setStatus("failed");
-                setMessage(result.data.message || "Payment verification failed");
+                setMessage(result.data?.message || "Payment verification failed");
                 toast.error("Payment verification failed");
             }
         } catch (error: any) {
@@ -82,14 +140,18 @@ function PaymentCallback() {
         }
     };
 
+    const ref = searchParams.get("reference") || "";
+    const isTicket = ref.startsWith("ticket_");
+    const isCourse = ref.startsWith("course_");
+
     return (
         <div className="min-h-screen flex items-center justify-center bg-gray-50 p-4">
-            <Card className="max-w-md w-full">
+            <Card className="max-w-md w-full shadow-md border-gray-200">
                 <CardContent className="p-8 text-center">
                     {status === "verifying" && (
                         <>
                             <Loader2 className="w-16 h-16 animate-spin text-[#FFDB58] mx-auto mb-4" />
-                            <h2 className="text-2xl font-bold mb-2">Verifying Payment</h2>
+                            <h2 className="text-2xl font-bold mb-2 text-gray-900">Verifying Payment</h2>
                             <p className="text-gray-600">{message}</p>
                         </>
                     )}
@@ -100,10 +162,18 @@ function PaymentCallback() {
                             <h2 className="text-2xl font-bold text-green-600 mb-2">Payment Successful!</h2>
                             <p className="text-gray-600 mb-6">{message}</p>
                             <Button
-                                className="bg-[#FFDB58] hover:bg-[#E6C34F]"
-                                onClick={() => navigate("/order")}
+                                className="bg-[#FFDB58] hover:bg-[#E6C34F] text-gray-950 font-bold"
+                                onClick={() => {
+                                    if (isTicket) {
+                                        navigate(orderId ? `/order/event/${orderId}` : "/order");
+                                    } else if (isCourse) {
+                                        navigate("/courses");
+                                    } else {
+                                        navigate("/order");
+                                    }
+                                }}
                             >
-                                View My Bookings
+                                {isTicket ? "View My Tickets" : isCourse ? "Go to Courses" : "View My Bookings"}
                             </Button>
                         </>
                     )}
@@ -113,8 +183,19 @@ function PaymentCallback() {
                             <XCircle className="w-16 h-16 text-red-500 mx-auto mb-4" />
                             <h2 className="text-2xl font-bold text-red-600 mb-2">Payment Failed</h2>
                             <p className="text-gray-600 mb-6">{message}</p>
-                            <Button variant="outline" onClick={() => navigate("/services")}>
-                                Back to Services
+                            <Button
+                                variant="outline"
+                                onClick={() => {
+                                    if (isTicket) {
+                                        navigate("/events");
+                                    } else if (isCourse) {
+                                        navigate("/courses");
+                                    } else {
+                                        navigate("/services");
+                                    }
+                                }}
+                            >
+                                {isTicket ? "Back to Events" : isCourse ? "Back to Courses" : "Back to Services"}
                             </Button>
                         </>
                     )}

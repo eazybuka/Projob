@@ -266,6 +266,8 @@ function parseServiceDateTime(preferredDate: any, preferredTime: string): Date |
 const CURFEW_END_MIN = 22 * 60; // 22:00, inclusive
 const DAY_START_MIN = 6 * 60; // 06:00, bookings open
 const WAT_OFFSET = "+01:00"; // West Africa Time, fixed (no DST)
+// Mirrors packages/shared/src/consultation-window.ts — keep both in sync.
+const CALL_JOIN_EARLY_GRACE_MIN = 10;
 
 function parseDurationToMinutes(duration: string): number {
     if (!duration) return 0;
@@ -1865,6 +1867,7 @@ export const verifyConsultationPayment = onCall(
                 preferredDate,
                 preferredTime,
                 address: meta.address || "",
+                userLocation: meta.userLocation || userData.location || null,
                 contactNumber: meta.contactNumber || userData.phoneNumber || "",
 
                 userId,
@@ -1973,6 +1976,483 @@ export const verifyConsultationPayment = onCall(
     }
 );
 
+// ============================================================================
+// COURSES SYSTEM: PAYMENTS, EXAMS & CERTIFICATION
+// ============================================================================
+
+export const initializeCoursePayment = onCall(
+    { region: "us-central1", secrets: ["PAYSTACK_SECRET_KEY"] },
+    async (request: any) => {
+        try {
+            if (!request.auth) throw new Error("User must be authenticated");
+            const userId = request.auth.uid;
+            const { courseId, email, origin } = request.data;
+            if (!courseId || !email) {
+                throw new Error("Missing required fields: courseId, email");
+            }
+
+            // Fetch course
+            const courseDoc = await firestore.collection("courses").doc(courseId).get();
+            let courseData: any = null;
+            if (courseDoc.exists) {
+                courseData = { id: courseDoc.id, ...courseDoc.data() };
+            } else {
+                // Check in field-experts courses array as fallback
+                const expertsSnap = await firestore.collection("field-experts").get();
+                for (const expDoc of expertsSnap.docs) {
+                    const data = expDoc.data();
+                    const found = (data.courses || []).find((c: any) => c.id === courseId);
+                    if (found) {
+                        courseData = { ...found, providerId: expDoc.id };
+                        break;
+                    }
+                }
+            }
+
+            if (!courseData) throw new Error("Course not found");
+
+            const price = Number(courseData.price);
+            if (!price || price <= 0) {
+                throw new Error("Invalid course price");
+            }
+
+            const paystackSecretKey = process.env.PAYSTACK_SECRET_KEY || "";
+            const reference = `course_${courseId}_${userId}_${Date.now()}`;
+
+            const response = await axios.post(
+                "https://api.paystack.co/transaction/initialize",
+                {
+                    email,
+                    amount: price * 100, // in kobo
+                    currency: "NGN",
+                    reference,
+                    callback_url: resolveCallbackUrl(origin),
+                    metadata: {
+                        userId,
+                        courseId,
+                        providerId: courseData.providerId,
+                        courseTitle: courseData.title,
+                        paymentType: "course",
+                        custom_fields: [
+                            {
+                                display_name: "Course Title",
+                                variable_name: "course_title",
+                                value: courseData.title,
+                            },
+                        ],
+                    },
+                    channels: ["card", "bank", "ussd", "qr", "mobile_money", "bank_transfer"],
+                },
+                {
+                    headers: {
+                        Authorization: `Bearer ${paystackSecretKey}`,
+                        "Content-Type": "application/json",
+                    },
+                }
+            );
+
+            if (response.data.status) {
+                await firestore.collection("payments").doc(reference).set({
+                    userId,
+                    courseId,
+                    providerId: courseData.providerId || "",
+                    amount: price,
+                    reference,
+                    access_code: response.data.data.access_code,
+                    status: "pending",
+                    paymentType: "course",
+                    createdAt: admin.firestore.FieldValue.serverTimestamp(),
+                });
+
+                return {
+                    success: true,
+                    authorization_url: response.data.data.authorization_url,
+                    access_code: response.data.data.access_code,
+                    reference,
+                };
+            } else {
+                throw new Error("Failed to initialize course payment with Paystack");
+            }
+        } catch (error: any) {
+            logger.error("❌ initializeCoursePayment error:", error);
+            throw new Error(error.message || "Failed to initialize course payment");
+        }
+    }
+);
+
+export const verifyCoursePayment = onCall(
+    { region: "us-central1", secrets: ["PAYSTACK_SECRET_KEY"] },
+    async (request: any) => {
+        try {
+            if (!request.auth) throw new Error("User must be authenticated");
+            const userId = request.auth.uid;
+            const { reference } = request.data;
+            if (!reference) throw new Error("Payment reference is required");
+
+            const paystackSecretKey = process.env.PAYSTACK_SECRET_KEY || "";
+
+            // 1. Verify with Paystack
+            const response = await axios.get(
+                `https://api.paystack.co/transaction/verify/${reference}`,
+                { headers: { Authorization: `Bearer ${paystackSecretKey}` } }
+            );
+
+            if (!response.data.status || response.data.data.status !== "success") {
+                throw new Error("Payment verification failed - transaction not successful");
+            }
+
+            // 2. Load payment record
+            const paymentDoc = await firestore.collection("payments").doc(reference).get();
+            if (!paymentDoc.exists) throw new Error("Course payment record not found");
+            const paymentData = paymentDoc.data()!;
+            const { courseId, providerId, amount } = paymentData;
+
+            // Idempotency: check if enrollment already active
+            const enrollmentId = `${userId}_${courseId}`;
+            const enrollmentRef = firestore.collection("courseEnrollments").doc(enrollmentId);
+            const enrollmentSnap = await enrollmentRef.get();
+            if (enrollmentSnap.exists && enrollmentSnap.data()?.paymentStatus === "paid") {
+                logger.log(`⚠️ Course payment ${reference} already enrolled - returning success`);
+                return {
+                    success: true,
+                    message: "Course already enrolled",
+                    enrollmentId,
+                    courseId,
+                };
+            }
+
+            // Fetch course & user
+            const courseDoc = await firestore.collection("courses").doc(courseId).get();
+            let courseTitle = paymentData.courseTitle || "Course";
+            let actualProviderId = providerId;
+            if (courseDoc.exists) {
+                const cData = courseDoc.data()!;
+                courseTitle = cData.title || courseTitle;
+                actualProviderId = cData.providerId || actualProviderId;
+                // Increment enrolledCount
+                await firestore.collection("courses").doc(courseId).update({
+                    enrolledCount: admin.firestore.FieldValue.increment(1),
+                    updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+                }).catch(() => {});
+            }
+
+            const userDoc = await firestore.collection("users").doc(userId).get();
+            const userData = userDoc.data() || {};
+            const studentName = userData.firstName
+                ? `${userData.firstName} ${userData.lastName || ""}`.trim()
+                : userData.userName || "Learner";
+
+            // 3. Mark payment success
+            await firestore.collection("payments").doc(reference).update({
+                status: "success",
+                enrollmentId,
+                verifiedAt: admin.firestore.FieldValue.serverTimestamp(),
+                paystackResponse: response.data.data,
+            });
+
+            // 4. Create/update course enrollment
+            await enrollmentRef.set({
+                id: enrollmentId,
+                userId,
+                userName: studentName,
+                userEmail: userData.email || "",
+                courseId,
+                courseTitle,
+                providerId: actualProviderId || "",
+                paymentStatus: "paid",
+                paymentReference: reference,
+                amountPaid: amount,
+                enrolledAt: admin.firestore.FieldValue.serverTimestamp(),
+                progress: {
+                    completedLessonIds: [],
+                    currentModuleId: "",
+                    currentLessonId: "",
+                    lastPlaybackPositionSeconds: 0,
+                    inVideoAnswers: {},
+                    completionPercentage: 0,
+                    isCourseCompleted: false,
+                },
+                examSchedule: {
+                    status: "not_scheduled",
+                },
+                examAttempts: [],
+                passed: false,
+                createdAt: admin.firestore.FieldValue.serverTimestamp(),
+                updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+            }, { merge: true });
+
+            // 5. Create Order entry for orders tab
+            const bookingRef = firestore.collection("orders").doc();
+            await bookingRef.set({
+                bookingId: enrollmentId,
+                trackOrderId: bookingRef.id,
+                orderType: "course",
+                orderStatus: "confirmed",
+                paymentStatus: "paid",
+                courseName: courseTitle,
+                totalAmount: amount,
+                userId,
+                userName: studentName,
+                userEmail: userData.email || "",
+                providerId: actualProviderId || "",
+                paymentReference: reference,
+                createdAt: admin.firestore.FieldValue.serverTimestamp(),
+                updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+            });
+
+            logger.log(`✅ Course enrollment created: ${enrollmentId} for user ${userId}`);
+
+            return {
+                success: true,
+                message: "Course enrolled successfully",
+                enrollmentId,
+                courseId,
+            };
+        } catch (error: any) {
+            logger.error("❌ verifyCoursePayment error:", error);
+            throw new Error(error.message || "Failed to verify course payment");
+        }
+    }
+);
+
+export const submitCourseExam = onCall(
+    { region: "us-central1" },
+    async (request: any) => {
+        try {
+            if (!request.auth) {
+                throw new HttpsError("unauthenticated", "User must be authenticated to submit exam");
+            }
+            const userId = request.auth.uid;
+            const { courseId, answers } = request.data || {}; // answers: Record<string, number | string>
+
+            if (!courseId || !answers) {
+                throw new HttpsError("invalid-argument", "Missing required fields: courseId, answers");
+            }
+
+            const courseDoc = await firestore.collection("courses").doc(courseId).get();
+            if (!courseDoc.exists) {
+                throw new HttpsError("not-found", "Course not found");
+            }
+            const courseData = courseDoc.data()!;
+            const examConfig = courseData.examConfig || {};
+            const questions = examConfig.questions || [];
+
+            let totalPoints = 0;
+            let earnedPoints = 0;
+            let hasSubjectiveQuestions = false;
+
+            questions.forEach((q: any) => {
+                const pts = q.points || 1;
+                totalPoints += pts;
+                if (q.type === "multiple_choice" || q.type === "single_choice" || !q.type) {
+                    const studentAns = answers[q.id];
+                    if (studentAns !== undefined && Number(studentAns) === Number(q.correctOptionIndex)) {
+                        earnedPoints += pts;
+                    }
+                } else if (q.type === "open_ended") {
+                    hasSubjectiveQuestions = true;
+                }
+            });
+
+            const passingThreshold = examConfig.passingScorePercentage || 70;
+            const objectiveScorePercentage = totalPoints > 0 ? Math.round((earnedPoints / totalPoints) * 100) : 0;
+            const passed = !hasSubjectiveQuestions && objectiveScorePercentage >= passingThreshold;
+
+            const enrollmentId = `${userId}_${courseId}`;
+            const enrollmentRef = firestore.collection("courseEnrollments").doc(enrollmentId);
+            const enrollmentSnap = await enrollmentRef.get();
+            if (!enrollmentSnap.exists) {
+                throw new HttpsError("not-found", "Enrollment record not found for this course. Please ensure you are enrolled.");
+            }
+
+            const enrollmentData = enrollmentSnap.data()!;
+            if (enrollmentData.paymentStatus !== "paid") {
+                throw new HttpsError("permission-denied", "Active paid enrollment is required to take and submit this exam.");
+            }
+
+            const attempts = enrollmentData.examAttempts || [];
+            const maxAttempts = examConfig.maxAttempts || 3;
+            if (attempts.length >= maxAttempts) {
+                throw new HttpsError("failed-precondition", `You have reached the maximum allowed attempts (${maxAttempts}) for this exam.`);
+            }
+
+            const attemptNumber = attempts.length + 1;
+
+            let certificateId = enrollmentData.certificateId || null;
+
+            // If passed and no prior certificate, mint certificate
+            if (passed && !certificateId) {
+                const certRandom = Math.floor(1000 + Math.random() * 9000);
+                certificateId = `EB-CERT-${new Date().getFullYear()}-${certRandom}`;
+                const certRef = firestore.collection("certificates").doc(certificateId);
+
+                await certRef.set({
+                    id: certificateId,
+                    userId,
+                    studentName: enrollmentData.userName || "Learner",
+                    courseId,
+                    courseTitle: courseData.title || "Course",
+                    providerId: courseData.providerId || "",
+                    providerName: courseData.providerName || "Course Instructor",
+                    instructorSignatureUrl: courseData.instructorSignatureUrl || "",
+                    issueDate: admin.firestore.FieldValue.serverTimestamp(),
+                    finalGrade: objectiveScorePercentage,
+                    enrollmentId,
+                    verificationUrl: `/verify-certificate/${certificateId}`,
+                    isValid: true,
+                    createdAt: admin.firestore.FieldValue.serverTimestamp(),
+                });
+            } else if (certificateId && objectiveScorePercentage > (enrollmentData.finalGradePercentage || 0)) {
+                // If student retook and achieved a higher score, update their verified certificate
+                try {
+                    await firestore.collection("certificates").doc(certificateId).update({
+                        finalGrade: objectiveScorePercentage,
+                        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+                    });
+                } catch (certErr) {
+                    logger.error("Failed to update certificate grade:", certErr);
+                }
+            }
+
+            // Important: FieldValue.serverTimestamp() cannot be used inside an array in Firestore
+            const now = new Date();
+            const newAttempt = {
+                attemptNumber,
+                startedAt: now,
+                submittedAt: now,
+                answers,
+                objectiveScore: objectiveScorePercentage,
+                totalScorePercentage: objectiveScorePercentage,
+                passed,
+                gradedBy: hasSubjectiveQuestions ? "pending_instructor" : "auto",
+                status: hasSubjectiveQuestions ? "needs_review" : "graded",
+                gradedAt: now,
+            };
+
+            const bestScore = Math.max(objectiveScorePercentage, Number(enrollmentData.finalGradePercentage) || 0);
+            const overallPassed = Boolean(enrollmentData.passed || passed);
+
+            const updatePayload: Record<string, any> = {
+                "examSchedule.status": hasSubjectiveQuestions ? "submitted" : "graded",
+                examAttempts: admin.firestore.FieldValue.arrayUnion(newAttempt),
+                finalGradePercentage: bestScore,
+                passed: overallPassed,
+                updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+            };
+
+            if (certificateId) {
+                updatePayload.certificateId = certificateId;
+            }
+            if (overallPassed && !enrollmentData.certificateIssuedAt) {
+                updatePayload.certificateIssuedAt = admin.firestore.FieldValue.serverTimestamp();
+            }
+
+            await enrollmentRef.update(updatePayload);
+
+            return {
+                success: true,
+                score: objectiveScorePercentage,
+                passed,
+                hasSubjectiveQuestions,
+                certificateId,
+            };
+        } catch (error: any) {
+            logger.error("❌ submitCourseExam error:", error);
+            if (error instanceof HttpsError) {
+                throw error;
+            }
+            throw new HttpsError("internal", error.message || "Failed to submit course exam");
+        }
+    }
+);
+
+export const gradeStudentCourseExam = onCall(
+    { region: "us-central1" },
+    async (request: any) => {
+        try {
+            if (!request.auth) {
+                throw new HttpsError("unauthenticated", "User must be authenticated");
+            }
+            const providerId = request.auth.uid;
+            const { enrollmentId, finalScorePercentage, feedback } = request.data || {};
+
+            if (!enrollmentId || finalScorePercentage === undefined) {
+                throw new HttpsError("invalid-argument", "Missing enrollmentId or finalScorePercentage");
+            }
+
+            const enrollmentRef = firestore.collection("courseEnrollments").doc(enrollmentId);
+            const enrollmentSnap = await enrollmentRef.get();
+            if (!enrollmentSnap.exists) {
+                throw new HttpsError("not-found", "Enrollment not found");
+            }
+
+            const enrollmentData = enrollmentSnap.data()!;
+            if (enrollmentData.providerId !== providerId) {
+                const userSnap = await firestore.collection("users").doc(providerId).get();
+                if (userSnap.data()?.role !== "admin") {
+                    throw new HttpsError("permission-denied", "Unauthorized to grade this exam");
+                }
+            }
+
+            const courseDoc = await firestore.collection("courses").doc(enrollmentData.courseId).get();
+            const courseData = courseDoc.data() || {};
+            const passingScore = courseData.examConfig?.passingScorePercentage || 70;
+            const passed = finalScorePercentage >= passingScore;
+
+            let certificateId = enrollmentData.certificateId;
+            if (passed && !certificateId) {
+                const certRandom = Math.floor(1000 + Math.random() * 9000);
+                certificateId = `EB-CERT-${new Date().getFullYear()}-${certRandom}`;
+                await firestore.collection("certificates").doc(certificateId).set({
+                    id: certificateId,
+                    userId: enrollmentData.userId,
+                    studentName: enrollmentData.userName || "Learner",
+                    courseId: enrollmentData.courseId,
+                    courseTitle: enrollmentData.courseTitle || courseData.title || "Course",
+                    providerId,
+                    providerName: courseData.providerName || "Course Instructor",
+                    instructorSignatureUrl: courseData.instructorSignatureUrl || "",
+                    issueDate: admin.firestore.FieldValue.serverTimestamp(),
+                    finalGrade: finalScorePercentage,
+                    enrollmentId,
+                    verificationUrl: `/verify-certificate/${certificateId}`,
+                    isValid: true,
+                    createdAt: admin.firestore.FieldValue.serverTimestamp(),
+                });
+            }
+
+            const updatePayload: Record<string, any> = {
+                "examSchedule.status": "graded",
+                finalGradePercentage: finalScorePercentage,
+                passed,
+                instructorFeedback: feedback || "",
+                updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+            };
+            if (certificateId) {
+                updatePayload.certificateId = certificateId;
+            }
+            if (passed) {
+                updatePayload.certificateIssuedAt = admin.firestore.FieldValue.serverTimestamp();
+            }
+
+            await enrollmentRef.update(updatePayload);
+
+            return {
+                success: true,
+                message: "Exam graded successfully",
+                finalScorePercentage,
+                passed,
+                certificateId,
+            };
+        } catch (error: any) {
+            logger.error("❌ gradeStudentCourseExam error:", error);
+            if (error instanceof HttpsError) {
+                throw error;
+            }
+            throw new HttpsError("internal", error.message || "Failed to grade student exam");
+        }
+    }
+);
 
 /* logic for field expert */
 
@@ -2718,50 +3198,176 @@ async function sendConsultationPaymentReminder(userId: string, requestId: string
 }
 
 // =============================================================================
+// Advance a physical consultation's session status (callable). Online
+// consultations have no equivalent — there's nothing to "arrive at" or "start"
+// beyond joining the Stream call, so review eligibility for them stays purely
+// time-based (see submitConsultationReview below). Physical sessions get a
+// small provider-only state machine, mirroring updateOrderStatus's shape but
+// scaled down: no live-location "en route" leg (this is a scheduled meeting,
+// not an on-demand dispatch) and no client approve/dispute step (the review
+// is the client's feedback mechanism; payment is already collected upfront).
+//
+// Reuses the existing "service_started"/"completed" orderStatus vocabulary
+// (already valid Order.orderStatus values from the service flow) so the
+// StatusBadge component and the provider's consultation table column render
+// these states with the correct colors with no changes needed there.
+// =============================================================================
+export const updateConsultationSessionStatus = onCall(
+    { region: "us-central1" },
+    async (request) => {
+        try {
+            if (!request.auth) throw new HttpsError("unauthenticated", "User must be authenticated");
+            const callerId = request.auth.uid;
+
+            const { orderId, newStatus } = request.data || {};
+            if (!orderId || !newStatus) throw new HttpsError("invalid-argument", "orderId and newStatus are required");
+
+            const VALID_STATUSES = ["provider_en_route", "service_started", "completed"];
+            if (!VALID_STATUSES.includes(newStatus)) {
+                throw new HttpsError("invalid-argument", `Invalid status: ${newStatus}. Valid: ${VALID_STATUSES.join(", ")}`);
+            }
+
+            const orderRef = firestore.collection("orders").doc(orderId);
+            const orderSnap = await orderRef.get();
+            if (!orderSnap.exists) throw new HttpsError("not-found", "Order not found");
+            const order = orderSnap.data()!;
+
+            if (order.orderType !== "consultation") {
+                throw new HttpsError("failed-precondition", "This order is not a consultation");
+            }
+            if (order.sessionType !== "physical") {
+                throw new HttpsError("failed-precondition", "Session status tracking only applies to physical consultations");
+            }
+
+            const providerId = order.expertId || order.providerId;
+            if (providerId !== callerId) {
+                throw new HttpsError("permission-denied", "Unauthorized: only the assigned expert can update this session");
+            }
+
+            const currentStatus = order.orderStatus;
+            const VALID_TRANSITIONS: Record<string, string[]> = {
+                upcoming: ["provider_en_route", "service_started"],
+                provider_en_route: ["service_started"],
+                service_started: ["completed"],
+            };
+            const allowedNext = VALID_TRANSITIONS[currentStatus] || [];
+            if (!allowedNext.includes(newStatus)) {
+                throw new HttpsError("failed-precondition", `Invalid transition: ${currentStatus} → ${newStatus}`);
+            }
+
+            // Start-time gate: a provider may not start the session more than the
+            // usual join-early grace before its booked time. Fails open (allows)
+            // when the date can't be parsed, same philosophy as the call-window
+            // gate and the service flow's service_started due-time gate.
+            if (newStatus === "service_started") {
+                const startInstant = toWatInstant(order.preferredDate || "", order.preferredTime || "");
+                if (startInstant) {
+                    const earliestMs = startInstant.getTime() - CALL_JOIN_EARLY_GRACE_MIN * 60 * 1000;
+                    if (Date.now() < earliestMs) {
+                        throw new HttpsError("failed-precondition", "Too early: this session cannot be started before its scheduled time.");
+                    }
+                }
+            }
+
+            await orderRef.update({
+                orderStatus: newStatus,
+                status: newStatus,
+                [`statusHistory.${newStatus}`]: admin.firestore.FieldValue.serverTimestamp(),
+                updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+            });
+
+            const statusMessages: Record<string, { title: string; body: string }> = {
+                provider_en_route: {
+                    title: "🚗 Expert On The Way!",
+                    body: `${order.expertName || order.providerName || "Your expert"} is on the way to your meetup location.`,
+                },
+                service_started: {
+                    title: "📍 Session Started",
+                    body: `${order.expertName || order.providerName || "Your expert"} has started your consultation.`,
+                },
+                completed: {
+                    title: "✅ Session Completed",
+                    body: `${order.expertName || order.providerName || "Your expert"} marked your consultation complete. You can now leave a review.`,
+                },
+            };
+
+            const userDoc = await firestore.collection("users").doc(order.userId).get();
+            const userToken = userDoc.data()?.fcmToken;
+            if (userToken && statusMessages[newStatus]) {
+                await sendPushNotificationFieldExpert(
+                    firestore, order.userId, userToken,
+                    statusMessages[newStatus].title,
+                    statusMessages[newStatus].body,
+                    { orderId, type: "consultation_status_update", newStatus, click_action: "OPEN_CONSULTATION_DETAILS" }
+                );
+            }
+
+            logger.log(`✅ Consultation order ${orderId} → ${newStatus} by ${callerId}`);
+            return { success: true, orderId, newStatus };
+        } catch (error: any) {
+            logger.error("❌ updateConsultationSessionStatus error:", error);
+            if (error instanceof HttpsError) {
+                throw error;
+            }
+            throw new HttpsError("internal", error.message || "Failed to update session status");
+        }
+    }
+);
+
+// =============================================================================
 // Submit a consultation review (callable). The order's client may rate the
-// expert once, only after the session end time has passed (AC-10). Writes
-// consultationReviews/{orderId}, stamps the order, and aggregates the expert's
-// running rating in a transaction. Backend-only writes keep ratings unforgeable.
+// expert once, after either the session end time has passed OR (for physical
+// sessions) the expert marked it completed — whichever comes first (AC-10).
+// Writes consultationReviews/{orderId}, stamps the order, and aggregates the
+// expert's running rating in a transaction. Backend-only writes keep ratings
+// unforgeable.
 // =============================================================================
 export const submitConsultationReview = onCall(
     { region: "us-central1" },
     async (request) => {
         try {
-            if (!request.auth) throw new Error("User must be authenticated");
+            if (!request.auth) throw new HttpsError("unauthenticated", "User must be authenticated");
             const callerId = request.auth.uid;
 
-            const { orderId, rating, comment } = request.data;
-            if (!orderId) throw new Error("orderId is required");
+            const { orderId, rating, comment } = request.data || {};
+            if (!orderId) throw new HttpsError("invalid-argument", "orderId is required");
 
             const inRange = (n: any) => typeof n === "number" && Number.isFinite(n) && n >= 1 && n <= 5;
-            if (!inRange(rating)) throw new Error("rating must be a number between 1 and 5");
+            if (!inRange(rating)) throw new HttpsError("invalid-argument", "rating must be a number between 1 and 5");
 
             const orderRef = firestore.collection("orders").doc(orderId);
             const orderSnap = await orderRef.get();
-            if (!orderSnap.exists) throw new Error("Order not found");
+            if (!orderSnap.exists) throw new HttpsError("not-found", "Order not found");
             const order = orderSnap.data()!;
 
             if (order.orderType !== "consultation") {
-                throw new Error("This order is not a consultation");
+                throw new HttpsError("failed-precondition", "This order is not a consultation");
             }
             if (order.userId !== callerId) {
-                throw new Error("Unauthorized: only the order's client can review it");
+                throw new HttpsError("permission-denied", "Unauthorized: only the order's client can review it");
             }
             if (order.rating != null) {
-                throw new Error("This consultation has already been reviewed");
+                throw new HttpsError("already-exists", "This consultation has already been reviewed");
             }
 
-            // Time-based unlock: only after the session end time has passed.
-            const endsAtMs = order.sessionEndsAt?.toMillis?.();
-            if (typeof endsAtMs !== "number") {
-                throw new Error("This consultation has no session end time; cannot review yet");
-            }
-            if (Date.now() < endsAtMs) {
-                throw new Error("You can rate this expert after the session has ended");
+            // Unlock on either signal: the expert marked a physical session
+            // completed (updateConsultationSessionStatus), or the booked session
+            // end time has passed — whichever comes first. Online consultations
+            // never get orderStatus "completed", so this is a pure time gate for
+            // them, unchanged from before.
+            const completed = order.orderStatus === "completed";
+            if (!completed) {
+                const endsAtMs = order.sessionEndsAt?.toMillis?.();
+                if (typeof endsAtMs !== "number") {
+                    throw new HttpsError("failed-precondition", "This consultation has no session end time; cannot review yet");
+                }
+                if (Date.now() < endsAtMs) {
+                    throw new HttpsError("failed-precondition", "You can rate this expert after the session has ended");
+                }
             }
 
             const expertId = order.expertId;
-            if (!expertId) throw new Error("This order has no expert; cannot aggregate the rating");
+            if (!expertId) throw new HttpsError("failed-precondition", "This order has no expert; cannot aggregate the rating");
             const expertiseType = order.expertiseType || "";
 
             const userDoc = await firestore.collection("users").doc(order.userId).get();
@@ -2773,9 +3379,9 @@ export const submitConsultationReview = onCall(
 
             await firestore.runTransaction(async (tx) => {
                 const freshOrder = await tx.get(orderRef);
-                if (!freshOrder.exists) throw new Error("Order not found");
+                if (!freshOrder.exists) throw new HttpsError("not-found", "Order not found");
                 if (freshOrder.data()!.rating != null) {
-                    throw new Error("This consultation has already been reviewed");
+                    throw new HttpsError("already-exists", "This consultation has already been reviewed");
                 }
                 const expertSnap = await tx.get(expertRef);
 
@@ -2823,7 +3429,10 @@ export const submitConsultationReview = onCall(
             return { success: true, reviewId: orderId };
         } catch (error: any) {
             logger.error("❌ submitConsultationReview error:", error);
-            throw new Error(error.message || "Failed to submit consultation review");
+            if (error instanceof HttpsError) {
+                throw error;
+            }
+            throw new HttpsError("internal", error.message || "Failed to submit consultation review");
         }
     }
 );
@@ -2909,7 +3518,8 @@ export const getStreamVideoToken = onCall(
             const { orderId } = request.data || {};
             if (!orderId) throw new Error("Missing orderId");
 
-            const orderSnap = await firestore.collection("orders").doc(orderId).get();
+            const orderRef = firestore.collection("orders").doc(orderId);
+            const orderSnap = await orderRef.get();
             if (!orderSnap.exists) throw new Error("Order not found");
             const order = orderSnap.data()!;
             if (order.orderType !== "consultation") throw new Error("Not a consultation order");
@@ -2923,6 +3533,52 @@ export const getStreamVideoToken = onCall(
                 userId === order.providerId;
             if (!isParticipant) throw new Error("You are not a participant in this consultation");
             const isClient = userId === order.userId;
+
+            // Booked window + 30 min buffer, clamped to [1h, 24h] for token validity
+            // below; also drives the booked-date gate right after.
+            const hours = Number(order.hours) > 0 ? Number(order.hours) : 1;
+
+            // Booked-date gating: never mint a token outside the booked call window.
+            // A short grace period lets someone join a little early; the hard cutoff
+            // is the booked end (sessionEndsAt if already computed, else start + hours)
+            // so a stale booking can't be replayed into a call later either. Orders
+            // whose date/time can't be parsed (legacy data) fail open rather than
+            // blocking a legitimately booked call over a data gap.
+            const startInstant = toWatInstant(order.preferredDate || "", order.preferredTime || "");
+            if (startInstant) {
+                const now = Date.now();
+                const startMs = startInstant.getTime();
+                const endMs = order.sessionEndsAt?.toMillis?.() ?? startMs + hours * 60 * 60 * 1000;
+                if (now < startMs - CALL_JOIN_EARLY_GRACE_MIN * 60 * 1000) {
+                    throw new Error(
+                        `This consultation is booked for ${startInstant.toLocaleString("en-NG", {
+                            dateStyle: "medium",
+                            timeStyle: "short",
+                            timeZone: "Africa/Lagos",
+                        })}. You can join up to ${CALL_JOIN_EARLY_GRACE_MIN} minutes early.`
+                    );
+                }
+                if (now > endMs) {
+                    throw new Error("This consultation's booked time has passed.");
+                }
+            }
+
+            // First-join anchor for the in-call countdown. Stream's own
+            // `session.started_at` resets whenever everyone leaves a call, so anchoring
+            // the countdown to it gives a rejoin a fresh full hour instead of the
+            // remaining time. This transaction stamps `callStartedAt` on the order the
+            // first time anyone mints a token for it and never touches it again —
+            // every later mint (rejoin, the other party joining late, a reconnect)
+            // reads back the SAME instant, so the booked window is a fixed deadline
+            // from the true first join, immune to Stream's per-session resets.
+            const callStartedAtMs = await firestore.runTransaction(async (tx) => {
+                const freshSnap = await tx.get(orderRef);
+                const existing = freshSnap.data()?.callStartedAt;
+                if (existing?.toMillis) return existing.toMillis();
+                const now = admin.firestore.Timestamp.now();
+                tx.update(orderRef, { callStartedAt: now });
+                return now.toMillis();
+            });
 
             // .trim(): a secret set on Windows via `echo key | firebase ... secrets:set`
             // carries a trailing \r\n, which Stream rejects (WS closes 1006). Strip it
@@ -2953,15 +3609,86 @@ export const getStreamVideoToken = onCall(
                 logger.error("⚠️ getStreamVideoToken upsertUser failed (non-fatal):", e);
             }
 
-            // Booked window + 30 min buffer, clamped to [1h, 24h].
-            const hours = Number(order.hours) > 0 ? Number(order.hours) : 1;
             const validity = Math.min(Math.max(hours * 3600 + 1800, 3600), 86400);
             const token = client.generateUserToken({ user_id: userId, validity_in_seconds: validity });
 
-            return { success: true, apiKey, token, userId };
+            return { success: true, apiKey, token, userId, callStartedAt: callStartedAtMs };
         } catch (error: any) {
             logger.error("❌ getStreamVideoToken error:", error);
             throw new Error(error?.message || "Could not start the video call");
+        }
+    }
+);
+
+/**
+ * Rings the other participant when one side joins a consultation call, so they get
+ * notified to come join too. Hand-rolled over FCM (reusing the same push pipeline as
+ * `onConsultationMessageCreated`) rather than Stream's built-in ringing calls, since
+ * no push provider (FCM/APNs) is registered in the Stream dashboard yet — without
+ * that, Stream can't wake a backgrounded/closed app, only notify an open WS
+ * connection, which this covers anyway via the foreground toast.
+ *
+ * Throttled per order+caller so rejoins/reconnects (or React effect double-invokes)
+ * don't re-ring the peer every few seconds.
+ */
+export const notifyConsultationCallPeer = onCall(
+    { region: "us-central1" },
+    async (request: any) => {
+        try {
+            if (!request.auth) throw new Error("User must be authenticated");
+            const callerId = request.auth.uid;
+
+            const { orderId, mode } = request.data || {};
+            if (!orderId) throw new Error("Missing orderId");
+
+            const orderRef = firestore.collection("orders").doc(orderId);
+            const orderSnap = await orderRef.get();
+            if (!orderSnap.exists) throw new Error("Order not found");
+            const order = orderSnap.data()!;
+            if (order.orderType !== "consultation") throw new Error("Not a consultation order");
+
+            const expertUid: string | undefined = order.expertId || order.providerId;
+            const isCallerClient = callerId === order.userId;
+            const isCallerExpert = callerId === expertUid;
+            if (!isCallerClient && !isCallerExpert) {
+                throw new Error("You are not a participant in this consultation");
+            }
+
+            const recipientId: string | undefined = isCallerClient ? expertUid : order.userId;
+            if (!recipientId) return { success: true, sent: false };
+
+            const lastRingAtMs: number = order.callRingAt?.toMillis?.() ?? 0;
+            if (order.callRingingBy === callerId && Date.now() - lastRingAtMs < 20_000) {
+                return { success: true, sent: false };
+            }
+            await orderRef.update({
+                callRingAt: admin.firestore.FieldValue.serverTimestamp(),
+                callRingingBy: callerId,
+            });
+
+            const recipientDoc = await firestore.collection("users").doc(recipientId).get();
+            const fcmToken = recipientDoc.data()?.fcmToken;
+            if (!fcmToken) return { success: true, sent: false };
+
+            const callerName = isCallerClient
+                ? order.userName || "Your client"
+                : order.expertName || order.providerName || "Your expert";
+            const callMode = mode === "audio" ? "audio" : "video";
+            const kind = callMode === "audio" ? "voice" : "video";
+
+            await sendPushNotificationFieldExpert(
+                firestore,
+                recipientId,
+                fcmToken,
+                `${callerName} is calling`,
+                `Tap to join the ${kind} call for your consultation.`,
+                { orderId, type: "consultation_call", click_action: "OPEN_CONSULTATION_CALL", mode: callMode }
+            );
+
+            return { success: true, sent: true };
+        } catch (error: any) {
+            logger.error("❌ notifyConsultationCallPeer error:", error);
+            throw new Error(error?.message || "Could not notify the other participant");
         }
     }
 );
@@ -3537,3 +4264,577 @@ export const extractDateFromDocument = onCall<ExtractTextData>(
         }
     }
 );
+
+// ============================================================================
+// EVENT & TICKETING SYSTEM: PAYMENTS, TICKETS & GATE CHECK-IN
+// ============================================================================
+
+export const initializeTicketPayment = onCall(
+    { region: "us-central1", secrets: ["PAYSTACK_SECRET_KEY"], cors: true },
+    async (request: any) => {
+        try {
+            if (!request.auth) throw new Error("User must be authenticated");
+            const userId = request.auth.uid;
+            const { eventId, selectedTiers, email, origin, attendeeDetails } = request.data;
+
+            if (!eventId || !email || !selectedTiers || !Array.isArray(selectedTiers) || selectedTiers.length === 0) {
+                throw new Error("Missing required parameters: eventId, email, selectedTiers");
+            }
+
+            const eventDoc = await firestore.collection("events").doc(eventId).get();
+            if (!eventDoc.exists) throw new Error("Event not found");
+            const eventData = eventDoc.data()!;
+
+            if (eventData.status !== "published" && eventData.status !== "Active") {
+                throw new Error("This event is pending admin review and cannot accept ticket purchases yet.");
+            }
+
+            // Calculate totals and validate stock
+            let subtotal = 0;
+            let totalQuantity = 0;
+            const orderItems: any[] = [];
+            const availableTiers = eventData.ticketTiers || [];
+
+            for (const item of selectedTiers) {
+                const tier = availableTiers.find((t: any) => t.id === item.tierId);
+                if (!tier) throw new Error(`Ticket tier '${item.tierId}' not found`);
+                if (tier.remainingStock < item.quantity) {
+                    throw new Error(`Not enough tickets remaining for ${tier.name}`);
+                }
+                const unitPrice = Number(tier.price) || 0;
+                const itemSubtotal = unitPrice * item.quantity;
+                subtotal += itemSubtotal;
+                totalQuantity += item.quantity;
+
+                orderItems.push({
+                    tierId: tier.id,
+                    tierName: tier.name,
+                    unitPrice,
+                    quantity: item.quantity,
+                    subtotal: itemSubtotal,
+                });
+            }
+
+            if (totalQuantity <= 0) throw new Error("Please select at least 1 ticket");
+
+            // Platform fee (5%) and VAT (7.5%)
+            const platformFee = Math.round(subtotal * 0.05);
+            const vat = Math.round((subtotal + platformFee) * 0.075);
+            const grandTotal = subtotal + platformFee + vat;
+
+            if (grandTotal <= 0) {
+                throw new Error("This order has no paid items. Please use claimFreeTicket.");
+            }
+
+            const paystackSecretKey = process.env.PAYSTACK_SECRET_KEY || "";
+            const reference = `ticket_${eventId}_${userId}_${Date.now()}`;
+
+            const response = await axios.post(
+                "https://api.paystack.co/transaction/initialize",
+                {
+                    email,
+                    amount: grandTotal * 100, // in kobo
+                    currency: "NGN",
+                    reference,
+                    callback_url: resolveCallbackUrl(origin),
+                    metadata: {
+                        userId,
+                        eventId,
+                        providerId: eventData.providerId || eventData.userId || "",
+                        eventTitle: eventData.title || eventData.eventName || "Event",
+                        paymentType: "ticket",
+                        orderItems,
+                        totalQuantity,
+                        subtotal,
+                        platformFee,
+                        vat,
+                        grandTotal,
+                        attendeeDetails: attendeeDetails || {},
+                    },
+                    channels: ["card", "bank", "ussd", "qr", "mobile_money", "bank_transfer"],
+                },
+                {
+                    headers: {
+                        Authorization: `Bearer ${paystackSecretKey}`,
+                        "Content-Type": "application/json",
+                    },
+                }
+            );
+
+            if (response.data.status) {
+                await firestore.collection("payments").doc(reference).set({
+                    userId,
+                    eventId,
+                    providerId: eventData.providerId || eventData.userId || "",
+                    amount: grandTotal,
+                    subtotal,
+                    platformFee,
+                    vat,
+                    reference,
+                    selectedTiers: orderItems,
+                    totalQuantity,
+                    attendeeDetails: attendeeDetails || {},
+                    access_code: response.data.data.access_code,
+                    status: "pending",
+                    paymentType: "ticket",
+                    createdAt: admin.firestore.FieldValue.serverTimestamp(),
+                });
+
+                return {
+                    success: true,
+                    authorization_url: response.data.data.authorization_url,
+                    access_code: response.data.data.access_code,
+                    reference,
+                };
+            } else {
+                throw new Error("Failed to initialize ticket payment with Paystack");
+            }
+        } catch (error: any) {
+            logger.error("❌ initializeTicketPayment error:", error);
+            throw new Error(error.message || "Failed to initialize ticket payment");
+        }
+    }
+);
+
+export const verifyTicketPayment = onCall(
+    { region: "us-central1", secrets: ["PAYSTACK_SECRET_KEY"], cors: true },
+    async (request: any) => {
+        try {
+            const { reference } = request.data || {};
+            if (!reference) throw new Error("Payment reference is required");
+
+            const paystackSecretKey = process.env.PAYSTACK_SECRET_KEY || "";
+
+            // 1. Verify with Paystack
+            const response = await axios.get(
+                `https://api.paystack.co/transaction/verify/${reference}`,
+                { headers: { Authorization: `Bearer ${paystackSecretKey}` } }
+            );
+
+            if (!response.data.status || response.data.data.status !== "success") {
+                throw new Error("Payment verification failed - transaction not successful");
+            }
+
+            // 2. Load payment record
+            const paymentDoc = await firestore.collection("payments").doc(reference).get();
+            if (!paymentDoc.exists) throw new Error("Ticket payment record not found");
+            const paymentData = paymentDoc.data()!;
+            const { eventId, providerId, selectedTiers, attendeeDetails, grandTotal, subtotal, platformFee, vat, totalQuantity } = paymentData;
+
+            const userId = request.auth?.uid || paymentData.userId;
+            if (!userId) throw new Error("User identifier not found for this payment");
+
+            // Idempotency: check if order already exists
+            const orderQuery = await firestore.collection("eventOrders").where("paymentReference", "==", reference).limit(1).get();
+            if (!orderQuery.empty) {
+                const existingOrder = orderQuery.docs[0];
+                return {
+                    success: true,
+                    message: "Order already confirmed",
+                    orderId: existingOrder.id,
+                    eventId,
+                };
+            }
+
+            // Fetch Event & User
+            const eventDoc = await firestore.collection("events").doc(eventId).get();
+            if (!eventDoc.exists) throw new Error("Event not found");
+            const eventData = eventDoc.data()!;
+
+            const userDoc = await firestore.collection("users").doc(userId).get();
+            const userData = userDoc.data() || {};
+            const buyerName = userData.firstName
+                ? `${userData.firstName} ${userData.lastName || ""}`.trim()
+                : userData.userName || attendeeDetails?.name || "Guest";
+
+            const orderId = `EVO_${Date.now()}_${Math.random().toString(36).substring(2, 7).toUpperCase()}`;
+
+            // Execute atomic transaction: decrement stock, save order & ticket passes
+            await firestore.runTransaction(async (transaction) => {
+                const freshEventDoc = await transaction.get(firestore.collection("events").doc(eventId));
+                if (!freshEventDoc.exists) throw new Error("Event doc missing");
+                const freshData = freshEventDoc.data()!;
+                const updatedTiers = (freshData.ticketTiers || []).map((tier: any) => {
+                    const matchedItem = (selectedTiers || []).find((it: any) => it.tierId === tier.id);
+                    if (matchedItem) {
+                        return {
+                            ...tier,
+                            remainingStock: Math.max(0, (tier.remainingStock || 0) - matchedItem.quantity),
+                        };
+                    }
+                    return tier;
+                });
+
+                transaction.update(firestore.collection("events").doc(eventId), {
+                    ticketTiers: updatedTiers,
+                    totalTicketsSold: admin.firestore.FieldValue.increment(totalQuantity || 1),
+                    grossRevenue: admin.firestore.FieldValue.increment(subtotal || grandTotal || 0),
+                    updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+                });
+
+                // Create Order doc
+                const orderRef = firestore.collection("eventOrders").doc(orderId);
+                transaction.set(orderRef, {
+                    id: orderId,
+                    userId,
+                    userName: buyerName,
+                    userEmail: userData.email || attendeeDetails?.email || "",
+                    userPhone: userData.phone || attendeeDetails?.phone || "",
+                    eventId,
+                    eventTitle: eventData.title || eventData.eventName || "Event",
+                    eventBannerUrl: eventData.bannerUrl || eventData.eventBannerUrl || "",
+                    eventStartDateTime: eventData.startDateTime || "",
+                    venueDisplay: eventData.venueName || eventData.venueAddress || (eventData.eventType === "virtual" ? "Virtual Event" : "Venue TBA"),
+                    providerId: providerId || eventData.providerId || eventData.userId || "",
+                    items: selectedTiers || [],
+                    totalQuantity: totalQuantity || 1,
+                    subtotal: subtotal || 0,
+                    platformFee: platformFee || 0,
+                    vat: vat || 0,
+                    grandTotal: grandTotal || 0,
+                    paymentStatus: "paid",
+                    paymentReference: reference,
+                    paidAt: admin.firestore.FieldValue.serverTimestamp(),
+                    createdAt: admin.firestore.FieldValue.serverTimestamp(),
+                });
+
+                // Create individual tickets
+                let ticketIndex = 1;
+                for (const item of (selectedTiers || [])) {
+                    for (let q = 0; q < item.quantity; q++) {
+                        const ticketId = `TKT_${orderId}_${ticketIndex++}`;
+                        const ticketCode = `${eventId.substring(0, 4).toUpperCase()}-${Math.random().toString(36).substring(2, 6).toUpperCase()}-${Math.random().toString(36).substring(2, 6).toUpperCase()}`;
+                        const qrPayload = JSON.stringify({
+                            ticketId,
+                            ticketCode,
+                            eventId,
+                            tierId: item.tierId,
+                            userId,
+                        });
+
+                        const ticketRef = firestore.collection("eventTickets").doc(ticketId);
+                        transaction.set(ticketRef, {
+                            id: ticketId,
+                            orderId,
+                            eventId,
+                            eventTitle: eventData.title || eventData.eventName || "Event",
+                            eventBannerUrl: eventData.bannerUrl || eventData.eventBannerUrl || "",
+                            eventStartDateTime: eventData.startDateTime || "",
+                            venueDisplay: eventData.venueName || eventData.venueAddress || (eventData.eventType === "virtual" ? "Virtual Event" : "Venue TBA"),
+                            providerId: providerId || eventData.providerId || eventData.userId || "",
+                            userId,
+                            attendeeName: attendeeDetails?.name || buyerName,
+                            attendeeEmail: attendeeDetails?.email || userData.email || "",
+                            attendeePhone: attendeeDetails?.phone || userData.phone || "",
+                            tierId: item.tierId,
+                            tierName: item.tierName,
+                            pricePaid: item.unitPrice,
+                            ticketCode,
+                            qrPayload,
+                            status: "valid",
+                            createdAt: admin.firestore.FieldValue.serverTimestamp(),
+                        });
+
+                        // Add to attendees subcollection for host
+                        const attendeeRef = firestore.collection("events").doc(eventId).collection("attendees").doc(ticketId);
+                        transaction.set(attendeeRef, {
+                            ticketId,
+                            orderId,
+                            buyerName,
+                            attendeeName: attendeeDetails?.name || buyerName,
+                            email: userData.email || attendeeDetails?.email || "",
+                            tierName: item.tierName,
+                            amount: item.unitPrice,
+                            quantity: 1,
+                            status: "valid",
+                            checkedIn: false,
+                            createdAt: admin.firestore.FieldValue.serverTimestamp(),
+                        });
+                    }
+                }
+
+                // Update payment record
+                transaction.update(firestore.collection("payments").doc(reference), {
+                    status: "success",
+                    orderId,
+                    verifiedAt: admin.firestore.FieldValue.serverTimestamp(),
+                });
+            });
+
+            return {
+                success: true,
+                message: "Ticket order confirmed",
+                orderId,
+                eventId,
+            };
+        } catch (error: any) {
+            logger.error("❌ verifyTicketPayment error:", error);
+            throw new Error(error.message || "Failed to verify ticket payment");
+        }
+    }
+);
+
+export const claimFreeTicket = onCall(
+    { region: "us-central1", cors: true },
+    async (request: any) => {
+        try {
+            if (!request.auth) throw new Error("User must be authenticated");
+            const userId = request.auth.uid;
+            const { eventId, tierId, quantity, attendeeDetails } = request.data;
+
+            if (!eventId || !tierId) throw new Error("Missing eventId or tierId");
+            const qty = Number(quantity) || 1;
+
+            const eventDoc = await firestore.collection("events").doc(eventId).get();
+            if (!eventDoc.exists) throw new Error("Event not found");
+            const eventData = eventDoc.data()!;
+
+            if (eventData.status !== "published" && eventData.status !== "Active") {
+                throw new Error("This event is pending admin review and is not currently accepting registrations.");
+            }
+
+            const tier = (eventData.ticketTiers || []).find((t: any) => t.id === tierId);
+            if (!tier) throw new Error("Ticket tier not found");
+            if (Number(tier.price) > 0) throw new Error("This tier is not free. Payment required.");
+            if ((tier.remainingStock || 0) < qty) throw new Error("No tickets remaining in this tier");
+
+            const userDoc = await firestore.collection("users").doc(userId).get();
+            const userData = userDoc.data() || {};
+            const buyerName = userData.firstName
+                ? `${userData.firstName} ${userData.lastName || ""}`.trim()
+                : userData.userName || attendeeDetails?.name || "Guest";
+
+            const orderId = `EVO_FREE_${Date.now()}_${Math.random().toString(36).substring(2, 6).toUpperCase()}`;
+
+            await firestore.runTransaction(async (transaction) => {
+                const freshDoc = await transaction.get(firestore.collection("events").doc(eventId));
+                const freshData = freshDoc.data()!;
+                const updatedTiers = (freshData.ticketTiers || []).map((t: any) => {
+                    if (t.id === tierId) {
+                        return {
+                            ...t,
+                            remainingStock: Math.max(0, (t.remainingStock || 0) - qty),
+                        };
+                    }
+                    return t;
+                });
+
+                transaction.update(firestore.collection("events").doc(eventId), {
+                    ticketTiers: updatedTiers,
+                    totalTicketsSold: admin.firestore.FieldValue.increment(qty),
+                    updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+                });
+
+                // Create Order
+                const orderRef = firestore.collection("eventOrders").doc(orderId);
+                transaction.set(orderRef, {
+                    id: orderId,
+                    userId,
+                    userName: buyerName,
+                    userEmail: userData.email || attendeeDetails?.email || "",
+                    userPhone: userData.phone || attendeeDetails?.phone || "",
+                    eventId,
+                    eventTitle: eventData.title || eventData.eventName || "Event",
+                    eventBannerUrl: eventData.bannerUrl || eventData.eventBannerUrl || "",
+                    eventStartDateTime: eventData.startDateTime || "",
+                    venueDisplay: eventData.venueName || eventData.venueAddress || (eventData.eventType === "virtual" ? "Virtual Event" : "Venue TBA"),
+                    providerId: eventData.providerId || eventData.userId || "",
+                    items: [{
+                        tierId: tier.id,
+                        tierName: tier.name,
+                        unitPrice: 0,
+                        quantity: qty,
+                        subtotal: 0,
+                    }],
+                    totalQuantity: qty,
+                    subtotal: 0,
+                    platformFee: 0,
+                    vat: 0,
+                    grandTotal: 0,
+                    paymentStatus: "free",
+                    createdAt: admin.firestore.FieldValue.serverTimestamp(),
+                });
+
+                // Create Ticket Passes
+                for (let i = 0; i < qty; i++) {
+                    const ticketId = `TKT_${orderId}_${i + 1}`;
+                    const ticketCode = `FREE-${eventId.substring(0, 4).toUpperCase()}-${Math.random().toString(36).substring(2, 6).toUpperCase()}`;
+                    const qrPayload = JSON.stringify({
+                        ticketId,
+                        ticketCode,
+                        eventId,
+                        tierId: tier.id,
+                        userId,
+                    });
+
+                    const ticketRef = firestore.collection("eventTickets").doc(ticketId);
+                    transaction.set(ticketRef, {
+                        id: ticketId,
+                        orderId,
+                        eventId,
+                        eventTitle: eventData.title || eventData.eventName || "Event",
+                        eventBannerUrl: eventData.bannerUrl || eventData.eventBannerUrl || "",
+                        eventStartDateTime: eventData.startDateTime || "",
+                        venueDisplay: eventData.venueName || eventData.venueAddress || (eventData.eventType === "virtual" ? "Virtual Event" : "Venue TBA"),
+                        providerId: eventData.providerId || eventData.userId || "",
+                        userId,
+                        attendeeName: attendeeDetails?.name || buyerName,
+                        attendeeEmail: attendeeDetails?.email || userData.email || "",
+                        attendeePhone: attendeeDetails?.phone || userData.phone || "",
+                        tierId: tier.id,
+                        tierName: tier.name,
+                        pricePaid: 0,
+                        ticketCode,
+                        qrPayload,
+                        status: "valid",
+                        createdAt: admin.firestore.FieldValue.serverTimestamp(),
+                    });
+
+                    const attendeeRef = firestore.collection("events").doc(eventId).collection("attendees").doc(ticketId);
+                    transaction.set(attendeeRef, {
+                        ticketId,
+                        orderId,
+                        buyerName,
+                        attendeeName: attendeeDetails?.name || buyerName,
+                        email: userData.email || attendeeDetails?.email || "",
+                        tierName: tier.name,
+                        amount: 0,
+                        quantity: 1,
+                        status: "valid",
+                        checkedIn: false,
+                        createdAt: admin.firestore.FieldValue.serverTimestamp(),
+                    });
+                }
+            });
+
+            return {
+                success: true,
+                message: "Free ticket claimed successfully",
+                orderId,
+                eventId,
+            };
+        } catch (error: any) {
+            logger.error("❌ claimFreeTicket error:", error);
+            throw new Error(error.message || "Failed to claim free ticket");
+        }
+    }
+);
+
+export const validateAndCheckInTicket = onCall(
+    { region: "us-central1", cors: true },
+    async (request: any) => {
+        try {
+            if (!request.auth) throw new Error("User must be authenticated");
+            const providerUid = request.auth.uid;
+            const { eventId, scannedCode } = request.data;
+
+            if (!eventId || !scannedCode) throw new Error("Missing eventId or scannedCode");
+
+            // Verify provider owns this event or is admin
+            const eventDoc = await firestore.collection("events").doc(eventId).get();
+            if (!eventDoc.exists) throw new Error("Event not found");
+            const eventData = eventDoc.data()!;
+            const isAuthorized = eventData.providerId === providerUid || eventData.userId === providerUid || providerUid === ADMIN_UID;
+            if (!isAuthorized) throw new Error("You are not authorized to check in guests for this event");
+
+            // Attempt to parse if JSON or match by ticketCode / ticketId
+            let searchTicketCode = scannedCode.trim();
+            let searchTicketId = scannedCode.trim();
+
+            try {
+                const parsed = JSON.parse(scannedCode);
+                if (parsed.ticketCode) searchTicketCode = parsed.ticketCode;
+                if (parsed.ticketId) searchTicketId = parsed.ticketId;
+            } catch (_) {}
+
+            let ticketSnap = await firestore.collection("eventTickets").doc(searchTicketId).get();
+            if (!ticketSnap.exists) {
+                const codeQuery = await firestore.collection("eventTickets")
+                    .where("ticketCode", "==", searchTicketCode)
+                    .limit(1)
+                    .get();
+                if (!codeQuery.empty) {
+                    ticketSnap = codeQuery.docs[0];
+                }
+            }
+
+            if (!ticketSnap.exists) {
+                return {
+                    success: false,
+                    resultCode: "INVALID_TICKET",
+                    message: "Invalid Ticket: No matching record found in database.",
+                };
+            }
+
+            const ticketData = ticketSnap.data()!;
+
+            // Verify ticket belongs to this event
+            if (ticketData.eventId !== eventId) {
+                return {
+                    success: false,
+                    resultCode: "WRONG_EVENT",
+                    message: "Invalid Ticket: This ticket is for a different event.",
+                    ticket: {
+                        attendeeName: ticketData.attendeeName,
+                        eventTitle: ticketData.eventTitle,
+                    },
+                };
+            }
+
+            // Check if already checked in
+            if (ticketData.status === "checked_in") {
+                return {
+                    success: false,
+                    resultCode: "ALREADY_CHECKED_IN",
+                    message: "Duplicate scan! Guest already checked in.",
+                    ticket: {
+                        attendeeName: ticketData.attendeeName,
+                        tierName: ticketData.tierName,
+                        checkedInAt: ticketData.checkedInAt,
+                    },
+                };
+            }
+
+            if (ticketData.status === "cancelled" || ticketData.status === "refunded") {
+                return {
+                    success: false,
+                    resultCode: "CANCELLED",
+                    message: `Entry Denied: Ticket has been ${ticketData.status}.`,
+                    ticket: {
+                        attendeeName: ticketData.attendeeName,
+                    },
+                };
+            }
+
+            // Mark checked in
+            const checkedInAt = admin.firestore.FieldValue.serverTimestamp();
+            await ticketSnap.ref.update({
+                status: "checked_in",
+                checkedInAt,
+                checkedInBy: providerUid,
+            });
+
+            // Also update attendee subcollection record if present
+            await firestore.collection("events").doc(eventId).collection("attendees").doc(ticketSnap.id).update({
+                status: "checked_in",
+                checkedIn: true,
+                checkedInAt,
+            }).catch(() => {});
+
+            return {
+                success: true,
+                resultCode: "VALID",
+                message: `Check-in successful! Welcome, ${ticketData.attendeeName}.`,
+                ticket: {
+                    id: ticketSnap.id,
+                    attendeeName: ticketData.attendeeName,
+                    tierName: ticketData.tierName,
+                    pricePaid: ticketData.pricePaid,
+                },
+            };
+        } catch (error: any) {
+            logger.error("❌ validateAndCheckInTicket error:", error);
+            throw new Error(error.message || "Failed to validate check-in");
+        }
+    }
+);

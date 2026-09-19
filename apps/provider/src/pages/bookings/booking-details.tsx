@@ -118,6 +118,7 @@ const isTrackingUnlocked = (order: Order): boolean => {
 };
 
 const STATUS_COLOR: Record<Order["orderStatus"], string> = {
+    upcoming: "bg-yellow-100 text-yellow-800",
     confirmed: "bg-yellow-100 text-yellow-800",
     provider_en_route: "bg-blue-100 text-blue-800",
     service_started: "bg-purple-100 text-purple-800",
@@ -127,6 +128,7 @@ const STATUS_COLOR: Record<Order["orderStatus"], string> = {
 };
 
 const STATUS_LABEL: Record<Order["orderStatus"], string> = {
+    upcoming: "Upcoming",
     confirmed: "Confirmed",
     provider_en_route: "En Route",
     service_started: "In Progress",

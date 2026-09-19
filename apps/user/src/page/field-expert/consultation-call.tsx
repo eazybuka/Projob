@@ -23,7 +23,7 @@ import { ArrowLeft } from "lucide-react";
 import { toast } from "sonner";
 import { auth, db, functions } from "@/config/firebase";
 import { Button } from "@/components/ui/button.tsx";
-import { CALL_TYPE, callIdFor } from "@easybuka/shared";
+import { CALL_JOIN_EARLY_GRACE_MIN, CALL_TYPE, callIdFor, consultationCallWindow, watInstant } from "@easybuka/shared";
 
 type CallMode = "audio" | "video";
 
@@ -115,26 +115,26 @@ function CallStage({
     orderId,
     totalSeconds,
     expertName,
+    callStartedAt,
 }: {
     orderId: string;
     totalSeconds: number;
     expertName: string;
+    callStartedAt: number;
 }) {
     const navigate = useNavigate();
     const call = useCall();
-    const { useCallCallingState, useCallSession } = useCallStateHooks();
+    const { useCallCallingState } = useCallStateHooks();
     const callingState = useCallCallingState();
-    const session = useCallSession();
 
-    // Anchor the countdown to the shared session start so both apps agree.
-    // `session.started_at` is identical for every participant, so subtracting it
-    // from the local clock keeps the two apps in sync (to within NTP skew)
-    // instead of drifting by each side's join gap.
-    const startedAtMs = session?.started_at ? new Date(session.started_at).getTime() : null;
-    const computeRemaining = () =>
-        startedAtMs == null
-            ? totalSeconds
-            : Math.max(0, totalSeconds - (Date.now() - startedAtMs) / 1000);
+    // Anchor the countdown to the FIRST ever join for this order, persisted
+    // server-side (getStreamVideoToken stamps it once and every later mint reads
+    // the same value back). This used to anchor to Stream's own
+    // `session.started_at`, but that resets whenever everyone leaves the call — a
+    // rejoin would get a fresh full hour instead of the remaining time. Anchoring
+    // here instead gives a fixed deadline from first join that survives leave/rejoin.
+    const startedAtMs = callStartedAt;
+    const computeRemaining = () => Math.max(0, totalSeconds - (Date.now() - startedAtMs) / 1000);
 
     const [remaining, setRemaining] = useState(totalSeconds);
     const redirected = useRef(false);
@@ -224,6 +224,7 @@ function ConsultationCallPage() {
     const [call, setCall] = useState<Call | null>(null);
     const [expertName, setExpertName] = useState("Expert");
     const [totalSeconds, setTotalSeconds] = useState(3600);
+    const [callStartedAt, setCallStartedAt] = useState<number | null>(null);
     const [error, setError] = useState<string | null>(null);
 
     useEffect(() => {
@@ -250,6 +251,30 @@ function ConsultationCallPage() {
                 const o = snap.data();
                 const requestId: string = o.requestId;
                 const hours = Number(o.hours) > 0 ? Number(o.hours) : 1;
+
+                // Booked-date gating: mirrors the hard gate in getStreamVideoToken so a
+                // stale/early attempt fails locally with a friendly message instead of
+                // round-tripping to mint a token that will be rejected anyway.
+                const callWindow = consultationCallWindow(o.preferredDate, o.preferredTime, hours);
+                if (callWindow) {
+                    const now = Date.now();
+                    if (now < callWindow.startMs) {
+                        const start = watInstant(o.preferredDate || "", o.preferredTime || "");
+                        setError(
+                            `This consultation is booked for ${
+                                start
+                                    ? start.toLocaleString("en-NG", { dateStyle: "medium", timeStyle: "short" })
+                                    : o.preferredDate
+                            }. You can join up to ${CALL_JOIN_EARLY_GRACE_MIN} minutes early.`
+                        );
+                        return;
+                    }
+                    if (now > callWindow.endMs) {
+                        setError("This consultation's booked time has passed.");
+                        return;
+                    }
+                }
+
                 if (!cancelled) {
                     setExpertName(o.expertName || "Expert");
                     setTotalSeconds(hours * 3600);
@@ -257,11 +282,13 @@ function ConsultationCallPage() {
 
                 const getToken = httpsCallable<
                     { orderId: string },
-                    { apiKey?: string; token?: string; userId?: string }
+                    { apiKey?: string; token?: string; userId?: string; callStartedAt?: number }
                 >(functions, "getStreamVideoToken");
                 const res = await getToken({ orderId });
-                const { apiKey, token, userId } = res.data || {};
-                if (!apiKey || !token || !userId) throw new Error("Video calling isn't available yet.");
+                const { apiKey, token, userId, callStartedAt: mintedAt } = res.data || {};
+                if (!apiKey || !token || !userId || !mintedAt) {
+                    throw new Error("Video calling isn't available yet.");
+                }
 
                 const streamClient = StreamVideoClient.getOrCreateInstance({
                     apiKey,
@@ -278,10 +305,27 @@ function ConsultationCallPage() {
                 if (cancelled) return;
                 setClient(streamClient);
                 setCall(streamCall);
+                setCallStartedAt(mintedAt);
+
+                // Best-effort: ring the expert so they know to join. Never blocks the
+                // client's own call setup on this.
+                const notifyPeer = httpsCallable(functions, "notifyConsultationCallPeer");
+                notifyPeer({ orderId, mode }).catch((e) =>
+                    console.warn("notifyConsultationCallPeer failed:", e)
+                );
             } catch (e) {
                 console.error("Failed to start Stream call:", e);
-                if (!cancelled) {
-                    toast.error(e instanceof Error ? e.message : "Couldn't start the call. Please try again.");
+                if (cancelled) return;
+                const msg = e instanceof Error ? e.message : "";
+                if (
+                    msg.startsWith("This consultation is booked for") ||
+                    msg === "This consultation's booked time has passed."
+                ) {
+                    // Same wording as the server-side gate in getStreamVideoToken, whether
+                    // this was caught locally or the call got there and was rejected.
+                    setError(msg);
+                } else {
+                    toast.error(msg || "Couldn't start the call. Please try again.");
                     navigate(`/order/consultation/${orderId}`, { replace: true });
                 }
             }
@@ -306,7 +350,7 @@ function ConsultationCallPage() {
         );
     }
 
-    if (!client || !call) {
+    if (!client || !call || callStartedAt == null) {
         return (
             <div className="flex h-[100dvh] flex-col items-center justify-center gap-3 bg-black text-center">
                 <div className="h-10 w-10 animate-spin rounded-full border-2 border-[#FFDB58] border-t-transparent" />
@@ -319,7 +363,12 @@ function ConsultationCallPage() {
         <StreamVideo client={client}>
             <StreamCall call={call}>
                 <StreamTheme className="easybuka-call">
-                    <CallStage orderId={orderId} totalSeconds={totalSeconds} expertName={expertName} />
+                    <CallStage
+                        orderId={orderId}
+                        totalSeconds={totalSeconds}
+                        expertName={expertName}
+                        callStartedAt={callStartedAt}
+                    />
                 </StreamTheme>
             </StreamCall>
         </StreamVideo>

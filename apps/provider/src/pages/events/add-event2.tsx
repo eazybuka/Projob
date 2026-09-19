@@ -1,49 +1,73 @@
-import React, {useRef, useState} from "react";
+import React, { useRef } from "react";
 import {
     Breadcrumb,
     BreadcrumbItem,
     BreadcrumbLink,
-    BreadcrumbList, BreadcrumbPage,
-    BreadcrumbSeparator
+    BreadcrumbList,
+    BreadcrumbPage,
+    BreadcrumbSeparator,
 } from "@/components/ui/breadcrumb.tsx";
-import {Label} from "@/components/ui/label.tsx";
-import {Input} from "@/components/ui/input.tsx";
+import { Label } from "@/components/ui/label.tsx";
+import { Input } from "@/components/ui/input.tsx";
+import { Button } from "@/components/ui/button.tsx";
+import { useNavigate } from "react-router-dom";
+import { File as FileIcon, Upload, Trash2, ArrowLeft } from "lucide-react";
+import { ProgressBar } from "@/components/ui/progress-bars.tsx";
+import { useEventCreation } from "@/context/event-creation-context";
+import { toast } from "sonner";
 
-import {Button} from "@/components/ui/button.tsx";
-import {useNavigate} from "react-router-dom";
-import {ChevronDownIcon, File as FileIcon, Upload} from "lucide-react"
-
-import { Calendar } from "@/components/ui/calendar"
-import {
-    Popover,
-    PopoverContent,
-    PopoverTrigger,
-} from "@/components/ui/popover"
-import {ProgressBar} from "@/components/ui/progress-bars.tsx";
-
-
-function AddEventPage2 (){
+function AddEventPage2() {
     const navigate = useNavigate();
-    const [open, setOpen] = useState(false)
-    const [date, setDate] = useState<Date | undefined>(undefined)
-    const [DocFile, setDocFile] = useState<File | null>(null);
-    const DocInputRef = useRef<HTMLInputElement>(null);
+    const { eventData, updateEventData, bannerFile, setBannerFile } = useEventCreation();
+    const fileInputRef = useRef<HTMLInputElement>(null);
 
-
-    const handleDocClick = () => {
-        DocInputRef.current?.click();
-    };
-
-    const handleGovIdChange = (event: React.ChangeEvent<HTMLInputElement>) => {
-        const file = event.target.files?.[0];
+    const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+        const file = e.target.files?.[0];
         if (file) {
-            setDocFile(file);
+            if (!file.type.startsWith("image/")) {
+                toast.error("Please upload an image file (PNG, JPG, WebP)");
+                return;
+            }
+            if (file.size > 5 * 1024 * 1024) {
+                toast.error("Image file size must be under 5MB");
+                return;
+            }
+            setBannerFile(file);
         }
     };
 
-    return(
-        <div className={'py-4 '}>
-            <div className={'pb-3'}>
+    const handleContinue = () => {
+        if (!eventData.startDateTime) {
+            toast.error("Please specify the event start date and time");
+            return;
+        }
+        if (!eventData.endDateTime) {
+            toast.error("Please specify the event end date and time");
+            return;
+        }
+        if (new Date(eventData.endDateTime) <= new Date(eventData.startDateTime)) {
+            toast.error("Event end time must be after the start time");
+            return;
+        }
+
+        if (eventData.eventType === "physical") {
+            if (!eventData.venueName?.trim() || !eventData.venueAddress?.trim()) {
+                toast.error("Please provide venue name and address for in-person events");
+                return;
+            }
+        } else {
+            if (!eventData.virtualJoinUrl?.trim()) {
+                toast.error("Please provide the virtual meeting/stream link");
+                return;
+            }
+        }
+
+        navigate("/events/add-event/step-3");
+    };
+
+    return (
+        <div className="py-4">
+            <div className="pb-3">
                 <Breadcrumb>
                     <BreadcrumbList>
                         <BreadcrumbItem>
@@ -51,181 +75,212 @@ function AddEventPage2 (){
                         </BreadcrumbItem>
                         <BreadcrumbSeparator />
                         <BreadcrumbItem>
-                            <BreadcrumbPage>Add New Event</BreadcrumbPage>
+                            <BreadcrumbLink href="/events/add-event">Step 1</BreadcrumbLink>
+                        </BreadcrumbItem>
+                        <BreadcrumbSeparator />
+                        <BreadcrumbItem>
+                            <BreadcrumbPage>Date, Time & Venue (Step 2 of 3)</BreadcrumbPage>
                         </BreadcrumbItem>
                     </BreadcrumbList>
                 </Breadcrumb>
             </div>
 
-            <h1 className={'lg:text-2xl text-lg text-start'}>Event Information</h1>
+            <h1 className="lg:text-2xl text-lg font-bold text-start text-gray-900">
+                Event Schedule & Location
+            </h1>
+            <p className="text-sm text-gray-500 text-start mt-1">
+                Set when and where your event takes place, and upload a captivating banner.
+            </p>
 
-            <div className={'lg:w-[60%] pt-4'}>
+            <div className="lg:w-[60%] pt-4">
                 <ProgressBar progressValues={[100, 100, 0]} />
-
             </div>
 
-            {/*form*/}
-
-            <div className={'lg:w-[45%]'}>
-            {/*upload certificate*/}
-            <div className="w-full flex flex-col py-5">
-
-
-                <div
-                    onClick={handleDocClick}
-                    className="w-full h-32 border-2 border-dashed border-gray-300 rounded-lg cursor-pointer hover:border-gray-400 transition-colors flex flex-col items-center justify-center gap-2 bg-gray-50 hover:bg-gray-100"
-                >
-                    {DocFile ? (
-                        <div className="flex items-center gap-2 text-gray-700">
-                            <FileIcon className="w-5 h-5" />
-                            <span className="text-sm truncate max-w-48">
-                                    {DocFile.name}
+            <div className="lg:w-[50%] mt-6 space-y-6 text-start">
+                {/* Event Banner Upload */}
+                <div>
+                    <Label className="font-medium text-gray-700 block mb-2">Event Banner Image</Label>
+                    <div
+                        onClick={() => fileInputRef.current?.click()}
+                        className="w-full h-44 border-2 border-dashed border-gray-300 rounded-xl cursor-pointer hover:border-[#E6C34F] transition-colors flex flex-col items-center justify-center gap-2 bg-gray-50 hover:bg-yellow-50/20 overflow-hidden relative"
+                    >
+                        {bannerFile ? (
+                            <div className="flex flex-col items-center p-4 text-center">
+                                <FileIcon className="w-10 h-10 text-[#CCAB46] mb-1" />
+                                <span className="text-sm font-medium text-gray-800 truncate max-w-xs">
+                                    {bannerFile.name}
                                 </span>
-                        </div>
-                    ) : (
-                        <>
-                            <Upload className="w-8 h-8 text-gray-400" />
-                            <p className="text-sm text-gray-500 text-center">
-                                Upload Event Banner
-                            </p>
+                                <span className="text-xs text-gray-500 mt-0.5">
+                                    {(bannerFile.size / (1024 * 1024)).toFixed(2)} MB • Click to replace
+                                </span>
+                            </div>
+                        ) : eventData.bannerUrl ? (
+                            <img
+                                src={eventData.bannerUrl}
+                                alt="Banner preview"
+                                className="w-full h-full object-cover"
+                            />
+                        ) : (
+                            <div className="flex flex-col items-center text-center p-4">
+                                <Upload className="w-8 h-8 text-gray-400 mb-2" />
+                                <p className="text-sm font-medium text-gray-700">
+                                    Click or drag image to upload banner
+                                </p>
+                                <p className="text-xs text-gray-400 mt-1">
+                                    Recommended 16:9 ratio, max 5MB (PNG, JPG, WebP)
+                                </p>
+                            </div>
+                        )}
+                    </div>
 
-                        </>
+                    <input
+                        ref={fileInputRef}
+                        type="file"
+                        accept="image/*"
+                        onChange={handleFileChange}
+                        className="hidden"
+                    />
+
+                    {bannerFile && (
+                        <Button
+                            variant="ghost"
+                            size="sm"
+                            className="text-red-600 hover:text-red-700 hover:bg-red-50 text-xs mt-1 px-0 flex items-center gap-1"
+                            onClick={() => setBannerFile(null)}
+                        >
+                            <Trash2 size={13} /> Remove custom image
+                        </Button>
                     )}
                 </div>
 
-                <input
-                    ref={DocInputRef}
-                    type="file"
-                    onChange={handleGovIdChange}
-                    className="hidden"
-                    accept="image/*,.pdf"
-                />
-
-            </div>
-
-
-
-            {/*event type*/}
-            <div className="flex flex-col gap-3 w-full py-5">
-                <Label htmlFor="date" className="px-1">
-                    Date of birth
-                </Label>
-                <Popover open={open} onOpenChange={setOpen}>
-                    <PopoverTrigger asChild>
-                        <Button
-                            variant="outline"
-                            id="date"
-                            className="w-full justify-between font-normal"
-                        >
-                            {date ? date.toLocaleDateString() : "DD/MM/YYYY"}
-                            <ChevronDownIcon />
-                        </Button>
-                    </PopoverTrigger>
-                    <PopoverContent className="w-auto overflow-hidden p-0" align="start">
-                        <Calendar
-                            mode="single"
-                            selected={date}
-                            captionLayout="dropdown"
-                            onSelect={(date) => {
-                                setDate(date)
-                                setOpen(false)
-                            }}
+                {/* Schedule Start & End */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div>
+                        <Label className="font-medium text-gray-700 block mb-1">
+                            Starts At *
+                        </Label>
+                        <Input
+                            type="datetime-local"
+                            value={eventData.startDateTime || ""}
+                            onChange={(e) => updateEventData({ startDateTime: e.target.value })}
+                            className="bg-white"
                         />
-                    </PopoverContent>
-                </Popover>
-            </div>
-
-
-
-            {/*event type*/}
-            <div className={''}>
-                <div className={'flex lg:items-center justify-between gap-2 flex-col lg:flex-row'}>
-                    <div className="flex flex-col gap-3 w-full ">
-                        <Label htmlFor="date" className="px-1">
-                            From
-                        </Label>
-                        <Popover open={open} onOpenChange={setOpen}>
-                            <PopoverTrigger asChild>
-                                <Button
-                                    variant="outline"
-                                    id="date"
-                                    className="w-full justify-between font-normal"
-                                >
-                                    {date ? date.toLocaleDateString() : "DD/MM/YYYY"}
-                                    <ChevronDownIcon />
-                                </Button>
-                            </PopoverTrigger>
-                            <PopoverContent className="w-auto overflow-hidden p-0" align="start">
-                                <Calendar
-                                    mode="single"
-                                    selected={date}
-                                    captionLayout="dropdown"
-                                    onSelect={(date) => {
-                                        setDate(date)
-                                        setOpen(false)
-                                    }}
-                                />
-                            </PopoverContent>
-                        </Popover>
                     </div>
-
-
-                    <div className="flex flex-col gap-3 w-full ">
-                        <Label htmlFor="date" className="px-1">
-                            To
+                    <div>
+                        <Label className="font-medium text-gray-700 block mb-1">
+                            Ends At *
                         </Label>
-                        <Popover open={open} onOpenChange={setOpen}>
-                            <PopoverTrigger asChild>
-                                <Button
-                                    variant="outline"
-                                    id="date"
-                                    className="w-full justify-between font-normal"
-                                >
-                                    {date ? date.toLocaleDateString() : "DD/MM/YYYY"}
-                                    <ChevronDownIcon />
-                                </Button>
-                            </PopoverTrigger>
-                            <PopoverContent className="w-auto overflow-hidden p-0" align="start">
-                                <Calendar
-                                    mode="single"
-                                    selected={date}
-                                    captionLayout="dropdown"
-                                    onSelect={(date) => {
-                                        setDate(date)
-                                        setOpen(false)
-                                    }}
-                                />
-                            </PopoverContent>
-                        </Popover>
+                        <Input
+                            type="datetime-local"
+                            value={eventData.endDateTime || ""}
+                            onChange={(e) => updateEventData({ endDateTime: e.target.value })}
+                            className="bg-white"
+                        />
                     </div>
-
                 </div>
 
-            </div>
+                {/* Venue vs Virtual Location Details */}
+                {eventData.eventType === "physical" ? (
+                    <div className="space-y-4 pt-2 border-t">
+                        <h3 className="font-semibold text-gray-800 text-sm">Physical Venue Details</h3>
+                        <div>
+                            <Label className="font-medium text-gray-700">Venue / Building Name *</Label>
+                            <Input
+                                placeholder="e.g. Eko Convention Centre"
+                                className="mt-1"
+                                value={eventData.venueName || ""}
+                                onChange={(e) => updateEventData({ venueName: e.target.value })}
+                            />
+                        </div>
 
+                        <div>
+                            <Label className="font-medium text-gray-700">Street Address *</Label>
+                            <Input
+                                placeholder="e.g. Plot 1415 Adetokunbo Ademola Street, Victoria Island"
+                                className="mt-1"
+                                value={eventData.venueAddress || ""}
+                                onChange={(e) => updateEventData({ venueAddress: e.target.value })}
+                            />
+                        </div>
 
+                        <div className="grid grid-cols-2 gap-3">
+                            <div>
+                                <Label className="font-medium text-gray-700">City</Label>
+                                <Input
+                                    placeholder="Lagos"
+                                    className="mt-1"
+                                    value={eventData.venueCity || ""}
+                                    onChange={(e) => updateEventData({ venueCity: e.target.value })}
+                                />
+                            </div>
+                            <div>
+                                <Label className="font-medium text-gray-700">State</Label>
+                                <Input
+                                    placeholder="Lagos State"
+                                    className="mt-1"
+                                    value={eventData.venueState || ""}
+                                    onChange={(e) => updateEventData({ venueState: e.target.value })}
+                                />
+                            </div>
+                        </div>
+                    </div>
+                ) : (
+                    <div className="space-y-4 pt-2 border-t">
+                        <h3 className="font-semibold text-gray-800 text-sm">Virtual Event Access</h3>
+                        <div>
+                            <Label className="font-medium text-gray-700">Platform</Label>
+                            <Input
+                                placeholder="e.g. Zoom, Google Meet, YouTube Live"
+                                className="mt-1"
+                                value={eventData.virtualPlatform || "Zoom"}
+                                onChange={(e) => updateEventData({ virtualPlatform: e.target.value as any })}
+                            />
+                        </div>
 
+                        <div>
+                            <Label className="font-medium text-gray-700">Meeting / Stream URL *</Label>
+                            <Input
+                                placeholder="https://zoom.us/j/123456789 or private live stream link"
+                                className="mt-1"
+                                value={eventData.virtualJoinUrl || ""}
+                                onChange={(e) => updateEventData({ virtualJoinUrl: e.target.value })}
+                            />
+                            <p className="text-xs text-gray-500 mt-1">
+                                Note: This link is protected and only revealed to attendees on their confirmed ticket pass.
+                            </p>
+                        </div>
 
+                        <div>
+                            <Label className="font-medium text-gray-700">Access Instructions</Label>
+                            <Input
+                                placeholder="e.g. Passcode will be sent 30 mins before start"
+                                className="mt-1"
+                                value={eventData.virtualInstructions || ""}
+                                onChange={(e) => updateEventData({ virtualInstructions: e.target.value })}
+                            />
+                        </div>
+                    </div>
+                )}
 
-
-            <div className={' '}>
-                <Label className={'py-3 mt-3'}>Event Social Links</Label>
-                <Input placeholder={'Enter Event social links (e.g. Facebook etc...)'} />
-            </div>
-
-
-
-
-
-          
-
-            {/*continue button*/}
-            <div className={'flex w-full py-6'}>
-                <Button className={'bg-[#E6C34F] px-6 py-5 mt-4 w-full'} onClick={()=> navigate('/events/add-event/step-3')}>Continue</Button>
-            </div>
+                {/* Navigation Buttons */}
+                <div className="flex items-center gap-3 pt-6">
+                    <Button
+                        variant="outline"
+                        className="flex-1 py-5 flex items-center justify-center gap-2"
+                        onClick={() => navigate("/events/add-event")}
+                    >
+                        <ArrowLeft size={16} /> Back
+                    </Button>
+                    <Button
+                        className="bg-[#E6C34F] hover:bg-[#d4b03e] text-gray-950 font-semibold flex-2 py-5 shadow-sm"
+                        onClick={handleContinue}
+                    >
+                        Proceed to Ticketing
+                    </Button>
+                </div>
             </div>
         </div>
-    )
+    );
 }
 
 export default AddEventPage2;

@@ -3,7 +3,7 @@ import { useNavigate, useParams } from "react-router-dom";
 import { doc, onSnapshot, Timestamp } from "firebase/firestore";
 import { db, functions } from "@/config/firebase";
 import { httpsCallable } from "firebase/functions";
-import { MessageCircle, Phone, Star, Video } from "lucide-react";
+import { CheckCircle, MapPin, MessageCircle, Phone, Star, Video } from "lucide-react";
 import { toast } from "sonner";
 import {
     Breadcrumb,
@@ -29,6 +29,7 @@ interface ConsultationOrder {
     expertiseType: string;
     consultationName: string;
     sessionType: "online" | "physical";
+    orderStatus?: "upcoming" | "confirmed" | "provider_en_route" | "service_started" | "completed" | string;
     hours: number;
     ratePerHour: number;
     subtotal: number;
@@ -40,7 +41,46 @@ interface ConsultationOrder {
     sessionEndsAt: Timestamp | null;
     rating: number | null;
     review: string | null;
+    ratedAt?: Timestamp | null;
+    createdAt?: Timestamp;
+    statusHistory?: Record<string, Timestamp>;
 }
+
+const ORDER_STEPS_PHYSICAL = [
+    { status: "upcoming", title: "Consultation Confirmed" },
+    { status: "provider_en_route", title: "Expert En Route" },
+    { status: "service_started", title: "Session Started" },
+    { status: "completed", title: "Session Completed" },
+    { status: "reviewed", title: "Session Reviewed" },
+];
+
+const ORDER_STEPS_ONLINE = [
+    { status: "upcoming", title: "Consultation Confirmed" },
+    { status: "service_started", title: "Session Started" },
+    { status: "completed", title: "Session Completed" },
+    { status: "reviewed", title: "Session Reviewed" },
+];
+
+const STATUS_COLOR: Record<string, string> = {
+    upcoming: "bg-yellow-100 text-yellow-800",
+    confirmed: "bg-yellow-100 text-yellow-800",
+    provider_en_route: "bg-blue-100 text-blue-800",
+    service_started: "bg-purple-100 text-purple-800",
+    completed: "bg-green-100 text-green-800",
+};
+
+const STATUS_LABEL: Record<string, string> = {
+    upcoming: "Upcoming",
+    confirmed: "Confirmed",
+    provider_en_route: "En Route",
+    service_started: "In Progress",
+    completed: "Completed",
+};
+
+const formatTimestamp = (ts: Timestamp | null | undefined): string => {
+    if (!ts?.toDate) return "";
+    return ts.toDate().toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+};
 
 // A tappable 1–5 star input (mirrors the service order review).
 function StarInput({ value, onChange }: { value: number; onChange: (n: number) => void }) {
@@ -116,8 +156,92 @@ function ConsultationDetailsPage() {
     };
 
     const endsAtMs = order?.sessionEndsAt?.toMillis?.() ?? null;
-    const sessionOver = endsAtMs != null && Date.now() >= endsAtMs;
+    const completed = order?.orderStatus === "completed";
+    const sessionOver = completed || (endsAtMs != null && Date.now() >= endsAtMs);
     const alreadyRated = order?.rating != null;
+    const isPhysical = order?.sessionType === "physical";
+
+    const OrderTracker = () => {
+        if (!order) return null;
+        const steps = isPhysical ? ORDER_STEPS_PHYSICAL : ORDER_STEPS_ONLINE;
+        let currentStepIndex = 0;
+        if (order.rating != null) {
+            currentStepIndex = steps.length - 1; // reviewed
+        } else if (order.orderStatus === "completed") {
+            currentStepIndex = steps.findIndex((s) => s.status === "completed");
+        } else if (order.orderStatus === "service_started") {
+            currentStepIndex = steps.findIndex((s) => s.status === "service_started");
+        } else if (order.orderStatus === "provider_en_route") {
+            currentStepIndex = steps.findIndex((s) => s.status === "provider_en_route");
+        } else {
+            currentStepIndex = 0; // upcoming / confirmed
+        }
+
+        return (
+            <div className="flex flex-col space-y-3 px-2">
+                {steps.map((step, index) => {
+                    const isCompleted = index <= currentStepIndex;
+                    const isCurrent = index === currentStepIndex;
+                    const timestampForStep =
+                        step.status === "reviewed"
+                            ? order.ratedAt
+                            : step.status === "upcoming"
+                            ? order.statusHistory?.upcoming || order.createdAt
+                            : order.statusHistory?.[step.status];
+
+                    return (
+                        <div key={step.status} className="flex items-start space-x-3.5">
+                            <div className="flex flex-col items-center">
+                                <div
+                                    className={`w-7 h-7 rounded-full flex items-center justify-center border-2 transition-colors ${
+                                        isCompleted
+                                            ? "bg-green-500 border-green-500 text-white"
+                                            : "bg-gray-100 border-gray-300 text-gray-400"
+                                    }`}
+                                >
+                                    {isCompleted ? (
+                                        <CheckCircle className="w-4 h-4" />
+                                    ) : (
+                                        <span className="text-xs font-semibold">{index + 1}</span>
+                                    )}
+                                </div>
+                                {index < steps.length - 1 && (
+                                    <div
+                                        className={`w-0.5 h-8 my-1 ${
+                                            index < currentStepIndex ? "bg-green-500" : "bg-gray-200"
+                                        }`}
+                                    />
+                                )}
+                            </div>
+
+                            <div className="flex-1 pb-3">
+                                <div className="flex items-center justify-between">
+                                    <h4
+                                        className={`text-sm font-medium ${
+                                            isCurrent
+                                                ? "text-gray-900 font-semibold"
+                                                : isCompleted
+                                                ? "text-gray-800"
+                                                : "text-gray-400"
+                                        }`}
+                                    >
+                                        {step.title}
+                                    </h4>
+                                    <span className="text-xs text-gray-500">
+                                        {timestampForStep
+                                            ? formatTimestamp(timestampForStep)
+                                            : isCompleted
+                                            ? "—"
+                                            : "Pending"}
+                                    </span>
+                                </div>
+                            </div>
+                        </div>
+                    );
+                })}
+            </div>
+        );
+    };
 
     return (
         <div>
@@ -201,6 +325,33 @@ function ConsultationDetailsPage() {
                                 <span>{formatNaira(order.totalAmount)}</span>
                             </div>
                         </div>
+
+                        {isPhysical && (
+                            <div className="rounded-xl bg-[#FFF7D6] p-3 text-sm mt-3 space-y-1.5 border border-[#FFE082]">
+                                <div className="flex items-start gap-2">
+                                    <MapPin className="w-4 h-4 text-[#D4A900] mt-0.5 shrink-0" />
+                                    <div className="flex-1">
+                                        <p className="text-xs text-gray-600 font-medium">Physical Meetup Address</p>
+                                        <p className="font-semibold text-gray-900">{order.address || "Not provided"}</p>
+                                    </div>
+                                </div>
+                            </div>
+                        )}
+                    </div>
+
+                    {/* Consultation Progress Tracking */}
+                    <div className="rounded-2xl border border-[#F3F4F6] bg-white p-5 space-y-4">
+                        <div className="flex items-center justify-between border-b border-gray-100 pb-3">
+                            <h3 className="font-bold text-gray-900 text-sm">Consultation Progress</h3>
+                            <span
+                                className={`text-xs font-semibold px-2.5 py-0.5 rounded-full capitalize ${
+                                    STATUS_COLOR[order.orderStatus || "upcoming"] || "bg-yellow-100 text-yellow-800"
+                                }`}
+                            >
+                                {STATUS_LABEL[order.orderStatus || "upcoming"] || order.orderStatus || "Upcoming"}
+                            </span>
+                        </div>
+                        <OrderTracker />
                     </div>
 
                     {/* Review */}
@@ -242,6 +393,18 @@ function ConsultationDetailsPage() {
                     {(() => {
                         const chatBase = `/field-experts/message-expert?requestId=${order.requestId}&orderId=${id}`;
                         const callBase = `/field-experts/consultation-call?orderId=${id}`;
+
+                        if (isPhysical) {
+                            return (
+                                <Button
+                                    className={"w-full bg-[#FFDB58] text-[#1F2937]"}
+                                    onClick={() => navigate(chatBase)}
+                                >
+                                    <MessageCircle className="mr-1 h-4 w-4" /> Message
+                                </Button>
+                            );
+                        }
+
                         return (
                             <div className="grid grid-cols-3 gap-2">
                                 <Button

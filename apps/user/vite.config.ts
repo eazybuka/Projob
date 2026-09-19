@@ -58,6 +58,7 @@ export default defineConfig({
                 // the install and exceeds the default 2 MiB cache limit. It still
                 // loads normally over the network.
                 globIgnores: ['**/Banner.svg'],
+                maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
             },
             devOptions: {
                 // Serve the SW in `vite dev` too, so FCM push keeps working

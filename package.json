@@ -9,7 +9,13 @@
   "packageManager": "npm@11.0.0",
   "scripts": {
     "dev": "turbo run dev",
+    "dev:user": "turbo run dev --filter=user",
+    "dev:provider": "turbo run dev --filter=client",
+    "dev:admin": "turbo run dev --filter=admin",
+    "dev:landing": "turbo run dev --filter=landing",
     "build": "turbo run build",
+    "build:admin": "turbo run build --filter=admin",
+    "build:landing": "turbo run build --filter=landing",
     "lint": "turbo run lint"
   },
   "devDependencies": {

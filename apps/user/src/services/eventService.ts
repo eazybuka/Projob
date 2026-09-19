@@ -1,0 +1,306 @@
+import {
+    collection,
+    doc,
+    getDoc,
+    getDocs,
+    query,
+    where,
+} from "firebase/firestore";
+import { httpsCallable } from "firebase/functions";
+import { db, functions } from "@/config/firebase";
+import type { EventDocument, EventOrder, EventTicketPass } from "@easybuka/shared";
+
+const EVENTS_COLLECTION = "events";
+const ORDERS_COLLECTION = "eventOrders";
+const TICKETS_COLLECTION = "eventTickets";
+
+/**
+ * Fetch all published events for user catalog
+ */
+export const getPublishedEvents = async (): Promise<EventDocument[]> => {
+    try {
+        const eventsRef = collection(db, EVENTS_COLLECTION);
+        const snap = await getDocs(eventsRef);
+        const events: EventDocument[] = [];
+
+        snap.forEach((docSnap) => {
+            const data = docSnap.data() as any;
+            // Strictly require manual approval: only include published or active events
+            if (data.status === "published" || data.status === "Active") {
+                events.push({
+                    ...data,
+                    id: docSnap.id,
+                    title: data.title || data.eventName || "Untitled Event",
+                    bannerUrl: data.bannerUrl || data.eventBannerUrl || "https://images.unsplash.com/photo-1501281668745-f7f57925c3b4?auto=format&fit=crop&w=1200&q=80",
+                    ticketTiers: data.ticketTiers || [],
+                    totalCapacity: data.totalCapacity || Number(data.totalTicket) || 100,
+                    totalTicketsSold: data.totalTicketsSold || Number(data.ticketSoldCount) || 0,
+                    grossRevenue: data.grossRevenue || 0,
+                    eventType: data.eventType || "physical",
+                    category: data.category || "Business & Networking",
+                });
+            }
+        });
+
+        return events;
+    } catch (error) {
+        console.error("Error fetching published events:", error);
+        return [];
+    }
+};
+
+/**
+ * Fetch a single event by ID
+ */
+export const getEventById = async (eventId: string): Promise<EventDocument | null> => {
+    try {
+        const docRef = doc(db, EVENTS_COLLECTION, eventId);
+        const snap = await getDoc(docRef);
+        if (!snap.exists()) return null;
+
+        const data = snap.data() as any;
+        return {
+            ...data,
+            id: snap.id,
+            title: data.title || data.eventName || "Untitled Event",
+            bannerUrl: data.bannerUrl || data.eventBannerUrl || "https://images.unsplash.com/photo-1501281668745-f7f57925c3b4?auto=format&fit=crop&w=1200&q=80",
+            ticketTiers: data.ticketTiers || [],
+            totalCapacity: data.totalCapacity || Number(data.totalTicket) || 100,
+            totalTicketsSold: data.totalTicketsSold || Number(data.ticketSoldCount) || 0,
+            grossRevenue: data.grossRevenue || 0,
+            eventType: data.eventType || "physical",
+            category: data.category || "Business & Networking",
+        };
+    } catch (error) {
+        console.error("Error fetching event details:", error);
+        return null;
+    }
+};
+
+/**
+ * Initialize payment via Paystack for paid tickets
+ */
+export const initializeTicketPayment = async (
+    eventId: string,
+    selectedTiers: { tierId: string; quantity: number }[],
+    email: string,
+    attendeeDetails?: { name: string; phone?: string; email?: string }
+): Promise<{ authorization_url: string; reference: string }> => {
+    try {
+        const initFn = httpsCallable(functions, "initializeTicketPayment");
+        const origin = window.location.origin;
+        const res: any = await initFn({
+            eventId,
+            selectedTiers,
+            email,
+            origin,
+            attendeeDetails,
+        });
+        return res.data;
+    } catch (error: any) {
+        console.error("Error initializing ticket payment:", error);
+        throw error;
+    }
+};
+
+/**
+ * Verify Paystack ticket payment
+ */
+export const verifyTicketPayment = async (
+    reference: string
+): Promise<{ success: boolean; orderId: string; eventId: string }> => {
+    try {
+        const verifyFn = httpsCallable(functions, "verifyTicketPayment");
+        const res: any = await verifyFn({ reference });
+        return res.data;
+    } catch (error: any) {
+        console.error("Error verifying ticket payment:", error);
+        throw error;
+    }
+};
+
+/**
+ * Claim free tickets
+ */
+export const claimFreeTicket = async (
+    eventId: string,
+    tierId: string,
+    quantity: number,
+    attendeeDetails: { name: string; phone?: string; email?: string }
+): Promise<{ success: boolean; orderId: string; eventId: string }> => {
+    try {
+        const claimFn = httpsCallable(functions, "claimFreeTicket");
+        const res: any = await claimFn({
+            eventId,
+            tierId,
+            quantity,
+            attendeeDetails,
+        });
+        return res.data;
+    } catch (error: any) {
+        console.error("Error claiming free ticket:", error);
+        throw error;
+    }
+};
+
+/**
+ * Fetch tickets purchased by user
+ */
+export const getUserTickets = async (userId: string): Promise<EventTicketPass[]> => {
+    try {
+        const q = query(
+            collection(db, TICKETS_COLLECTION),
+            where("userId", "==", userId)
+        );
+        const snap = await getDocs(q);
+        const tickets: EventTicketPass[] = [];
+
+        snap.forEach((d) => {
+            tickets.push({
+                id: d.id,
+                ...d.data(),
+            } as EventTicketPass);
+        });
+
+        return tickets;
+    } catch (error) {
+        console.error("Error fetching user tickets:", error);
+        return [];
+    }
+};
+
+/**
+ * Fetch all ticket passes for a given orderId
+ */
+export const getTicketsByOrderId = async (orderId: string): Promise<EventTicketPass[]> => {
+    try {
+        const q = query(
+            collection(db, TICKETS_COLLECTION),
+            where("orderId", "==", orderId)
+        );
+        const snap = await getDocs(q);
+        const tickets: EventTicketPass[] = [];
+        snap.forEach((docSnap) => {
+            tickets.push({
+                id: docSnap.id,
+                ...docSnap.data(),
+            } as EventTicketPass);
+        });
+
+        if (tickets.length > 0) {
+            return tickets;
+        }
+
+        // Fallback: Check if order exists in eventOrders collection
+        const orderSnap = await getDoc(doc(db, ORDERS_COLLECTION, orderId));
+        if (orderSnap.exists()) {
+            const orderData = orderSnap.data() as any;
+            const items = orderData.items || [];
+            const fallbackTickets: EventTicketPass[] = [];
+
+            let idx = 1;
+            for (const item of items) {
+                const qty = item.quantity || 1;
+                for (let k = 0; k < qty; k++) {
+                    const ticketId = `TKT_${orderId}_${idx++}`;
+                    fallbackTickets.push({
+                        id: ticketId,
+                        orderId,
+                        eventId: orderData.eventId,
+                        eventTitle: orderData.eventTitle || "Event",
+                        eventBannerUrl: orderData.eventBannerUrl || "",
+                        eventStartDateTime: orderData.eventStartDateTime || "",
+                        venueDisplay: orderData.venueDisplay || "Venue TBA",
+                        providerId: orderData.providerId || "",
+                        userId: orderData.userId || "",
+                        attendeeName: orderData.userName || "Guest",
+                        attendeeEmail: orderData.userEmail || "",
+                        tierId: item.tierId || "",
+                        tierName: item.tierName || "General Admission",
+                        pricePaid: item.unitPrice || 0,
+                        ticketCode: `${(orderData.eventId || "EVT").substring(0, 4).toUpperCase()}-PASS-${idx - 1}`,
+                        qrPayload: JSON.stringify({
+                            ticketId,
+                            orderId,
+                            eventId: orderData.eventId,
+                            userId: orderData.userId,
+                        }),
+                        status: "valid",
+                        createdAt: orderData.createdAt,
+                    } as EventTicketPass);
+                }
+            }
+
+            if (fallbackTickets.length > 0) {
+                return fallbackTickets;
+            }
+        }
+
+        return [];
+    } catch (error) {
+        console.error("Error fetching tickets by orderId:", error);
+        return [];
+    }
+};
+
+/**
+ * Fetch a single ticket pass by ID, orderId, or ticketCode
+ */
+export const getTicketPassById = async (ticketId: string): Promise<EventTicketPass | null> => {
+    try {
+        // 1. Check direct doc in eventTickets
+        const docRef = doc(db, TICKETS_COLLECTION, ticketId);
+        const snap = await getDoc(docRef);
+        if (snap.exists()) {
+            return {
+                id: snap.id,
+                ...snap.data(),
+            } as EventTicketPass;
+        }
+
+        // 2. Check if ticketId is an orderId
+        const tickets = await getTicketsByOrderId(ticketId);
+        if (tickets.length > 0) {
+            return tickets[0];
+        }
+
+        // 3. Check by ticketCode
+        const codeQuery = query(
+            collection(db, TICKETS_COLLECTION),
+            where("ticketCode", "==", ticketId)
+        );
+        const codeSnap = await getDocs(codeQuery);
+        if (!codeSnap.empty) {
+            const first = codeSnap.docs[0];
+            return {
+                id: first.id,
+                ...first.data(),
+            } as EventTicketPass;
+        }
+
+        return null;
+    } catch (error) {
+        console.error("Error fetching ticket pass:", error);
+        return null;
+    }
+};
+
+/**
+ * Fetch user's event order by ID
+ */
+export const getEventOrderById = async (orderId: string): Promise<EventOrder | null> => {
+    try {
+        const docRef = doc(db, ORDERS_COLLECTION, orderId);
+        const snap = await getDoc(docRef);
+        if (snap.exists()) {
+            return {
+                id: snap.id,
+                ...snap.data(),
+            } as EventOrder;
+        }
+        return null;
+    } catch (error) {
+        console.error("Error fetching event order:", error);
+        return null;
+    }
+};

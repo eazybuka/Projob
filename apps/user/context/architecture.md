@@ -255,60 +255,61 @@ orders.orderStatus (service) :  confirmed → provider_en_route → service_star
 ```
 consultationRequests.status :  pending → accepted → confirmed | no_experts_available | cancelled  (+ error)
 consultationRequests.paymentStatus :  unpaid → paid
-orders.orderStatus (consultation) :  upcoming
+orders.orderStatus (consultation, online)   :  upcoming
+orders.orderStatus (consultation, physical) :  upcoming → service_started → completed
 ```
+The physical sub-machine is provider-only (`updateConsultationSessionStatus` callable) and
+reuses the service flow's `service_started`/`completed` vocabulary; online consultations
+never advance past `upcoming` since there's nothing to "arrive at" beyond joining the call.
+`submitConsultationReview` unlocks on either `orderStatus === "completed"` or the booked
+`sessionEndsAt` passing, whichever comes first — a pure time gate for online sessions.
 
 ---
 
 ## Feature 3 — Messaging & Calling (in-app comms)
 
-> **Design decision (2026-07-24).** In-app comms between a user and their matched/booked
-> provider or field expert. **Text chat is built natively on Firestore** (no third-party chat
-> SDK — Firestore already gives realtime, offline, and pairs with the existing FCM pipeline).
-> **Voice/video calling uses a managed SDK, ZEGOCLOUD** (`@zegocloud/zego-uikit-prebuilt-call`)
-> — 1-to-1 voice + video, ~10k free min/month, own media infra with good West-Africa routing,
-> and a prebuilt call/ring UI. We do **not** hand-roll WebRTC/TURN. This replaces the
-> previously-undefined "Message Expert" backend and powers the **Message / Call** buttons on the
-> consultation tracking page (17a).
+> **Superseded design note.** An earlier plan (2026-07-24) called for ZEGOCLOUD
+> (`@zegocloud/zego-uikit-prebuilt-call`) for voice/video. The shipped implementation uses
+> **Stream Video** (`@stream-io/video-react-sdk`) instead — keep that in mind if you find
+> older specs/prompts referencing Zego; they predate this switch.
 
 ### Who can talk to whom
-A chat/call is only opened between the **two parties of an existing relationship** — the user and
-the provider on a `serviceRequests`/service order, or the user and the expert on a
-`consultationRequests`/consultation order. Identity on both sides is the Firebase `uid`.
+A chat/call thread is keyed by the **consultation request**: `conversationId == requestId`, so
+it only exists between the user and the field expert on that specific `consultationRequests`/
+`orders` pair. Identity on both sides is the Firebase `uid`.
 
 ### Text chat (Firestore-native)
-1. **Open a thread** — a deterministic `chatId` from the sorted uid pair
-   (`[uidA, uidB].sort().join('_')`) so opening the same conversation is idempotent (no duplicate
-   threads). The `chats/{chatId}` doc holds `participants[]`, `lastMessage`, `updatedAt` and
-   per-user unread counts.
-2. **Send/receive** — messages live in `chats/{chatId}/messages/{autoId}`; the screen subscribes
-   with `onSnapshot` (realtime, and offline-capable via Firestore persistence). `serverTimestamp()`
-   for `createdAt`; sender writes optimistically.
-3. **Read state** — mark `readBy`/reset unread on the reader's side when the thread is open.
-4. **Notify** — a Cloud Function (`onDocumentCreated` on a new message) sends **FCM** to the other
-   participant when they're not looking at the thread (reuses `sendPushNotification` + the combined SW).
+1. **Thread** — `conversations/{requestId}` holds `participants[]`, `lastMessage`, `updatedAt`;
+   the client seeds the doc on first open, guarded by participant-membership security rules.
+2. **Send/receive** — messages live in `conversations/{requestId}/messages/{autoId}`, written
+   directly by the client (rules-guarded) and subscribed to with `onSnapshot`. `serverTimestamp()`
+   for `createdAt`.
+3. **Notify** — `onConsultationMessageCreated` (`onDocumentCreated` on a new message) is the
+   privileged side: it maintains the parent conversation's `lastMessage`/`updatedAt` (clients
+   can't write those directly) and FCMs the recipient.
 
-### Voice/video calling (ZEGOCLOUD)
-1. **Token** — a callable Cloud Function (`getZegoToken`) mints a ZEGO **kit token** signed with
-   the ZEGOCLOUD **ServerSecret** (a Functions secret, `ZEGO_SERVER_SECRET`; never on the client).
-   Keyed by the caller's `uid` + display name.
-2. **Client** — `@zegocloud/zego-uikit-prebuilt-call` initialises with `{ appID, token, userID,
-   userName }` and renders the prebuilt call UI (accept/decline, mute, camera flip, hang up).
-3. **Ringing / offline invite** — call invitations wake a backgrounded/closed recipient via the
-   **FCM** pipeline already in place, so a call rings even when the app isn't foregrounded.
-4. **Entry points** — Call buttons on the consultation tracking page (17a) and alongside chat
-   threads; online consultations may still use ZEGOCLOUD as the "Join Now" target (see 17a's
-   `meetingLink` decision).
+### Voice/video calling (Stream Video)
+1. **Token** — `getStreamVideoToken` (callable, secrets `STREAM_API_KEY`/`STREAM_API_SECRET`)
+   verifies the caller is a participant on the order (`userId`, `expertId`, or `providerId`),
+   gates on the booked call window (`preferredDate`/`preferredTime` + `hours`, a
+   `CALL_JOIN_EARLY_GRACE_MIN`-minute early-join grace — see
+   `packages/shared/src/consultation-window.ts`, mirrored server-side), stamps a first-join
+   `callStartedAt` anchor (so a rejoin doesn't reset the countdown), and returns
+   `{ apiKey, token, userId, callStartedAt }` — no client-side Stream env var needed.
+2. **Client** — `StreamVideoClient` from `@stream-io/video-react-sdk` joins call type
+   `default`, id `consult-{requestId}`; both apps' `consultation-call.tsx` pages run the same
+   window-gating check locally first so a stale/early attempt fails fast with a friendly
+   message before round-tripping to mint a token that would be rejected anyway.
+3. **Ringing** — `notifyConsultationCallPeer` (callable, throttled per order+caller) FCMs the
+   other participant when one side joins, since no push provider is registered in the Stream
+   dashboard yet for Stream's own ringing.
 
 ### Backend functions (comms flow)
 | Function | Trigger | Responsibility |
 | -------- | ------- | -------------- |
-| `notifyOnNewMessage` | onCreate `chats/{chatId}/messages/{id}` | Update the parent `chats/{chatId}` (`lastMessage`, `updatedAt`, recipient unread++) and FCM the recipient. Reuses `sendPushNotification` (auto-prunes dead tokens). |
-| `getZegoToken` | callable | Auth-guarded; mints a ZEGOCLOUD kit token from `ZEGO_SERVER_SECRET` for the requesting `uid`. Never returns the secret. |
-
-> **Config to add.** Client: `VITE_ZEGO_APP_ID` (+ any public config) via `import.meta.env`.
-> Functions: `ZEGO_SERVER_SECRET` as a secret. See [library-docs.md](./library-docs.md) for the
-> integration snippets.
+| `onConsultationMessageCreated` | onCreate `conversations/{id}/messages/{id}` | Updates the parent conversation's `lastMessage`/`updatedAt` and FCMs the recipient. |
+| `getStreamVideoToken` | callable | Mints a Stream Video user token for a consultation-order participant, gated to the booked call window. |
+| `notifyConsultationCallPeer` | callable | Rings the other participant via FCM when one side joins the call. |
 
 ---
 
@@ -477,7 +478,7 @@ These exist in the UI but their logic/architecture is still being designed — t
 5. **`/users` over-exposure.** Read rules are all-or-nothing per doc, so matching reads expose
    every user field (email, precise GeoPoint) to any signed-in user. Recommended follow-up:
    split public provider fields into a `provider-profiles` collection.
-6. **Consultation "confirmed" status.** `consultationRequests.status` documents a `confirmed`
-   state, but `verifyConsultationPayment` writes the order as `upcoming` without flipping the
-   request to `confirmed`. Decide whether the request should also advance post-payment.
+6. ~~**Consultation "confirmed" status.**~~ Resolved — `verifyConsultationPayment` does flip
+   `consultationRequests.status` to `confirmed` on successful payment, alongside creating the
+   `orders/{id}` doc at `upcoming`.
 ```

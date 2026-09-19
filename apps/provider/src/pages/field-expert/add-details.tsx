@@ -507,10 +507,16 @@ function AddDetailsPage() {
             const expertDocRef = doc(db, "field-experts", userData.userId);
             const expertDoc = await getDoc(expertDocRef);
 
+            // expertise[] is what matching, the Top Experts list, and this dashboard
+            // (`hasServices` in field-expert.tsx) all read — it must live on the
+            // field-experts doc itself, not just the verification request.
+            const expertiseEntry = [{ id: expertiseData.service.id, name: expertiseData.service.name }];
+
             if (expertDoc.exists()) {
                 await updateDoc(expertDocRef, {
                     verifying: true,
                     updatedAt: new Date(),
+                    expertise: expertiseEntry,
                     // Also store consultation preference on the expert doc
                     offersConsultation: consultationData.offersConsultation,
                 });
@@ -519,7 +525,7 @@ function AddDetailsPage() {
                     userId: userData.userId,
                     verified: false,
                     verifying: true,
-                    verifiedExpertise: [],
+                    expertise: expertiseEntry,
                     offersConsultation: consultationData.offersConsultation,
                     createdAt: new Date(),
                     updatedAt: new Date(),

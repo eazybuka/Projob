@@ -23,8 +23,10 @@ export interface Order {
     // Consultation display fields used by the details/chat header.
     consultationName?: string;
     mode?: string;
+    // Physical-consultation meetup address, set at booking time (client-entered).
+    address?: string;
     orderType: "service" | "consultation" | "course";
-    orderStatus: "confirmed" | "provider_en_route" | "service_started" | "completed" | "approved" | "disputed";
+    orderStatus: "upcoming" | "confirmed" | "provider_en_route" | "service_started" | "completed" | "approved" | "disputed";
     paymentStatus: "paid" | "unpaid";
     // Set by the client via updateOrderStatus when they report a problem.
     disputeReason?: string;
