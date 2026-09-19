@@ -447,7 +447,7 @@ function HomePage() {
     const greetingName = userDisplayName || user?.displayName || user?.email?.split("@")[0] || "there";
 
     return (
-        <div className="px-2.5 sm:px-4 md:px-6 pb-16 max-w-7xl mx-auto space-y-6 sm:space-y-8">
+        <div className="w-full px-2.5 sm:px-4 md:px-6 pb-16 space-y-6 sm:space-y-8">
             {/* Dynamic Hero Section */}
             <div className="relative overflow-hidden rounded-2xl sm:rounded-3xl border border-amber-200/90 bg-gradient-to-br from-amber-100/70 via-amber-50/40 to-white p-3.5 sm:p-6 md:p-8 shadow-xs transition-all">
                 {/* Ambient decorative glowing orbs */}

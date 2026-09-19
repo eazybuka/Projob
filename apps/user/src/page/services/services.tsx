@@ -84,7 +84,7 @@ function ServicesPage() {
     }
 
     return (
-        <div className="px-2.5 sm:px-4 md:px-6 pb-16 max-w-7xl mx-auto space-y-6">
+        <div className="w-full px-2.5 sm:px-4 md:px-6 pb-16 space-y-6">
             {/* Page Header */}
             <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pt-2">
                 <div>

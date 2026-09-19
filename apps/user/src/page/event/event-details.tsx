@@ -139,7 +139,7 @@ function EventDetailsPage() {
     }
 
     return (
-        <div className="w-full pb-20 px-2.5 sm:px-4 md:px-6 max-w-7xl mx-auto">
+        <div className="w-full pb-20 px-2.5 sm:px-4 md:px-6">
             <div className="py-3">
                 <Breadcrumb>
                     <BreadcrumbList>

@@ -480,7 +480,7 @@ export default function SettingsPage() {
         (user?.displayName ? user.displayName.slice(0, 2) : "U");
 
     return (
-        <div className="flex flex-col gap-6 pb-20 max-w-6xl mx-auto px-2.5 sm:px-4 md:px-6">
+        <div className="w-full flex flex-col gap-6 pb-20 px-2.5 sm:px-4 md:px-6">
             <Header
                 leftSide={
                     <div>
