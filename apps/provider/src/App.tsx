@@ -1,21 +1,30 @@
-import { BrowserRouter as Router, Navigate, Outlet, Route, Routes, Link, useNavigate } from "react-router-dom";
-import { Bell } from "lucide-react";
+import { BrowserRouter as Router, Navigate, Outlet, Route, Routes, useNavigate } from "react-router-dom";
+import {
+    Bell,
+    ShieldCheck,
+    ShieldAlert,
+    LogOut,
+    Settings as SettingsIcon,
+    BriefcaseBusiness
+} from "lucide-react";
 import {SignInPage} from "@/pages/auth/sign-in.tsx";
 import SignUpPage from "@/pages/auth/sign-up.tsx";
 import ForgotPasswordPage from "@/pages/auth/forgot-password.tsx";
 import './App.css'
-import { Toaster } from "@/components/ui/sonner.tsx";
+import { Toaster, toast } from "sonner";
 import { SidebarProvider, useSidebar } from "@/components/ui/sidebar.tsx";
 import { AppSidebar } from "@/components/ui/app-sidebar.tsx";
-import {Suspense, useEffect} from "react";
+import { Suspense, useEffect, useState } from "react";
+import { doc, onSnapshot } from "firebase/firestore";
+import { db } from "@/config/firebase.ts";
 import HomePage from "@/pages/dashboard/home.tsx";
 import VerifyPage from "@/pages/dashboard/verify.tsx";
 import {
     RiMenuLine,
     RiCloseLine,
-    RiMore2Line,
-     RiAddLine, RiGraduationCapFill,  RiCalendar2Fill
+    RiSparklingFill
 } from "react-icons/ri";
+import { FaWallet } from "react-icons/fa";
 import { Button } from "@/components/ui/button.tsx";
 import {
     DropdownMenu,
@@ -71,53 +80,81 @@ import PublicRoute from "@/components/public-route.tsx";
 import {requestNotificationPermission , listenToForegroundMessages} from "@/services/fcmServices.ts";
 import { useProviderBadges } from "@/hooks/use-provider-badges.tsx";
 function DashboardHeader() {
-
-    const { user } = useAuth();
+    const { user, signOut } = useAuth();
     const { notificationsCount } = useProviderBadges();
     const navigate = useNavigate();
 
-    useEffect(() => {
-        if (user?.uid) {
-            // Request notification permission and get FCM token
-            requestNotificationPermission(user.uid);
+    const [walletBalance, setWalletBalance] = useState<number | null>(null);
+    const [userPhoto, setUserPhoto] = useState<string>("");
+    const [userDisplayName, setUserDisplayName] = useState<string>("");
+    const [isVerified, setIsVerified] = useState<boolean>(false);
 
-            // Listen for foreground messages
-            listenToForegroundMessages(navigate);
-        }
-    }, [user]);
+    useEffect(() => {
+        if (!user?.uid) return;
+
+        // Request notification permission and get FCM token
+        requestNotificationPermission(user.uid);
+        listenToForegroundMessages(navigate);
+
+        // Live Wallet balance listener
+        const unsubWallet = onSnapshot(doc(db, "wallets", user.uid), (snap) => {
+            if (snap.exists()) {
+                setWalletBalance(Number(snap.data()?.balance) || 0);
+            } else {
+                setWalletBalance(0);
+            }
+        });
+
+        // User / Provider profile listener
+        const unsubUser = onSnapshot(doc(db, "users", user.uid), (snap) => {
+            if (snap.exists()) {
+                const data = snap.data();
+                setUserDisplayName(data.fullName || data.name || data.displayName || "");
+                if (data.photoURL || data.profileImage) {
+                    setUserPhoto(data.photoURL || data.profileImage);
+                }
+                setIsVerified(Boolean(data.isVerified || data.verified));
+            }
+        });
+
+        return () => {
+            unsubWallet();
+            unsubUser();
+        };
+    }, [user?.uid]);
 
     const { open, toggleSidebar, isMobile } = useSidebar();
     const isActuallyOpen = isMobile ? false : open;
 
-
-    const handleSettingsClick = () => {
-        console.log("Settings clicked");
+    const handleSignOut = async () => {
+        try {
+            await signOut();
+            toast.success("Signed out successfully");
+            navigate("/", { replace: true });
+        } catch (e: any) {
+            console.error("Error signing out:", e);
+            toast.error(e?.message || "Failed to sign out. Please try again.");
+        }
     };
 
-    const handleNotificationsClick = () => {
-        console.log("Notifications clicked");
-    };
-
-    const handleThemeToggle = () => {
-        console.log("Theme toggle clicked");
-    };
-
+    const displayName = userDisplayName || user?.displayName || user?.email?.split("@")[0] || "Partner";
+    const avatarSrc = userPhoto || user?.photoURL || `https://ui-avatars.com/api/?name=${encodeURIComponent(displayName)}&background=FFDB58&color=000&bold=true`;
 
     return (
-        <header className=" fixed  top-0 right-0 left-0 z-40 w-full border-b bg-white/95 backdrop-blur supports-[backdrop-filter]:bg-white/60 shadow-sm">
-            <div className={`flex h-14 items-center justify-between ${isMobile ?'px-4':'px-2' }`}>
-                {/* Left side - Hamburger Menu */}
-                <div className="flex items-center">
+        <header className="fixed top-0 right-0 left-0 z-40 w-full border-b border-slate-200/80 bg-white/90 backdrop-blur-md supports-[backdrop-filter]:bg-white/75 shadow-xs transition-all">
+            <div className={`flex h-16 items-center justify-between ${isMobile ? 'px-4' : 'px-6'}`}>
+                {/* Left side: Hamburger Toggle + Branded Logo */}
+                <div className="flex items-center gap-3">
                     <Button
                         variant="ghost"
                         size="icon"
                         onClick={toggleSidebar}
                         className={`
-                            h-9 w-9 rounded-lg transition-all duration-300 ease-in-out
+                            h-9 w-9 rounded-xl transition-all duration-300 ease-in-out cursor-pointer
                             ${isActuallyOpen
-                            ? 'hover:bg-red-50 text-red-600'
-                            : 'hover:bg-gray-100 text-gray-700'
-                        }
+                                ? 'hover:bg-red-50 text-red-600'
+                                : 'hover:bg-amber-50 text-gray-700 hover:text-amber-700'
+                            }
                         `}
                         aria-label={isActuallyOpen ? "Close sidebar" : "Open sidebar"}
                     >
@@ -127,9 +164,9 @@ function DashboardHeader() {
                                     absolute inset-0 w-5 h-5 
                                     transition-all duration-300 ease-in-out
                                     ${isActuallyOpen
-                                    ? 'opacity-0 rotate-90 scale-75 translate-x-2'
-                                    : 'opacity-100 rotate-0 scale-100 translate-x-0'
-                                }
+                                        ? 'opacity-0 rotate-90 scale-75 translate-x-2'
+                                        : 'opacity-100 rotate-0 scale-100 translate-x-0'
+                                    }
                                 `}
                             />
                             <RiCloseLine
@@ -137,69 +174,144 @@ function DashboardHeader() {
                                     absolute inset-0 w-5 h-5 
                                     transition-all duration-300 ease-in-out
                                     ${isActuallyOpen
-                                    ? 'opacity-100 rotate-0 scale-100 translate-x-0'
-                                    : 'opacity-0 -rotate-90 scale-75 -translate-x-2'
-                                }
+                                        ? 'opacity-100 rotate-0 scale-100 translate-x-0'
+                                        : 'opacity-0 -rotate-90 scale-75 -translate-x-2'
+                                    }
                                 `}
                             />
                         </div>
                     </Button>
 
-                    {/* App Title/Logo - hidden on mobile */}
-                    <h1 className="ml-3 text-lg font-semibold text-gray-800 hidden sm:block">
-                        EasyBuka
-                    </h1>
+                    <div
+                        onClick={() => navigate("/dashboard")}
+                        className="flex items-center gap-2.5 cursor-pointer group select-none"
+                    >
+                        <div className="w-8 h-8 rounded-xl bg-gradient-to-br from-[#FFDB58] via-amber-400 to-yellow-500 flex items-center justify-center shadow-xs group-hover:scale-105 transition-transform duration-200">
+                            <RiSparklingFill className="w-4 h-4 text-gray-950" />
+                        </div>
+                        <div className="flex items-center gap-2">
+                            <span className="text-lg font-extrabold tracking-tight text-gray-900 group-hover:text-amber-600 transition-colors">
+                                EasyBuka
+                            </span>
+                            <span className="hidden sm:inline-block text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-amber-100/80 text-amber-900 border border-amber-200">
+                                Provider
+                            </span>
+                        </div>
+                    </div>
                 </div>
 
-                {/* Right side - notification bell + (mobile) quick-actions menu */}
-                <div className="flex items-center gap-1">
-                    <Link to="/notifications" className="relative" aria-label="Notifications">
-                        <Button variant="ghost" size="icon" className="h-9 w-9 rounded-lg text-gray-700 hover:bg-gray-100">
-                            <Bell className="w-5 h-5" />
-                        </Button>
+                {/* Right side: Live Wallet Pill, Quick link, Notifications & Partner Profile Dropdown */}
+                <div className="flex items-center gap-2.5 sm:gap-4">
+                    {/* Live Wallet Pill */}
+                    <button
+                        onClick={() => navigate("/wallet")}
+                        className="flex items-center gap-2 px-3 sm:px-3.5 py-1.5 rounded-full bg-amber-50/90 hover:bg-amber-100 border border-amber-200/90 text-gray-950 transition-all text-xs sm:text-sm font-semibold cursor-pointer shadow-2xs hover:shadow-xs hover:scale-[1.02] active:scale-[0.98]"
+                        title="View wallet & balance"
+                    >
+                        <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
+                        <FaWallet className="text-amber-600 w-3.5 h-3.5" />
+                        <span className="font-bold">
+                            {walletBalance === null ? "..." : `₦${walletBalance.toLocaleString("en-NG")}`}
+                        </span>
+                    </button>
+
+                    {/* Quick navigation link */}
+                    <button
+                        onClick={() => navigate("/bookings")}
+                        className="hidden md:flex items-center px-3 py-1.5 rounded-lg text-xs font-semibold text-gray-700 hover:text-gray-900 hover:bg-gray-100/80 transition-colors cursor-pointer"
+                    >
+                        My Bookings
+                    </button>
+
+                    {/* Notification Bell */}
+                    <button
+                        onClick={() => navigate("/notifications")}
+                        className="relative p-2 rounded-xl text-gray-700 hover:bg-slate-100 transition-colors cursor-pointer"
+                        aria-label="Notifications"
+                    >
+                        <Bell className="w-4.5 h-4.5" />
                         {notificationsCount > 0 && (
-                            <span className="absolute top-0.5 right-0.5 min-w-[18px] h-[18px] px-1 rounded-full bg-red-500 text-white text-[10px] font-semibold flex items-center justify-center">
+                            <span className="absolute top-1 right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-red-500 text-white text-[10px] font-bold flex items-center justify-center shadow-xs animate-pulse">
                                 {notificationsCount > 9 ? "9+" : notificationsCount}
                             </span>
                         )}
-                    </Link>
-                    {isMobile && (
-                        <DropdownMenu>
-                            <DropdownMenuTrigger asChild>
+                    </button>
 
-                                    <RiMore2Line className="text-gray-700 " size={20} />
+                    {/* Partner Profile Dropdown */}
+                    <DropdownMenu>
+                        <DropdownMenuTrigger asChild>
+                            <button
+                                className="flex items-center gap-2 p-1 sm:px-2.5 sm:py-1.5 rounded-full hover:bg-gray-100 border border-transparent hover:border-gray-200 transition-all cursor-pointer focus:outline-hidden"
+                                aria-label="Partner menu"
+                            >
+                                <div className="relative">
+                                    <img
+                                        src={avatarSrc}
+                                        alt={displayName}
+                                        className="w-8 h-8 rounded-full object-cover ring-2 ring-amber-300"
+                                    />
+                                    <span className="absolute bottom-0 right-0 w-2.5 h-2.5 bg-emerald-500 rounded-full border-2 border-white" />
+                                </div>
+                                <span className="hidden sm:inline text-xs font-bold text-gray-800 max-w-[100px] truncate">
+                                    {displayName}
+                                </span>
+                            </button>
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent align="end" className="w-64 p-2 shadow-xl border border-slate-200/80 rounded-2xl bg-white animate-in fade-in slide-in-from-top-2 duration-150">
+                            <div className="px-3 py-2.5 mb-1.5 bg-gradient-to-r from-amber-50/80 via-yellow-50/60 to-amber-50/40 rounded-xl border border-amber-100">
+                                <div className="flex items-center justify-between gap-2">
+                                    <p className="font-bold text-sm text-gray-950 truncate">{displayName}</p>
+                                    {isVerified ? (
+                                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">
+                                            <ShieldCheck className="w-3 h-3 text-emerald-600" /> Verified
+                                        </span>
+                                    ) : (
+                                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-900 border border-amber-200">
+                                            <ShieldAlert className="w-3 h-3 text-amber-600" /> Pending KYC
+                                        </span>
+                                    )}
+                                </div>
+                                <p className="text-xs text-gray-500 truncate mt-0.5">
+                                    {user?.email}
+                                </p>
+                            </div>
 
-                            </DropdownMenuTrigger>
-                            <DropdownMenuContent align="end" className="w-56">
-                                {/*<DropdownMenuLabel>My Account</DropdownMenuLabel>*/}
+                            <DropdownMenuItem
+                                onClick={() => navigate("/service-provider")}
+                                className="cursor-pointer rounded-xl hover:bg-amber-50/80 py-2.5 text-xs font-medium"
+                            >
+                                <BriefcaseBusiness className="mr-2.5 h-4 w-4 text-blue-600" />
+                                <span>Service Catalog</span>
+                            </DropdownMenuItem>
 
+                            <DropdownMenuItem
+                                onClick={() => navigate("/wallet")}
+                                className="cursor-pointer rounded-xl hover:bg-amber-50/80 py-2.5 text-xs font-medium"
+                            >
+                                <FaWallet className="mr-2.5 h-4 w-4 text-emerald-600" />
+                                <span>Wallet & Payouts</span>
+                            </DropdownMenuItem>
 
-                                <DropdownMenuItem onClick={handleSettingsClick}>
-                                    <RiAddLine className="mr-2 h-4 w-4" />
-                                    <span>Add Service</span>
-                                </DropdownMenuItem>
+                            <DropdownMenuItem
+                                onClick={() => navigate("/settings")}
+                                className="cursor-pointer rounded-xl hover:bg-amber-50/80 py-2.5 text-xs font-medium"
+                            >
+                                <SettingsIcon className="mr-2.5 h-4 w-4 text-gray-600" />
+                                <span>Account Settings</span>
+                            </DropdownMenuItem>
 
-                                <DropdownMenuSeparator />
+                            <DropdownMenuSeparator className="my-1.5" />
 
-                                <DropdownMenuItem onClick={handleNotificationsClick}>
-                                    <RiGraduationCapFill className="mr-2 h-4 w-4" />
-                                    <span>Be a Field Expert</span>
-                                </DropdownMenuItem>
-
-                                <DropdownMenuSeparator />
-
-                                <DropdownMenuItem onClick={handleThemeToggle}>
-                                    <RiCalendar2Fill className="mr-2 h-4 w-4" />
-                                    <span>Host an Event</span>
-                                </DropdownMenuItem>
-
-
-
-                            </DropdownMenuContent>
-                        </DropdownMenu>
-                    )}
+                            <DropdownMenuItem
+                                onClick={handleSignOut}
+                                className="cursor-pointer rounded-xl hover:bg-red-50 text-red-600 py-2.5 text-xs font-semibold"
+                            >
+                                <LogOut className="mr-2.5 h-4 w-4 text-red-600" />
+                                <span>Sign Out</span>
+                            </DropdownMenuItem>
+                        </DropdownMenuContent>
+                    </DropdownMenu>
                 </div>
-
             </div>
         </header>
     );
@@ -210,11 +322,14 @@ function DashboardLayout() {
         <SidebarProvider defaultOpen={false}>
             <AppSidebar />
 
-            <div className="relative w-full min-h-screen">
-                <DashboardHeader />
-                <main className=" w-full mt-20">
-                    <div className="w-full">
+            <div className="relative w-full min-h-screen bg-[#F8F9FA] text-slate-900 flex flex-col transition-colors">
+                {/* Subtle top ambient lighting glow */}
+                <div className="pointer-events-none absolute top-0 left-0 right-0 h-96 ambient-glow-amber opacity-70" />
 
+                <DashboardHeader />
+
+                <main className="relative z-10 w-full flex-1 mt-18 sm:mt-20 pb-12">
+                    <div className="w-full">
                         <Outlet />
                     </div>
                 </main>

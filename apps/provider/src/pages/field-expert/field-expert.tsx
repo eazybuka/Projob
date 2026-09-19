@@ -23,6 +23,10 @@ import {
     Sparkles,
     ChevronRight,
     Star,
+    GraduationCap,
+    TrendingUp,
+    Calendar,
+    Award,
 } from "lucide-react";
 import type { ConsultationBooking } from "../../../interfaces/interfaces.ts";
 
@@ -418,11 +422,11 @@ function FieldExpertPage() {
     // ─── Booked consultation card (accepted client session) ────────────────────
     const renderBookedConsultationCard = (booking: ConsultationBooking) => {
         return (
-            <Card key={booking.id} className="text-md">
-                <CardContent>
-                    <div className="flex flex-col gap-4 justify-start">
+            <Card key={booking.id} className="card-modern hover:shadow-md transition-all">
+                <CardContent className="p-5">
+                    <div className="flex flex-col gap-3 justify-start">
                         <div className="flex items-center gap-3">
-                            <div className="rounded-full overflow-hidden w-12 h-12 bg-gradient-to-br from-amber-100 to-yellow-200 flex items-center justify-center flex-shrink-0">
+                            <div className="rounded-full overflow-hidden w-12 h-12 bg-gradient-to-br from-amber-100 to-yellow-200 ring-2 ring-amber-500/20 flex items-center justify-center flex-shrink-0">
                                 {booking.userProfileImage ? (
                                     <img
                                         src={booking.userProfileImage}
@@ -434,15 +438,15 @@ function FieldExpertPage() {
                                 )}
                             </div>
                             <div className="min-w-0">
-                                <h2 className="text-lg text-start truncate">{booking.userName}</h2>
-                                <p className="text-start text-sm text-gray-600 truncate">
+                                <h2 className="text-base font-bold text-slate-900 truncate">{booking.userName}</h2>
+                                <p className="text-xs font-medium text-slate-500 truncate">
                                     {booking.category || booking.expertiseType}
                                 </p>
                             </div>
                         </div>
 
-                        <div className="flex items-center gap-2 text-sm text-gray-500 capitalize">
-                            <Clock className="w-4 h-4" />
+                        <div className="flex items-center gap-2 text-xs font-medium text-slate-600 bg-slate-50 px-3 py-1.5 rounded-xl border border-slate-100 capitalize">
+                            <Clock className="w-3.5 h-3.5 text-slate-400" />
                             <span>
                                 {[
                                     booking.preferences?.sessionType,
@@ -455,17 +459,17 @@ function FieldExpertPage() {
                             </span>
                         </div>
 
-                        <div className="flex flex-row justify-between items-center gap-2 mt-2">
+                        <div className="flex flex-row justify-between items-center gap-2 mt-1">
                             <Button
                                 variant="outline"
-                                className="border-[#E6C34F] border-1 text-[#E6C34F] flex-1"
+                                className="border-amber-400 text-amber-800 hover:bg-amber-50 flex-1 text-xs font-bold rounded-xl h-9"
                                 onClick={() => openConsultationDetails(booking)}
                             >
                                 Join Now
                             </Button>
                             <Button
                                 variant="default"
-                                className="bg-[#E6C34F] text-white flex-1"
+                                className="bg-[#FFDB58] hover:bg-[#F2CE46] text-slate-950 font-bold flex-1 text-xs rounded-xl h-9 shadow-xs"
                                 onClick={() => openConsultationDetails(booking)}
                             >
                                 View Details
@@ -482,14 +486,14 @@ function FieldExpertPage() {
         return (
             <Card
                 key={booking.id}
-                className="cursor-pointer hover:shadow-md transition-shadow"
+                className="card-modern cursor-pointer hover:border-amber-300/80 hover:shadow-sm transition-all"
                 onClick={() =>
                     navigate(`/bookings/consultations/${booking.requestId || booking.id}`)
                 }
             >
-                <CardContent className="p-4">
+                <CardContent className="p-3.5">
                     <div className="flex items-center gap-3">
-                        <div className="rounded-full overflow-hidden w-10 h-10 bg-gradient-to-br from-amber-100 to-yellow-200 flex items-center justify-center flex-shrink-0">
+                        <div className="rounded-full overflow-hidden w-10 h-10 bg-gradient-to-br from-amber-100 to-yellow-200 ring-1 ring-amber-500/20 flex items-center justify-center flex-shrink-0">
                             {booking.userProfileImage ? (
                                 <img
                                     src={booking.userProfileImage}
@@ -500,11 +504,11 @@ function FieldExpertPage() {
                                 <User className="w-5 h-5 text-amber-600" />
                             )}
                         </div>
-                        <div className="flex-1">
-                            <p className="font-medium">{booking.userName}</p>
-                            <p className="text-sm text-gray-600">{booking.category}</p>
+                        <div className="flex-1 min-w-0">
+                            <p className="font-semibold text-sm text-slate-900 truncate">{booking.userName}</p>
+                            <p className="text-xs text-slate-500 truncate">{booking.category}</p>
                             <div className="flex justify-between items-center mt-1">
-                                <span className="text-xs text-gray-400 capitalize">
+                                <span className="text-[11px] font-medium text-slate-400 capitalize truncate">
                                     {[
                                         booking.preferences?.sessionType,
                                         typeof booking.preferences?.hours === "number"
@@ -514,7 +518,7 @@ function FieldExpertPage() {
                                         .filter(Boolean)
                                         .join(" · ") || "Details pending"}
                                 </span>
-                                <ChevronRight className="w-4 h-4 text-gray-400" />
+                                <ChevronRight className="w-4 h-4 text-slate-400 flex-shrink-0" />
                             </div>
                         </div>
                     </div>
@@ -546,13 +550,13 @@ function FieldExpertPage() {
 
     // ─── Render ────────────────────────────────────────────────────────────────
     return (
-        <div className="w-full">
+        <div className="w-full px-4 lg:px-6 pb-12">
             <Header
                 Title="Field Experts"
                 Buttons={
                     !isVerified ? (
                         <Button
-                            className="bg-[#E6C34F] px-6 py-5"
+                            className="bg-[#FFDB58] hover:bg-[#F2CE46] text-slate-950 font-bold px-6 py-2 rounded-xl shadow-xs"
                             onClick={() => navigate("/field-experts/service-verification")}
                         >
                             Verify Now
@@ -563,16 +567,18 @@ function FieldExpertPage() {
 
             {/* Verification required */}
             {!isVerified ? (
-                <Card className="my-6">
-                    <CardContent className="flex flex-col items-center justify-center py-12 gap-4">
-                        <PackageOpen className="h-16 w-16 text-gray-400" />
-                        <h2 className="text-xl font-semibold">Verification Required</h2>
-                        <p className="text-gray-600 text-center max-w-md">
+                <Card className="card-modern my-6 border-dashed border-2 border-amber-300/80 bg-amber-50/30">
+                    <CardContent className="flex flex-col items-center justify-center py-12 gap-4 text-center">
+                        <div className="w-14 h-14 rounded-2xl bg-amber-500/10 text-amber-600 flex items-center justify-center">
+                            <Award className="h-7 w-7" />
+                        </div>
+                        <h2 className="text-xl font-bold text-slate-900">Verification Required</h2>
+                        <p className="text-slate-600 text-sm max-w-md">
                             You need to verify your expertise before you can start receiving
-                            bookings. Click the "Verify Now" button above to get started.
+                            client bookings and consultation requests.
                         </p>
                         <Button
-                            className="bg-[#E6C34F] mt-4"
+                            className="bg-[#FFDB58] hover:bg-[#F2CE46] text-slate-950 font-bold px-6 py-2.5 rounded-xl shadow-xs mt-2"
                             onClick={() => navigate("/field-experts/service-verification")}
                         >
                             Start Verification
@@ -580,16 +586,17 @@ function FieldExpertPage() {
                     </CardContent>
                 </Card>
             ) : !hasServices ? (
-                <Card className="my-6">
-                    <CardContent className="flex flex-col items-center justify-center py-12 gap-4">
-                        <PackageOpen className="h-16 w-16 text-gray-400" />
-                        <h2 className="text-xl font-semibold">No Expertise Added</h2>
-                        <p className="text-gray-600 text-center max-w-md">
-                            You haven't added any expertise yet. Add expertise to start
-                            receiving bookings.
+                <Card className="card-modern my-6 border-dashed border-2 border-slate-200/80 bg-white/60">
+                    <CardContent className="flex flex-col items-center justify-center py-12 gap-4 text-center">
+                        <div className="w-14 h-14 rounded-2xl bg-amber-500/10 text-amber-600 flex items-center justify-center">
+                            <PackageOpen className="h-7 w-7" />
+                        </div>
+                        <h2 className="text-xl font-bold text-slate-900">No Expertise Added</h2>
+                        <p className="text-slate-600 text-sm max-w-md">
+                            You haven't added any expertise services yet. Add your consulting domains to start receiving client bookings.
                         </p>
                         <Button
-                            className="bg-[#E6C34F] mt-4"
+                            className="bg-[#FFDB58] hover:bg-[#F2CE46] text-slate-950 font-bold px-6 py-2.5 rounded-xl shadow-xs mt-2"
                             onClick={() => navigate("/field-experts/service-verification")}
                         >
                             Add Expertise
@@ -599,99 +606,144 @@ function FieldExpertPage() {
             ) : (
                 <>
                     {/* Stats cards */}
-                    <div className="grid lg:grid-cols-6 md:grid-cols-3 grid-cols-1 gap-3">
-                        <Card>
-                            <CardContent className="flex flex-col gap-2">
-                                <h1 className="text-xs text-start">Consultation Services</h1>
-                                <p className="text-2xl text-start">
+                    <div className="grid lg:grid-cols-6 md:grid-cols-3 grid-cols-2 gap-3.5">
+                        <Card className="card-modern">
+                            <CardContent className="p-4 flex flex-col gap-2">
+                                <div className="flex items-center justify-between">
+                                    <span className="text-xs font-medium text-slate-500">Consultations</span>
+                                    <div className="w-8 h-8 rounded-xl bg-amber-500/10 text-amber-600 flex items-center justify-center">
+                                        <Sparkles className="w-4 h-4" />
+                                    </div>
+                                </div>
+                                <p className="text-2xl font-bold text-slate-900 tracking-tight">
                                     {fieldExpert?.consultations?.length || 0}
                                 </p>
+                                <span className="text-[11px] text-slate-400 font-medium">Offered services</span>
                             </CardContent>
                         </Card>
 
-                        <Link to="/field-experts/courses">
-                            <Card className="h-full hover:border-[#E6C34F] transition-all cursor-pointer">
-                                <CardContent className="flex flex-col gap-2">
-                                    <h1 className="text-xs text-start">Courses</h1>
-                                    <p className="text-2xl text-start font-bold text-gray-900">
+                        <Link to="/field-experts/courses" className="block group">
+                            <Card className="card-modern h-full group-hover:border-amber-400/80 transition-all">
+                                <CardContent className="p-4 flex flex-col gap-2">
+                                    <div className="flex items-center justify-between">
+                                        <span className="text-xs font-medium text-slate-500">Courses</span>
+                                        <div className="w-8 h-8 rounded-xl bg-blue-500/10 text-blue-600 flex items-center justify-center">
+                                            <BookOpen className="w-4 h-4" />
+                                        </div>
+                                    </div>
+                                    <p className="text-2xl font-bold text-slate-900 tracking-tight">
                                         {liveCourseCount}
                                     </p>
-                                    <span className="text-[10px] text-amber-700 font-semibold">Manage &rarr;</span>
+                                    <span className="text-[11px] text-amber-600 font-semibold group-hover:translate-x-0.5 transition-transform inline-flex items-center gap-0.5">
+                                        Manage &rarr;
+                                    </span>
                                 </CardContent>
                             </Card>
                         </Link>
 
-                        <Card>
-                            <CardContent className="flex flex-col gap-2">
-                                <h1 className="text-xs text-start">Amount Earned</h1>
-                                <p className="text-2xl text-start">
-                                    ₦{fieldExpert?.amountEarned || 0}
+                        <Card className="card-modern">
+                            <CardContent className="p-4 flex flex-col gap-2">
+                                <div className="flex items-center justify-between">
+                                    <span className="text-xs font-medium text-slate-500">Amount Earned</span>
+                                    <div className="w-8 h-8 rounded-xl bg-emerald-500/10 text-emerald-600 flex items-center justify-center">
+                                        <TrendingUp className="w-4 h-4" />
+                                    </div>
+                                </div>
+                                <p className="text-2xl font-bold text-emerald-600 tracking-tight">
+                                    ₦{Number(fieldExpert?.amountEarned || 0).toLocaleString()}
                                 </p>
+                                <span className="text-[11px] text-emerald-600/80 font-medium">Consultation rev</span>
                             </CardContent>
                         </Card>
 
-                        <Card>
-                            <CardContent className="flex flex-col gap-2">
-                                <h1 className="text-xs text-start">Upcoming Consultations</h1>
-                                <p className="text-2xl text-start">
-                                    {upcomingConsultations?.length}
+                        <Card className="card-modern">
+                            <CardContent className="p-4 flex flex-col gap-2">
+                                <div className="flex items-center justify-between">
+                                    <span className="text-xs font-medium text-slate-500">Upcoming</span>
+                                    <div className="w-8 h-8 rounded-xl bg-violet-500/10 text-violet-600 flex items-center justify-center">
+                                        <Calendar className="w-4 h-4" />
+                                    </div>
+                                </div>
+                                <p className="text-2xl font-bold text-slate-900 tracking-tight">
+                                    {upcomingConsultations?.length || 0}
                                 </p>
+                                <span className="text-[11px] text-slate-400 font-medium">Scheduled sessions</span>
                             </CardContent>
                         </Card>
 
-                        <Link to="/bookings/grade-candidate">
-                            <Card className="h-full hover:border-[#E6C34F] transition-all cursor-pointer">
-                                <CardContent className="flex flex-col gap-2">
-                                    <h1 className="text-xs text-start">Upcoming Exams</h1>
-                                    <p className="text-2xl text-start font-bold text-gray-900">
+                        <Link to="/bookings/grade-candidate" className="block group">
+                            <Card className="card-modern h-full group-hover:border-amber-400/80 transition-all">
+                                <CardContent className="p-4 flex flex-col gap-2">
+                                    <div className="flex items-center justify-between">
+                                        <span className="text-xs font-medium text-slate-500">Upcoming Exams</span>
+                                        <div className="w-8 h-8 rounded-xl bg-rose-500/10 text-rose-600 flex items-center justify-center">
+                                            <GraduationCap className="w-4 h-4" />
+                                        </div>
+                                    </div>
+                                    <p className="text-2xl font-bold text-slate-900 tracking-tight">
                                         {liveExamsCount}
                                     </p>
-                                    <span className="text-[10px] text-amber-700 font-semibold">Gradebook &rarr;</span>
+                                    <span className="text-[11px] text-amber-600 font-semibold group-hover:translate-x-0.5 transition-transform inline-flex items-center gap-0.5">
+                                        Gradebook &rarr;
+                                    </span>
                                 </CardContent>
                             </Card>
                         </Link>
 
-                        <Card>
-                            <CardContent className="flex flex-col gap-2">
-                                <h1 className="text-xs text-start">Rating</h1>
-                                <p className="text-2xl text-start">
+                        <Card className="card-modern">
+                            <CardContent className="p-4 flex flex-col gap-2">
+                                <div className="flex items-center justify-between">
+                                    <span className="text-xs font-medium text-slate-500">Rating</span>
+                                    <div className="w-8 h-8 rounded-xl bg-amber-500/10 text-amber-500 flex items-center justify-center">
+                                        <Star className="w-4 h-4 fill-amber-400 text-amber-500" />
+                                    </div>
+                                </div>
+                                <p className="text-2xl font-bold text-slate-900 tracking-tight flex items-baseline gap-1">
                                     {fieldExpert?.rating ? fieldExpert.rating.toFixed(1) : "New"}
+                                    {fieldExpert?.rating && <span className="text-xs font-normal text-slate-400">/ 5.0</span>}
                                 </p>
-                                <p className="text-xs text-gray-500">
+                                <span className="text-[11px] text-slate-400 font-medium">
                                     {fieldExpert?.ratingCount || 0} review{fieldExpert?.ratingCount === 1 ? "" : "s"}
-                                </p>
+                                </span>
                             </CardContent>
                         </Card>
                     </div>
 
                     {/* Main content */}
-                    <div className="w-full flex lg:flex-row flex-col gap-2 justify-between items-start py-10">
+                    <div className="w-full flex lg:flex-row flex-col gap-6 justify-between items-start pt-8">
 
-                        <div className="flex flex-col gap-6 w-full flex-[2]">
+                        <div className="flex flex-col gap-8 w-full flex-[2]">
 
                             {/* ── Incoming consultation requests ──────────────── */}
                             <div>
                                 <div className="flex items-center justify-between pb-3">
-                                    <h1 className="text-lg text-start">
-                                        Incoming Requests ({pendingConsultations.length})
-                                    </h1>
+                                    <div>
+                                        <h2 className="text-base font-bold text-slate-900">
+                                            Incoming Requests ({pendingConsultations.length})
+                                        </h2>
+                                        <p className="text-xs text-slate-500">
+                                            New consultation requests awaiting your response
+                                        </p>
+                                    </div>
                                     {pendingConsultations.length > 0 && (
                                         <Link
                                             to="/field-experts/consultations?tab=incoming"
-                                            className="text-sm text-[#CCAB46]"
+                                            className="text-xs font-semibold text-amber-700 hover:text-amber-800"
                                         >
-                                            View All
+                                            View All &rarr;
                                         </Link>
                                     )}
                                 </div>
 
                                 {pendingConsultations.length === 0 ? (
-                                    <Card>
-                                        <CardContent className="flex flex-col items-center justify-center py-8">
-                                            <PackageOpen className="h-12 w-12 text-gray-400 mb-2" />
-                                            <p className="text-gray-600">No incoming requests</p>
-                                            <p className="text-sm text-gray-500 mt-1">
-                                                New consultation requests will appear here
+                                    <Card className="card-modern border-dashed border-2 border-slate-200/80 bg-white/60">
+                                        <CardContent className="flex flex-col items-center justify-center py-10 text-center">
+                                            <div className="w-12 h-12 rounded-2xl bg-amber-500/10 text-amber-600 flex items-center justify-center mb-3">
+                                                <PackageOpen className="h-6 w-6" />
+                                            </div>
+                                            <p className="text-slate-800 font-semibold text-sm">No incoming requests</p>
+                                            <p className="text-xs text-slate-500 mt-1 max-w-xs">
+                                                New client consultation bookings will appear here with instant accept/decline actions.
                                             </p>
                                         </CardContent>
                                     </Card>
@@ -707,34 +759,42 @@ function FieldExpertPage() {
                             {/* ── Consultations (existing) ────────────────────── */}
                             <div>
                                 <div className="flex items-center justify-between pb-3 gap-3">
+                                    <div>
+                                        <h2 className="text-base font-bold text-slate-900">Consultations</h2>
+                                        <p className="text-xs text-slate-500">Active and upcoming client sessions</p>
+                                    </div>
                                     <div className="flex items-center gap-3">
-                                        <h1 className="text-lg text-start">Consultation</h1>
                                         {upcomingConsultations.length > 4 && (
                                             <Link
                                                 to="/field-experts/consultations?tab=upcoming"
-                                                className="text-sm text-[#CCAB46]"
+                                                className="text-xs font-semibold text-amber-700 hover:text-amber-800"
                                             >
                                                 View All
                                             </Link>
                                         )}
+                                        <Button
+                                            className="bg-[#FFDB58] hover:bg-[#F2CE46] text-slate-950 font-bold px-4 py-2 rounded-xl text-xs shadow-xs"
+                                            onClick={() => navigate("/field-experts/create-consultation")}
+                                        >
+                                            Add New Consult
+                                        </Button>
                                     </div>
-                                    <Button
-                                        className="bg-[#E6C34F] lg:px-6 lg:py-5"
-                                        onClick={() => navigate("/field-experts/create-consultation")}
-                                    >
-                                        Add New Consult
-                                    </Button>
                                 </div>
 
                                 {upcomingConsultations.length === 0 ? (
-                                    <Card>
-                                        <CardContent className="flex flex-col items-center justify-center py-8">
-                                            <PackageOpen className="h-12 w-12 text-gray-400 mb-2" />
-                                            <p className="text-gray-600">No upcoming consultation</p>
+                                    <Card className="card-modern border-dashed border-2 border-slate-200/80 bg-white/60">
+                                        <CardContent className="flex flex-col items-center justify-center py-10 text-center">
+                                            <div className="w-12 h-12 rounded-2xl bg-amber-500/10 text-amber-600 flex items-center justify-center mb-3">
+                                                <Calendar className="h-6 w-6" />
+                                            </div>
+                                            <p className="text-slate-800 font-semibold text-sm">No upcoming consultations</p>
+                                            <p className="text-xs text-slate-500 mt-1 max-w-xs">
+                                                Accepted consultations will appear here with direct session links.
+                                            </p>
                                         </CardContent>
                                     </Card>
                                 ) : (
-                                    <div className="grid lg:grid-cols-2 grid-cols-1 gap-3">
+                                    <div className="grid lg:grid-cols-2 grid-cols-1 gap-3.5">
                                         {upcomingConsultations.slice(0, 4).map((booking) =>
                                             renderBookedConsultationCard(booking)
                                         )}
@@ -746,23 +806,23 @@ function FieldExpertPage() {
                             <div>
                                 <div className="flex flex-row items-center justify-between py-2">
                                     <div>
-                                        <h1 className="text-lg font-bold text-start text-gray-900">
+                                        <h2 className="text-base font-bold text-slate-900">
                                             My Courses ({liveCourseCount})
-                                        </h1>
-                                        <p className="text-xs text-gray-500">
+                                        </h2>
+                                        <p className="text-xs text-slate-500">
                                             Manage modules, video lessons, and student exams.
                                         </p>
                                     </div>
                                     <div className="flex items-center gap-2">
                                         <Button
                                             variant="outline"
-                                            className="text-xs font-semibold border-slate-300"
+                                            className="text-xs font-semibold border-slate-300 rounded-xl"
                                             onClick={() => navigate("/bookings/grade-candidate")}
                                         >
                                             Gradebook
                                         </Button>
                                         <Button
-                                            className="bg-[#E6C34F] text-gray-950 font-bold px-4 py-2 hover:bg-yellow-400 shadow-sm"
+                                            className="bg-[#FFDB58] hover:bg-[#F2CE46] text-slate-950 font-bold px-4 py-2 rounded-xl text-xs shadow-xs"
                                             onClick={() =>
                                                 navigate(
                                                     "/field-experts/service-verification/upload-course"
@@ -775,11 +835,13 @@ function FieldExpertPage() {
                                 </div>
 
                                 {recentCourses.length === 0 ? (
-                                    <Card className="mt-3 border-dashed border-2 bg-slate-50/50">
-                                        <CardContent className="flex flex-col items-center justify-center py-8">
-                                            <PackageOpen className="h-10 w-10 text-gray-400 mb-2" />
-                                            <p className="text-gray-700 font-medium">No courses published yet</p>
-                                            <p className="text-xs text-gray-500 mt-1 max-w-sm text-center">
+                                    <Card className="card-modern mt-3 border-dashed border-2 border-slate-200/80 bg-white/60">
+                                        <CardContent className="flex flex-col items-center justify-center py-10 text-center">
+                                            <div className="w-12 h-12 rounded-2xl bg-amber-500/10 text-amber-600 flex items-center justify-center mb-3">
+                                                <BookOpen className="h-6 w-6" />
+                                            </div>
+                                            <p className="text-slate-800 font-semibold text-sm">No courses published yet</p>
+                                            <p className="text-xs text-slate-500 mt-1 max-w-sm">
                                                 Create your first course to start teaching learners, issuing certifications, and scheduling exams.
                                             </p>
                                         </CardContent>
@@ -789,29 +851,31 @@ function FieldExpertPage() {
                                         {recentCourses.slice(0, 4).map((c: any) => (
                                             <Card
                                                 key={c.id}
-                                                className="hover:border-amber-400 hover:shadow-sm transition-all cursor-pointer overflow-hidden border"
+                                                className="card-modern hover:border-amber-400/80 hover:shadow-md transition-all cursor-pointer overflow-hidden"
                                                 onClick={() => navigate(`/field-experts/course-details/${c.id}`)}
                                             >
                                                 <CardContent className="p-4 flex flex-col justify-between h-full">
                                                     <div>
                                                         <div className="flex items-center justify-between mb-1.5">
-                                                            <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-amber-100 text-amber-800">
+                                                            <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-md bg-amber-500/10 text-amber-800 border border-amber-500/20">
                                                                 {c.category || "Course"}
                                                             </span>
-                                                            <span className="text-xs font-bold text-gray-900">
+                                                            <span className="text-xs font-bold text-slate-900">
                                                                 ₦{Number(c.price || 0).toLocaleString()}
                                                             </span>
                                                         </div>
-                                                        <h3 className="font-bold text-sm text-gray-900 line-clamp-1">
+                                                        <h3 className="font-bold text-sm text-slate-900 line-clamp-1">
                                                             {c.title}
                                                         </h3>
-                                                        <p className="text-xs text-gray-500 line-clamp-2 mt-1">
+                                                        <p className="text-xs text-slate-500 line-clamp-2 mt-1">
                                                             {c.description || "Comprehensive masterclass curriculum"}
                                                         </p>
                                                     </div>
-                                                    <div className="flex items-center justify-between pt-3 mt-3 border-t text-xs text-gray-600">
-                                                        <span>{c.enrolledCount || 0} enrolled</span>
-                                                        <span className="text-amber-600 font-medium">Manage Course &rarr;</span>
+                                                    <div className="flex items-center justify-between pt-3 mt-3 border-t border-slate-100 text-xs text-slate-600">
+                                                        <span className="font-medium">{c.enrolledCount || 0} enrolled</span>
+                                                        <span className="text-amber-600 font-semibold inline-flex items-center gap-0.5">
+                                                            Manage Course &rarr;
+                                                        </span>
                                                     </div>
                                                 </CardContent>
                                             </Card>
@@ -821,71 +885,85 @@ function FieldExpertPage() {
                             </div>
 
                             {/* Scheduling calendar */}
-                            <div className="lg:w-[60%] w-full self-start pt-4">
+                            <div className="w-full self-start pt-2">
                                 <FieldExpertCalendar expertId={expertId} />
                             </div>
                         </div>
 
                         {/* ── Upcoming bookings sidebar (existing) ─────────────── */}
-                        <div className="flex-1 w-full">
-                            <div className="flex items-center justify-between pb-4 pt-6 lg:pt-0">
-                                <h1 className="text-md">Upcoming Bookings</h1>
-                                <Link to="/field-experts/consultations?tab=upcoming" className="text-sm text-[#CCAB46]">
-                                    View All
-                                </Link>
-                            </div>
-
-                            {upcomingConsultations.length === 0 ? (
-                                <Card>
-                                    <CardContent className="flex flex-col items-center justify-center py-8">
-                                        <PackageOpen className="h-12 w-12 text-gray-400 mb-2" />
-                                        <p className="text-gray-600">No upcoming bookings</p>
-                                    </CardContent>
-                                </Card>
-                            ) : (
-                                <div className="flex flex-col gap-3 w-full">
-                                    {upcomingConsultations.slice(0, 5).map((booking) =>
-                                        renderUpcomingConsultationCard(booking)
-                                    )}
+                        <div className="flex-1 w-full flex flex-col gap-6">
+                            <div>
+                                <div className="flex items-center justify-between pb-3">
+                                    <div>
+                                        <h2 className="text-base font-bold text-slate-900">Upcoming Bookings</h2>
+                                        <p className="text-xs text-slate-500">Quick list of next appointments</p>
+                                    </div>
+                                    <Link to="/field-experts/consultations?tab=upcoming" className="text-xs font-semibold text-amber-700 hover:text-amber-800">
+                                        View All &rarr;
+                                    </Link>
                                 </div>
-                            )}
+
+                                {upcomingConsultations.length === 0 ? (
+                                    <Card className="card-modern border-dashed border-2 border-slate-200/80 bg-white/60">
+                                        <CardContent className="flex flex-col items-center justify-center py-8 text-center">
+                                            <div className="w-10 h-10 rounded-xl bg-slate-100 text-slate-400 flex items-center justify-center mb-2">
+                                                <PackageOpen className="h-5 w-5" />
+                                            </div>
+                                            <p className="text-xs font-medium text-slate-600">No upcoming bookings</p>
+                                        </CardContent>
+                                    </Card>
+                                ) : (
+                                    <div className="flex flex-col gap-3 w-full">
+                                        {upcomingConsultations.slice(0, 5).map((booking) =>
+                                            renderUpcomingConsultationCard(booking)
+                                        )}
+                                    </div>
+                                )}
+                            </div>
 
                             {/* ── Client reviews ───────────────────────────────── */}
-                            <div className="flex items-center justify-between pb-4 pt-6">
-                                <h1 className="text-md">Client Reviews</h1>
-                            </div>
+                            <div>
+                                <div className="flex items-center justify-between pb-3">
+                                    <div>
+                                        <h2 className="text-base font-bold text-slate-900">Client Reviews</h2>
+                                        <p className="text-xs text-slate-500">Verified feedback from learners</p>
+                                    </div>
+                                </div>
 
-                            {reviewsLoading ? (
-                                <div className="flex items-center justify-center py-8">
-                                    <Loader2 className="h-6 w-6 animate-spin text-[#E6C34F]" />
-                                </div>
-                            ) : reviews.length === 0 ? (
-                                <Card>
-                                    <CardContent className="flex flex-col items-center justify-center py-8">
-                                        <PackageOpen className="h-12 w-12 text-gray-400 mb-2" />
-                                        <p className="text-gray-600">No reviews yet</p>
-                                        <p className="text-sm text-gray-500 mt-1 text-center">
-                                            Client ratings from completed consultations will appear here
-                                        </p>
-                                    </CardContent>
-                                </Card>
-                            ) : (
-                                <div className="flex flex-col gap-3 w-full">
-                                    {reviews.map((r) => (
-                                        <Card key={r.id}>
-                                            <CardContent className="p-4">
-                                                <div className="flex items-center justify-between mb-1.5">
-                                                    <p className="font-medium text-sm">{r.userName}</p>
-                                                    <ReviewStars rating={r.rating} />
-                                                </div>
-                                                {r.comment && (
-                                                    <p className="text-sm text-gray-600">{r.comment}</p>
-                                                )}
-                                            </CardContent>
-                                        </Card>
-                                    ))}
-                                </div>
-                            )}
+                                {reviewsLoading ? (
+                                    <div className="flex items-center justify-center py-8">
+                                        <Loader2 className="h-6 w-6 animate-spin text-amber-500" />
+                                    </div>
+                                ) : reviews.length === 0 ? (
+                                    <Card className="card-modern border-dashed border-2 border-slate-200/80 bg-white/60">
+                                        <CardContent className="flex flex-col items-center justify-center py-8 text-center">
+                                            <div className="w-10 h-10 rounded-xl bg-amber-500/10 text-amber-600 flex items-center justify-center mb-2">
+                                                <Star className="h-5 w-5" />
+                                            </div>
+                                            <p className="text-xs font-semibold text-slate-800">No reviews yet</p>
+                                            <p className="text-[11px] text-slate-500 mt-1 max-w-xs">
+                                                Client ratings from completed consultations will appear here.
+                                            </p>
+                                        </CardContent>
+                                    </Card>
+                                ) : (
+                                    <div className="flex flex-col gap-3 w-full">
+                                        {reviews.map((r) => (
+                                            <Card key={r.id} className="card-modern">
+                                                <CardContent className="p-4">
+                                                    <div className="flex items-center justify-between mb-1.5">
+                                                        <p className="font-semibold text-sm text-slate-900">{r.userName}</p>
+                                                        <ReviewStars rating={r.rating} />
+                                                    </div>
+                                                    {r.comment && (
+                                                        <p className="text-xs text-slate-600 leading-relaxed">{r.comment}</p>
+                                                    )}
+                                                </CardContent>
+                                            </Card>
+                                        ))}
+                                    </div>
+                                )}
+                            </div>
                         </div>
                     </div>
                 </>

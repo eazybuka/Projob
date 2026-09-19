@@ -9,7 +9,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { DataTable } from "@/components/ui/table.tsx";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { useServicesColumns, useConsultationColumns, useCoursesColumns } from "@/lib/table/columns.tsx";
-import { X } from "lucide-react";
+import { X, Calendar, Clock, CheckCircle2, Package, AlertCircle } from "lucide-react";
 
 export interface Order {
     id: string;
@@ -136,59 +136,94 @@ function OrdersPage() {
     };
 
     return (
-        <div className="overflow-x-hidden">
+        <div className="w-full px-4 lg:px-6 pb-12 overflow-x-hidden">
             <Header
                 Title="My Orders"
                 Buttons={
-                    <Button className="px-5 py-5 border-[#FFDB58] border-2 text-[#FFDB58]" variant="outline">
-                        Book a Service
+                    <Button
+                        className="bg-[#FFDB58] hover:bg-[#F2CE46] text-slate-950 font-bold px-5 py-2.5 rounded-xl shadow-xs transition-all flex items-center gap-2"
+                        onClick={() => navigate("/service-provider")}
+                    >
+                        <Calendar className="w-4 h-4" /> Provider Services
                     </Button>
                 }
             />
 
             {/* Disputed orders need the provider's attention — surface them up top. */}
             {disputed.length > 0 && (
-                <div className="mb-4 flex items-center gap-3 rounded-md border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800 lg:w-[75%]">
-                    <span className="font-medium">
-                        {disputed.length} order{disputed.length > 1 ? "s" : ""} reported a problem.
-                    </span>
-                    <span className="text-red-700/80">Open the order to see what the client said.</span>
+                <div className="mb-6 flex items-center gap-3 rounded-2xl border border-amber-300 bg-amber-50/80 p-4 text-sm text-amber-900 shadow-xs">
+                    <AlertCircle className="w-5 h-5 text-amber-600 flex-shrink-0" />
+                    <div>
+                        <span className="font-bold">
+                            {disputed.length} order{disputed.length > 1 ? "s" : ""} reported a problem.
+                        </span>
+                        <span className="text-amber-800 ml-1">Open the order to review client feedback and resolve.</span>
+                    </div>
                 </div>
             )}
 
-            {/* Cards — same layout as BookingsPage */}
-            <div className="grid lg:grid-cols-3 md:grid-cols-2 grid-cols-1 gap-4 lg:w-[75%]">
-                <Card>
-                    <CardContent className="flex flex-col gap-3 justify-start items-start">
-                        <p className="text-sm">All Orders</p>
-                        <p className="text-2xl">{loading ? "—" : orders.length}</p>
+            {/* KPI Stat Cards */}
+            <div className="grid lg:grid-cols-3 md:grid-cols-3 grid-cols-1 gap-4">
+                <Card className="card-modern">
+                    <CardContent className="flex flex-col gap-2 p-5">
+                        <div className="flex items-center justify-between">
+                            <span className="text-xs font-medium text-slate-500">All Orders</span>
+                            <div className="w-8 h-8 rounded-xl bg-blue-500/10 text-blue-600 flex items-center justify-center">
+                                <Package className="w-4 h-4" />
+                            </div>
+                        </div>
+                        <p className="text-2xl font-bold text-slate-900 tracking-tight">
+                            {loading ? "—" : orders.length}
+                        </p>
+                        <span className="text-[11px] text-slate-400 font-medium">Lifetime bookings</span>
                     </CardContent>
                 </Card>
-                <Card>
-                    <CardContent className="flex flex-col gap-3 justify-start items-start">
-                        <p className="text-sm">Upcoming Orders</p>
-                        <p className="text-2xl">{loading ? "—" : upcoming.length}</p>
+
+                <Card className="card-modern">
+                    <CardContent className="flex flex-col gap-2 p-5">
+                        <div className="flex items-center justify-between">
+                            <span className="text-xs font-medium text-slate-500">Upcoming Orders</span>
+                            <div className="w-8 h-8 rounded-xl bg-amber-500/10 text-amber-600 flex items-center justify-center">
+                                <Clock className="w-4 h-4" />
+                            </div>
+                        </div>
+                        <p className="text-2xl font-bold text-amber-600 tracking-tight">
+                            {loading ? "—" : upcoming.length}
+                        </p>
+                        <span className="text-[11px] text-slate-400 font-medium">In-progress or scheduled</span>
                     </CardContent>
                 </Card>
-                <Card>
-                    <CardContent className="flex flex-col gap-3 justify-start items-start">
-                        <p className="text-sm">Past Orders</p>
-                        <p className="text-2xl">{loading ? "—" : past.length}</p>
+
+                <Card className="card-modern">
+                    <CardContent className="flex flex-col gap-2 p-5">
+                        <div className="flex items-center justify-between">
+                            <span className="text-xs font-medium text-slate-500">Past Orders</span>
+                            <div className="w-8 h-8 rounded-xl bg-emerald-500/10 text-emerald-600 flex items-center justify-center">
+                                <CheckCircle2 className="w-4 h-4" />
+                            </div>
+                        </div>
+                        <p className="text-2xl font-bold text-slate-700 tracking-tight">
+                            {loading ? "—" : past.length}
+                        </p>
+                        <span className="text-[11px] text-slate-400 font-medium">Completed & settled</span>
                     </CardContent>
                 </Card>
             </div>
 
             {/* Table — same tab structure as BookingsPage */}
-            <div className="pt-20 overflow-hidden">
+            <div className="pt-8 overflow-hidden">
                 <div className="flex flex-wrap items-center gap-3 mb-4">
-                    <h1 className="text-start text-2xl">Orders</h1>
+                    <div>
+                        <h2 className="text-base font-bold text-slate-900">Order Management</h2>
+                        <p className="text-xs text-slate-500">Track and fulfill client bookings across services, consultations, and courses</p>
+                    </div>
                     {dateFilterLabel && (
-                        <span className="inline-flex items-center gap-2 rounded-full bg-[#FFDB58]/20 border border-[#FFDB58] px-3 py-1 text-sm text-gray-800">
+                        <span className="inline-flex items-center gap-2 rounded-full bg-amber-100 border border-amber-300 px-3 py-1 text-xs font-bold text-amber-900 shadow-2xs">
                             Services on {dateFilterLabel}
                             <button
                                 type="button"
                                 onClick={clearDateFilter}
-                                className="rounded-full p-0.5 hover:bg-[#FFDB58]/40 transition-colors"
+                                className="rounded-full p-0.5 hover:bg-amber-200 transition-colors"
                                 aria-label="Clear date filter"
                             >
                                 <X className="h-3.5 w-3.5" />
@@ -196,49 +231,58 @@ function OrdersPage() {
                         </span>
                     )}
                 </div>
-                <Tabs defaultValue="services" className="">
-                    <TabsList>
-                        <TabsTrigger value="services">Services</TabsTrigger>
-                        <TabsTrigger value="consultations">Consultations</TabsTrigger>
-                        <TabsTrigger value="courses">Courses</TabsTrigger>
-                    </TabsList>
 
-                    <TabsContent value="services">
-                        <DataTable
-                            data={serviceOrders}
-                            columns={useServicesColumns()}
-                            searchPlaceholder="Search services, names, or status..."
-                            pageSize={5}
-                            enableActions={true}
-                            onView={(row) => handleView(row, "services")}
-                            className="mb-8 w-full"
-                        />
-                    </TabsContent>
+                <div className="card-modern p-4 lg:p-6 bg-white/90">
+                    <Tabs defaultValue="services" className="w-full">
+                        <TabsList className="bg-slate-100 p-1 rounded-xl mb-4">
+                            <TabsTrigger value="services" className="rounded-lg text-xs font-bold data-[state=active]:bg-white data-[state=active]:text-slate-900 data-[state=active]:shadow-2xs">
+                                Services ({serviceOrders.length})
+                            </TabsTrigger>
+                            <TabsTrigger value="consultations" className="rounded-lg text-xs font-bold data-[state=active]:bg-white data-[state=active]:text-slate-900 data-[state=active]:shadow-2xs">
+                                Consultations ({consultationOrders.length})
+                            </TabsTrigger>
+                            <TabsTrigger value="courses" className="rounded-lg text-xs font-bold data-[state=active]:bg-white data-[state=active]:text-slate-900 data-[state=active]:shadow-2xs">
+                                Courses ({courseOrders.length})
+                            </TabsTrigger>
+                        </TabsList>
 
-                    <TabsContent value="consultations">
-                        <DataTable
-                            data={consultationOrders}
-                            columns={useConsultationColumns()}
-                            searchPlaceholder="Search consultations, or status..."
-                            pageSize={5}
-                            enableActions={true}
-                            onView={(row) => handleView(row, "consultations")}
-                            className="mb-8 w-full"
-                        />
-                    </TabsContent>
+                        <TabsContent value="services">
+                            <DataTable
+                                data={serviceOrders}
+                                columns={useServicesColumns()}
+                                searchPlaceholder="Search services, names, or status..."
+                                pageSize={5}
+                                enableActions={true}
+                                onView={(row) => handleView(row, "services")}
+                                className="w-full"
+                            />
+                        </TabsContent>
 
-                    <TabsContent value="courses">
-                        <DataTable
-                            data={courseOrders}
-                            columns={useCoursesColumns()}
-                            searchPlaceholder="Search courses, or status..."
-                            pageSize={5}
-                            enableActions={true}
-                            onView={(row) => handleView(row, "course")}
-                            className="mb-8 w-full"
-                        />
-                    </TabsContent>
-                </Tabs>
+                        <TabsContent value="consultations">
+                            <DataTable
+                                data={consultationOrders}
+                                columns={useConsultationColumns()}
+                                searchPlaceholder="Search consultations, or status..."
+                                pageSize={5}
+                                enableActions={true}
+                                onView={(row) => handleView(row, "consultations")}
+                                className="w-full"
+                            />
+                        </TabsContent>
+
+                        <TabsContent value="courses">
+                            <DataTable
+                                data={courseOrders}
+                                columns={useCoursesColumns()}
+                                searchPlaceholder="Search courses, or status..."
+                                pageSize={5}
+                                enableActions={true}
+                                onView={(row) => handleView(row, "course")}
+                                className="w-full"
+                            />
+                        </TabsContent>
+                    </Tabs>
+                </div>
             </div>
         </div>
     );

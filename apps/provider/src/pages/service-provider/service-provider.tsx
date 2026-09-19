@@ -6,7 +6,22 @@ import { useState, useEffect } from "react";
 import { useServiceProvider, updateBookingStatus } from "@/hooks/use-service-provider.tsx";
 import { toast } from "sonner";
 import { useAuth } from "@/context/auth-context.tsx";
-import { Loader2, PackageOpen, MapPin, Phone, Clock, Calendar, DollarSign, User, MessageSquare, Navigation, CalendarDays } from "lucide-react";
+import {
+    Loader2,
+    PackageOpen,
+    MapPin,
+    Phone,
+    Clock,
+    Calendar,
+    DollarSign,
+    User,
+    MessageSquare,
+    Navigation,
+    CalendarDays,
+    BriefcaseBusiness,
+    CheckCircle2,
+    Plus
+} from "lucide-react";
 import type { Booking } from "../../../interfaces/interfaces.ts";
 import type { Order } from "@/pages/bookings/bookings.tsx";
 import { ServicesCalendar, type ScheduledService } from "@/components/services-calendar.tsx";
@@ -412,15 +427,14 @@ function ServiceProviderPage() {
     // Check verification status
     const isVerified = service?.verified ?? false;
     const hasServices = service?.verifiedServices && service.verifiedServices.length > 0;
-
     return (
-        <div className="w-full">
+        <div className="w-full px-4 lg:px-6 pb-12">
             <Header
-                Title="Services"
+                Title="Services Management"
                 Buttons={
                     !isVerified ? (
                         <Button
-                            className="bg-[#E6C34F] px-6 py-5"
+                            className="bg-[#FFDB58] hover:bg-amber-400 text-gray-950 font-bold px-5 py-2.5 rounded-xl shadow-xs text-xs sm:text-sm cursor-pointer"
                             onClick={() => navigate('/service-provider/service-verification/select-services')}
                         >
                             Verify Now
@@ -431,101 +445,125 @@ function ServiceProviderPage() {
 
             {/* Show verification prompt if not verified */}
             {!isVerified ? (
-                <Card className="my-6">
-                    <CardContent className="flex flex-col items-center justify-center py-12 gap-4">
-                        <PackageOpen className="h-16 w-16 text-gray-400" />
-                        <h2 className="text-xl font-semibold">Verification Required</h2>
-                        <p className="text-gray-600 text-center max-w-md">
-                            You need to verify your services before you can start receiving bookings.
-                            Click the "Verify Now" button above to get started.
-                        </p>
-                        <Button
-                            className="bg-[#E6C34F] mt-4"
-                            onClick={() => navigate('/service-provider/service-verification/select-services')}
-                        >
-                            Start Verification
-                        </Button>
-                    </CardContent>
-                </Card>
+                <div className="card-modern rounded-2xl my-6 p-8 sm:p-12 text-center border-dashed border-2 border-amber-300/80 bg-gradient-to-r from-amber-50/60 to-yellow-50/40">
+                    <div className="w-14 h-14 rounded-2xl bg-amber-100 text-amber-700 flex items-center justify-center mx-auto mb-4 shadow-2xs">
+                        <PackageOpen className="h-7 w-7 text-amber-600" />
+                    </div>
+                    <h2 className="text-xl font-extrabold text-gray-900">Verification Required</h2>
+                    <p className="text-sm text-gray-600 text-center max-w-md mx-auto mt-2">
+                        You need to verify your identity and service categories before clients can discover your profile and book appointments.
+                    </p>
+                    <Button
+                        className="bg-[#FFDB58] hover:bg-amber-400 text-gray-950 font-bold mt-5 rounded-xl px-6 py-2.5 shadow-xs cursor-pointer"
+                        onClick={() => navigate('/service-provider/service-verification/select-services')}
+                    >
+                        Start Verification
+                    </Button>
+                </div>
             ) : !hasServices ? (
-                <Card className="my-6">
-                    <CardContent className="flex flex-col items-center justify-center py-12 gap-4">
-                        <PackageOpen className="h-16 w-16 text-gray-400" />
-                        <h2 className="text-xl font-semibold">No Services Added</h2>
-                        <p className="text-gray-600 text-center max-w-md">
-                            You haven't added any services yet. Add services to start receiving bookings.
-                        </p>
-                        <Button
-                            className="bg-[#E6C34F] mt-4"
-                            onClick={() => navigate('/service-provider/service-verification/select-services')}
-                        >
-                            Add Services
-                        </Button>
-                    </CardContent>
-                </Card>
+                <div className="card-modern rounded-2xl my-6 p-8 sm:p-12 text-center border-dashed border-2 border-slate-200/80">
+                    <div className="w-14 h-14 rounded-2xl bg-amber-50 text-amber-700 flex items-center justify-center mx-auto mb-4 shadow-2xs">
+                        <PackageOpen className="h-7 w-7 text-amber-600" />
+                    </div>
+                    <h2 className="text-xl font-extrabold text-gray-900">No Services Added Yet</h2>
+                    <p className="text-sm text-gray-600 text-center max-w-md mx-auto mt-2">
+                        You haven't added any services yet. Set your categories, rates, and availability to start receiving job leads.
+                    </p>
+                    <Button
+                        className="bg-[#FFDB58] hover:bg-amber-400 text-gray-950 font-bold mt-5 rounded-xl px-6 py-2.5 shadow-xs cursor-pointer"
+                        onClick={() => navigate('/service-provider/service-verification/select-services')}
+                    >
+                        Add Services
+                    </Button>
+                </div>
             ) : (
                 // Verified and has services - Show dashboard
                 <>
-                    {/* Stats Cards */}
-                    <div className="grid lg:grid-cols-4 md:grid-cols-3 grid-cols-1 gap-3">
-                        <Card>
-                            <CardContent className="flex flex-col gap-2">
-                                <h1 className="text-xs text-start">Verified Services</h1>
-                                <p className="text-2xl text-start">{service?.verifiedServices?.length || 0}</p>
-                            </CardContent>
-                        </Card>
+                    {/* Modern Stats Cards */}
+                    <div className="grid lg:grid-cols-4 md:grid-cols-2 grid-cols-1 gap-4 my-6">
+                        <div className="card-modern rounded-2xl p-5 flex flex-col justify-between">
+                            <div className="flex items-center justify-between">
+                                <h3 className="text-xs font-semibold text-gray-500 text-start">Verified Services</h3>
+                                <div className="w-9 h-9 rounded-xl bg-amber-100 text-amber-800 flex items-center justify-center shadow-2xs">
+                                    <BriefcaseBusiness className="w-4.5 h-4.5" />
+                                </div>
+                            </div>
+                            <div className="mt-3 text-start">
+                                <p className="text-2xl sm:text-3xl font-extrabold text-gray-900">{service?.verifiedServices?.length || 0}</p>
+                                <span className="text-[11px] font-semibold text-amber-700 mt-1 block">Active catalog listings</span>
+                            </div>
+                        </div>
 
-                        <Card>
-                            <CardContent className="flex flex-col gap-2">
-                                <h1 className="text-xs text-start">Amount Earned</h1>
-                                <p className="text-2xl text-start">₦{service?.amountEarned?.toLocaleString() || 0}</p>
-                            </CardContent>
-                        </Card>
+                        <div className="card-modern rounded-2xl p-5 flex flex-col justify-between">
+                            <div className="flex items-center justify-between">
+                                <h3 className="text-xs font-semibold text-gray-500 text-start">Amount Earned</h3>
+                                <div className="w-9 h-9 rounded-xl bg-emerald-100 text-emerald-700 flex items-center justify-center shadow-2xs">
+                                    <DollarSign className="w-4.5 h-4.5" />
+                                </div>
+                            </div>
+                            <div className="mt-3 text-start">
+                                <p className="text-2xl sm:text-3xl font-extrabold text-gray-900">₦{service?.amountEarned?.toLocaleString() || 0}</p>
+                                <span className="text-[11px] font-semibold text-emerald-700 mt-1 block">Total payouts settled</span>
+                            </div>
+                        </div>
 
-                        <Card>
-                            <CardContent className="flex flex-col gap-2">
-                                <h1 className="text-xs text-start">Upcoming Bookings</h1>
-                                <p className="text-2xl text-start">{upcomingOrders.length}</p>
-                            </CardContent>
-                        </Card>
+                        <div className="card-modern rounded-2xl p-5 flex flex-col justify-between">
+                            <div className="flex items-center justify-between">
+                                <h3 className="text-xs font-semibold text-gray-500 text-start">Upcoming Bookings</h3>
+                                <div className="w-9 h-9 rounded-xl bg-blue-100 text-blue-700 flex items-center justify-center shadow-2xs">
+                                    <Clock className="w-4.5 h-4.5" />
+                                </div>
+                            </div>
+                            <div className="mt-3 text-start">
+                                <p className="text-2xl sm:text-3xl font-extrabold text-gray-900">{upcomingOrders.length}</p>
+                                <span className="text-[11px] font-semibold text-blue-700 mt-1 block">Confirmed client jobs</span>
+                            </div>
+                        </div>
 
-                        <Card>
-                            <CardContent className="flex flex-col gap-2">
-                                <h1 className="text-xs text-start">Completed Bookings</h1>
-                                <p className="text-2xl text-start">{service?.completedBookingsCount || 0}</p>
-                            </CardContent>
-                        </Card>
+                        <div className="card-modern rounded-2xl p-5 flex flex-col justify-between">
+                            <div className="flex items-center justify-between">
+                                <h3 className="text-xs font-semibold text-gray-500 text-start">Completed Bookings</h3>
+                                <div className="w-9 h-9 rounded-xl bg-violet-100 text-violet-700 flex items-center justify-center shadow-2xs">
+                                    <CheckCircle2 className="w-4.5 h-4.5" />
+                                </div>
+                            </div>
+                            <div className="mt-3 text-start">
+                                <p className="text-2xl sm:text-3xl font-extrabold text-gray-900">{service?.completedBookingsCount || 0}</p>
+                                <span className="text-[11px] font-semibold text-violet-700 mt-1 block">Successfully delivered</span>
+                            </div>
+                        </div>
                     </div>
 
-                    <Button
-                        className="bg-[#E6C34F] px-6 py-5 flex my-6"
-                        onClick={() => navigate('/service-provider/service-verification/select-services')}
-                    >
-                        Add service
-                    </Button>
+                    <div className="flex items-center justify-between my-6">
+                        <Button
+                            className="bg-[#FFDB58] hover:bg-amber-400 text-gray-950 font-bold px-5 py-2.5 rounded-xl shadow-xs text-xs sm:text-sm flex items-center gap-2 cursor-pointer"
+                            onClick={() => navigate('/service-provider/service-verification/select-services')}
+                        >
+                            <Plus className="w-4 h-4" />
+                            <span>Add New Service</span>
+                        </Button>
+                    </div>
 
-                    {/* Service Schedule — calendar of upcoming, confirmed jobs.
-                        The card hugs the calendar (w-fit) and floats with a
-                        golden-tinted shadow for depth; content is left-aligned. */}
-                    <Card className="my-6 w-fit max-w-full border-[#E6C34F]/30 shadow-[0_18px_40px_-16px_rgba(230,195,79,0.55)] transition-transform duration-300 hover:-translate-y-0.5">
-                        <CardContent className="p-6">
+                    {/* Service Schedule — calendar of upcoming, confirmed jobs */}
+                    <div className="card-modern rounded-2xl my-6 w-fit max-w-full border border-slate-200/90 shadow-sm transition-all hover:shadow-md">
+                        <div className="p-6">
                             <div className="flex items-start gap-3 mb-6 text-left">
-                                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-[#F5D97B] to-[#D9B33C] shadow-inner">
-                                    <CalendarDays className="h-5 w-5 text-white drop-shadow-sm" />
+                                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-amber-400 to-yellow-500 shadow-2xs">
+                                    <CalendarDays className="h-5 w-5 text-gray-950" />
                                 </div>
                                 <div className="text-left">
-                                    <h2 className="text-lg font-semibold text-gray-900 text-left">Service Schedule</h2>
-                                    <p className="text-sm text-gray-500 text-left max-w-xs">
-                                        Days you have upcoming services. Hover a date for a summary, click to open it.
+                                    <h2 className="text-lg font-extrabold text-gray-900 text-left">Service Schedule</h2>
+                                    <p className="text-xs text-gray-500 text-left max-w-xs">
+                                        Days you have scheduled bookings. Click a date to jump to its jobs.
                                     </p>
                                 </div>
                             </div>
 
                             {scheduledServices.length === 0 ? (
-                                <div className="flex flex-col items-start justify-center py-10 text-left">
-                                    <CalendarDays className="h-12 w-12 text-gray-300 mb-2" />
-                                    <p className="text-gray-600">No scheduled services yet</p>
-                                    <p className="text-sm text-gray-500 mt-1">
+                                <div className="flex flex-col items-start justify-center py-8 text-left">
+                                    <CalendarDays className="h-10 w-10 text-gray-300 mb-2" />
+                                    <p className="text-sm font-semibold text-gray-700">No scheduled services yet</p>
+                                    <p className="text-xs text-gray-500 mt-0.5">
                                         Confirmed bookings will show up on this calendar
                                     </p>
                                 </div>
@@ -534,35 +572,32 @@ function ServiceProviderPage() {
                                     services={scheduledServices}
                                     onSelectService={(s) => navigate(`/bookings/services/${s.id}`)}
                                     onSelectDay={(date) => {
-                                        // Local YYYY-MM-DD so the bookings list filters to this exact day.
                                         const key = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
                                         navigate(`/bookings?date=${key}`);
                                     }}
                                 />
                             )}
-                        </CardContent>
-                    </Card>
+                        </div>
+                    </div>
 
                     {/* Bookings Section */}
-                    <div className="w-full flex lg:flex-row flex-col gap-6 justify-between items-start py-10">
+                    <div className="w-full flex lg:flex-row flex-col gap-6 justify-between items-start py-8">
                         {/* Incoming Bookings */}
                         <div className="w-full lg:flex-[2]">
                             <div className="flex items-center justify-between mb-4">
-                                <h1 className="text-lg font-semibold">
+                                <h3 className="text-lg font-extrabold text-gray-900">
                                     Incoming Bookings ({liveIncomingBookings.length})
-                                </h1>
+                                </h3>
                             </div>
 
                             {liveIncomingBookings.length === 0 ? (
-                                <Card>
-                                    <CardContent className="flex flex-col items-center justify-center py-12">
-                                        <PackageOpen className="h-12 w-12 text-gray-400 mb-2" />
-                                        <p className="text-gray-600">No incoming bookings</p>
-                                        <p className="text-sm text-gray-500 mt-1">
-                                            New booking requests will appear here
-                                        </p>
-                                    </CardContent>
-                                </Card>
+                                <div className="card-modern rounded-2xl p-8 text-center border-dashed border-2 border-slate-200/80">
+                                    <PackageOpen className="h-10 w-10 text-gray-400 mx-auto mb-2" />
+                                    <p className="text-sm font-bold text-gray-800">No incoming bookings</p>
+                                    <p className="text-xs text-gray-500 mt-1">
+                                        New booking requests from nearby clients will appear here
+                                    </p>
+                                </div>
                             ) : (
                                 <div className="flex flex-col gap-4">
                                     {liveIncomingBookings.map(booking => renderIncomingBookingCard(booking))}
@@ -572,13 +607,13 @@ function ServiceProviderPage() {
 
                         {/* Awaiting payment + Upcoming (paid) */}
                         <div className="w-full lg:flex-1 flex flex-col gap-8">
-                            {/* Awaiting payment — accepted but not yet paid (read only) */}
+                            {/* Awaiting payment */}
                             {awaitingPaymentBookings.length > 0 && (
                                 <div>
                                     <div className="flex items-center justify-between mb-4">
-                                        <h1 className="text-lg font-semibold">
-                                            Awaiting payment ({awaitingPaymentBookings.length})
-                                        </h1>
+                                        <h3 className="text-lg font-extrabold text-gray-900">
+                                            Awaiting Payment ({awaitingPaymentBookings.length})
+                                        </h3>
                                     </div>
                                     <div className="flex flex-col gap-3">
                                         {awaitingPaymentBookings.map(booking => renderAwaitingPaymentCard(booking))}
@@ -586,30 +621,29 @@ function ServiceProviderPage() {
                                 </div>
                             )}
 
-                            {/* Upcoming Bookings — paid, confirmed orders */}
+                            {/* Upcoming Bookings */}
                             <div>
                                 <div className="flex items-center justify-between mb-4">
-                                    <h1 className="text-lg font-semibold">
+                                    <h3 className="text-lg font-extrabold text-gray-900">
                                         Upcoming Bookings ({upcomingOrders.length})
-                                    </h1>
+                                    </h3>
                                     {upcomingOrders.length > 0 && (
                                         <Button
                                             variant="link"
-                                            className="text-[#E6C34F]"
+                                            className="text-amber-700 hover:text-amber-800 text-xs font-bold p-0 h-auto"
                                             onClick={() => navigate('/bookings')}
                                         >
-                                            View all
+                                            View all &rarr;
                                         </Button>
                                     )}
                                 </div>
 
                                 {upcomingOrders.length === 0 ? (
-                                    <Card>
-                                        <CardContent className="flex flex-col items-center justify-center py-12">
-                                            <PackageOpen className="h-12 w-12 text-gray-400 mb-2" />
-                                            <p className="text-gray-600 text-sm">No upcoming bookings</p>
-                                        </CardContent>
-                                    </Card>
+                                    <div className="card-modern rounded-2xl p-8 text-center border-dashed border-2 border-slate-200/80">
+                                        <PackageOpen className="h-10 w-10 text-gray-400 mx-auto mb-2" />
+                                        <p className="text-sm font-bold text-gray-800">No upcoming bookings</p>
+                                        <p className="text-xs text-gray-500 mt-0.5">Paid orders will appear here</p>
+                                    </div>
                                 ) : (
                                     <div className="flex flex-col gap-3">
                                         {upcomingOrders.slice(0, 5).map(order => renderUpcomingOrderCard(order))}

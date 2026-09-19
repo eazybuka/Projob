@@ -20,6 +20,7 @@ vi.mock("@/config/firebase", () => ({ db: {}, functions: {} }));
 vi.mock("firebase/firestore", () => ({
     doc: () => ({}),
     getDoc: h.getDoc,
+    onSnapshot: () => () => {},
 }));
 
 vi.mock("firebase/functions", () => ({
@@ -81,7 +82,7 @@ describe("PaymentSummary", () => {
         expect(screen.getByText("₦1,150")).toBeInTheDocument();
         expect(screen.getByText("₦461")).toBeInTheDocument();
         expect(
-            screen.getByRole("button", { name: /proceed to checkout - ₦6,611/i })
+            screen.getByRole("button", { name: /(proceed to checkout - ₦6,611|pay ₦6,611)/i })
         ).toBeInTheDocument();
     });
 
@@ -117,7 +118,9 @@ describe("PaymentSummary", () => {
         render(<PaymentSummary />);
 
         const user = userEvent.setup();
-        await user.click(await screen.findByRole("button", { name: /proceed to checkout/i }));
+        const paystackOption = await screen.findByText(/cards \/ transfer/i);
+        await user.click(paystackOption);
+        await user.click(await screen.findByRole("button", { name: /pay with paystack/i }));
 
         expect(h.initFn).toHaveBeenCalledTimes(1);
         const payload = h.initFn.mock.calls[0][0] as Record<string, unknown>;

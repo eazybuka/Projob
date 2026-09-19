@@ -1,8 +1,4 @@
 import { useState, useEffect } from "react";
-import {
-    Card,
-    CardContent,
-} from "@/components/ui/card.tsx";
 import { Button } from "@/components/ui/button.tsx";
 import { Calendar } from "@/components/ui/calendar";
 import { Badge } from "@/components/ui/badge.tsx";
@@ -18,6 +14,9 @@ import {
     CheckCircle2,
     XCircle,
     MapPin,
+    Sparkles,
+    ArrowUpRight,
+    Plus
 } from "lucide-react";
 import { useAuth } from "@/context/auth-context.tsx";
 import { useServiceProvider } from "@/hooks/use-service-provider.tsx";
@@ -256,10 +255,10 @@ function HomePage() {
     const agendaItems = getCalendarAgendaItems();
 
     const CalendarWidget = ({ className = "" }: { className?: string }) => (
-        <div className={`bg-white rounded-xl border shadow-md ${className}`}>
+        <div className={`card-modern rounded-2xl overflow-hidden border border-slate-200/90 shadow-sm ${className}`}>
             {/* Tab Header */}
-            <div className="p-4 border-b bg-gradient-to-r from-yellow-50 to-amber-50 rounded-t-xl">
-                <div className="flex space-x-1 bg-white/70 backdrop-blur-sm rounded-lg p-1 border border-yellow-100">
+            <div className="p-4 border-b border-amber-100/60 bg-gradient-to-r from-amber-50/80 via-yellow-50/60 to-amber-50/80">
+                <div className="flex space-x-1 bg-white/80 backdrop-blur-xs rounded-xl p-1 border border-amber-200/60 shadow-2xs">
                     {tabs.map((tab) => {
                         const Icon = tab.icon;
                         const isCurrent = activeTab === tab.id;
@@ -267,10 +266,10 @@ function HomePage() {
                             <button
                                 key={tab.id}
                                 onClick={() => setActiveTab(tab.id as any)}
-                                className={`flex-1 flex items-center justify-center gap-1.5 px-3 py-2 rounded-md text-xs sm:text-sm font-semibold transition-all duration-200 ${
+                                className={`flex-1 flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg text-xs sm:text-sm font-bold transition-all duration-200 cursor-pointer ${
                                     isCurrent
-                                        ? "bg-[#FFDB58] text-gray-950 shadow-sm"
-                                        : "text-gray-600 hover:text-gray-900 hover:bg-white/80"
+                                        ? "bg-[#FFDB58] text-gray-950 shadow-xs"
+                                        : "text-gray-600 hover:text-gray-950 hover:bg-white/60"
                                 }`}
                             >
                                 <Icon size={14} />
@@ -282,33 +281,33 @@ function HomePage() {
             </div>
 
             {/* Calendar Picker */}
-            <div className="p-3">
+            <div className="p-3.5 flex justify-center bg-white">
                 <Calendar
                     mode="single"
                     selected={date}
                     onSelect={setDate}
-                    className="rounded-md w-full [&_.rdp-day_selected]:bg-[#FFDB58] [&_.rdp-day_selected]:text-gray-950 [&_.rdp-day_selected]:font-bold [&_.rdp-day]:hover:bg-[#FFF4D6]"
+                    className="rounded-xl w-full [&_.rdp-day_selected]:bg-[#FFDB58] [&_.rdp-day_selected]:text-gray-950 [&_.rdp-day_selected]:font-bold [&_.rdp-day]:hover:bg-[#FFF4D6] [&_.rdp-day]:rounded-lg"
                     captionLayout="dropdown"
                 />
             </div>
 
             {/* Agenda details for active date */}
             <div className="px-4 pb-4">
-                <div className="bg-gradient-to-br from-yellow-50/60 to-amber-50/60 rounded-lg p-3.5 border border-yellow-100">
+                <div className="bg-gradient-to-br from-amber-50/70 to-yellow-50/40 rounded-xl p-3.5 border border-amber-200/60 shadow-2xs">
                     <div className="flex items-center justify-between mb-2.5">
-                        <h4 className="text-xs sm:text-sm font-bold text-gray-900">
+                        <h4 className="text-xs sm:text-sm font-extrabold text-gray-900">
                             {activeTab === "services" && "Upcoming Services on"}
                             {activeTab === "events" && "Hosted Events on"}
                             {activeTab === "experts" && "Consultations on"}
                             {" "}
                             {selectedCalendarDate.toLocaleDateString("en-US", { month: "short", day: "numeric" })}
                         </h4>
-                        <span className="text-[11px] font-semibold text-amber-700 bg-amber-100/80 px-2 py-0.5 rounded-full">
+                        <span className="text-[11px] font-bold text-amber-900 bg-amber-200/80 px-2.5 py-0.5 rounded-full border border-amber-300/60">
                             {agendaItems.length} {agendaItems.length === 1 ? "item" : "items"}
                         </span>
                     </div>
 
-                    <div className="space-y-2 max-h-52 overflow-y-auto">
+                    <div className="space-y-2 max-h-56 overflow-y-auto pr-0.5">
                         {agendaItems.length > 0 ? (
                             agendaItems.map((item: any) => (
                                 <div
@@ -318,14 +317,17 @@ function HomePage() {
                                         if (activeTab === "events") navigate(`/events/event-details/${item.id}`);
                                         if (activeTab === "experts") navigate(`/bookings/consultations/${item.id}`);
                                     }}
-                                    className="p-2.5 bg-white rounded-lg border border-yellow-100/80 shadow-xs hover:border-amber-300 transition-colors cursor-pointer text-start"
+                                    className="p-3 bg-white rounded-xl border border-amber-200/60 shadow-2xs hover:border-amber-400 hover:shadow-xs transition-all cursor-pointer text-start group"
                                 >
-                                    <p className="text-xs font-bold text-gray-900 truncate">
-                                        {activeTab === "services" && (item.service?.subServiceName || item.service?.serviceName || "Service Job")}
-                                        {activeTab === "events" && (item.title || "Event")}
-                                        {activeTab === "experts" && (item.category || item.expertiseType || "Consultation")}
-                                    </p>
-                                    <p className="text-[11px] text-gray-500 truncate">
+                                    <div className="flex items-center justify-between gap-1">
+                                        <p className="text-xs font-bold text-gray-900 truncate group-hover:text-amber-800 transition-colors">
+                                            {activeTab === "services" && (item.service?.subServiceName || item.service?.serviceName || "Service Job")}
+                                            {activeTab === "events" && (item.title || "Event")}
+                                            {activeTab === "experts" && (item.category || item.expertiseType || "Consultation")}
+                                        </p>
+                                        <ArrowUpRight className="w-3.5 h-3.5 text-gray-400 group-hover:text-amber-600 transition-colors shrink-0" />
+                                    </div>
+                                    <p className="text-[11px] text-gray-500 truncate mt-0.5">
                                         {activeTab === "services" && `Client: ${item.userName || "Client"}`}
                                         {activeTab === "events" && `Venue: ${item.venueName || "Physical / Online"}`}
                                         {activeTab === "experts" && `With: ${item.userName || "Client"}`}
@@ -333,9 +335,12 @@ function HomePage() {
                                 </div>
                             ))
                         ) : (
-                            <p className="text-xs text-gray-500 py-3 text-center">
-                                No appointments scheduled for this date.
-                            </p>
+                            <div className="py-4 text-center">
+                                <CalendarDays className="w-6 h-6 text-amber-400/80 mx-auto mb-1" />
+                                <p className="text-xs text-gray-500">
+                                    No appointments scheduled for this date.
+                                </p>
+                            </div>
                         )}
                     </div>
                 </div>
@@ -345,120 +350,185 @@ function HomePage() {
 
     const displayName = userDoc?.fullName || userDoc?.displayName || user?.displayName || user?.email?.split("@")[0] || "Partner";
 
+    const getGreeting = () => {
+        const hr = new Date().getHours();
+        if (hr < 12) return "Good morning";
+        if (hr < 17) return "Good afternoon";
+        return "Good evening";
+    };
+
     return (
         <div className="px-4 lg:px-6 pb-12">
-            {/* Header Greeting */}
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-6">
-                <div>
-                    <h1 className="text-sm font-medium text-gray-500 text-start">Welcome back,</h1>
-                    <h2 className="text-2xl sm:text-3xl font-bold text-gray-900 text-start flex items-center gap-2">
-                        {displayName}
-                        {isVerified && (
-                            <span title="Verified Provider">
-                                <CheckCircle2 className="w-5 h-5 text-amber-500" />
-                            </span>
-                        )}
-                    </h2>
-                </div>
+            {/* Dynamic Time-Aware Partner Hero Banner */}
+            <div className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-amber-500/15 via-yellow-500/10 to-transparent border border-amber-300/60 p-6 sm:p-8 mb-8 shadow-xs">
+                <div className="ambient-glow-amber pointer-events-none absolute -right-20 -top-20 h-64 w-64 opacity-60 rounded-full blur-3xl" />
 
-                {/* Verification indicator */}
-                {!isVerified && (
-                    <div
-                        onClick={() => navigate("/dashboard/verify")}
-                        className="flex items-center gap-2 px-3 py-1.5 bg-amber-50 border border-amber-300 rounded-lg cursor-pointer hover:bg-amber-100 transition-colors"
-                    >
-                        <ShieldAlert className="w-4 h-4 text-amber-600" />
-                        <span className="text-xs font-semibold text-amber-900">Verification Pending &bull; Complete Now</span>
+                <div className="relative z-10 flex flex-col md:flex-row md:items-center justify-between gap-6">
+                    <div className="space-y-2 text-start">
+                        <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-amber-200/60 border border-amber-300/80 text-amber-950 text-xs font-bold shadow-2xs">
+                            <Sparkles className="w-3.5 h-3.5 text-amber-800" />
+                            <span>EasyBuka Verified Partner Network</span>
+                        </div>
+                        <h1 className="text-2xl sm:text-4xl font-extrabold text-gray-950 tracking-tight flex flex-wrap items-center gap-2.5">
+                            {getGreeting()}, {displayName}!
+                            {isVerified ? (
+                                <span title="Verified Partner" className="inline-flex items-center text-xs font-bold text-emerald-800 bg-emerald-100 border border-emerald-300 px-2.5 py-0.5 rounded-full shadow-2xs">
+                                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 mr-1" />
+                                    Verified
+                                </span>
+                            ) : (
+                                <span
+                                    onClick={() => navigate("/dashboard/verify")}
+                                    title="Pending KYC"
+                                    className="inline-flex items-center text-xs font-bold text-amber-900 bg-amber-100 border border-amber-300 px-2.5 py-0.5 rounded-full cursor-pointer hover:bg-amber-200 transition-colors shadow-2xs"
+                                >
+                                    <ShieldAlert className="w-3.5 h-3.5 text-amber-600 mr-1" />
+                                    KYC Required &bull; Verify Now
+                                </span>
+                            )}
+                        </h1>
+                        <p className="text-sm text-gray-600 max-w-xl">
+                            Manage your active service listings, advisory consultations, ticketed events, and client earnings in one unified workspace.
+                        </p>
                     </div>
-                )}
+
+                    {/* Quick Action Capsules */}
+                    <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+                        <Button
+                            onClick={() => navigate("/service-provider/service-verification/select-services")}
+                            className="bg-[#FFDB58] hover:bg-amber-400 text-gray-950 font-bold px-4 py-2.5 rounded-xl shadow-xs text-xs sm:text-sm flex items-center gap-2 cursor-pointer"
+                        >
+                            <Plus className="w-4 h-4" />
+                            <span>Add Service</span>
+                        </Button>
+                        <Button
+                            onClick={() => navigate("/events/add-event")}
+                            variant="outline"
+                            className="bg-white hover:bg-amber-50/50 text-gray-800 border-amber-300/80 font-bold px-4 py-2.5 rounded-xl shadow-2xs text-xs sm:text-sm flex items-center gap-2 cursor-pointer"
+                        >
+                            <CalendarDays className="w-4 h-4 text-amber-700" />
+                            <span>Host Event</span>
+                        </Button>
+                        <Button
+                            onClick={() => navigate("/wallet")}
+                            variant="outline"
+                            className="bg-white hover:bg-amber-50/50 text-gray-800 border-amber-300/80 font-bold px-4 py-2.5 rounded-xl shadow-2xs text-xs sm:text-sm flex items-center gap-2 cursor-pointer"
+                        >
+                            <Wallet className="w-4 h-4 text-emerald-700" />
+                            <span>Wallet</span>
+                        </Button>
+                    </div>
+                </div>
             </div>
 
             <div className="flex flex-col lg:flex-row justify-between gap-6 w-full">
                 {/* Main Left Content Area */}
                 <div className="flex-1 flex flex-col space-y-8 min-w-0">
-                    {/* 4 Stat Cards */}
-                    <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+                    {/* 4 Elevated Stat Cards */}
+                    <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5 sm:gap-4">
                         {/* 1. Upcoming Consultations */}
-                        <Card
-                            className="cursor-pointer hover:shadow-md hover:border-amber-400 transition-all group"
+                        <div
+                            className="card-modern rounded-2xl p-5 cursor-pointer flex flex-col justify-between group"
                             onClick={() => navigate("/bookings")}
                         >
-                            <CardContent className="p-4 sm:p-5 flex flex-col gap-2">
-                                <div className="flex items-center justify-between">
-                                    <h3 className="text-xs text-start text-gray-500 font-medium">Upcoming Consultation</h3>
-                                    <GraduationCap className="text-amber-500 w-4 h-4 group-hover:scale-110 transition-transform" />
+                            <div className="flex items-center justify-between">
+                                <span className="text-xs font-semibold text-gray-500 text-start">Upcoming Consultation</span>
+                                <div className="w-9 h-9 rounded-xl bg-violet-100 text-violet-700 flex items-center justify-center shadow-2xs group-hover:scale-110 transition-transform">
+                                    <GraduationCap className="w-4.5 h-4.5" />
                                 </div>
-                                <p className="text-2xl text-start font-bold text-gray-900">
+                            </div>
+                            <div className="mt-3 text-start">
+                                <p className="text-2xl sm:text-3xl font-extrabold text-gray-900">
                                     {loadingExpert ? "..." : (incomingConsultations.length + upcomingConsultations.length)}
                                 </p>
-                            </CardContent>
-                        </Card>
+                                <span className="text-[11px] font-semibold text-violet-700 flex items-center gap-1 mt-1">
+                                    Expert advisory <ArrowUpRight className="w-3 h-3 group-hover:translate-x-0.5 transition-transform" />
+                                </span>
+                            </div>
+                        </div>
 
                         {/* 2. Upcoming Events */}
-                        <Card
-                            className="cursor-pointer hover:shadow-md hover:border-amber-400 transition-all group"
+                        <div
+                            className="card-modern rounded-2xl p-5 cursor-pointer flex flex-col justify-between group"
                             onClick={() => navigate("/events")}
                         >
-                            <CardContent className="p-4 sm:p-5 flex flex-col gap-2">
-                                <div className="flex items-center justify-between">
-                                    <h3 className="text-xs text-start text-gray-500 font-medium">Upcoming Events</h3>
-                                    <CalendarDays className="text-amber-500 w-4 h-4 group-hover:scale-110 transition-transform" />
+                            <div className="flex items-center justify-between">
+                                <span className="text-xs font-semibold text-gray-500 text-start">Hosted Events</span>
+                                <div className="w-9 h-9 rounded-xl bg-blue-100 text-blue-700 flex items-center justify-center shadow-2xs group-hover:scale-110 transition-transform">
+                                    <CalendarDays className="w-4.5 h-4.5" />
                                 </div>
-                                <p className="text-2xl text-start font-bold text-gray-900">
+                            </div>
+                            <div className="mt-3 text-start">
+                                <p className="text-2xl sm:text-3xl font-extrabold text-gray-900">
                                     {loadingEvents ? "..." : providerEvents.length}
                                 </p>
-                            </CardContent>
-                        </Card>
+                                <span className="text-[11px] font-semibold text-blue-700 flex items-center gap-1 mt-1">
+                                    Active & hosted <ArrowUpRight className="w-3 h-3 group-hover:translate-x-0.5 transition-transform" />
+                                </span>
+                            </div>
+                        </div>
 
                         {/* 3. Upcoming Services */}
-                        <Card
-                            className="cursor-pointer hover:shadow-md hover:border-amber-400 transition-all group"
+                        <div
+                            className="card-modern rounded-2xl p-5 cursor-pointer flex flex-col justify-between group"
                             onClick={() => navigate("/bookings")}
                         >
-                            <CardContent className="p-4 sm:p-5 flex flex-col gap-2">
-                                <div className="flex items-center justify-between">
-                                    <h3 className="text-xs text-start text-gray-500 font-medium">Upcoming Services</h3>
-                                    <BriefcaseBusiness className="text-amber-500 w-4 h-4 group-hover:scale-110 transition-transform" />
+                            <div className="flex items-center justify-between">
+                                <span className="text-xs font-semibold text-gray-500 text-start">Upcoming Services</span>
+                                <div className="w-9 h-9 rounded-xl bg-amber-100 text-amber-800 flex items-center justify-center shadow-2xs group-hover:scale-110 transition-transform">
+                                    <BriefcaseBusiness className="w-4.5 h-4.5" />
                                 </div>
-                                <p className="text-2xl text-start font-bold text-gray-900">
+                            </div>
+                            <div className="mt-3 text-start">
+                                <p className="text-2xl sm:text-3xl font-extrabold text-gray-900">
                                     {loadingServices ? "..." : upcomingOrders.length}
                                 </p>
-                            </CardContent>
-                        </Card>
+                                <span className="text-[11px] font-semibold text-amber-800 flex items-center gap-1 mt-1">
+                                    Confirmed jobs <ArrowUpRight className="w-3 h-3 group-hover:translate-x-0.5 transition-transform" />
+                                </span>
+                            </div>
+                        </div>
 
                         {/* 4. Wallet Balance */}
-                        <Card
-                            className="cursor-pointer hover:shadow-md hover:border-amber-400 transition-all group"
+                        <div
+                            className="card-modern rounded-2xl p-5 cursor-pointer flex flex-col justify-between group"
                             onClick={() => navigate("/wallet")}
                         >
-                            <CardContent className="p-4 sm:p-5 flex flex-col gap-2">
-                                <div className="flex items-center justify-between">
-                                    <h3 className="text-xs text-start text-gray-500 font-medium">Wallet Balance</h3>
-                                    <Wallet className="text-amber-500 w-4 h-4 group-hover:scale-110 transition-transform" />
+                            <div className="flex items-center justify-between">
+                                <span className="text-xs font-semibold text-gray-500 text-start">Wallet Balance</span>
+                                <div className="w-9 h-9 rounded-xl bg-emerald-100 text-emerald-700 flex items-center justify-center shadow-2xs group-hover:scale-110 transition-transform">
+                                    <Wallet className="w-4.5 h-4.5" />
                                 </div>
-                                <p className="text-2xl text-start font-bold text-gray-900">
+                            </div>
+                            <div className="mt-3 text-start">
+                                <p className="text-2xl sm:text-3xl font-extrabold text-gray-900 truncate">
                                     {walletBalance === null ? "..." : `₦${walletBalance.toLocaleString("en-NG")}`}
                                 </p>
-                            </CardContent>
-                        </Card>
+                                <span className="text-[11px] font-semibold text-emerald-700 flex items-center gap-1 mt-1">
+                                    Ready to withdraw <ArrowUpRight className="w-3 h-3 group-hover:translate-x-0.5 transition-transform" />
+                                </span>
+                            </div>
+                        </div>
                     </div>
 
                     {/* Verification Prompt Card (if not verified) */}
                     {!isVerified && (
                         <div
-                            className="p-6 border-2 border-dashed border-amber-300 rounded-xl bg-amber-50/50 hover:bg-amber-50 transition-colors cursor-pointer text-start flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4"
+                            className="p-6 border border-amber-300/80 rounded-2xl bg-gradient-to-r from-amber-50 via-yellow-50 to-amber-50/50 hover:border-amber-400 transition-all cursor-pointer text-start flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 shadow-xs"
                             onClick={() => navigate("/dashboard/verify")}
                         >
                             <div className="space-y-1">
                                 <div className="flex items-center gap-2">
-                                    <ShieldAlert className="text-amber-600 w-5 h-5" />
-                                    <h4 className="font-bold text-gray-900">Identity & Credentials Verification Required</h4>
+                                    <div className="w-8 h-8 rounded-lg bg-amber-100 text-amber-700 flex items-center justify-center">
+                                        <ShieldAlert className="w-4.5 h-4.5" />
+                                    </div>
+                                    <h4 className="font-extrabold text-gray-900">Partner Credentials Verification Required</h4>
                                 </div>
-                                <p className="text-sm text-gray-600">
-                                    Complete your KYC profile and upload service credentials to unlock full booking discovery and client payouts.
+                                <p className="text-xs text-gray-600 max-w-xl">
+                                    Complete your KYC profile and upload service credentials to unlock client bookings discovery, automated escrow payouts, and partner verification badges.
                                 </p>
                             </div>
-                            <Button className="bg-[#FFDB58] hover:bg-amber-400 text-gray-950 font-semibold text-sm shrink-0">
+                            <Button className="bg-[#FFDB58] hover:bg-amber-400 text-gray-950 font-bold text-xs sm:text-sm shrink-0 rounded-xl px-5 py-2.5 shadow-2xs">
                                 Verify Profile
                             </Button>
                         </div>
@@ -468,22 +538,22 @@ function HomePage() {
                     <div>
                         <div className="flex items-center justify-between pb-3">
                             <div>
-                                <h3 className="text-lg font-bold text-gray-900 text-start">Incoming Consultations</h3>
+                                <h3 className="text-lg font-extrabold text-gray-900 text-start">Incoming Consultations</h3>
                                 <p className="text-xs text-gray-500 text-start">Direct expert advisory requests awaiting your acceptance</p>
                             </div>
                             <div className="flex items-center gap-2">
                                 {incomingConsultations.length > 0 && (
-                                    <span className="text-xs font-semibold bg-amber-100 text-amber-800 px-2.5 py-1 rounded-full">
+                                    <span className="text-xs font-bold bg-amber-100 text-amber-900 px-3 py-1 rounded-full border border-amber-300/60 shadow-2xs">
                                         {incomingConsultations.length} Pending
                                     </span>
                                 )}
                                 {incomingConsultations.length > 4 && (
                                     <Button
                                         variant="link"
-                                        className="text-amber-600 hover:text-amber-700 text-sm font-semibold p-0 h-auto"
+                                        className="text-amber-700 hover:text-amber-800 text-xs font-bold p-0 h-auto"
                                         onClick={() => navigate("/field-experts/consultations?tab=incoming")}
                                     >
-                                        View all
+                                        View all &rarr;
                                     </Button>
                                 )}
                             </div>
@@ -491,56 +561,54 @@ function HomePage() {
 
                         {incomingConsultations.length > 0 ? (
                             <div className="space-y-3">
-                                <div className="grid lg:grid-cols-2 gap-3 grid-cols-1">
+                                <div className="grid lg:grid-cols-2 gap-3.5 grid-cols-1">
                                     {(showAllConsultations ? incomingConsultations : incomingConsultations.slice(0, 4)).map((consultation) => {
                                         const isProcessing = Boolean(processingConsultations[consultation.id]);
                                         return (
-                                            <Card key={consultation.id} className="border border-amber-100 shadow-sm hover:shadow-md transition-shadow">
-                                                <CardContent className="p-4 sm:p-5 flex flex-col justify-between h-full space-y-4 text-start">
-                                                    <div>
-                                                        <div className="flex items-start justify-between gap-2">
-                                                            <div className="flex items-center gap-3">
-                                                                <div className="w-10 h-10 rounded-full bg-amber-100 flex items-center justify-center text-amber-700 font-bold text-sm">
-                                                                    {consultation.userName ? consultation.userName.charAt(0).toUpperCase() : "C"}
-                                                                </div>
-                                                                <div>
-                                                                    <h4 className="font-bold text-gray-900">{consultation.userName || "Client"}</h4>
-                                                                    <p className="text-xs text-gray-500">{consultation.category || consultation.expertiseType || "General Consultation"}</p>
-                                                                </div>
+                                            <div key={consultation.id} className="card-modern rounded-2xl p-5 flex flex-col justify-between h-full space-y-4 text-start">
+                                                <div>
+                                                    <div className="flex items-start justify-between gap-2">
+                                                        <div className="flex items-center gap-3">
+                                                            <div className="w-11 h-11 rounded-xl bg-gradient-to-br from-amber-100 to-yellow-200 flex items-center justify-center text-amber-800 font-extrabold text-sm shadow-2xs">
+                                                                {consultation.userName ? consultation.userName.charAt(0).toUpperCase() : "C"}
                                                             </div>
-                                                            <Badge variant="outline" className="text-amber-700 border-amber-300 bg-amber-50">
-                                                                {consultation.preferences?.sessionType === "physical" ? "In-Person" : "Online Video"}
-                                                            </Badge>
+                                                            <div>
+                                                                <h4 className="font-extrabold text-gray-900 text-sm">{consultation.userName || "Client"}</h4>
+                                                                <p className="text-xs text-gray-500 font-medium">{consultation.category || consultation.expertiseType || "General Consultation"}</p>
+                                                            </div>
                                                         </div>
-
-                                                        {consultation.additionalNotes && (
-                                                            <p className="mt-3 text-xs text-gray-600 bg-gray-50 p-2.5 rounded-lg line-clamp-2">
-                                                                "{consultation.additionalNotes}"
-                                                            </p>
-                                                        )}
+                                                        <Badge variant="outline" className="text-amber-800 border-amber-300 bg-amber-50 text-[11px] font-bold rounded-lg px-2 py-0.5">
+                                                            {consultation.preferences?.sessionType === "physical" ? "In-Person" : "Online Video"}
+                                                        </Badge>
                                                     </div>
 
-                                                    <div className="pt-2 border-t border-gray-100 flex items-center justify-between gap-3">
-                                                        <Button
-                                                            variant="outline"
-                                                            disabled={isProcessing}
-                                                            className="flex-1 border-gray-300 text-gray-700 hover:bg-red-50 hover:text-red-600 hover:border-red-200 text-xs sm:text-sm"
-                                                            onClick={() => handleDeclineConsultation(consultation)}
-                                                        >
-                                                            {isProcessing ? <Loader2 className="w-3.5 h-3.5 animate-spin mr-1" /> : <XCircle className="w-3.5 h-3.5 mr-1" />}
-                                                            Decline
-                                                        </Button>
-                                                        <Button
-                                                            disabled={isProcessing}
-                                                            className="flex-1 bg-[#FFDB58] hover:bg-amber-400 text-gray-950 font-semibold text-xs sm:text-sm"
-                                                            onClick={() => handleAcceptConsultation(consultation)}
-                                                        >
-                                                            {isProcessing ? <Loader2 className="w-3.5 h-3.5 animate-spin mr-1" /> : <CheckCircle2 className="w-3.5 h-3.5 mr-1" />}
-                                                            Accept
-                                                        </Button>
-                                                    </div>
-                                                </CardContent>
-                                            </Card>
+                                                    {consultation.additionalNotes && (
+                                                        <p className="mt-3 text-xs text-gray-600 bg-slate-50 border border-slate-200/60 p-3 rounded-xl line-clamp-2 italic">
+                                                            "{consultation.additionalNotes}"
+                                                        </p>
+                                                    )}
+                                                </div>
+
+                                                <div className="pt-3 border-t border-slate-100 flex items-center justify-between gap-3">
+                                                    <Button
+                                                        variant="outline"
+                                                        disabled={isProcessing}
+                                                        className="flex-1 border-slate-200 text-gray-700 hover:bg-red-50 hover:text-red-600 hover:border-red-200 text-xs font-semibold rounded-xl h-10"
+                                                        onClick={() => handleDeclineConsultation(consultation)}
+                                                    >
+                                                        {isProcessing ? <Loader2 className="w-3.5 h-3.5 animate-spin mr-1" /> : <XCircle className="w-3.5 h-3.5 mr-1 text-red-500" />}
+                                                        Decline
+                                                    </Button>
+                                                    <Button
+                                                        disabled={isProcessing}
+                                                        className="flex-1 bg-[#FFDB58] hover:bg-amber-400 text-gray-950 font-bold text-xs rounded-xl h-10 shadow-xs"
+                                                        onClick={() => handleAcceptConsultation(consultation)}
+                                                    >
+                                                        {isProcessing ? <Loader2 className="w-3.5 h-3.5 animate-spin mr-1" /> : <CheckCircle2 className="w-3.5 h-3.5 mr-1" />}
+                                                        Accept
+                                                    </Button>
+                                                </div>
+                                            </div>
                                         );
                                     })}
                                 </div>
@@ -550,7 +618,7 @@ function HomePage() {
                                         <Button
                                             variant="outline"
                                             size="sm"
-                                            className="text-xs font-semibold border-amber-300 text-amber-900 hover:bg-amber-50 rounded-lg px-4"
+                                            className="text-xs font-semibold border-amber-300 text-amber-900 hover:bg-amber-50 rounded-xl px-4"
                                             onClick={() => setShowAllConsultations((prev) => !prev)}
                                         >
                                             {showAllConsultations
@@ -560,7 +628,7 @@ function HomePage() {
                                         <Button
                                             variant="ghost"
                                             size="sm"
-                                            className="text-xs font-semibold text-amber-700 hover:text-amber-800 hover:bg-amber-50 rounded-lg px-3"
+                                            className="text-xs font-semibold text-amber-700 hover:text-amber-800 hover:bg-amber-50 rounded-xl px-3"
                                             onClick={() => navigate("/field-experts/consultations?tab=incoming")}
                                         >
                                             Manage all consultations &rarr;
@@ -569,10 +637,23 @@ function HomePage() {
                                 )}
                             </div>
                         ) : (
-                            <Card className="p-6 border border-dashed border-gray-200 text-center">
-                                <p className="text-sm text-gray-500">No pending consultation requests right now.</p>
-                                <p className="text-xs text-gray-400 mt-1">Client booking requests will appear here in real time.</p>
-                            </Card>
+                            <div className="card-modern rounded-2xl p-8 text-center border-dashed border-2 border-slate-200/80">
+                                <div className="w-12 h-12 rounded-2xl bg-amber-50 text-amber-700 flex items-center justify-center mx-auto mb-3 shadow-2xs">
+                                    <GraduationCap className="w-6 h-6" />
+                                </div>
+                                <h4 className="text-sm font-bold text-gray-800">No pending consultation requests</h4>
+                                <p className="text-xs text-gray-500 max-w-sm mx-auto mt-1">
+                                    Client booking requests for 1-on-1 expert advisory will appear here in real time.
+                                </p>
+                                <Button
+                                    variant="outline"
+                                    size="sm"
+                                    onClick={() => navigate("/field-experts/consultations")}
+                                    className="mt-4 text-xs font-semibold rounded-xl border-amber-300 text-amber-900 hover:bg-amber-50 cursor-pointer"
+                                >
+                                    Manage Consultations
+                                </Button>
+                            </div>
                         )}
                     </div>
 
@@ -580,22 +661,22 @@ function HomePage() {
                     <div>
                         <div className="flex items-center justify-between pb-3">
                             <div>
-                                <h3 className="text-lg font-bold text-gray-900 text-start">Incoming Service Bookings</h3>
+                                <h3 className="text-lg font-extrabold text-gray-900 text-start">Incoming Service Bookings</h3>
                                 <p className="text-xs text-gray-500 text-start">On-demand job orders from clients in your area</p>
                             </div>
                             <div className="flex items-center gap-2">
                                 {liveIncomingBookings.length > 0 && (
-                                    <span className="text-xs font-semibold bg-amber-100 text-amber-800 px-2.5 py-1 rounded-full">
+                                    <span className="text-xs font-bold bg-amber-100 text-amber-900 px-3 py-1 rounded-full border border-amber-300/60 shadow-2xs">
                                         {liveIncomingBookings.length} Active
                                     </span>
                                 )}
                                 {liveIncomingBookings.length > 4 && (
                                     <Button
                                         variant="link"
-                                        className="text-amber-600 hover:text-amber-700 text-sm font-semibold p-0 h-auto"
+                                        className="text-amber-700 hover:text-amber-800 text-xs font-bold p-0 h-auto"
                                         onClick={() => navigate("/service-provider")}
                                     >
-                                        View all
+                                        View all &rarr;
                                     </Button>
                                 )}
                             </div>
@@ -603,65 +684,67 @@ function HomePage() {
 
                         {liveIncomingBookings.length > 0 ? (
                             <div className="space-y-3">
-                                <div className="grid lg:grid-cols-2 gap-3 grid-cols-1">
+                                <div className="grid lg:grid-cols-2 gap-3.5 grid-cols-1">
                                     {(showAllBookings ? liveIncomingBookings : liveIncomingBookings.slice(0, 4)).map((booking) => {
                                         const isProcessing = Boolean(processingBookings[booking.id]);
                                         return (
-                                            <Card key={booking.id} className="border border-amber-100 shadow-sm hover:shadow-md transition-shadow">
-                                                <CardContent className="p-4 sm:p-5 flex flex-col justify-between h-full space-y-4 text-start">
-                                                    <div className="flex items-start gap-3">
-                                                        <div className="w-11 h-11 rounded-full bg-amber-100 overflow-hidden flex items-center justify-center shrink-0">
-                                                            {booking.clientImage ? (
-                                                                <img src={booking.clientImage} alt={booking.clientName} className="w-full h-full object-cover" />
-                                                            ) : (
-                                                                <span className="font-bold text-amber-700 text-sm">
-                                                                    {booking.clientName ? booking.clientName.charAt(0).toUpperCase() : "U"}
+                                            <div key={booking.id} className="card-modern rounded-2xl p-5 flex flex-col justify-between h-full space-y-4 text-start">
+                                                <div className="flex items-start gap-3.5">
+                                                    <div className="w-11 h-11 rounded-xl bg-gradient-to-br from-amber-100 to-yellow-200 overflow-hidden flex items-center justify-center shrink-0 shadow-2xs">
+                                                        {booking.clientImage ? (
+                                                            <img src={booking.clientImage} alt={booking.clientName} className="w-full h-full object-cover" />
+                                                        ) : (
+                                                            <span className="font-extrabold text-amber-800 text-sm">
+                                                                {booking.clientName ? booking.clientName.charAt(0).toUpperCase() : "U"}
+                                                            </span>
+                                                        )}
+                                                    </div>
+
+                                                    <div className="flex-1 min-w-0">
+                                                        <h4 className="font-extrabold text-gray-900 text-sm truncate">{booking.clientName}</h4>
+                                                        <p className="text-xs font-bold text-amber-700 truncate">{booking.serviceRequired}</p>
+                                                        <div className="flex flex-wrap items-center gap-2.5 text-[11px] text-gray-500 mt-1.5">
+                                                            {(booking.date || booking.time) && (
+                                                                <span className="inline-flex items-center gap-1 bg-slate-100 px-2 py-0.5 rounded-md">
+                                                                    <Clock className="w-3 h-3 text-amber-600" />
+                                                                    {booking.date} {booking.time}
+                                                                </span>
+                                                            )}
+                                                            {booking.duration && (
+                                                                <span className="bg-slate-100 px-2 py-0.5 rounded-md font-medium">
+                                                                    {booking.duration}
+                                                                </span>
+                                                            )}
+                                                            {booking.userAddress && (
+                                                                <span className="inline-flex items-center gap-1 truncate max-w-[180px] bg-slate-100 px-2 py-0.5 rounded-md">
+                                                                    <MapPin className="w-3 h-3 text-amber-600 shrink-0" />
+                                                                    {booking.userAddress}
                                                                 </span>
                                                             )}
                                                         </div>
-
-                                                        <div className="flex-1 min-w-0">
-                                                            <h4 className="font-bold text-gray-900 truncate">{booking.clientName}</h4>
-                                                            <p className="text-sm font-semibold text-amber-600 truncate">{booking.serviceRequired}</p>
-                                                            <div className="flex flex-wrap items-center gap-3 text-xs text-gray-500 mt-1">
-                                                                {(booking.date || booking.time) && (
-                                                                    <span className="flex items-center gap-1">
-                                                                        <Clock className="w-3.5 h-3.5 text-amber-500" />
-                                                                        {booking.date} {booking.time}
-                                                                    </span>
-                                                                )}
-                                                                {booking.duration && <span>{booking.duration}</span>}
-                                                                {booking.userAddress && (
-                                                                    <span className="flex items-center gap-1 truncate max-w-[200px]">
-                                                                        <MapPin className="w-3.5 h-3.5 text-amber-500" />
-                                                                        {booking.userAddress}
-                                                                    </span>
-                                                                )}
-                                                            </div>
-                                                        </div>
                                                     </div>
+                                                </div>
 
-                                                    <div className="pt-2 border-t border-gray-100 flex items-center justify-between gap-3">
-                                                        <Button
-                                                            variant="outline"
-                                                            disabled={isProcessing}
-                                                            className="flex-1 border-gray-300 text-gray-700 hover:bg-red-50 hover:text-red-600 hover:border-red-200 text-xs sm:text-sm"
-                                                            onClick={() => handleDeclineBooking(booking)}
-                                                        >
-                                                            {isProcessing ? <Loader2 className="w-3.5 h-3.5 animate-spin mr-1" /> : <XCircle className="w-3.5 h-3.5 mr-1" />}
-                                                            Decline
-                                                        </Button>
-                                                        <Button
-                                                            disabled={isProcessing}
-                                                            className="flex-1 bg-[#FFDB58] hover:bg-amber-400 text-gray-950 font-semibold text-xs sm:text-sm"
-                                                            onClick={() => handleAcceptBooking(booking)}
-                                                        >
-                                                            {isProcessing ? <Loader2 className="w-3.5 h-3.5 animate-spin mr-1" /> : <CheckCircle2 className="w-3.5 h-3.5 mr-1" />}
-                                                            Accept
-                                                        </Button>
-                                                    </div>
-                                                </CardContent>
-                                            </Card>
+                                                <div className="pt-3 border-t border-slate-100 flex items-center justify-between gap-3">
+                                                    <Button
+                                                        variant="outline"
+                                                        disabled={isProcessing}
+                                                        className="flex-1 border-slate-200 text-gray-700 hover:bg-red-50 hover:text-red-600 hover:border-red-200 text-xs font-semibold rounded-xl h-10"
+                                                        onClick={() => handleDeclineBooking(booking)}
+                                                    >
+                                                        {isProcessing ? <Loader2 className="w-3.5 h-3.5 animate-spin mr-1" /> : <XCircle className="w-3.5 h-3.5 mr-1 text-red-500" />}
+                                                        Decline
+                                                    </Button>
+                                                    <Button
+                                                        disabled={isProcessing}
+                                                        className="flex-1 bg-[#FFDB58] hover:bg-amber-400 text-gray-950 font-bold text-xs rounded-xl h-10 shadow-xs"
+                                                        onClick={() => handleAcceptBooking(booking)}
+                                                    >
+                                                        {isProcessing ? <Loader2 className="w-3.5 h-3.5 animate-spin mr-1" /> : <CheckCircle2 className="w-3.5 h-3.5 mr-1" />}
+                                                        Accept
+                                                    </Button>
+                                                </div>
+                                            </div>
                                         );
                                     })}
                                 </div>
@@ -671,7 +754,7 @@ function HomePage() {
                                         <Button
                                             variant="outline"
                                             size="sm"
-                                            className="text-xs font-semibold border-amber-300 text-amber-900 hover:bg-amber-50 rounded-lg px-4"
+                                            className="text-xs font-semibold border-amber-300 text-amber-900 hover:bg-amber-50 rounded-xl px-4"
                                             onClick={() => setShowAllBookings((prev) => !prev)}
                                         >
                                             {showAllBookings
@@ -681,7 +764,7 @@ function HomePage() {
                                         <Button
                                             variant="ghost"
                                             size="sm"
-                                            className="text-xs font-semibold text-amber-700 hover:text-amber-800 hover:bg-amber-50 rounded-lg px-3"
+                                            className="text-xs font-semibold text-amber-700 hover:text-amber-800 hover:bg-amber-50 rounded-xl px-3"
                                             onClick={() => navigate("/service-provider")}
                                         >
                                             Manage all bookings &rarr;
@@ -690,10 +773,23 @@ function HomePage() {
                                 )}
                             </div>
                         ) : (
-                            <Card className="p-6 border border-dashed border-gray-200 text-center">
-                                <p className="text-sm text-gray-500">No incoming service bookings right now.</p>
-                                <p className="text-xs text-gray-400 mt-1">When clients request your services, new leads will show up here instantly.</p>
-                            </Card>
+                            <div className="card-modern rounded-2xl p-8 text-center border-dashed border-2 border-slate-200/80">
+                                <div className="w-12 h-12 rounded-2xl bg-amber-50 text-amber-700 flex items-center justify-center mx-auto mb-3 shadow-2xs">
+                                    <BriefcaseBusiness className="w-6 h-6" />
+                                </div>
+                                <h4 className="text-sm font-bold text-gray-800">No incoming service bookings right now</h4>
+                                <p className="text-xs text-gray-500 max-w-sm mx-auto mt-1">
+                                    When clients request your services, new job leads will show up here instantly with full specifications.
+                                </p>
+                                <Button
+                                    variant="outline"
+                                    size="sm"
+                                    onClick={() => navigate("/service-provider/service-verification/select-services")}
+                                    className="mt-4 text-xs font-semibold rounded-xl border-amber-300 text-amber-900 hover:bg-amber-50 cursor-pointer"
+                                >
+                                    Add More Services
+                                </Button>
+                            </div>
                         )}
                     </div>
 
@@ -701,33 +797,33 @@ function HomePage() {
                     <div>
                         <div className="flex items-center justify-between pb-3">
                             <div>
-                                <h3 className="text-lg font-bold text-gray-900 text-start">Upcoming Bookings</h3>
+                                <h3 className="text-lg font-extrabold text-gray-900 text-start">Upcoming Bookings</h3>
                                 <p className="text-xs text-gray-500 text-start">Paid and scheduled client appointments</p>
                             </div>
                             <Button
                                 variant="link"
-                                className="text-amber-600 hover:text-amber-700 text-sm font-semibold p-0 h-auto"
+                                className="text-amber-700 hover:text-amber-800 text-xs font-bold p-0 h-auto"
                                 onClick={() => navigate("/bookings")}
                             >
-                                View all
+                                View all &rarr;
                             </Button>
                         </div>
 
                         {upcomingOrders.length > 0 ? (
-                            <div className="space-y-2.5">
+                            <div className="space-y-3">
                                 {upcomingOrders.slice(0, 5).map((order) => (
                                     <div
                                         key={order.id}
                                         onClick={() => navigate(`/bookings/services/${order.id}`)}
-                                        className="flex flex-col sm:flex-row sm:items-center justify-between p-3.5 bg-white rounded-xl border border-gray-200/80 hover:border-amber-300 hover:shadow-xs transition-all cursor-pointer gap-3"
+                                        className="card-modern rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 cursor-pointer group"
                                     >
-                                        <div className="flex items-center gap-3">
-                                            <div className="w-10 h-10 rounded-full bg-amber-100 flex items-center justify-center font-bold text-amber-700 text-sm shrink-0">
+                                        <div className="flex items-center gap-3.5">
+                                            <div className="w-11 h-11 rounded-xl bg-gradient-to-br from-amber-100 to-yellow-200 flex items-center justify-center font-extrabold text-amber-800 text-sm shrink-0 shadow-2xs">
                                                 {order.userName ? order.userName.charAt(0).toUpperCase() : "C"}
                                             </div>
                                             <div className="text-start">
-                                                <p className="font-bold text-sm text-gray-900">{order.userName}</p>
-                                                <p className="text-xs text-gray-500">
+                                                <p className="font-extrabold text-sm text-gray-900 group-hover:text-amber-800 transition-colors">{order.userName}</p>
+                                                <p className="text-xs text-gray-500 font-medium">
                                                     {order.service?.subServiceName || order.service?.serviceName || "Scheduled Service"}
                                                 </p>
                                             </div>
@@ -735,10 +831,10 @@ function HomePage() {
 
                                         <div className="flex items-center justify-between sm:justify-end gap-4 text-xs text-gray-600">
                                             <div className="text-start sm:text-right">
-                                                <p className="font-medium text-gray-800">{order.preferredDate || "Scheduled"}</p>
-                                                <p className="text-gray-500">{order.preferredTime || "Flexible"}</p>
+                                                <p className="font-bold text-gray-800">{order.preferredDate || "Scheduled"}</p>
+                                                <p className="text-gray-500 text-[11px]">{order.preferredTime || "Flexible"}</p>
                                             </div>
-                                            <Badge variant="outline" className="bg-amber-50 text-amber-700 border-amber-200 font-semibold capitalize">
+                                            <Badge variant="outline" className="bg-amber-50 text-amber-800 border-amber-200 font-bold capitalize rounded-lg px-2.5 py-1 text-[11px]">
                                                 {order.orderStatus.replace(/_/g, " ")}
                                             </Badge>
                                         </div>
@@ -746,10 +842,15 @@ function HomePage() {
                                 ))}
                             </div>
                         ) : (
-                            <Card className="p-6 border border-dashed border-gray-200 text-center">
-                                <p className="text-sm text-gray-500">No confirmed upcoming bookings yet.</p>
-                                <p className="text-xs text-gray-400 mt-1">Accepted and paid jobs will appear here in chronological order.</p>
-                            </Card>
+                            <div className="card-modern rounded-2xl p-8 text-center border-dashed border-2 border-slate-200/80">
+                                <div className="w-12 h-12 rounded-2xl bg-amber-50 text-amber-700 flex items-center justify-center mx-auto mb-3 shadow-2xs">
+                                    <CalendarDays className="w-6 h-6" />
+                                </div>
+                                <h4 className="text-sm font-bold text-gray-800">No confirmed upcoming bookings yet</h4>
+                                <p className="text-xs text-gray-500 max-w-sm mx-auto mt-1">
+                                    Accepted and paid jobs will appear here in chronological order.
+                                </p>
+                            </div>
                         )}
                     </div>
 
@@ -760,47 +861,50 @@ function HomePage() {
 
                     {/* Bottom Quick Action Tiles */}
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-4">
-                        <Button
-                            variant="outline"
-                            className="h-auto py-5 px-4 flex flex-col items-center justify-center gap-2 border-amber-300 hover:bg-amber-50 text-gray-900 rounded-xl transition-all shadow-xs group"
+                        <div
+                            className="card-modern rounded-2xl p-6 flex flex-col items-center justify-center gap-2.5 text-center cursor-pointer group"
                             onClick={() => navigate("/service-provider/service-verification/select-services")}
                         >
-                            <div className="w-10 h-10 rounded-full bg-amber-100 flex items-center justify-center text-amber-700 group-hover:scale-110 transition-transform">
-                                <BriefcaseBusiness size={20} />
+                            <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-amber-100 to-yellow-200 flex items-center justify-center text-amber-800 group-hover:scale-110 transition-transform shadow-2xs">
+                                <BriefcaseBusiness size={22} />
                             </div>
-                            <span className="font-bold text-sm">Add Service</span>
-                            <span className="text-xs text-gray-500 font-normal">Offer new categories</span>
-                        </Button>
+                            <div>
+                                <span className="font-extrabold text-sm text-gray-900 block group-hover:text-amber-800 transition-colors">Add Service</span>
+                                <span className="text-xs text-gray-500">Offer new job categories</span>
+                            </div>
+                        </div>
 
-                        <Button
-                            variant="outline"
-                            className="h-auto py-5 px-4 flex flex-col items-center justify-center gap-2 border-amber-300 hover:bg-amber-50 text-gray-900 rounded-xl transition-all shadow-xs group"
+                        <div
+                            className="card-modern rounded-2xl p-6 flex flex-col items-center justify-center gap-2.5 text-center cursor-pointer group"
                             onClick={() => navigate("/field-experts/service-verification")}
                         >
-                            <div className="w-10 h-10 rounded-full bg-amber-100 flex items-center justify-center text-amber-700 group-hover:scale-110 transition-transform">
-                                <GraduationCap size={20} />
+                            <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-amber-100 to-yellow-200 flex items-center justify-center text-amber-800 group-hover:scale-110 transition-transform shadow-2xs">
+                                <GraduationCap size={22} />
                             </div>
-                            <span className="font-bold text-sm">Be a Field Expert</span>
-                            <span className="text-xs text-gray-500 font-normal">Provide 1-on-1 calls</span>
-                        </Button>
+                            <div>
+                                <span className="font-extrabold text-sm text-gray-900 block group-hover:text-amber-800 transition-colors">Be a Field Expert</span>
+                                <span className="text-xs text-gray-500">Provide 1-on-1 advisory calls</span>
+                            </div>
+                        </div>
 
-                        <Button
-                            variant="outline"
-                            className="h-auto py-5 px-4 flex flex-col items-center justify-center gap-2 border-amber-300 hover:bg-amber-50 text-gray-900 rounded-xl transition-all shadow-xs group"
+                        <div
+                            className="card-modern rounded-2xl p-6 flex flex-col items-center justify-center gap-2.5 text-center cursor-pointer group"
                             onClick={() => navigate("/events/add-event")}
                         >
-                            <div className="w-10 h-10 rounded-full bg-amber-100 flex items-center justify-center text-amber-700 group-hover:scale-110 transition-transform">
-                                <CalendarDays size={20} />
+                            <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-amber-100 to-yellow-200 flex items-center justify-center text-amber-800 group-hover:scale-110 transition-transform shadow-2xs">
+                                <CalendarDays size={22} />
                             </div>
-                            <span className="font-bold text-sm">Host an Event</span>
-                            <span className="text-xs text-gray-500 font-normal">Create and sell tickets</span>
-                        </Button>
+                            <div>
+                                <span className="font-extrabold text-sm text-gray-900 block group-hover:text-amber-800 transition-colors">Host an Event</span>
+                                <span className="text-xs text-gray-500">Create and sell event tickets</span>
+                            </div>
+                        </div>
                     </div>
                 </div>
 
                 {/* Right Desktop Calendar Column */}
                 <div className="hidden lg:block w-80 xl:w-96 shrink-0">
-                    <CalendarWidget className="sticky top-20" />
+                    <CalendarWidget className="sticky top-24" />
                 </div>
             </div>
         </div>

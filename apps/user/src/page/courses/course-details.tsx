@@ -31,9 +31,11 @@ import {
     FileQuestion,
     ChevronDown,
     ChevronUp,
-    ChevronRight
+    ChevronRight,
+    ShoppingCart
 } from "lucide-react";
 import { toast } from "sonner";
+import { useCart } from "@/context/cart-context";
 
 function CourseDetailsPage() {
     const { id } = useParams<{ id: string }>();
@@ -44,7 +46,11 @@ function CourseDetailsPage() {
     const [enrollment, setEnrollment] = useState<CourseEnrollment | null>(null);
     const [loading, setLoading] = useState(true);
     const [isCheckingOut, setIsCheckingOut] = useState(false);
-    const [openModules, setOpenModules] = useState<Record<string, boolean>>({ "0": true });
+    const [isAddingToCart, setIsAddingToCart] = useState(false);
+    const [openModules, setOpenModules] = useState<Record<number, boolean>>({ 0: true });
+
+    const { addToCart, isItemInCart, openCart } = useCart();
+    const isInCart = course ? isItemInCart({ courseId: course.id }) : false;
 
     useEffect(() => {
         if (!id) return;
@@ -94,6 +100,34 @@ function CourseDetailsPage() {
             toast.error(error?.message || "Failed to initialize payment");
         } finally {
             setIsCheckingOut(false);
+        }
+    };
+
+    const handleAddToCart = async () => {
+        if (!user?.uid) {
+            toast.error("Please log in to add courses to your cart");
+            navigate("/sign-in");
+            return;
+        }
+        if (!course) return;
+
+        if (isInCart) {
+            openCart();
+            return;
+        }
+
+        try {
+            setIsAddingToCart(true);
+            await addToCart({
+                type: "course",
+                courseId: course.id,
+                courseTitle: course.title,
+                price: Number(course.price || 0),
+                thumbnailUrl: course.thumbnailUrl || "",
+                instructorName: (course as any).instructorName || (course as any).providerName || "EasyBuka Academy",
+            });
+        } finally {
+            setIsAddingToCart(false);
         }
     };
 
@@ -410,9 +444,9 @@ function CourseDetailsPage() {
                                     </Button>
                                 </div>
                             ) : (
-                                <div className="space-y-4">
+                                <div className="space-y-3">
                                     <Button
-                                        className="w-full bg-[#FFDB58] text-gray-950 font-extrabold py-6 text-base hover:bg-yellow-400 shadow-md hover:shadow-lg transition-all rounded-xl cursor-pointer"
+                                        className="w-full bg-[#FFDB58] text-gray-950 font-extrabold py-5 text-sm hover:bg-yellow-400 shadow-md hover:shadow-lg transition-all rounded-xl cursor-pointer"
                                         onClick={handleEnrollNow}
                                         disabled={isCheckingOut}
                                     >
@@ -428,6 +462,17 @@ function CourseDetailsPage() {
                                             </>
                                         )}
                                     </Button>
+
+                                    <Button
+                                        variant="outline"
+                                        className="w-full border-amber-300 text-gray-800 hover:bg-amber-50 font-bold py-5 text-sm rounded-xl cursor-pointer"
+                                        onClick={handleAddToCart}
+                                        disabled={isAddingToCart}
+                                    >
+                                        <ShoppingCart className="w-4 h-4 mr-2 text-amber-600" />
+                                        {isInCart ? "In Your Cart • View Desk" : "Add to Cart"}
+                                    </Button>
+
                                     <p className="text-center text-[11px] text-gray-500">
                                         🔒 Instant access to all modules, in-video quizzes, and scheduled certification exam upon payment.
                                     </p>

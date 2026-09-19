@@ -60,6 +60,148 @@ function resolveCallbackUrl(requestedOrigin?: string): string {
     return `${chosen}/payment/callback`;
 }
 
+// Gmail transporter for transactional email. Secrets read lazily at runtime.
+let emailTransporter: ReturnType<typeof nodemailer.createTransport> | null = null;
+function getEmailTransporter(): ReturnType<typeof nodemailer.createTransport> {
+    if (!emailTransporter) {
+        emailTransporter = nodemailer.createTransport({
+            service: "gmail",
+            auth: {
+                user: "eazybuka@gmail.com",
+                pass: process.env.EMAIL_PASSWORD || "",
+            },
+        });
+    }
+    return emailTransporter;
+}
+
+// Send automated payment request email when provider accepts a booking
+async function sendPendingPaymentEmail(
+    userEmail: string,
+    userName: string,
+    requestId: string,
+    providerName: string,
+    serviceTitle: string,
+    amount: number,
+    scheduledDate: string,
+    scheduledTime: string
+): Promise<void> {
+    try {
+        const appUrl = PRODUCTION_ORIGINS[0] || "https://eazybuka.com";
+        const paymentUrl = `${appUrl}/services/payment-summary?requestId=${requestId}`;
+        const transporter = getEmailTransporter();
+
+        const mailOptions = {
+            from: "Easy Buka <eazybuka@gmail.com>",
+            to: userEmail,
+            subject: "🎉 Provider Matched! Complete your payment to confirm your booking - EasyBuka",
+            html: `
+            <!DOCTYPE html>
+            <html>
+              <head>
+                <style>
+                  body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; line-height: 1.6; color: #1e293b; margin: 0; padding: 0; background-color: #f8fafc; }
+                  .container { max-width: 600px; margin: 20px auto; background: #ffffff; border-radius: 16px; overflow: hidden; border: 1px solid #e2e8f0; box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.05); }
+                  .header { background: linear-gradient(135deg, #FFDB58 0%, #F59E0B 100%); padding: 32px 24px; text-align: center; }
+                  .header h1 { margin: 0; color: #0f172a; font-size: 24px; font-weight: 800; letter-spacing: -0.5px; }
+                  .content { padding: 32px 28px; }
+                  .highlight-card { background: #fffbeb; border: 1px solid #fde68a; border-radius: 12px; padding: 20px; margin: 24px 0; }
+                  .btn { display: block; text-align: center; background: #FFDB58; color: #0f172a; font-weight: 800; font-size: 15px; padding: 14px 28px; border-radius: 12px; text-decoration: none; margin-top: 24px; box-shadow: 0 2px 4px rgba(0,0,0,0.08); }
+                  .footer { padding: 20px 28px; background: #f8fafc; text-align: center; font-size: 12px; color: #64748b; border-top: 1px solid #e2e8f0; }
+                </style>
+              </head>
+              <body>
+                <div class="container">
+                  <div class="header">
+                    <h1>Provider Matched! 🎉</h1>
+                  </div>
+                  <div class="content">
+                    <p style="font-size: 16px; font-weight: 600; color: #0f172a;">Hi ${userName},</p>
+                    <p>Great news! <strong>${providerName}</strong> has accepted your booking request and is reserved for your schedule.</p>
+                    <div class="highlight-card">
+                      <div style="font-size: 13px; font-weight: 700; color: #92400e; text-transform: uppercase; margin-bottom: 12px;">Booking Details</div>
+                      <div style="margin-bottom: 6px;"><strong>Service:</strong> ${serviceTitle}</div>
+                      <div style="margin-bottom: 6px;"><strong>Assigned Pro:</strong> ${providerName}</div>
+                      <div style="margin-bottom: 6px;"><strong>Scheduled Time:</strong> ${scheduledDate} at ${scheduledTime}</div>
+                      <div style="margin-top: 10px; font-size: 18px; font-weight: 800; color: #0f172a;">Total: ₦${Number(amount).toLocaleString("en-NG")}</div>
+                    </div>
+                    <p style="font-size: 14px; color: #475569;">Please complete your payment now to secure and confirm your appointment before your reservation window expires.</p>
+                    <a href="${paymentUrl}" class="btn">Complete Payment Now →</a>
+                    <p style="font-size: 12px; color: #94a3b8; text-align: center; margin-top: 16px;">Protected by EasyBuka Escrow. Funds are released only after your service is completed and approved.</p>
+                  </div>
+                  <div class="footer">
+                    &copy; ${new Date().getFullYear()} EasyBuka Inc. All rights reserved.
+                  </div>
+                </div>
+              </body>
+            </html>
+            `,
+        };
+
+        await transporter.sendMail(mailOptions);
+        logger.log(`✅ Pending payment notification email sent to ${userEmail} for request ${requestId}`);
+    } catch (error: any) {
+        logger.error(`❌ Failed to send pending payment email to ${userEmail}:`, error.message);
+    }
+}
+
+// Send automated payment reminder email during scheduler countdown
+async function sendPaymentReminderEmail(
+    userEmail: string,
+    userName: string,
+    requestId: string,
+    remainingText: string
+): Promise<void> {
+    try {
+        const appUrl = PRODUCTION_ORIGINS[0] || "https://eazybuka.com";
+        const paymentUrl = `${appUrl}/services/payment-summary?requestId=${requestId}`;
+        const transporter = getEmailTransporter();
+
+        const mailOptions = {
+            from: "Easy Buka <eazybuka@gmail.com>",
+            to: userEmail,
+            subject: "⏰ Action Required: Complete payment for your EasyBuka booking",
+            html: `
+            <!DOCTYPE html>
+            <html>
+              <head>
+                <style>
+                  body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; line-height: 1.6; color: #1e293b; margin: 0; padding: 0; background-color: #f8fafc; }
+                  .container { max-width: 600px; margin: 20px auto; background: #ffffff; border-radius: 16px; overflow: hidden; border: 1px solid #e2e8f0; box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.05); }
+                  .header { background: #ef4444; padding: 24px; text-align: center; color: white; }
+                  .header h1 { margin: 0; font-size: 20px; font-weight: 800; }
+                  .content { padding: 32px 28px; }
+                  .btn { display: block; text-align: center; background: #FFDB58; color: #0f172a; font-weight: 800; font-size: 15px; padding: 14px 28px; border-radius: 12px; text-decoration: none; margin-top: 24px; }
+                  .footer { padding: 20px 28px; background: #f8fafc; text-align: center; font-size: 12px; color: #64748b; border-top: 1px solid #e2e8f0; }
+                </style>
+              </head>
+              <body>
+                <div class="container">
+                  <div class="header">
+                    <h1>⏰ Complete Your Payment</h1>
+                  </div>
+                  <div class="content">
+                    <p style="font-size: 16px; font-weight: 600; color: #0f172a;">Hi ${userName},</p>
+                    <p>You have <strong>${remainingText}</strong> remaining to complete payment for your EasyBuka service booking.</p>
+                    <p>If payment is not completed within this time, your reserved service provider will be released and the booking will be automatically cancelled.</p>
+                    <a href="${paymentUrl}" class="btn">Pay Now to Confirm Booking →</a>
+                  </div>
+                  <div class="footer">
+                    &copy; ${new Date().getFullYear()} EasyBuka Inc.
+                  </div>
+                </div>
+              </body>
+            </html>
+            `,
+        };
+
+        await transporter.sendMail(mailOptions);
+        logger.log(`✅ Payment reminder email sent to ${userEmail} for request ${requestId}`);
+    } catch (error: any) {
+        logger.error(`❌ Failed to send reminder email to ${userEmail}:`, error.message);
+    }
+}
+
 // Payment reminder cadence after a provider accepts. Two nudges then a hard
 // cancel: reminder 1, reminder 2, then release the provider. The *_TEXT values
 // are the time the user still has left at each reminder (expiry minus milestone).
@@ -537,7 +679,7 @@ export const notifyNearbyProviders = onDocumentCreated(
 // FUNCTION 2: Notify user when provider accepts request
 // =============================================================================
 export const notifyUserOnAcceptance = onDocumentUpdated(
-    { document: "users/{providerId}/incomingBookings/{requestId}", region: "us-central1" },
+    { document: "users/{providerId}/incomingBookings/{requestId}", region: "us-central1", secrets: ["EMAIL_PASSWORD"] },
     async (event) => {
         const beforeData = event.data?.before.data();
         const afterData = event.data?.after.data();
@@ -587,6 +729,23 @@ export const notifyUserOnAcceptance = onDocumentUpdated(
                     "✅ Service Accepted!",
                     `${providerName} accepted your request! Please complete payment to confirm your booking.`,
                     { requestId, providerId, providerName, type: "request_accepted", click_action: "OPEN_BOOKING_DETAILS" }
+                );
+            }
+
+            // Also dispatch transactional email to customer
+            if (userData.email) {
+                const serviceTitle = Array.isArray(afterData.services)
+                    ? afterData.services.map((s: any) => s.subServiceName || s.serviceName).join(", ")
+                    : "Requested Service";
+                await sendPendingPaymentEmail(
+                    userData.email,
+                    userData.firstName || userData.name || "Customer",
+                    requestId,
+                    providerName,
+                    serviceTitle,
+                    afterData.totalAmount || 0,
+                    afterData.preferredDate || "Scheduled Date",
+                    afterData.preferredTime || "Scheduled Time"
                 );
             }
 
@@ -732,7 +891,7 @@ export const notifyUserNoProviders = onDocumentUpdated(
 // FUNCTION 5: Payment Timeout Enforcer
 // =============================================================================
 export const enforcePaymentTimeout = onSchedule(
-    { schedule: TIMING.SCHEDULER_PAYMENT, region: "us-central1", timeZone: "Africa/Lagos" },
+    { schedule: TIMING.SCHEDULER_PAYMENT, region: "us-central1", timeZone: "Africa/Lagos", secrets: ["EMAIL_PASSWORD"] },
     async () => {
         const now = Date.now();
 
@@ -832,17 +991,29 @@ export const enforcePaymentTimeout = onSchedule(
     }
 );
 
-// Send one payment reminder push to the user, telling them how long they have left.
+// Send one payment reminder push and email to the user, telling them how long they have left.
 async function sendPaymentReminder(userId: string, requestId: string, remainingText: string): Promise<void> {
     const userDoc = await firestore.collection("users").doc(userId).get();
     const userData = userDoc.data();
-    if (!userData?.fcmToken) return;
-    await sendPushNotification(
-        userId, userData.fcmToken,
-        "⏰ Payment Reminder",
-        `Please complete payment — you have ${remainingText} remaining or it will be cancelled.`,
-        { requestId, type: "payment_reminder", click_action: "OPEN_PAYMENT" }
-    );
+    if (!userData) return;
+
+    if (userData.fcmToken) {
+        await sendPushNotification(
+            userId, userData.fcmToken,
+            "⏰ Payment Reminder",
+            `Please complete payment — you have ${remainingText} remaining or it will be cancelled.`,
+            { requestId, type: "payment_reminder", click_action: "OPEN_PAYMENT" }
+        );
+    }
+
+    if (userData.email) {
+        await sendPaymentReminderEmail(
+            userData.email,
+            userData.firstName || userData.name || "Customer",
+            requestId,
+            remainingText
+        );
+    }
 }
 
 // =============================================================================
@@ -3934,24 +4105,7 @@ export const notifyConsultationCallPeer = onCall(
 // dropped in favour of this app's fixed version).
 // ==========================================================================
 
-// Gmail transporter for transactional email (welcome email). The app password
-// lives in the EMAIL_PASSWORD Cloud Functions secret (declared on
-// sendWelcomeEmail below), never in source. Built lazily so it reads the secret
-// from the runtime env on first use rather than at module load.
-let emailTransporter: ReturnType<typeof nodemailer.createTransport> | null = null;
-function getEmailTransporter(): ReturnType<typeof nodemailer.createTransport> {
-    if (!emailTransporter) {
-        emailTransporter = nodemailer.createTransport({
-            service: "gmail",
-            auth: {
-                user: "eazybuka@gmail.com",
-                pass: process.env.EMAIL_PASSWORD || "",
-            },
-        });
-    }
-    return emailTransporter;
-}
-
+// Gmail transporter for transactional email (defined at top of module)
 // Google Cloud Vision client, lazily initialised (OCR for document verification).
 let visionClient: ImageAnnotatorClient | null = null;
 function getVisionClient(): ImageAnnotatorClient {

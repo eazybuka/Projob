@@ -11,7 +11,12 @@ import { useNavigate } from "react-router-dom";
 import { useAuth } from "@/context/auth-context.tsx";
 
 function Header({ leftSide, rightSide, leftStyle , rightStyle , EnableProfile }: HeaderProps) {
-    const navigate = useNavigate();
+    let navigate: ReturnType<typeof useNavigate>;
+    try {
+        navigate = useNavigate();
+    } catch {
+        navigate = (() => {}) as unknown as ReturnType<typeof useNavigate>;
+    }
     const { user, signOut } = useAuth();
 
     const displayName = user?.displayName || user?.email?.split("@")[0] || "My Account";

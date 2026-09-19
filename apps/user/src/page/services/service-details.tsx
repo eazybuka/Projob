@@ -10,8 +10,9 @@ import { Breadcrumb, BreadcrumbItem, BreadcrumbLink, BreadcrumbList, BreadcrumbP
 import { FaSearch } from "react-icons/fa";
 import { useNavigate, useParams } from "react-router-dom";
 import { db } from "@/config/firebase.ts";
-import { collection, addDoc, deleteDoc, query, where, getDocs, serverTimestamp, doc, getDoc, orderBy, limit, Timestamp } from "firebase/firestore";
+import { collection, query, where, getDocs, doc, getDoc, orderBy, limit, Timestamp } from "firebase/firestore";
 import { useAuth } from "@/context/auth-context";
+import { useCart } from "@/context/cart-context";
 import { toast } from "sonner";
 
 interface SubService {
@@ -50,26 +51,9 @@ interface ReviewItem {
     createdAt: Timestamp | null;
 }
 
-interface CartItem {
-    id?: string;
-    userId: string;
-    serviceId: string;
-    serviceName: string;
-    subcategoryId: string;
-    subcategoryName: string;
-    subServiceId: string;
-    subServiceName: string;
-    price: number;
-    duration: string;
-    description?: string;
-    madePayment: boolean;
-    createdAt: any;
-}
-
 function ServiceDetailsPage() {
     const [expandedSubService, setExpandedSubService] = useState<string | null>(null);
-    const [cartItems, setCartItems] = useState<CartItem[]>([]);
-    const [loading, setLoading] = useState(false);
+    const { cartItems, loadingCart, addToCart: addCartItem, removeFromCart: removeCartItem, openCart } = useCart();
     const [fetchingService, setFetchingService] = useState(true);
     const [service, setService] = useState<Service | null>(null);
     const [reviews, setReviews] = useState<ReviewItem[]>([]);
@@ -135,33 +119,6 @@ function ServiceDetailsPage() {
         }
     };
 
-    // Fetch cart items on mount
-    useEffect(() => {
-        if (user?.uid) {
-            fetchCartItems();
-        }
-    }, [user]);
-
-    // Fetch cart items from Firestore
-    const fetchCartItems = async () => {
-        if (!user?.uid) return;
-
-        try {
-            const cartRef = collection(db, "cart");
-            const q = query(cartRef, where("userId", "==", user.uid), where("madePayment", "==", false));
-            const querySnapshot = await getDocs(q);
-
-            const items: CartItem[] = [];
-            querySnapshot.forEach((doc) => {
-                items.push({ id: doc.id, ...doc.data() } as CartItem);
-            });
-
-            setCartItems(items);
-        } catch (error) {
-            console.error("Error fetching cart:", error);
-        }
-    };
-
     // Check if item is in cart
     const isInCart = (subcategoryName: string, subServiceName: string): boolean => {
         return cartItems.some(
@@ -169,8 +126,8 @@ function ServiceDetailsPage() {
         );
     };
 
-    // Add item to cart
-    const addToCart = async (subcategory: Subcategory, subService: SubService) => {
+    // Toggle add/remove
+    const toggleCartItem = async (subcategory: Subcategory, subService: SubService) => {
         if (!user?.uid) {
             toast.error("Please login to add items to cart");
             return;
@@ -178,17 +135,15 @@ function ServiceDetailsPage() {
 
         if (!service) return;
 
-        // Check if already in cart
-        if (isInCart(subcategory.name, subService.name)) {
-            toast.info("Item already in cart");
-            return;
-        }
+        const existing = cartItems.find(
+            item => item.subcategoryName === subcategory.name && item.subServiceName === subService.name
+        );
 
-        setLoading(true);
-
-        try {
-            const cartItem: CartItem = {
-                userId: user.uid,
+        if (existing) {
+            await removeCartItem(existing.id);
+        } else {
+            await addCartItem({
+                type: "service",
                 serviceId: service.id,
                 serviceName: service.serviceName,
                 subcategoryId: subcategory.id,
@@ -198,52 +153,7 @@ function ServiceDetailsPage() {
                 price: subService.price || 0,
                 duration: subService.duration || "N/A",
                 description: subService.description || "",
-                madePayment: false,
-                createdAt: serverTimestamp()
-            };
-
-            const docRef = await addDoc(collection(db, "cart"), cartItem);
-
-            setCartItems([...cartItems, { ...cartItem, id: docRef.id }]);
-            toast.success("Service added to cart!");
-        } catch (error) {
-            console.error("Error adding to cart:", error);
-            toast.error("Failed to add service to cart");
-        } finally {
-            setLoading(false);
-        }
-    };
-    // Remove item from cart
-    const removeFromCart = async (subcategoryName: string, subServiceName: string) => {
-        if (!user?.uid) return;
-
-        setLoading(true);
-
-        try {
-            const itemToRemove = cartItems.find(
-                item => item.subcategoryName === subcategoryName && item.subServiceName === subServiceName
-            );
-
-            if (itemToRemove?.id) {
-                const docRef = doc(db, "cart", itemToRemove.id);
-                await deleteDoc(docRef);
-                setCartItems(cartItems.filter(item => item.id !== itemToRemove.id));
-                toast.success("Service removed from cart");
-            }
-        } catch (error) {
-            console.error("Error removing from cart:", error);
-            toast.error("Failed to remove service from cart");
-        } finally {
-            setLoading(false);
-        }
-    };
-
-    // Toggle add/remove
-    const toggleCartItem = (subcategory: Subcategory, subService: SubService) => {
-        if (isInCart(subcategory.name, subService.name)) {
-            removeFromCart(subcategory.name, subService.name);
-        } else {
-            addToCart(subcategory, subService);
+            });
         }
     };
 
@@ -323,7 +233,8 @@ function ServiceDetailsPage() {
                     <div className="relative">
                         <Button
                             variant="outline"
-                            className="border-amber-400 text-amber-600 hover:bg-amber-50"
+                            onClick={openCart}
+                            className="border-amber-400 text-amber-600 hover:bg-amber-50 cursor-pointer"
                         >
                             <ShoppingCart className="w-4 h-4 mr-2" />
                             Cart ({cartItems.length})
@@ -454,7 +365,7 @@ function ServiceDetailsPage() {
                                                                                         : 'bg-gradient-to-r from-amber-400 to-yellow-500 hover:from-amber-500 hover:to-yellow-600 text-white'
                                                                                 }`}
                                                                                 onClick={() => toggleCartItem(subcategory, subService)}
-                                                                                disabled={loading}
+                                                                                disabled={loadingCart}
                                                                             >
                                                                                 {inCart ? (
                                                                                     <>

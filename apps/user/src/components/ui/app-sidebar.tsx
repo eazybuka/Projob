@@ -1,7 +1,8 @@
-import { Home, LogOut, BriefcaseBusiness, GraduationCap, CalendarDays, Wallet, Book, ReceiptText, Settings, Sparkles } from "lucide-react";
+import { Home, LogOut, BriefcaseBusiness, GraduationCap, CalendarDays, Wallet, Book, ReceiptText, Settings, Sparkles, ShoppingCart } from "lucide-react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { useState } from "react";
 import { toast } from "sonner";
+import { useCart } from "@/context/cart-context.tsx";
 import {
     Sidebar,
     SidebarContent,
@@ -50,6 +51,11 @@ const items = [
         icon: ReceiptText,
     },
     {
+        title: "Cart",
+        url: "/cart",
+        icon: ShoppingCart,
+    },
+    {
         title: "Wallet",
         url: "/wallet",
         icon: Wallet,
@@ -65,6 +71,7 @@ export function AppSidebar() {
     const location = useLocation();
     const navigate = useNavigate();
     const { user, signOut } = useAuth();
+    const { totalActiveCount, hasAcceptedUnpaid } = useCart();
     const { isMobile } = useSidebar();
     const [signingOut, setSigningOut] = useState(false);
 
@@ -124,9 +131,14 @@ export function AppSidebar() {
                                                 }
                                             `}
                                         >
-                                            <Link to={item.url} className="flex items-center gap-3">
+                                            <Link to={item.url} className="flex items-center gap-3 w-full">
                                                 <item.icon className={`w-4 h-4 shrink-0 ${active ? 'text-amber-600' : 'text-gray-500'}`} />
-                                                <span>{item.title}</span>
+                                                <span className="flex-1 text-left">{item.title}</span>
+                                                {item.title === "Cart" && totalActiveCount > 0 && (
+                                                    <span className={`px-1.5 py-0.2 rounded-full text-[10px] font-black text-white ${hasAcceptedUnpaid ? "bg-red-500 animate-pulse" : "bg-amber-600"}`}>
+                                                        {totalActiveCount}
+                                                    </span>
+                                                )}
                                             </Link>
                                         </SidebarMenuButton>
                                     </SidebarMenuItem>
