@@ -227,7 +227,7 @@ function EventPage() {
                     {filteredEvents.map((evt) => (
                         <Card
                             key={evt.id}
-                            className="overflow-hidden bg-white shadow-sm hover:shadow-md transition-all duration-300 border-gray-200 group flex flex-col justify-between"
+                            className="card-modern rounded-2xl overflow-hidden bg-white transition-all duration-300 group flex flex-col justify-between"
                         >
                             <div>
                                 {/* Banner Header */}

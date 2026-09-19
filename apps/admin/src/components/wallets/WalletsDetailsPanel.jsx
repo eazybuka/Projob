@@ -67,9 +67,12 @@ const WalletsDetailsPanel = () => {
                         </div>
                         :
 
-                        <div className="flex gap-5 items-center mt-7">
-
-                            {data?.wallets?.map(({ name, bal }, i) => {
+                        <div className="flex flex-wrap gap-5 items-center mt-7">
+                            {(data?.wallets || [
+                                { name: "Available Balance", bal: String(data?.balance ?? 0) },
+                                { name: "Pending Withdrawals", bal: String(data?.pendingBalance ?? 0) },
+                                { name: "Total Revenue Earned", bal: String(data?.totalEarnings ?? 0) },
+                            ]).map(({ name, bal }, i) => {
                                 return <BoxDetails name={name} bal={bal} key={i} />;
                             })}
                         </div>

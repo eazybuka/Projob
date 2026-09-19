@@ -2,11 +2,6 @@ import { useEffect, useState } from "react";
 import { collection, query, where, onSnapshot, Timestamp } from "firebase/firestore";
 import { db } from "@/config/firebase";
 import { getAuth } from "firebase/auth";
-import { Input } from "@/components/ui/input.tsx";
-import { FaX } from "react-icons/fa6";
-import { FaSearch } from "react-icons/fa";
-import { Header } from "@/components/ui/header.tsx";
-import { Card, CardContent } from "@/components/ui/card.tsx";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { DataTable } from "@/components/ui/table.tsx";
 import { useServicesColumns, useEventColumns, useConsultationColumns } from "@/lib/column.tsx";
@@ -18,7 +13,7 @@ export interface Order {
     bookingId: string;
     trackOrderId: string;
     orderType: "service" | "event" | "consultation";
-    orderStatus: "confirmed" | "provider_en_route" | "service_started" | "completed" | "approved" | "disputed";
+    orderStatus: "confirmed" | "provider_en_route" | "service_started" | "completed" | "approved" | "disputed" | "refunded";
     paymentStatus: "paid" | "unpaid";
     service: {
         serviceName: string;
@@ -47,6 +42,15 @@ export interface Order {
     autoApproved?: boolean;
     disputeReason?: string | null;
     disputedAt?: Timestamp | null;
+    disputeResolution?: {
+        resolution: string;
+        adminNotes: string;
+        resolvedAt: Timestamp | any;
+        resolvedBy: string;
+    };
+    escrowSettled?: boolean;
+    escrowRefunded?: boolean;
+    payoutAmount?: number;
     createdAt: Timestamp;
     statusHistory?: Record<string, Timestamp>;
 }
@@ -59,7 +63,6 @@ function OrderPage() {
     const [orders, setOrders] = useState<Order[]>([]);
     const [realEventOrders, setRealEventOrders] = useState<EventProps[]>([]);
     const [loading, setLoading] = useState(true);
-    const [search, setSearch] = useState("");
 
     // Realtime listener on orders where userId matches current user
     useEffect(() => {
@@ -125,48 +128,87 @@ function OrderPage() {
     };
 
     return (
-        <div>
-            <Header
-                leftSide={
-                    <>
-                        <Input
-                            placeholder="Search.."
-                            value={search}
-                            onChange={(e) => setSearch(e.target.value)}
-                            rightIcon={search ? <FaX size={10} onClick={() => setSearch("")} className="cursor-pointer" /> : undefined}
-                            leftIcon={<FaSearch size={15} />}
-                        />
-                    </>
-                }
-                EnableProfile
-            />
+        <div className="px-4 lg:px-8 pb-16 max-w-7xl mx-auto space-y-8">
+            {/* Header */}
+            <div className="pt-2">
+                <h1 className="text-2xl font-black text-gray-900 tracking-tight">Order Management & Bookings</h1>
+                <p className="text-xs sm:text-sm text-gray-500 mt-1">
+                    Track incoming services, view verified event passes, and manage expert consultations.
+                </p>
+            </div>
 
-            <Card className="lg:w-[20%] md:w-[40%]">
-                <CardContent>
-                    <div className="text-start space-y-2">
-                        <p>Upcoming Services</p>
-                        <p>{loading ? "—" : upcoming.length}</p>
+            {/* 3 Metric Summary Cards */}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                <div className="card-modern rounded-2xl p-5 bg-white flex items-center justify-between">
+                    <div>
+                        <span className="text-xs font-semibold text-gray-500">Upcoming Active Services</span>
+                        <p className="text-2xl font-black text-gray-900 mt-1">
+                            {loading ? "—" : upcoming.length}
+                        </p>
+                        <span className="text-[11px] font-bold text-emerald-600">
+                            {upcoming.length > 0 ? "Requires your attention" : "All current orders complete"}
+                        </span>
                     </div>
-                </CardContent>
-            </Card>
+                    <div className="w-12 h-12 rounded-2xl bg-emerald-50 border border-emerald-200 flex items-center justify-center text-emerald-600">
+                        <span className="text-lg font-black">⚡</span>
+                    </div>
+                </div>
 
-            <div className="pt-20 overflow-hidden">
+                <div className="card-modern rounded-2xl p-5 bg-white flex items-center justify-between">
+                    <div>
+                        <span className="text-xs font-semibold text-gray-500">All Service Bookings</span>
+                        <p className="text-2xl font-black text-gray-900 mt-1">
+                            {loading ? "—" : serviceOrders.length}
+                        </p>
+                        <span className="text-[11px] font-bold text-amber-600">
+                            On-demand home & business
+                        </span>
+                    </div>
+                    <div className="w-12 h-12 rounded-2xl bg-amber-50 border border-amber-200 flex items-center justify-center text-amber-600">
+                        <span className="text-lg font-black">🛠️</span>
+                    </div>
+                </div>
+
+                <div className="card-modern rounded-2xl p-5 bg-white flex items-center justify-between">
+                    <div>
+                        <span className="text-xs font-semibold text-gray-500">Events & Consultations</span>
+                        <p className="text-2xl font-black text-gray-900 mt-1">
+                            {loading ? "—" : combinedEventOrders.length + consultationOrders.length}
+                        </p>
+                        <span className="text-[11px] font-bold text-indigo-600">
+                            Tickets & mentorship passes
+                        </span>
+                    </div>
+                    <div className="w-12 h-12 rounded-2xl bg-indigo-50 border border-indigo-200 flex items-center justify-center text-indigo-600">
+                        <span className="text-lg font-black">🎟️</span>
+                    </div>
+                </div>
+            </div>
+
+            {/* Orders Data Section */}
+            <div className="card-modern rounded-2xl p-5 sm:p-6 bg-white overflow-hidden">
                 <Tabs defaultValue="services" className="overflow-hidden">
-                    <TabsList>
-                        <TabsTrigger value="services">Services</TabsTrigger>
-                        <TabsTrigger value="event">Events</TabsTrigger>
-                        <TabsTrigger value="consultation">Consultations</TabsTrigger>
+                    <TabsList className="bg-slate-100/90 p-1 rounded-xl mb-6">
+                        <TabsTrigger value="services" className="rounded-lg text-xs font-bold px-4 py-2">
+                            Services ({serviceOrders.length})
+                        </TabsTrigger>
+                        <TabsTrigger value="event" className="rounded-lg text-xs font-bold px-4 py-2">
+                            Events ({combinedEventOrders.length})
+                        </TabsTrigger>
+                        <TabsTrigger value="consultation" className="rounded-lg text-xs font-bold px-4 py-2">
+                            Consultations ({consultationOrders.length})
+                        </TabsTrigger>
                     </TabsList>
 
                     <TabsContent value="services">
                         <DataTable
                             data={serviceOrders as unknown as ServicesProps[]}
                             columns={useServicesColumns()}
-                            searchPlaceholder="Search services, names, or status..."
+                            searchPlaceholder="Search services, provider name, or status..."
                             pageSize={5}
                             enableActions={true}
                             onView={(row) => handleView(row, "order")}
-                            className="mb-8 w-full"
+                            className="w-full"
                         />
                     </TabsContent>
 
@@ -174,11 +216,11 @@ function OrderPage() {
                         <DataTable
                             data={combinedEventOrders}
                             columns={useEventColumns()}
-                            searchPlaceholder="Search services, names, or status..."
+                            searchPlaceholder="Search events, venue, or ticket ID..."
                             pageSize={5}
                             enableActions={true}
                             onView={(row) => handleView(row, "order/event")}
-                            className="mb-8 w-full"
+                            className="w-full"
                         />
                     </TabsContent>
 
@@ -186,11 +228,11 @@ function OrderPage() {
                         <DataTable
                             data={consultationOrders as unknown as ConsultationProps[]}
                             columns={useConsultationColumns()}
-                            searchPlaceholder="Search services, names, or status..."
+                            searchPlaceholder="Search consultations or experts..."
                             pageSize={5}
                             enableActions={true}
                             onView={(row) => handleView(row, "order/consultation")}
-                            className="mb-8 w-full"
+                            className="w-full"
                         />
                     </TabsContent>
                 </Tabs>

@@ -1,5 +1,7 @@
 import './App.css'
-import {useEffect} from "react";
+import { useEffect, useState } from "react";
+import { doc, onSnapshot } from "firebase/firestore";
+import { db } from "@/config/firebase";
 import { BrowserRouter as Router, Outlet, Route, Routes, Navigate, useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 import ProtectedRoute from "@/components/protected-route.tsx";
@@ -11,11 +13,11 @@ import { Toaster } from "@/components/ui/sonner.tsx";
 import { SidebarProvider, useSidebar } from "@/components/ui/sidebar.tsx";
 import { AppSidebar } from "@/components/ui/app-sidebar.tsx";
 import { lazy, Suspense } from "react";
-import { FaUserCircle, FaWallet, FaUniversity, FaCog, FaGift, FaSignOutAlt} from "react-icons/fa";
+import { FaUserCircle, FaWallet, FaUniversity, FaCog, FaGift, FaSignOutAlt } from "react-icons/fa";
 import {
     RiMenuLine,
     RiCloseLine,
-    RiMore2Line,
+    RiSparklingFill,
 } from "react-icons/ri";
 import { Button } from "@/components/ui/button.tsx";
 import {
@@ -24,7 +26,6 @@ import {
     DropdownMenuItem,
     DropdownMenuTrigger,
     DropdownMenuSeparator,
-
 } from "@/components/ui/dropdown-menu.tsx";
 import HomePage from "@/page/dashboard/home.tsx";
 import Services from "@/page/services/services.tsx";
@@ -56,36 +57,71 @@ import { requestNotificationPermission, listenToForegroundMessages } from '@/ser
 import { useAuth } from '@/context/auth-context';
 import PaymentCallback from "@/payment/payment.tsx";
 import ConsultationMatchResult from "@/page/field-expert/consultation-match-result.tsx";
+import WalletPage from "@/page/wallet/wallet.tsx";
+import SettingsPage from "@/page/settings/settings.tsx";
 
 function DashboardHeader() {
     const { user, signOut } = useAuth();
     const navigate = useNavigate();
 
+    const [walletBalance, setWalletBalance] = useState<number | null>(null);
+    const [userPhoto, setUserPhoto] = useState<string>("");
+    const [userDisplayName, setUserDisplayName] = useState<string>("");
+
     useEffect(() => {
-        if (user?.uid) {
-            // Request notification permission and get FCM token
-            requestNotificationPermission(user.uid);
+        if (!user?.uid) return;
 
-            // Listen for foreground messages
-            listenToForegroundMessages(navigate);
-        }
-    }, [user]);
+        // Request notification permission and get FCM token
+        requestNotificationPermission(user.uid);
+        listenToForegroundMessages(navigate);
 
+        // Live Wallet balance listener
+        const unsubWallet = onSnapshot(doc(db, "wallets", user.uid), (snap) => {
+            if (snap.exists()) {
+                setWalletBalance(Number(snap.data()?.balance) || 0);
+            } else {
+                setWalletBalance(0);
+            }
+        });
+
+        // User profile listener
+        const unsubUser = onSnapshot(doc(db, "users", user.uid), (snap) => {
+            if (snap.exists()) {
+                const data = snap.data();
+                setUserDisplayName(data.fullName || data.name || data.displayName || "");
+                if (data.photoURL || data.profileImage) {
+                    setUserPhoto(data.photoURL || data.profileImage);
+                }
+            }
+        });
+
+        return () => {
+            unsubWallet();
+            unsubUser();
+        };
+    }, [user?.uid]);
 
     const { open, toggleSidebar, isMobile } = useSidebar();
     const isActuallyOpen = isMobile ? false : open;
 
+    const handleProfileClick = () => {
+        navigate("/settings?tab=profile");
+    };
+
+    const handleWalletClick = () => {
+        navigate("/wallet");
+    };
+
+    const handleBanksClick = () => {
+        navigate("/settings?tab=banks");
+    };
 
     const handleSettingsClick = () => {
-        console.log("Settings clicked");
+        navigate("/settings?tab=account");
     };
 
-    const handleNotificationsClick = () => {
-        console.log("Notifications clicked");
-    };
-
-    const handleThemeToggle = () => {
-        console.log("Theme toggle clicked");
+    const handleReferClick = () => {
+        navigate("/settings?tab=refer");
     };
 
     const handleSignOut = async () => {
@@ -99,22 +135,24 @@ function DashboardHeader() {
         }
     };
 
+    const displayName = userDisplayName || user?.displayName || user?.email?.split("@")[0] || "User";
+    const avatarSrc = userPhoto || user?.photoURL || `https://ui-avatars.com/api/?name=${encodeURIComponent(displayName)}&background=FFDB58&color=000&bold=true`;
 
     return (
-        <header className=" fixed  top-0 right-0 left-0 z-40 w-full border-b bg-white/95 backdrop-blur supports-[backdrop-filter]:bg-white/60 shadow-sm">
-            <div className={`flex h-14 items-center justify-between ${isMobile ?'px-4':'px-2' }`}>
-                {/* Left side - Hamburger Menu */}
-                <div className="flex items-center">
+        <header className="fixed top-0 right-0 left-0 z-40 w-full border-b border-slate-200/80 bg-white/90 backdrop-blur-md supports-[backdrop-filter]:bg-white/75 shadow-xs transition-all">
+            <div className={`flex h-16 items-center justify-between ${isMobile ? 'px-4' : 'px-6'}`}>
+                {/* Left side - Hamburger & Logo */}
+                <div className="flex items-center gap-3">
                     <Button
                         variant="ghost"
                         size="icon"
                         onClick={toggleSidebar}
                         className={`
-                            h-9 w-9 rounded-lg transition-all duration-300 ease-in-out
+                            h-9 w-9 rounded-xl transition-all duration-300 ease-in-out cursor-pointer
                             ${isActuallyOpen
-                            ? 'hover:bg-red-50 text-red-600'
-                            : 'hover:bg-gray-100 text-gray-700'
-                        }
+                                ? 'hover:bg-red-50 text-red-600'
+                                : 'hover:bg-amber-50 text-gray-700 hover:text-amber-700'
+                            }
                         `}
                         aria-label={isActuallyOpen ? "Close sidebar" : "Open sidebar"}
                     >
@@ -124,9 +162,9 @@ function DashboardHeader() {
                                     absolute inset-0 w-5 h-5 
                                     transition-all duration-300 ease-in-out
                                     ${isActuallyOpen
-                                    ? 'opacity-0 rotate-90 scale-75 translate-x-2'
-                                    : 'opacity-100 rotate-0 scale-100 translate-x-0'
-                                }
+                                        ? 'opacity-0 rotate-90 scale-75 translate-x-2'
+                                        : 'opacity-100 rotate-0 scale-100 translate-x-0'
+                                    }
                                 `}
                             />
                             <RiCloseLine
@@ -134,77 +172,134 @@ function DashboardHeader() {
                                     absolute inset-0 w-5 h-5 
                                     transition-all duration-300 ease-in-out
                                     ${isActuallyOpen
-                                    ? 'opacity-100 rotate-0 scale-100 translate-x-0'
-                                    : 'opacity-0 -rotate-90 scale-75 -translate-x-2'
-                                }
+                                        ? 'opacity-100 rotate-0 scale-100 translate-x-0'
+                                        : 'opacity-0 -rotate-90 scale-75 -translate-x-2'
+                                    }
                                 `}
                             />
                         </div>
                     </Button>
 
-                    {/* App Title/Logo - hidden on mobile */}
-                    <h1 className="ml-3 text-lg font-semibold text-gray-800 hidden sm:block">
-                        EasyBuka
-                    </h1>
+                    {/* App Title & Logo */}
+                    <div
+                        onClick={() => navigate("/dashboard")}
+                        className="flex items-center gap-2.5 cursor-pointer group select-none"
+                    >
+                        <div className="w-8 h-8 rounded-xl bg-gradient-to-br from-[#FFDB58] via-amber-400 to-yellow-500 flex items-center justify-center shadow-xs group-hover:scale-105 transition-transform duration-200">
+                            <RiSparklingFill className="w-4 h-4 text-gray-950" />
+                        </div>
+                        <div className="flex items-center gap-2">
+                            <span className="text-lg font-extrabold tracking-tight text-gray-900 group-hover:text-amber-600 transition-colors">
+                                EasyBuka
+                            </span>
+                            <span className="hidden sm:inline-block text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-amber-100/80 text-amber-900 border border-amber-200">
+                                Portal
+                            </span>
+                        </div>
+                    </div>
                 </div>
 
-                {/* Right side - Three dots dropdown */}
-                {
-                    isMobile && (<div className="flex items-center">
-                        <DropdownMenu>
-                            <DropdownMenuTrigger asChild className={'cursor-pointer'}>
-                                <RiMore2Line className="text-gray-700 " size={20} />
-                            </DropdownMenuTrigger>
-                            <DropdownMenuContent align="end" className="w-56">
-                                <DropdownMenuItem onClick={handleSettingsClick}>
-                                    <FaUserCircle className="mr-2 h-4 w-4" />
-                                    <span>Profile</span>
-                                </DropdownMenuItem>
+                {/* Right side - Live Wallet pill & User Profile Dropdown */}
+                <div className="flex items-center gap-2.5 sm:gap-4">
+                    {/* Live Wallet Chip */}
+                    <button
+                        onClick={handleWalletClick}
+                        className="flex items-center gap-2 px-3 sm:px-3.5 py-1.5 rounded-full bg-amber-50/90 hover:bg-amber-100 border border-amber-200/90 text-gray-950 transition-all text-xs sm:text-sm font-semibold cursor-pointer shadow-2xs hover:shadow-xs hover:scale-[1.02] active:scale-[0.98]"
+                        title="View wallet & balance"
+                    >
+                        <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
+                        <FaWallet className="text-amber-600 w-3.5 h-3.5" />
+                        <span className="font-bold">
+                            {walletBalance === null ? "..." : `₦${walletBalance.toLocaleString("en-NG")}`}
+                        </span>
+                    </button>
 
-                                <DropdownMenuSeparator />
+                    {/* Quick navigation link */}
+                    <button
+                        onClick={() => navigate("/order")}
+                        className="hidden md:flex items-center px-3 py-1.5 rounded-lg text-xs font-semibold text-gray-700 hover:text-gray-900 hover:bg-gray-100/80 transition-colors cursor-pointer"
+                    >
+                        My Bookings
+                    </button>
 
-                                <DropdownMenuItem onClick={handleNotificationsClick}>
-                                    <FaWallet className="mr-2 h-4 w-4" />
-                                    <span>Wallet</span>
-                                </DropdownMenuItem>
+                    {/* User Profile Menu Dropdown */}
+                    <DropdownMenu>
+                        <DropdownMenuTrigger asChild>
+                            <button
+                                className="flex items-center gap-2 p-1 sm:px-2.5 sm:py-1.5 rounded-full hover:bg-gray-100 border border-transparent hover:border-gray-200 transition-all cursor-pointer focus:outline-hidden"
+                                aria-label="User menu"
+                            >
+                                <div className="relative">
+                                    <img
+                                        src={avatarSrc}
+                                        alt={displayName}
+                                        className="w-8 h-8 rounded-full object-cover ring-2 ring-amber-300"
+                                    />
+                                    <span className="absolute bottom-0 right-0 w-2.5 h-2.5 bg-emerald-500 rounded-full border-2 border-white" />
+                                </div>
+                                <span className="hidden sm:inline text-xs font-bold text-gray-800 max-w-[100px] truncate">
+                                    {displayName}
+                                </span>
+                            </button>
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent align="end" className="w-60 p-2 shadow-xl border border-slate-200/80 rounded-2xl bg-white animate-in fade-in slide-in-from-top-2 duration-150">
+                            <div className="px-3 py-2.5 mb-1.5 bg-gradient-to-r from-amber-50/80 via-yellow-50/60 to-amber-50/40 rounded-xl border border-amber-100">
+                                <p className="font-bold text-sm text-gray-950 truncate">{displayName}</p>
+                                <p className="text-xs text-gray-500 truncate">{user?.email}</p>
+                            </div>
 
-                                <DropdownMenuSeparator />
+                            <DropdownMenuItem
+                                onClick={handleProfileClick}
+                                className="cursor-pointer rounded-xl hover:bg-amber-50/80 py-2.5 text-xs font-medium"
+                            >
+                                <FaUserCircle className="mr-2.5 h-4 w-4 text-blue-600" />
+                                <span>Profile & Identity</span>
+                            </DropdownMenuItem>
 
-                                <DropdownMenuItem onClick={handleThemeToggle}>
-                                    <FaUniversity className="mr-2 h-4 w-4" />
-                                    <span>Banks</span>
-                                </DropdownMenuItem>
+                            <DropdownMenuItem
+                                onClick={handleWalletClick}
+                                className="cursor-pointer rounded-xl hover:bg-amber-50/80 py-2.5 text-xs font-medium"
+                            >
+                                <FaWallet className="mr-2.5 h-4 w-4 text-emerald-600" />
+                                <span>Wallet & Balance</span>
+                            </DropdownMenuItem>
 
-                                <DropdownMenuSeparator />
+                            <DropdownMenuItem
+                                onClick={handleBanksClick}
+                                className="cursor-pointer rounded-xl hover:bg-amber-50/80 py-2.5 text-xs font-medium"
+                            >
+                                <FaUniversity className="mr-2.5 h-4 w-4 text-purple-600" />
+                                <span>Connected Bank Accounts</span>
+                            </DropdownMenuItem>
 
-                                <DropdownMenuItem onClick={handleThemeToggle}>
-                                    <FaCog className="mr-2 h-4 w-4" />
-                                    <span>Settings</span>
-                                </DropdownMenuItem>
+                            <DropdownMenuItem
+                                onClick={handleSettingsClick}
+                                className="cursor-pointer rounded-xl hover:bg-amber-50/80 py-2.5 text-xs font-medium"
+                            >
+                                <FaCog className="mr-2.5 h-4 w-4 text-gray-600" />
+                                <span>Account Settings</span>
+                            </DropdownMenuItem>
 
-                                <DropdownMenuSeparator />
+                            <DropdownMenuItem
+                                onClick={handleReferClick}
+                                className="cursor-pointer rounded-xl hover:bg-amber-50/80 py-2.5 text-xs font-medium"
+                            >
+                                <FaGift className="mr-2.5 h-4 w-4 text-amber-600" />
+                                <span>Refer and Earn</span>
+                            </DropdownMenuItem>
 
-                                <DropdownMenuItem onClick={handleThemeToggle}>
-                                    <FaGift className="mr-2 h-4 w-4" />
-                                    <span>Refer and Earn</span>
-                                </DropdownMenuItem>
+                            <DropdownMenuSeparator className="my-1.5" />
 
-                                <DropdownMenuSeparator />
-
-                                <DropdownMenuItem onClick={handleSignOut}>
-                                    <FaSignOutAlt className="mr-2 h-4 w-4" />
-                                    <span>Logout</span>
-                                </DropdownMenuItem>
-
-                            </DropdownMenuContent>
-                        </DropdownMenu>
-
-
-
-
-                    </div>)
-                }
-
+                            <DropdownMenuItem
+                                onClick={handleSignOut}
+                                className="cursor-pointer rounded-xl hover:bg-red-50 text-red-600 py-2.5 text-xs font-semibold"
+                            >
+                                <FaSignOutAlt className="mr-2.5 h-4 w-4 text-red-600" />
+                                <span>Sign Out</span>
+                            </DropdownMenuItem>
+                        </DropdownMenuContent>
+                    </DropdownMenu>
+                </div>
             </div>
         </header>
     );
@@ -215,10 +310,13 @@ function DashboardLayout() {
         <SidebarProvider defaultOpen={false}>
             <AppSidebar />
 
-            <div className="relative w-full min-h-screen">
+            <div className="relative w-full min-h-screen bg-[#F8F9FA] text-slate-900 flex flex-col transition-colors">
+                {/* Subtle top ambient lighting glow */}
+                <div className="pointer-events-none absolute top-0 left-0 right-0 h-96 ambient-glow-amber opacity-70" />
+
                 <DashboardHeader />
 
-                <main className=" w-full mt-20">
+                <main className="relative z-10 w-full flex-1 mt-18 sm:mt-20 pb-12">
                     <div className="w-full">
                         <Outlet />
                     </div>
@@ -303,6 +401,14 @@ function App() {
                                 <Route path={':id'} element={<OrderDetailsPage/>}/>
                                 <Route path={'event/:id'} element={<EventDetailPage/>}/>
                                 <Route path={'consultation/:id'} element={<ConsultationDetails/>}/>
+                            </Route>
+
+                            <Route path={'/wallet'} element={<DashboardLayout />}>
+                                <Route index element={<WalletPage/>} />
+                            </Route>
+
+                            <Route path={'/settings'} element={<DashboardLayout />}>
+                                <Route index element={<SettingsPage/>} />
                             </Route>
 
 

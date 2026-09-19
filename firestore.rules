@@ -8,7 +8,10 @@ service cloud.firestore {
 
     // THE ADMIN UID - REPLACE WITH YOUR ACTUAL ADMIN UID
     function isAdmin() {
-      return request.auth != null && request.auth.uid == 'hrYD5ThwGlR43wNRQtR9hG0Dsv13';
+      return request.auth != null && (
+        request.auth.uid == 'hrYD5ThwGlR43wNRQtR9hG0Dsv13' ||
+        request.auth.token.admin == true
+      );
     }
 
     // Check if user is authenticated
@@ -239,7 +242,7 @@ service cloud.firestore {
     // direct-write bypass: every status change and rating must go through a Cloud
     // Function where the gates and ownership checks live. See spec 0003a AC-1.
     match /orders/{orderId} {
-      allow read: if isSignedIn() && (isDocOwner() || isOrderProvider());
+      allow read: if isSignedIn() && (isDocOwner() || isOrderProvider() || isAdmin());
     }
 
     // Live provider location - a dedicated per-order channel the assigned provider
@@ -323,10 +326,28 @@ service cloud.firestore {
     }
 
     // Wallets - document ID is userId.
-    // HARDENED: client is now READ-ONLY. Balances must be mutated only by the
+    // HARDENED: client is now READ-ONLY for balance & ledger. Balances must be mutated only by the
     // backend (Admin SDK), otherwise a user could set their own balance.
     match /wallets/{userId} {
-      allow read: if isSignedIn() && isOwner(userId);
+      allow read: if isSignedIn() && (isOwner(userId) || isAdmin());
+
+      match /transactions/{txId} {
+        allow read: if isSignedIn() && (isOwner(userId) || isAdmin());
+      }
+
+      match /withdrawal/{withdrawalId} {
+        allow read: if isSignedIn() && (isOwner(userId) || isAdmin());
+      }
+
+      match /bankAccounts/{accountId} {
+        allow read, write: if isSignedIn() && (isOwner(userId) || isAdmin());
+      }
+    }
+
+    // Top-level withdrawals collection for admin pipeline and provider history
+    match /withdrawals/{withdrawalId} {
+      allow read: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
+      allow write: if isAdmin();
     }
 
     // Settings - document ID is userId; owner has full access

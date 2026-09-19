@@ -433,6 +433,19 @@ function OrderDetailsPage() {
                 </div>
             )}
 
+            {/* Escrow Settlement banner */}
+            {order.orderStatus === "approved" && (
+                <div className="mb-6 flex items-start gap-3 rounded-md border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800 lg:w-[65%]">
+                    <CheckCircle className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
+                    <div>
+                        <p className="font-semibold">Payment Settled to Your Wallet</p>
+                        <p className="text-xs text-emerald-700 mt-0.5">
+                            ₦{(order.payoutAmount || Math.round(order.totalAmount * 0.95)).toLocaleString("en-NG")} has been credited to your Main Wallet. You can withdraw these funds anytime.
+                        </p>
+                    </div>
+                </div>
+            )}
+
             <div className="flex flex-col gap-10 lg:w-[65%] text-sm md:text-md lg:text-md">
                 {/* Row 1 — Identifiers */}
                 <div className="flex flex-col gap-2">
@@ -486,8 +499,14 @@ function OrderDetailsPage() {
                         <p>{order.service?.duration || order.duration || "—"}</p>
                     </div>
                     <div className="flex items-center justify-between gap-2 py-4 px-2 bg-[#FFFEF9] shadow-sm rounded-md">
-                        <p>Price</p>
+                        <p>Total Client Paid</p>
                         <p className="font-semibold">{formatCurrency(order.totalAmount)}</p>
+                    </div>
+                    <div className="flex items-center justify-between gap-2 py-4 px-2 bg-[#FFFEF9] shadow-sm rounded-md">
+                        <p>Your Net Payout</p>
+                        <p className="font-semibold text-emerald-700">
+                            {formatCurrency(order.payoutAmount || Math.round(order.totalAmount * 0.95))}
+                        </p>
                     </div>
                     <div className="flex items-center justify-between gap-2 py-4 px-2 bg-[#FFFEF9] shadow-sm rounded-md">
                         <p>Due Date</p>

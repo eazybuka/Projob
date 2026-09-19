@@ -17,9 +17,9 @@ import { useState, useEffect } from "react";
 import { useAuth } from "@/context/auth-context";
 import { httpsCallable } from "firebase/functions";
 import { db, functions } from "@/config/firebase";
-import { doc, getDoc } from "firebase/firestore";
+import { doc, getDoc, onSnapshot } from "firebase/firestore";
 import { toast } from "sonner";
-import { Loader2, AlertCircle } from "lucide-react";
+import { Loader2, AlertCircle, Wallet, CreditCard, Check } from "lucide-react";
 import { Card, CardContent } from "@/components/ui/card";
 
 // Fee constants (single source of truth for the service payment maths).
@@ -44,9 +44,9 @@ interface PaymentRequest {
     totalAmount: number;
     cartIds: string[];
     acceptedByName: string;
-    acceptedByProfileImage: string;
-    acceptedByRating: number;
-    acceptedByDistance: number;
+    acceptedByProfileImage?: string;
+    acceptedByRating?: number;
+    acceptedByDistance?: number;
     preferredDate: string;
     preferredTime: string;
     userAddress: string;
@@ -74,6 +74,21 @@ function PaymentSummary() {
     const [request, setRequest] = useState<PaymentRequest | null>(null);
     const [loading, setLoading] = useState(false);
     const [promoCode, setPromoCode] = useState("");
+    const [walletBalance, setWalletBalance] = useState<number | null>(null);
+    const [paymentMethod, setPaymentMethod] = useState<"wallet" | "paystack">("wallet");
+
+    // Live listener for user's wallet balance
+    useEffect(() => {
+        if (!user?.uid) return;
+        const unsub = onSnapshot(doc(db, "wallets", user.uid), (snap) => {
+            if (snap.exists()) {
+                setWalletBalance(Number(snap.data()?.balance) || 0);
+            } else {
+                setWalletBalance(0);
+            }
+        });
+        return () => unsub();
+    }, [user?.uid]);
 
     // Load the service request by id so the page survives a refresh (no router state).
     useEffect(() => {
@@ -181,6 +196,40 @@ function PaymentSummary() {
         }
     };
 
+    const handlePayWithWallet = async () => {
+        if (!user || !requestId || !request) {
+            toast.error("Please login to continue");
+            return;
+        }
+
+        const requiredTotal = Math.round(finalTotal);
+        if ((walletBalance || 0) < requiredTotal) {
+            toast.error(`Insufficient balance. Please top up your wallet or pay with Paystack.`);
+            return;
+        }
+
+        setLoading(true);
+        try {
+            const payFn = httpsCallable<any, any>(functions, "payWithWallet");
+            const result = await payFn({
+                paymentType: "service",
+                targetId: requestId,
+            });
+
+            if (result.data?.success) {
+                toast.success("Service payment completed with EasyBuka Wallet!");
+                const returnedOrderId = result.data.orderId || result.data.trackOrderId;
+                navigate(returnedOrderId ? `/order/${returnedOrderId}` : "/order");
+            } else {
+                throw new Error(result.data?.message || "Wallet payment failed");
+            }
+        } catch (error: any) {
+            console.error("Wallet payment error:", error);
+            toast.error(error.message || "Failed to process wallet payment");
+            setLoading(false);
+        }
+    };
+
     if (loadState === "loading") {
         return (
             <div className="flex items-center justify-center h-screen">
@@ -250,7 +299,7 @@ function PaymentSummary() {
                             <div>
                                 <p className="font-medium">{request.acceptedByName}</p>
                                 <p className="text-sm text-gray-600">
-                                    ⭐ {request.acceptedByRating.toFixed(1)}
+                                    ⭐ {(request.acceptedByRating ?? 0).toFixed(1)}
                                 </p>
                                 {distance > 0 && (
                                     <p className="text-xs text-gray-500">
@@ -352,18 +401,90 @@ function PaymentSummary() {
                     </CardContent>
                 </Card>
 
+                {/* Payment Method Selector */}
+                <div className="mb-6">
+                    <Label className="mb-3 block text-sm font-bold text-gray-900">Choose Payment Method</Label>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        {/* EasyBuka Wallet Option */}
+                        <div
+                            onClick={() => setPaymentMethod("wallet")}
+                            className={`p-4 rounded-xl border-2 cursor-pointer transition-all ${
+                                paymentMethod === "wallet"
+                                    ? "border-amber-500 bg-amber-50/50 shadow-sm"
+                                    : "border-gray-200 hover:border-gray-300 bg-white"
+                            }`}
+                        >
+                            <div className="flex items-center justify-between mb-2">
+                                <div className="flex items-center gap-2">
+                                    <div className="w-8 h-8 rounded-lg bg-amber-100 flex items-center justify-center text-amber-600">
+                                        <Wallet className="w-4 h-4" />
+                                    </div>
+                                    <span className="font-bold text-sm text-gray-900">EasyBuka Wallet</span>
+                                </div>
+                                <div className={`w-5 h-5 rounded-full border flex items-center justify-center ${
+                                    paymentMethod === "wallet" ? "border-amber-500 bg-amber-500 text-white" : "border-gray-300"
+                                }`}>
+                                    {paymentMethod === "wallet" && <Check className="w-3 h-3" />}
+                                </div>
+                            </div>
+                            <div className="text-xs text-gray-500 flex items-center justify-between">
+                                <span>Available Balance:</span>
+                                <span className="font-bold text-gray-900">
+                                    {walletBalance === null ? "..." : `₦${walletBalance.toLocaleString("en-NG")}`}
+                                </span>
+                            </div>
+                            {walletBalance !== null && walletBalance < Math.round(finalTotal) && (
+                                <p className="text-[11px] text-rose-600 font-medium mt-1.5 flex items-center gap-1">
+                                    <AlertCircle className="w-3 h-3" /> Insufficient balance (need ₦{(Math.round(finalTotal) - (walletBalance || 0)).toLocaleString()} more)
+                                </p>
+                            )}
+                        </div>
+
+                        {/* Paystack Option */}
+                        <div
+                            onClick={() => setPaymentMethod("paystack")}
+                            className={`p-4 rounded-xl border-2 cursor-pointer transition-all ${
+                                paymentMethod === "paystack"
+                                    ? "border-amber-500 bg-amber-50/50 shadow-sm"
+                                    : "border-gray-200 hover:border-gray-300 bg-white"
+                            }`}
+                        >
+                            <div className="flex items-center justify-between mb-2">
+                                <div className="flex items-center gap-2">
+                                    <div className="w-8 h-8 rounded-lg bg-blue-100 flex items-center justify-center text-blue-600">
+                                        <CreditCard className="w-4 h-4" />
+                                    </div>
+                                    <span className="font-bold text-sm text-gray-900">Cards / Transfer</span>
+                                </div>
+                                <div className={`w-5 h-5 rounded-full border flex items-center justify-center ${
+                                    paymentMethod === "paystack" ? "border-amber-500 bg-amber-500 text-white" : "border-gray-300"
+                                }`}>
+                                    {paymentMethod === "paystack" && <Check className="w-3 h-3" />}
+                                </div>
+                            </div>
+                            <p className="text-xs text-gray-500">Pay via Paystack gateway (Card, Bank, USSD)</p>
+                        </div>
+                    </div>
+                </div>
+
                 <Button
-                    className="text-white bg-[#FFDB58] hover:bg-[#E6C34F] w-full h-12 font-bold"
-                    onClick={handleProceedToCheckout}
-                    disabled={loading}
+                    className="text-gray-950 bg-[#FFDB58] hover:bg-[#E6C34F] w-full h-12 font-bold shadow-md transition-all"
+                    onClick={paymentMethod === "wallet" ? handlePayWithWallet : handleProceedToCheckout}
+                    disabled={loading || (paymentMethod === "wallet" && walletBalance !== null && walletBalance < Math.round(finalTotal))}
                 >
                     {loading ? (
                         <>
                             <Loader2 className="w-4 h-4 mr-2 animate-spin" />
-                            Initializing Payment...
+                            {paymentMethod === "wallet" ? "Processing Wallet Payment..." : "Initializing Paystack..."}
                         </>
+                    ) : paymentMethod === "wallet" ? (
+                        walletBalance !== null && walletBalance < Math.round(finalTotal) ? (
+                            `Insufficient Wallet Balance (₦${(walletBalance || 0).toLocaleString()} available)`
+                        ) : (
+                            `Pay ₦${Math.round(finalTotal).toLocaleString()} from Wallet`
+                        )
                     ) : (
-                        `Proceed To Checkout - ₦${Math.round(finalTotal).toLocaleString()}`
+                        `Pay with Paystack - ₦${Math.round(finalTotal).toLocaleString()}`
                     )}
                 </Button>
             </div>

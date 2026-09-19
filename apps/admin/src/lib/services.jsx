@@ -1,5 +1,6 @@
 import { collection, deleteDoc, doc, getDoc, getDocs, updateDoc, query, orderBy, limit, where , onSnapshot , setDoc} from "firebase/firestore"
-import { db } from "../config/firebase"
+import { httpsCallable } from "firebase/functions";
+import { db, functions } from "../config/firebase"
 
 export const getUsers = async () => {
     const url = collection(db, "users")
@@ -491,7 +492,7 @@ export const updateWorkProofDocument = async (userId, section, name, updates) =>
 
 // get a single user wallet 
 export const getUserWalletFunc = async () => {
-    const usersRef = collection(db, "wallet");
+    const usersRef = collection(db, "wallets");
     // const activeUsersQuery = query(usersRef, where("isPhoneVerified", "==", true));
 
     try {
@@ -508,7 +509,7 @@ export const getUserWalletFunc = async () => {
 
 // get WITHDRWAL 
 export const getWithdrawalFunc = async (docId) => {
-    const subcollectionRef = collection(db, "wallet", docId, "withdrawal");
+    const subcollectionRef = collection(db, "wallets", docId, "withdrawal");
 
     try {
         const response = await getDocs(subcollectionRef)
@@ -519,18 +520,27 @@ export const getWithdrawalFunc = async (docId) => {
     }
 }
 
-// update wallet withdwawal
-export const updateWithdrawalStatus = async (walletId, withdrawalId, status) => {
-    const withdrawalDocRef = doc(db, "wallet", walletId, "withdrawal", withdrawalId);
-
+// update wallet withdrawal via Cloud Functions (ensures atomic ledger & balance transfer)
+export const updateWithdrawalStatus = async (walletId, withdrawalId, status, notesOrReason = "") => {
     try {
-        const res = await updateDoc(withdrawalDocRef, { status: status });
-        // return { success: true, message: "Withdrawal status updated to completed." };
-        return res;
+        if (status === "completed" || status === "approved") {
+            const approveFn = httpsCallable(functions, "approveWithdrawal");
+            const res = await approveFn({
+                withdrawalId,
+                adminNotes: notesOrReason || "Approved by Administrator",
+            });
+            return res.data;
+        } else {
+            const rejectFn = httpsCallable(functions, "rejectWithdrawal");
+            const res = await rejectFn({
+                withdrawalId,
+                reason: notesOrReason || "Cancelled by Administrator",
+            });
+            return res.data;
+        }
     } catch (error) {
-        // console.error("Error updating withdrawal status:", error);
-        // return { success: false, message: error.message };
-        return error;
+        console.error("Error updating withdrawal status via cloud function:", error);
+        throw error;
     }
 };
 
@@ -538,7 +548,7 @@ export const updateWithdrawalStatus = async (walletId, withdrawalId, status) => 
 
 // get wallet transaction 
 export const getTransactionFunc = async (docId) => {
-    const subcollectionRef = collection(db, "wallet", docId, "transactions");
+    const subcollectionRef = collection(db, "wallets", docId, "transactions");
 
     try {
         const response = await getDocs(subcollectionRef)

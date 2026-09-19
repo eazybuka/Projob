@@ -62,6 +62,7 @@ const STATUS_COLOR: Record<Order["orderStatus"], string> = {
     completed: "bg-green-100 text-green-800",
     approved: "bg-emerald-100 text-emerald-800",
     disputed: "bg-red-100 text-red-800",
+    refunded: "bg-gray-100 text-gray-800",
 };
 
 const STATUS_LABEL: Record<Order["orderStatus"], string> = {
@@ -71,6 +72,7 @@ const STATUS_LABEL: Record<Order["orderStatus"], string> = {
     completed: "Completed",
     approved: "Approved",
     disputed: "Disputed",
+    refunded: "Refunded",
 };
 
 
@@ -633,8 +635,22 @@ function OrderDetailsPage() {
                     <AlertTriangle className="w-4 h-4 mt-0.5 shrink-0" />
                     <span>
                         You reported a problem with this order{order.disputeReason ? `: “${order.disputeReason}”` : ""}.
-                        Our team has been notified.
+                        Our team has been notified and will resolve it shortly.
                     </span>
+                </div>
+            )}
+
+            {order.orderStatus === "refunded" && (
+                <div className="mb-8 lg:w-[65%] flex items-start gap-3 rounded-md border border-gray-300 bg-gray-50 px-4 py-3 text-sm text-gray-800">
+                    <AlertTriangle className="w-4 h-4 mt-0.5 shrink-0 text-gray-600" />
+                    <div>
+                        <p className="font-semibold text-gray-900">Order Refunded</p>
+                        <p className="text-xs text-gray-600 mt-0.5">
+                            {order.disputeResolution?.adminNotes
+                                ? `Admin note: ${order.disputeResolution.adminNotes}`
+                                : "This order was refunded. The payment has been returned to your account."}
+                        </p>
+                    </div>
                 </div>
             )}
 

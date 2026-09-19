@@ -78,7 +78,7 @@ export interface CourseProps {
 
 
 export interface WalletProps {
-    id: number,
+    id: number | string;
     description: string;
     price: string;
     date: string;

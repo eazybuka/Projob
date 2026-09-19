@@ -34,7 +34,9 @@ function PaymentCallback() {
         hasVerified.current = true;
 
         // Route payment reference to appropriate verification endpoint
-        if (reference.startsWith("ticket_")) {
+        if (reference.startsWith("topup_")) {
+            verifyWalletTopUpHandler(reference);
+        } else if (reference.startsWith("ticket_")) {
             verifyTicketPaymentHandler(reference);
         } else if (reference.startsWith("consultation_")) {
             verifyConsultationPayment(reference);
@@ -44,6 +46,29 @@ function PaymentCallback() {
             verifyServicePayment(reference);
         }
     }, [loading, searchParams]);
+
+    const verifyWalletTopUpHandler = async (reference: string) => {
+        try {
+            const verifyFn = httpsCallable(functions, "verifyWalletTopUp");
+            const result = (await verifyFn({ reference })) as any;
+
+            if (result.data?.success) {
+                setStatus("success");
+                setMessage(`Payment confirmed! ₦${Number(result.data.amount || 0).toLocaleString("en-NG")} has been added to your EasyBuka Wallet.`);
+                toast.success("Wallet credited successfully!");
+                setTimeout(() => navigate("/wallet"), 2500);
+            } else {
+                setStatus("failed");
+                setMessage(result.data?.message || "Wallet top up verification failed");
+                toast.error("Payment verification failed");
+            }
+        } catch (error: any) {
+            console.error("Wallet top up verification error:", error);
+            setStatus("failed");
+            setMessage(error.message || "Wallet top up verification failed");
+            toast.error("Payment verification failed");
+        }
+    };
 
     const verifyTicketPaymentHandler = async (reference: string) => {
         try {

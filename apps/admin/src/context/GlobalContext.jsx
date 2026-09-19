@@ -425,7 +425,7 @@ const GlobalContextProvider = ({ children }) => {
     const getProviderWallet = async (userId) => {
         setIsGettingProviderWallet(true);
         try {
-            const res = await getSingleDoc("wallet", userId);
+            const res = await getSingleDoc("wallets", userId);
             if (res.exists()) {
                 const userData = res.data();
 
@@ -471,15 +471,17 @@ const GlobalContextProvider = ({ children }) => {
     // update wallet 
     const [isUpdatingWithdrawal, setIsUpdatingWithdrawal] = useState(false);
 
-    const updateWithdrawal = async (userId, withdrawalId, status) => {
+    const updateWithdrawal = async (userId, withdrawalId, status, notesOrReason = "") => {
         setIsUpdatingWithdrawal(true);
 
         try {
-            await updateWithdrawalStatus(userId, withdrawalId, status);
-            getWithdrawal(userId)
+            await updateWithdrawalStatus(userId, withdrawalId, status, notesOrReason);
+            getWithdrawal(userId);
+            getProviderWallet(userId);
+            toast.success(`Withdrawal ${status === "completed" || status === "approved" ? "approved" : "cancelled"} successfully`);
         } catch (error) {
             console.error("Error updating withdrawal:", error);
-            toast.error("Failed to update withdrawal status.");
+            toast.error(error.message || "Failed to update withdrawal status.");
         } finally {
             setIsUpdatingWithdrawal(false);
         }
@@ -646,7 +648,7 @@ const GlobalContextProvider = ({ children }) => {
         try {
             const res = await getSingleDoc("orders", orderId);
             if (res.exists()) {
-                const userData = res.data();
+                const userData = { id: res.id, ...res.data() };
                 setCurrentOrder(userData); // Update the state with the user's data
             } else {
                 console.log("No such document!");

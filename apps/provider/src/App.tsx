@@ -63,6 +63,7 @@ import WalletPage from "@/pages/wallet/wallet.tsx";
 import MoveFundsPage from "@/pages/wallet/move-funds.tsx";
 import WithdrawFundsPage from "@/pages/wallet/withdraw-funds.tsx";
 import TopUpPage from "@/pages/wallet/top-up.tsx";
+import PaymentCallback from "@/pages/payment/payment-callback.tsx";
 import SettingsPage from "@/pages/settings/setings.tsx";
 import {useAuth} from "@/context/auth-context.tsx";
 import ProtectedRoute from "@/components/protected-route.tsx";
@@ -370,6 +371,9 @@ function App() {
                         <Route path={'/settings'} element={<DashboardLayout />}>
                             <Route index element={<SettingsPage/>}/>
                         </Route>
+
+                        {/* payment callback for wallet topup */}
+                        <Route path={'/payment/callback'} element={<PaymentCallback />} />
 
                         </Route>{/* ← end of protected routes */}
 

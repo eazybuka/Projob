@@ -246,15 +246,22 @@ export const useWalletColumns = () => {
 
         columnHelperWallet.accessor('date', {
             header: 'Date',
-            cell: (info) => (
-                <div className="text-gray-600">
-                    {new Date(info.getValue()).toLocaleDateString('en-US', {
+            cell: (info) => {
+                const raw = info.getValue();
+                const d = raw ? new Date(raw) : null;
+                const formatted = d && !isNaN(d.getTime())
+                    ? d.toLocaleDateString('en-US', {
                         year: 'numeric',
                         month: 'short',
                         day: 'numeric'
-                    })}
-                </div>
-            ),
+                    })
+                    : '—';
+                return (
+                    <div className="text-gray-600">
+                        {formatted}
+                    </div>
+                );
+            },
             enableSorting: true,
             sortingFn: 'datetime',
         }),

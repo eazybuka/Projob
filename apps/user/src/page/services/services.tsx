@@ -1,4 +1,3 @@
-import { Header } from "@/components/ui/header.tsx";
 import { Input } from "@/components/ui/input.tsx";
 import { FaX } from "react-icons/fa6";
 import { FaSearch } from "react-icons/fa";
@@ -85,57 +84,62 @@ function ServicesPage() {
     }
 
     return (
-        <div className="px-4 lg:px-6">
-            <Header
-                leftSide={
+        <div className="px-4 lg:px-8 pb-16 max-w-7xl mx-auto space-y-6">
+            {/* Page Header */}
+            <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pt-2">
+                <div>
+                    <div className="flex items-center gap-2">
+                        <h1 className="text-2xl font-black text-gray-900 tracking-tight">On-Demand Services</h1>
+                        <span className="text-xs font-bold px-2.5 py-0.5 rounded-full bg-amber-100 text-amber-900 border border-amber-200">
+                            {filteredServices.length} {filteredServices.length === 1 ? "service" : "services"}
+                        </span>
+                    </div>
+                    <p className="text-xs sm:text-sm text-gray-500 mt-1">
+                        Browse vetted professionals across home repairs, personal styling, cleaning, and catering.
+                    </p>
+                </div>
+
+                {/* Search Bar */}
+                <div className="w-full md:w-80">
                     <Input
                         placeholder="Search services..."
                         rightIcon={
                             searchTerm ? (
                                 <FaX
                                     size={10}
-                                    className="cursor-pointer"
+                                    className="cursor-pointer text-gray-400 hover:text-gray-600"
                                     onClick={handleClearSearch}
                                 />
                             ) : null
                         }
-                        leftIcon={<FaSearch size={15} />}
+                        leftIcon={<FaSearch size={14} className="text-amber-500" />}
                         value={searchTerm}
                         onChange={(e) => handleSearch(e.target.value)}
+                        className="bg-white rounded-xl border-slate-200 shadow-2xs text-xs"
                     />
-                }
-                EnableProfile
-            />
-
-            <Header
-                leftSide={
-                    <div className="flex items-center gap-2">
-                        <p className="text-xl font-semibold">Available Services</p>
-                        <span className="text-sm text-gray-500">
-                            ({filteredServices.length} services)
-                        </span>
-                    </div>
-                }
-            />
+                </div>
+            </div>
 
             {/* Empty State */}
             {filteredServices.length === 0 && (
-                <div className="flex flex-col items-center justify-center py-20">
-                    <MapPin className="h-16 w-16 text-gray-300 mb-4" />
-                    <h3 className="text-xl font-semibold text-gray-700 mb-2">
+                <div className="card-modern rounded-3xl p-12 text-center max-w-md mx-auto my-12 border-dashed border-amber-200">
+                    <div className="w-16 h-16 rounded-2xl bg-amber-50 border border-amber-200/80 flex items-center justify-center text-amber-600 mx-auto mb-4">
+                        <MapPin className="h-8 w-8" />
+                    </div>
+                    <h3 className="text-lg font-bold text-gray-900 mb-1.5">
                         No Services Found
                     </h3>
-                    <p className="text-gray-500 mb-4">
+                    <p className="text-xs sm:text-sm text-gray-500 mb-6 leading-relaxed">
                         {searchTerm
-                            ? `No services match "${searchTerm}"`
-                            : "No services available"}
+                            ? `We couldn't find any services matching "${searchTerm}". Try checking your spelling or search another keyword.`
+                            : "There are currently no services listed in the catalog. Please check back soon."}
                     </p>
                     {searchTerm && (
                         <Button
                             onClick={handleClearSearch}
-                            className="bg-[#FFDB58] hover:bg-[#ffd13d]"
+                            className="bg-[#FFDB58] hover:bg-amber-400 text-gray-950 font-bold text-xs px-6 py-2.5 rounded-xl shadow-xs cursor-pointer"
                         >
-                            Clear Search
+                            Reset & View All Services
                         </Button>
                     )}
                 </div>
@@ -143,52 +147,57 @@ function ServicesPage() {
 
             {/* Services Grid */}
             {filteredServices.length > 0 && (
-                <>
-                    <div className="mb-4 text-sm text-gray-600">
-                        Showing {filteredServices.length} service
-                        {filteredServices.length !== 1 ? "s" : ""}{" "}
-                        {searchTerm && `matching "${searchTerm}"`}
-                    </div>
-
-                    <div className="grid lg:grid-cols-3 gap-5 mt-4 md:grid-cols-2 grid-cols-1">
-                        {filteredServices.map((service) => (
-                            <Card
-                                key={service.id}
-                                className="p-0 overflow-hidden hover:shadow-xl transition-all duration-300 hover:-translate-y-1 cursor-pointer"
-                            >
-                                <CardContent className="p-0 bg-gradient-to-br from-amber-50 to-yellow-50 rounded-lg">
-                                    {/* Image Placeholder */}
-                                    <div className="relative overflow-hidden group">
-                                        <div className="w-full h-[180px] bg-gradient-to-br from-amber-100 to-yellow-200 flex items-center justify-center">
-                                            <img src={`${service.image}`} alt={service.serviceName} />
+                <div className="grid lg:grid-cols-3 gap-6 md:grid-cols-2 grid-cols-1">
+                    {filteredServices.map((service) => (
+                        <Card
+                            key={service.id}
+                            className="card-modern rounded-2xl p-0 overflow-hidden hover:shadow-xl transition-all duration-300 hover:-translate-y-1 cursor-pointer bg-white flex flex-col justify-between"
+                            onClick={() => navigate(`/services/service/${service.id}`)}
+                        >
+                            <CardContent className="p-0 flex flex-col h-full justify-between">
+                                <div>
+                                    {/* Image Container */}
+                                    <div className="relative overflow-hidden group h-48 bg-gradient-to-br from-amber-100/50 to-yellow-100/50 flex items-center justify-center">
+                                        <img
+                                            src={service.image || "https://images.unsplash.com/photo-1581578731548-c64695cc6952?auto=format&fit=crop&w=600&q=80"}
+                                            alt={service.serviceName}
+                                            className="w-full h-full object-cover transform group-hover:scale-105 transition-transform duration-500"
+                                        />
+                                        <div className="absolute inset-0 bg-gradient-to-t from-black/50 via-transparent to-transparent opacity-60 group-hover:opacity-40 transition-opacity" />
+                                        <div className="absolute top-3 left-3 bg-white/95 backdrop-blur-xs px-2.5 py-1 rounded-full shadow-2xs">
+                                            <span className="text-[11px] font-bold text-amber-700 uppercase tracking-wider">
+                                                Verified Pro
+                                            </span>
                                         </div>
-                                        <div className="absolute inset-0 bg-black/0 group-hover:bg-black/10 transition-all duration-300"></div>
                                     </div>
 
                                     {/* Service Details */}
-                                    <div className="p-5">
-                                        <h3 className="text-start font-bold text-lg mb-2 text-gray-800">
+                                    <div className="p-5 space-y-2">
+                                        <h3 className="text-start font-bold text-lg text-gray-900 group-hover:text-amber-700 transition-colors line-clamp-1">
                                             {service.serviceName}
                                         </h3>
 
-                                        <p className="text-start text-gray-600 text-sm mb-4 line-clamp-3">
+                                        <p className="text-start text-gray-600 text-xs sm:text-sm leading-relaxed line-clamp-2">
                                             {service.description}
                                         </p>
-
-                                        <Button
-                                            className="bg-[#FFDB58] text-gray-800 w-full cursor-pointer hover:bg-[#ffd13d] font-semibold"
-                                            onClick={() =>
-                                                navigate(`/services/service/${service.id}`)
-                                            }
-                                        >
-                                            View Service
-                                        </Button>
                                     </div>
-                                </CardContent>
-                            </Card>
-                        ))}
-                    </div>
-                </>
+                                </div>
+
+                                <div className="p-5 pt-0">
+                                    <Button
+                                        className="bg-[#FFDB58] text-gray-950 w-full cursor-pointer hover:bg-amber-400 font-bold text-xs h-10 rounded-xl shadow-xs transition-all"
+                                        onClick={(e) => {
+                                            e.stopPropagation();
+                                            navigate(`/services/service/${service.id}`);
+                                        }}
+                                    >
+                                        View Service & Book
+                                    </Button>
+                                </div>
+                            </CardContent>
+                        </Card>
+                    ))}
+                </div>
             )}
         </div>
     );

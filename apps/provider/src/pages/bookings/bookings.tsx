@@ -41,6 +41,9 @@ export interface Order {
         duration: string;
     };
     totalAmount: number;
+    escrowSettled?: boolean;
+    payoutAmount?: number;
+    platformFee?: number;
     dueDate: Timestamp | null;
     preferredDate: string;
     preferredTime: string;

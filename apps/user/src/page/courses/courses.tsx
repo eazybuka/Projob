@@ -162,7 +162,7 @@ function CoursesPage() {
                         return (
                             <Card
                                 key={course.id}
-                                className="group overflow-hidden border border-gray-200/80 hover:border-yellow-300 transition-all duration-300 hover:shadow-lg rounded-2xl flex flex-col cursor-pointer bg-white"
+                                className="card-modern rounded-2xl group overflow-hidden transition-all duration-300 flex flex-col cursor-pointer bg-white"
                                 onClick={() => navigate(`/courses/${course.id}`)}
                             >
                                 <CardContent className="p-0 flex flex-col flex-1">

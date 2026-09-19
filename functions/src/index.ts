@@ -1269,6 +1269,99 @@ export const verifyPayment = onCall(
 );
 
 
+/**
+ * Settles escrow payout to the provider's wallet when an order is approved.
+ * Guaranteed idempotent via the `escrowSettled` flag on the order doc.
+ */
+async function settleOrderEscrow(
+    orderId: string,
+    orderData: any,
+    reason: string = "service_completion"
+): Promise<{ success: boolean; payoutAmount: number; alreadySettled?: boolean }> {
+    if (!orderData || !orderData.providerId) {
+        logger.warn(`⚠️ Cannot settle escrow for order ${orderId}: missing providerId`);
+        return { success: false, payoutAmount: 0 };
+    }
+
+    if (orderData.escrowSettled) {
+        logger.log(`ℹ️ Escrow for order ${orderId} already settled.`);
+        return { success: true, payoutAmount: orderData.payoutAmount || 0, alreadySettled: true };
+    }
+
+    const providerId = orderData.providerId;
+    const totalAmount = Number(orderData.totalAmount) || 0;
+    const baseServicePrice = Number(orderData.service?.price);
+    const payoutAmount = (!isNaN(baseServicePrice) && baseServicePrice > 0)
+        ? baseServicePrice
+        : Math.round(totalAmount * 0.95);
+    const platformFee = Math.max(0, totalAmount - payoutAmount);
+
+    const walletRef = firestore.collection("wallets").doc(providerId);
+    const orderRef = firestore.collection("orders").doc(orderId);
+    const txRef = walletRef.collection("transactions").doc();
+
+    try {
+        await firestore.runTransaction(async (t) => {
+            const freshOrder = await t.get(orderRef);
+            if (!freshOrder.exists) throw new Error("Order not found");
+            if (freshOrder.data()?.escrowSettled) {
+                logger.log(`ℹ️ Escrow for order ${orderId} already settled during transaction.`);
+                return;
+            }
+
+            const walletSnap = await t.get(walletRef);
+            const currentBalance = Number(walletSnap.data()?.balance) || 0;
+            const currentEarnings = Number(walletSnap.data()?.totalEarnings) || 0;
+
+            if (!walletSnap.exists) {
+                t.set(walletRef, {
+                    userId: providerId,
+                    balance: payoutAmount,
+                    currency: "NGN",
+                    totalEarnings: payoutAmount,
+                    totalSpending: 0,
+                    createdAt: admin.firestore.FieldValue.serverTimestamp(),
+                    updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+                });
+            } else {
+                t.update(walletRef, {
+                    balance: currentBalance + payoutAmount,
+                    totalEarnings: currentEarnings + payoutAmount,
+                    updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+                });
+            }
+
+            t.set(txRef, {
+                id: txRef.id,
+                orderId,
+                type: "service_payout",
+                title: `Payout for ${orderData.service?.subServiceName || orderData.service?.serviceName || "Service"}`,
+                amount: payoutAmount,
+                grossAmount: totalAmount,
+                platformFee,
+                currency: "NGN",
+                status: "completed",
+                reason,
+                createdAt: admin.firestore.FieldValue.serverTimestamp(),
+            });
+
+            t.update(orderRef, {
+                escrowSettled: true,
+                escrowSettledAt: admin.firestore.FieldValue.serverTimestamp(),
+                payoutAmount,
+                platformFee,
+                updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+            });
+        });
+
+        logger.log(`💰 Escrow settled for order ${orderId}: ₦${payoutAmount} credited to provider ${providerId}`);
+        return { success: true, payoutAmount };
+    } catch (err: any) {
+        logger.error(`❌ settleOrderEscrow failed for order ${orderId}:`, err);
+        return { success: false, payoutAmount: 0 };
+    }
+}
+
 // The only writer of orders.orderStatus. Orders are backend-write-only (see
 // firestore.rules), so every gate below is the single enforced path — the
 // provider and client apps must call this callable, they cannot write orders.
@@ -1353,6 +1446,11 @@ export const updateOrderStatus = onCall(
             }
 
             await firestore.collection("orders").doc(orderId).update(updatePayload);
+
+            // If order was approved, settle escrow funds into the provider's wallet
+            if (newStatus === "approved") {
+                await settleOrderEscrow(orderId, orderData, "user_approved");
+            }
 
             // Notify the party who needs to know (see the notification matrix in 0003a).
             const statusMessages: Record<string, { title: string; body: string }> = {
@@ -1471,6 +1569,9 @@ export const autoApproveCompletedOrders = onSchedule(
             if (!approved) continue;
             logger.log(`✅ Order ${docSnap.id} auto-approved after window.`);
 
+            // Settle escrow funds into the provider's wallet
+            await settleOrderEscrow(docSnap.id, data, "auto_approved");
+
             // Notify both parties that the order auto-approved.
             const targets = [
                 { uid: data.userId, body: "Your order was automatically approved after the review window." },
@@ -1489,6 +1590,137 @@ export const autoApproveCompletedOrders = onSchedule(
                     );
                 }
             }
+        }
+    }
+);
+
+// =============================================================================
+// FUNCTION: Resolve Order Dispute (Admin Callable)
+// =============================================================================
+export const resolveOrderDispute = onCall(
+    { region: "us-central1" },
+    async (request) => {
+        try {
+            if (!request.auth) throw new Error("Authentication required");
+            const callerId = request.auth.uid;
+            const isAdmin = callerId === ADMIN_UID || request.auth.token?.admin === true;
+            if (!isAdmin) {
+                const adminSnap = await firestore.collection("admins").doc(callerId).get();
+                if (!adminSnap.exists) {
+                    throw new Error("Unauthorized: Admin privileges required");
+                }
+            }
+
+            const { orderId, resolution, adminNotes } = request.data;
+            if (!orderId) throw new Error("orderId is required");
+            if (resolution !== "release_to_provider" && resolution !== "refund_customer") {
+                throw new Error("resolution must be 'release_to_provider' or 'refund_customer'");
+            }
+
+            const orderRef = firestore.collection("orders").doc(orderId);
+            const orderSnap = await orderRef.get();
+            if (!orderSnap.exists) throw new Error("Order not found");
+            const orderData = orderSnap.data()!;
+
+            if (orderData.orderStatus !== "disputed") {
+                throw new Error(`Cannot resolve order in status '${orderData.orderStatus}'. Only 'disputed' orders can be resolved.`);
+            }
+
+            const timestamp = admin.firestore.FieldValue.serverTimestamp();
+            const resolutionData = {
+                resolution,
+                adminNotes: adminNotes?.trim() || "",
+                resolvedBy: callerId,
+                resolvedAt: timestamp,
+            };
+
+            if (resolution === "release_to_provider") {
+                // Overrule dispute -> Approve order and release escrow funds to provider
+                await orderRef.update({
+                    orderStatus: "approved",
+                    disputeResolution: resolutionData,
+                    "statusHistory.approved": timestamp,
+                    updatedAt: timestamp,
+                });
+
+                await settleOrderEscrow(orderId, orderData, "admin_dispute_overruled");
+
+                // Notify provider
+                if (orderData.providerId) {
+                    const pDoc = await firestore.collection("users").doc(orderData.providerId).get();
+                    const pToken = pDoc.data()?.fcmToken;
+                    if (pToken) {
+                        await sendPushNotification(
+                            orderData.providerId,
+                            pToken,
+                            "🎉 Dispute Resolved: Payout Released",
+                            `The admin reviewed order ${orderId} and released your payment.`,
+                            { orderId, type: "dispute_resolved", click_action: "OPEN_ORDER_DETAILS" }
+                        );
+                    }
+                }
+
+                // Notify client
+                if (orderData.userId) {
+                    const uDoc = await firestore.collection("users").doc(orderData.userId).get();
+                    const uToken = uDoc.data()?.fcmToken;
+                    if (uToken) {
+                        await sendPushNotification(
+                            orderData.userId,
+                            uToken,
+                            "ℹ️ Dispute Resolved",
+                            `The admin has concluded review of order ${orderId}. Payment was released to the provider.`,
+                            { orderId, type: "dispute_resolved", click_action: "OPEN_ORDER_DETAILS" }
+                        );
+                    }
+                }
+            } else {
+                // Refund customer -> Mark refunded and hold/refund escrow
+                await orderRef.update({
+                    orderStatus: "refunded",
+                    escrowRefunded: true,
+                    escrowRefundedAt: timestamp,
+                    disputeResolution: resolutionData,
+                    "statusHistory.refunded": timestamp,
+                    updatedAt: timestamp,
+                });
+
+                // Notify client
+                if (orderData.userId) {
+                    const uDoc = await firestore.collection("users").doc(orderData.userId).get();
+                    const uToken = uDoc.data()?.fcmToken;
+                    if (uToken) {
+                        await sendPushNotification(
+                            orderData.userId,
+                            uToken,
+                            "💰 Dispute Resolved: Refund Approved",
+                            `Your refund request for order ${orderId} was approved by the admin.`,
+                            { orderId, type: "dispute_resolved", click_action: "OPEN_ORDER_DETAILS" }
+                        );
+                    }
+                }
+
+                // Notify provider
+                if (orderData.providerId) {
+                    const pDoc = await firestore.collection("users").doc(orderData.providerId).get();
+                    const pToken = pDoc.data()?.fcmToken;
+                    if (pToken) {
+                        await sendPushNotification(
+                            orderData.providerId,
+                            pToken,
+                            "⚠️ Dispute Resolved: Refund Issued",
+                            `The admin resolved order ${orderId} in favor of the customer.`,
+                            { orderId, type: "dispute_resolved", click_action: "OPEN_ORDER_DETAILS" }
+                        );
+                    }
+                }
+            }
+
+            logger.log(`✅ Dispute resolved for order ${orderId} by ${callerId}: ${resolution}`);
+            return { success: true, orderId, resolution };
+        } catch (error: any) {
+            logger.error("❌ resolveOrderDispute error:", error);
+            throw new Error(error.message || "Failed to resolve order dispute");
         }
     }
 );
@@ -4837,4 +5069,894 @@ export const validateAndCheckInTicket = onCall(
             throw new Error(error.message || "Failed to validate check-in");
         }
     }
-);
+);
+
+// =============================================================================
+// 💰 WALLET SYSTEM & FINANCIAL LEDGER FUNCTIONS
+// =============================================================================
+
+/**
+ * Fallback list of top Nigerian commercial banks and fintech institutions.
+ * Used when Paystack API is unavailable or rate-limited.
+ */
+const DEFAULT_NIGERIAN_BANKS = [
+    { name: "Access Bank", code: "044", slug: "access-bank", id: 1 },
+    { name: "Guaranty Trust Bank (GTBank)", code: "058", slug: "guaranty-trust-bank", id: 9 },
+    { name: "Zenith Bank", code: "057", slug: "zenith-bank", id: 21 },
+    { name: "First Bank of Nigeria", code: "011", slug: "first-bank-of-nigeria", id: 8 },
+    { name: "United Bank For Africa (UBA)", code: "033", slug: "united-bank-for-africa", id: 19 },
+    { name: "Kuda Bank", code: "50211", slug: "kuda-bank", id: 43 },
+    { name: "OPay Digital Services (Paycom)", code: "999992", slug: "paycom", id: 295 },
+    { name: "Palmpay", code: "999991", slug: "palmpay", id: 294 },
+    { name: "Moniepoint MFB", code: "50515", slug: "moniepoint-mfb-ng", id: 494 },
+    { name: "Stanbic IBTC Bank", code: "221", slug: "stanbic-ibtc-bank", id: 17 },
+    { name: "Fidelity Bank", code: "070", slug: "fidelity-bank", id: 6 },
+    { name: "First City Monument Bank (FCMB)", code: "214", slug: "first-city-monument-bank", id: 7 },
+    { name: "Sterling Bank", code: "232", slug: "sterling-bank", id: 18 },
+    { name: "Union Bank of Nigeria", code: "032", slug: "union-bank-of-nigeria", id: 20 },
+    { name: "Wema Bank", code: "035", slug: "wema-bank", id: 22 },
+    { name: "Polaris Bank", code: "076", slug: "polaris-bank", id: 14 },
+    { name: "Jaiz Bank", code: "301", slug: "jaiz-bank", id: 11 },
+    { name: "Taj Bank", code: "302", slug: "taj-bank", id: 177 },
+    { name: "Ecobank Nigeria", code: "050", slug: "ecobank-nigeria", id: 5 },
+    { name: "Keystone Bank", code: "082", slug: "keystone-bank", id: 13 },
+    { name: "Providus Bank", code: "101", slug: "providus-bank", id: 15 },
+    { name: "Titan Trust Bank", code: "102", slug: "titan-trust-bank", id: 73 },
+    { name: "Rubies MFB", code: "125", slug: "rubies-mfb", id: 69 },
+    { name: "VFD Microfinance Bank", code: "566", slug: "vfd", id: 71 },
+];
+
+let cachedBanks: any[] | null = null;
+let lastBanksFetchTime = 0;
+
+/**
+ * Check if the caller has admin rights.
+ */
+async function verifyAdminAuth(request: any): Promise<boolean> {
+    if (!request.auth) return false;
+    const uid = request.auth.uid;
+    if (uid === ADMIN_UID || request.auth.token?.admin === true) return true;
+    try {
+        const adminDoc = await firestore.collection("admins").doc(uid).get();
+        return adminDoc.exists;
+    } catch {
+        return false;
+    }
+}
+
+/**
+ * Fetch official list of Nigerian Banks from Paystack with in-memory caching.
+ */
+export const getNigerianBanks = onCall(
+    { region: "us-central1", secrets: ["PAYSTACK_SECRET_KEY"], cors: true },
+    async () => {
+        try {
+            const now = Date.now();
+            if (cachedBanks && now - lastBanksFetchTime < 24 * 60 * 60 * 1000) {
+                return { success: true, banks: cachedBanks };
+            }
+
+            const paystackSecret = process.env.PAYSTACK_SECRET_KEY || "";
+            if (!paystackSecret) {
+                return { success: true, banks: DEFAULT_NIGERIAN_BANKS };
+            }
+
+            const response = await axios.get("https://api.paystack.co/bank?country=nigeria&perPage=100", {
+                headers: { Authorization: `Bearer ${paystackSecret}` },
+                timeout: 10000,
+            });
+
+            if (response.data?.status && Array.isArray(response.data?.data)) {
+                cachedBanks = response.data.data.map((b: any) => ({
+                    name: b.name,
+                    code: b.code,
+                    slug: b.slug,
+                    id: b.id,
+                }));
+                lastBanksFetchTime = now;
+                return { success: true, banks: cachedBanks };
+            }
+
+            return { success: true, banks: DEFAULT_NIGERIAN_BANKS };
+        } catch (error) {
+            logger.warn("⚠️ getNigerianBanks API call failed, using default list:", error);
+            return { success: true, banks: DEFAULT_NIGERIAN_BANKS };
+        }
+    }
+);
+
+/**
+ * Verify and resolve a 10-digit Nigerian bank account number with Paystack.
+ */
+export const resolveBankAccount = onCall(
+    { region: "us-central1", secrets: ["PAYSTACK_SECRET_KEY"], cors: true },
+    async (request) => {
+        if (!request.auth) throw new HttpsError("unauthenticated", "User must be authenticated");
+
+        const { accountNumber, bankCode } = request.data || {};
+        if (!accountNumber || !bankCode) {
+            throw new HttpsError("invalid-argument", "Missing accountNumber or bankCode");
+        }
+
+        const cleanedAccount = String(accountNumber).trim();
+        const cleanedBankCode = String(bankCode).trim();
+
+        if (cleanedAccount.length !== 10 || !/^\d+$/.test(cleanedAccount)) {
+            throw new HttpsError("invalid-argument", "Invalid account number. Must be 10 digits.");
+        }
+
+        const paystackSecret = process.env.PAYSTACK_SECRET_KEY || "";
+        if (!paystackSecret) {
+            throw new HttpsError("failed-precondition", "Paystack secret key is not configured");
+        }
+
+        try {
+            const url = `https://api.paystack.co/bank/resolve?account_number=${cleanedAccount}&bank_code=${cleanedBankCode}`;
+            const response = await axios.get(url, {
+                headers: { Authorization: `Bearer ${paystackSecret}` },
+                timeout: 10000,
+            });
+
+            if (response.data?.status && response.data?.data) {
+                const data = response.data.data;
+                return {
+                    success: true,
+                    accountName: data.account_name,
+                    accountNumber: data.account_number,
+                    bankId: data.bank_id,
+                };
+            }
+
+            throw new Error(response.data?.message || "Could not resolve account details");
+        } catch (error: any) {
+            const msg = error.response?.data?.message || error.message || "Failed to resolve bank account";
+            logger.error("❌ resolveBankAccount error:", msg);
+            throw new HttpsError("invalid-argument", msg);
+        }
+    }
+);
+
+/**
+ * Initialize a Wallet Top-up payment via Paystack.
+ */
+export const initializeWalletTopUp = onCall(
+    { region: "us-central1", secrets: ["PAYSTACK_SECRET_KEY"], cors: true },
+    async (request) => {
+        if (!request.auth) throw new HttpsError("unauthenticated", "User must be authenticated");
+
+        const userId = request.auth.uid;
+        const { amount, origin } = request.data || {};
+        const parsedAmount = Number(amount);
+
+        if (!parsedAmount || isNaN(parsedAmount) || parsedAmount < 100) {
+            throw new HttpsError("invalid-argument", "Minimum top up amount is ₦100");
+        }
+
+        const userDoc = await firestore.collection("users").doc(userId).get();
+        const userData = userDoc.data() || {};
+        const userEmail = userData.email || request.auth.token?.email || "";
+
+        if (!userEmail) {
+            throw new HttpsError("failed-precondition", "User email is required for payment initialization");
+        }
+
+        const paystackSecret = process.env.PAYSTACK_SECRET_KEY || "";
+        if (!paystackSecret) {
+            throw new HttpsError("failed-precondition", "Paystack secret key is not configured");
+        }
+
+        const reference = `topup_${userId}_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
+        const callbackUrl = resolveCallbackUrl(origin);
+
+        try {
+            const response = await axios.post(
+                "https://api.paystack.co/transaction/initialize",
+                {
+                    email: userEmail,
+                    amount: Math.round(parsedAmount * 100), // in kobo
+                    reference,
+                    callback_url: callbackUrl,
+                    metadata: {
+                        userId,
+                        type: "wallet_topup",
+                        amount: parsedAmount,
+                        userName: `${userData.firstName || ""} ${userData.lastName || ""}`.trim() || userData.userName || "User",
+                    },
+                    channels: ["card", "bank", "ussd", "qr", "mobile_money", "bank_transfer"],
+                },
+                {
+                    headers: {
+                        Authorization: `Bearer ${paystackSecret}`,
+                        "Content-Type": "application/json",
+                    },
+                }
+            );
+
+            if (response.data?.status && response.data?.data?.authorization_url) {
+                await firestore.collection("payments").doc(reference).set({
+                    reference,
+                    userId,
+                    amount: parsedAmount,
+                    type: "wallet_topup",
+                    paymentType: "wallet_topup",
+                    status: "pending",
+                    createdAt: admin.firestore.FieldValue.serverTimestamp(),
+                });
+
+                return {
+                    success: true,
+                    authorization_url: response.data.data.authorization_url,
+                    reference,
+                };
+            }
+
+            throw new Error(response.data?.message || "Failed to initialize wallet top-up");
+        } catch (error: any) {
+            logger.error("❌ initializeWalletTopUp error:", error);
+            throw new HttpsError("internal", error.response?.data?.message || error.message || "Failed to initialize top up");
+        }
+    }
+);
+
+/**
+ * Verify Wallet Top-up with Paystack and credit the user/provider wallet.
+ */
+export const verifyWalletTopUp = onCall(
+    { region: "us-central1", secrets: ["PAYSTACK_SECRET_KEY"], cors: true },
+    async (request) => {
+        if (!request.auth) throw new HttpsError("unauthenticated", "User must be authenticated");
+
+        const { reference } = request.data || {};
+        if (!reference) throw new HttpsError("invalid-argument", "Payment reference is required");
+
+        const paystackSecret = process.env.PAYSTACK_SECRET_KEY || "";
+        if (!paystackSecret) throw new HttpsError("failed-precondition", "Paystack key missing");
+
+        try {
+            const verifyRes = await axios.get(`https://api.paystack.co/transaction/verify/${reference}`, {
+                headers: { Authorization: `Bearer ${paystackSecret}` },
+            });
+
+            if (!verifyRes.data?.status || verifyRes.data?.data?.status !== "success") {
+                throw new Error("Payment verification failed or transaction was not successful");
+            }
+
+            const paystackData = verifyRes.data.data;
+            const amountInNaira = Math.round(paystackData.amount / 100);
+            const userId = paystackData.metadata?.userId || request.auth.uid;
+
+            const paymentRef = firestore.collection("payments").doc(reference);
+            const walletRef = firestore.collection("wallets").doc(userId);
+            const txRef = walletRef.collection("transactions").doc(reference);
+
+            let newBalance = 0;
+
+            await firestore.runTransaction(async (t) => {
+                const payDoc = await t.get(paymentRef);
+                if (payDoc.exists && payDoc.data()?.status === "success") {
+                    // Already processed idempotently
+                    const wSnap = await t.get(walletRef);
+                    newBalance = Number(wSnap.data()?.balance) || 0;
+                    return;
+                }
+
+                const walletSnap = await t.get(walletRef);
+                const currentBalance = Number(walletSnap.data()?.balance) || 0;
+                newBalance = currentBalance + amountInNaira;
+
+                if (!walletSnap.exists) {
+                    t.set(walletRef, {
+                        userId,
+                        balance: newBalance,
+                        pendingBalance: 0,
+                        totalEarnings: 0,
+                        totalSpending: 0,
+                        totalWithdrawn: 0,
+                        currency: "NGN",
+                        createdAt: admin.firestore.FieldValue.serverTimestamp(),
+                        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+                    });
+                } else {
+                    t.update(walletRef, {
+                        balance: newBalance,
+                        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+                    });
+                }
+
+                t.set(txRef, {
+                    id: reference,
+                    userId,
+                    type: "top_up",
+                    direction: "credit",
+                    amount: amountInNaira,
+                    balanceBefore: currentBalance,
+                    balanceAfter: newBalance,
+                    currency: "NGN",
+                    status: "completed",
+                    title: "Wallet Top-up",
+                    description: `Funded ₦${amountInNaira.toLocaleString()} via Paystack`,
+                    reference,
+                    createdAt: admin.firestore.FieldValue.serverTimestamp(),
+                });
+
+                t.set(
+                    paymentRef,
+                    {
+                        status: "success",
+                        verifiedAt: admin.firestore.FieldValue.serverTimestamp(),
+                        paystackResponse: paystackData,
+                        userId,
+                        amount: amountInNaira,
+                    },
+                    { merge: true }
+                );
+            });
+
+            logger.log(`💰 Wallet Top-Up verified for user ${userId}: +₦${amountInNaira} (new balance: ₦${newBalance})`);
+
+            return {
+                success: true,
+                message: "Wallet topped up successfully",
+                amount: amountInNaira,
+                balance: newBalance,
+            };
+        } catch (error: any) {
+            logger.error("❌ verifyWalletTopUp error:", error);
+            throw new HttpsError("internal", error.message || "Failed to verify wallet top-up");
+        }
+    }
+);
+
+/**
+ * Request a withdrawal from wallet to verified Nigerian bank account.
+ */
+export const requestWithdrawal = onCall(
+    { region: "us-central1", cors: true },
+    async (request) => {
+        if (!request.auth) throw new HttpsError("unauthenticated", "User must be authenticated");
+
+        const userId = request.auth.uid;
+        const { amount, bankDetails } = request.data || {};
+        const parsedAmount = Number(amount);
+
+        if (!parsedAmount || isNaN(parsedAmount) || parsedAmount < 1000) {
+            throw new HttpsError("invalid-argument", "Minimum withdrawal amount is ₦1,000");
+        }
+
+        if (
+            !bankDetails ||
+            !bankDetails.bankName ||
+            !bankDetails.bankCode ||
+            !bankDetails.accountNumber ||
+            !bankDetails.accountName
+        ) {
+            throw new HttpsError("invalid-argument", "Complete bank account details are required");
+        }
+
+        const userDoc = await firestore.collection("users").doc(userId).get();
+        const userData = userDoc.data() || {};
+        const userName = `${userData.firstName || ""} ${userData.lastName || ""}`.trim() || userData.userName || "User";
+        const userEmail = userData.email || "";
+        const userRole = userData.role || "provider";
+
+        const withdrawalId = `wth_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
+        const walletRef = firestore.collection("wallets").doc(userId);
+        const topWithdrawalRef = firestore.collection("withdrawals").doc(withdrawalId);
+        const userWithdrawalRef = walletRef.collection("withdrawal").doc(withdrawalId);
+        const txRef = walletRef.collection("transactions").doc(withdrawalId);
+
+        let remainingBalance = 0;
+
+        try {
+            await firestore.runTransaction(async (t) => {
+                const walletSnap = await t.get(walletRef);
+                if (!walletSnap.exists) {
+                    throw new Error("Wallet not found. Please contact support.");
+                }
+
+                const currentBalance = Number(walletSnap.data()?.balance) || 0;
+                const currentPending = Number(walletSnap.data()?.pendingBalance) || 0;
+
+                if (currentBalance < parsedAmount) {
+                    throw new Error(`Insufficient wallet balance. Available: ₦${currentBalance.toLocaleString()}`);
+                }
+
+                remainingBalance = currentBalance - parsedAmount;
+                const newPending = currentPending + parsedAmount;
+
+                t.update(walletRef, {
+                    balance: remainingBalance,
+                    pendingBalance: newPending,
+                    updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+                });
+
+                const withdrawalRecord = {
+                    id: withdrawalId,
+                    userId,
+                    userRole,
+                    userName,
+                    userEmail,
+                    amount: parsedAmount,
+                    bankDetails: {
+                        bankName: bankDetails.bankName,
+                        bankCode: bankDetails.bankCode,
+                        accountNumber: bankDetails.accountNumber,
+                        accountName: bankDetails.accountName,
+                    },
+                    status: "pending",
+                    reference: withdrawalId,
+                    createdAt: admin.firestore.FieldValue.serverTimestamp(),
+                    updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+                };
+
+                t.set(topWithdrawalRef, withdrawalRecord);
+                t.set(userWithdrawalRef, withdrawalRecord);
+
+                t.set(txRef, {
+                    id: withdrawalId,
+                    userId,
+                    type: "withdrawal",
+                    direction: "debit",
+                    amount: parsedAmount,
+                    balanceBefore: currentBalance,
+                    balanceAfter: remainingBalance,
+                    currency: "NGN",
+                    status: "pending",
+                    title: "Withdrawal Request",
+                    description: `Transfer to ${bankDetails.bankName} (${bankDetails.accountNumber})`,
+                    reference: withdrawalId,
+                    metadata: { bankDetails },
+                    createdAt: admin.firestore.FieldValue.serverTimestamp(),
+                });
+            });
+
+            logger.log(`🏧 Withdrawal requested: ${withdrawalId} for ₦${parsedAmount} by ${userId}`);
+
+            return {
+                success: true,
+                withdrawalId,
+                amount: parsedAmount,
+                remainingBalance,
+                message: "Withdrawal request submitted successfully and is pending admin payout.",
+            };
+        } catch (error: any) {
+            logger.error("❌ requestWithdrawal error:", error);
+            throw new HttpsError("invalid-argument", error.message || "Failed to process withdrawal request");
+        }
+    }
+);
+
+/**
+ * Admin action to approve a pending withdrawal request.
+ */
+export const approveWithdrawal = onCall(
+    { region: "us-central1", cors: true },
+    async (request) => {
+        const isAdmin = await verifyAdminAuth(request);
+        if (!isAdmin) throw new HttpsError("permission-denied", "Unauthorized: Admin privileges required");
+
+        const { withdrawalId, adminNotes } = request.data || {};
+        if (!withdrawalId) throw new HttpsError("invalid-argument", "withdrawalId is required");
+
+        const withdrawalRef = firestore.collection("withdrawals").doc(withdrawalId);
+
+        try {
+            await firestore.runTransaction(async (t) => {
+                const wSnap = await t.get(withdrawalRef);
+                if (!wSnap.exists) throw new Error("Withdrawal request not found");
+
+                const wData = wSnap.data()!;
+                if (wData.status !== "pending") {
+                    throw new Error(`Cannot approve withdrawal in status '${wData.status}'. Must be 'pending'.`);
+                }
+
+                const userId = wData.userId;
+                const amount = Number(wData.amount) || 0;
+                const walletRef = firestore.collection("wallets").doc(userId);
+                const userWithdrawalRef = walletRef.collection("withdrawal").doc(withdrawalId);
+                const txRef = walletRef.collection("transactions").doc(withdrawalId);
+
+                const walletSnap = await t.get(walletRef);
+                const pendingBal = Number(walletSnap.data()?.pendingBalance) || 0;
+                const totalWithdrawn = Number(walletSnap.data()?.totalWithdrawn) || 0;
+
+                t.update(walletRef, {
+                    pendingBalance: Math.max(0, pendingBal - amount),
+                    totalWithdrawn: totalWithdrawn + amount,
+                    updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+                });
+
+                const updates = {
+                    status: "completed",
+                    adminNotes: adminNotes || "",
+                    approvedBy: request.auth?.uid,
+                    approvedAt: admin.firestore.FieldValue.serverTimestamp(),
+                    updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+                };
+
+                t.update(withdrawalRef, updates);
+                t.update(userWithdrawalRef, updates);
+                t.update(txRef, {
+                    status: "completed",
+                    updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+                });
+            });
+
+            logger.log(`✅ Withdrawal ${withdrawalId} approved by admin`);
+            return { success: true, message: "Withdrawal approved successfully" };
+        } catch (error: any) {
+            logger.error("❌ approveWithdrawal error:", error);
+            throw new HttpsError("invalid-argument", error.message || "Failed to approve withdrawal");
+        }
+    }
+);
+
+/**
+ * Admin action to reject a pending withdrawal request and refund funds to wallet.
+ */
+export const rejectWithdrawal = onCall(
+    { region: "us-central1", cors: true },
+    async (request) => {
+        const isAdmin = await verifyAdminAuth(request);
+        if (!isAdmin) throw new HttpsError("permission-denied", "Unauthorized: Admin privileges required");
+
+        const { withdrawalId, reason } = request.data || {};
+        if (!withdrawalId) throw new HttpsError("invalid-argument", "withdrawalId is required");
+
+        const withdrawalRef = firestore.collection("withdrawals").doc(withdrawalId);
+
+        try {
+            await firestore.runTransaction(async (t) => {
+                const wSnap = await t.get(withdrawalRef);
+                if (!wSnap.exists) throw new Error("Withdrawal request not found");
+
+                const wData = wSnap.data()!;
+                if (wData.status !== "pending") {
+                    throw new Error(`Cannot reject withdrawal in status '${wData.status}'. Must be 'pending'.`);
+                }
+
+                const userId = wData.userId;
+                const amount = Number(wData.amount) || 0;
+                const walletRef = firestore.collection("wallets").doc(userId);
+                const userWithdrawalRef = walletRef.collection("withdrawal").doc(withdrawalId);
+                const txRef = walletRef.collection("transactions").doc(withdrawalId);
+
+                const walletSnap = await t.get(walletRef);
+                const currentBal = Number(walletSnap.data()?.balance) || 0;
+                const pendingBal = Number(walletSnap.data()?.pendingBalance) || 0;
+
+                // Refund the amount back to liquid balance
+                t.update(walletRef, {
+                    balance: currentBal + amount,
+                    pendingBalance: Math.max(0, pendingBal - amount),
+                    updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+                });
+
+                const updates = {
+                    status: "rejected",
+                    rejectionReason: reason || "Declined by administrator",
+                    rejectedBy: request.auth?.uid,
+                    rejectedAt: admin.firestore.FieldValue.serverTimestamp(),
+                    updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+                };
+
+                t.update(withdrawalRef, updates);
+                t.update(userWithdrawalRef, updates);
+                t.update(txRef, {
+                    status: "cancelled",
+                    rejectionReason: reason || "",
+                    updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+                });
+            });
+
+            logger.log(`🚫 Withdrawal ${withdrawalId} rejected by admin. Funds refunded.`);
+            return { success: true, message: "Withdrawal rejected and funds refunded to user wallet" };
+        } catch (error: any) {
+            logger.error("❌ rejectWithdrawal error:", error);
+            throw new HttpsError("invalid-argument", error.message || "Failed to reject withdrawal");
+        }
+    }
+);
+
+/**
+ * Universal Frictionless Checkout: Pay with EasyBuka Wallet.
+ * Supports services, courses, event tickets, and consultations.
+ */
+export const payWithWallet = onCall(
+    { region: "us-central1", cors: true },
+    async (request) => {
+        if (!request.auth) throw new HttpsError("unauthenticated", "User must be authenticated");
+
+        const userId = request.auth.uid;
+        const { paymentType, targetId } = request.data || {};
+
+        if (!paymentType || !targetId) {
+            throw new HttpsError("invalid-argument", "Missing paymentType or targetId");
+        }
+
+        const walletRef = firestore.collection("wallets").doc(userId);
+
+        if (paymentType === "service") {
+            const requestId = targetId;
+            const requestRef = firestore.collection("serviceRequests").doc(requestId);
+            const requestDoc = await requestRef.get();
+            if (!requestDoc.exists) throw new HttpsError("not-found", "Service request not found");
+
+            const requestData = requestDoc.data()!;
+            if (requestData.userId !== userId) {
+                throw new HttpsError("permission-denied", "Unauthorized: you do not own this service request");
+            }
+            if (requestData.status !== "accepted") {
+                throw new HttpsError("failed-precondition", `Cannot pay for request in status '${requestData.status}'`);
+            }
+
+            // Pricing logic matching client payment summary
+            const bookingFee = Number(requestData.totalAmount) || 0;
+            const distance = Number(requestData.acceptedByDistance) || 0;
+            const transportCost = 1500 + distance * 100;
+            const subtotal = bookingFee + transportCost;
+            const vat = subtotal * 0.075;
+            const finalTotal = Math.round(subtotal + vat);
+
+            const orderRef = firestore.collection("orders").doc();
+            const orderId = orderRef.id;
+            const firstService = requestData.services?.[0] || {};
+            const serviceObject = {
+                serviceName: firstService.serviceName || "",
+                subcategoryName: firstService.subcategoryName || "",
+                subServiceName: firstService.subServiceName || "",
+                price: firstService.price || requestData.totalAmount || 0,
+                duration: firstService.duration || "",
+                serviceId: firstService.serviceId || "",
+                subcategoryId: firstService.subcategoryId || "",
+                subServiceId: firstService.subServiceId || "",
+            };
+            const dueDateTime = parseServiceDateTime(requestData.preferredDate, requestData.preferredTime);
+
+            await firestore.runTransaction(async (t) => {
+                const wSnap = await t.get(walletRef);
+                const currentBal = Number(wSnap.data()?.balance) || 0;
+                const totalSpending = Number(wSnap.data()?.totalSpending) || 0;
+
+                if (currentBal < finalTotal) {
+                    throw new Error(`Insufficient wallet balance. Required: ₦${finalTotal.toLocaleString()}, Available: ₦${currentBal.toLocaleString()}`);
+                }
+
+                const newBal = currentBal - finalTotal;
+                t.update(walletRef, {
+                    balance: newBal,
+                    totalSpending: totalSpending + finalTotal,
+                    updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+                });
+
+                const txRef = walletRef.collection("transactions").doc();
+                t.set(txRef, {
+                    id: txRef.id,
+                    userId,
+                    orderId,
+                    type: "service_payment",
+                    direction: "debit",
+                    amount: finalTotal,
+                    balanceBefore: currentBal,
+                    balanceAfter: newBal,
+                    currency: "NGN",
+                    status: "completed",
+                    title: `Service Payment: ${serviceObject.subServiceName || serviceObject.serviceName || "Service"}`,
+                    description: `Paid with EasyBuka Wallet for booking ${requestId}`,
+                    reference: `wal_svc_${orderId}`,
+                    createdAt: admin.firestore.FieldValue.serverTimestamp(),
+                });
+
+                t.update(requestRef, {
+                    status: "confirmed",
+                    paymentStatus: "paid",
+                    paymentMethod: "wallet",
+                    paymentReference: `wal_svc_${orderId}`,
+                    paymentCompletedAt: admin.firestore.FieldValue.serverTimestamp(),
+                    updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+                });
+
+                if (requestData.acceptedBy) {
+                    const incomingRef = firestore.collection("users").doc(requestData.acceptedBy).collection("incomingBookings").doc(requestId);
+                    t.update(incomingRef, {
+                        status: "confirmed",
+                        paymentStatus: "paid",
+                        paymentMethod: "wallet",
+                        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+                    });
+                }
+
+                t.set(orderRef, {
+                    bookingId: requestId,
+                    trackOrderId: orderId,
+                    orderType: "service",
+                    orderStatus: "confirmed",
+                    paymentStatus: "paid",
+                    paymentMethod: "wallet",
+                    service: serviceObject,
+                    duration: firstService.duration || "",
+                    totalAmount: finalTotal,
+                    dueDate: dueDateTime ? admin.firestore.Timestamp.fromDate(dueDateTime) : null,
+                    preferredDate: requestData.preferredDate || null,
+                    preferredTime: requestData.preferredTime || null,
+                    userId: requestData.userId,
+                    userName: requestData.userName || "",
+                    userPhone: requestData.userPhone || "",
+                    userEmail: requestData.userEmail || "",
+                    userProfileImage: requestData.userProfileImage || "",
+                    providerId: requestData.acceptedBy || "",
+                    providerName: requestData.acceptedByName || "",
+                    providerPhone: requestData.acceptedByPhone || "",
+                    providerEmail: requestData.acceptedByEmail || "",
+                    providerProfileImage: requestData.acceptedByProfileImage || "",
+                    providerRating: requestData.acceptedByRating || 0,
+                    location: requestData.userAddress || "",
+                    userLocation: requestData.userLocation || null,
+                    paymentReference: `wal_svc_${orderId}`,
+                    additionalNotes: requestData.additionalNotes || "",
+                    rating: null,
+                    review: null,
+                    statusHistory: {
+                        confirmed: admin.firestore.FieldValue.serverTimestamp(),
+                    },
+                    createdAt: admin.firestore.FieldValue.serverTimestamp(),
+                    updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+                });
+            });
+
+            logger.log(`✅ Paid service ${requestId} with wallet. Created order: ${orderId}`);
+            return { success: true, orderId, trackOrderId: orderId };
+        }
+
+        if (paymentType === "course") {
+            const courseId = targetId;
+            const courseDoc = await firestore.collection("courses").doc(courseId).get();
+            if (!courseDoc.exists) throw new HttpsError("not-found", "Course not found");
+
+            const courseData = courseDoc.data()!;
+            const coursePrice = Number(courseData.price) || 0;
+            const providerId = courseData.providerId || "";
+            const enrollmentRef = firestore.collection("courseEnrollments").doc();
+            const enrollmentId = enrollmentRef.id;
+            const bookingRef = firestore.collection("orders").doc();
+
+            const userDoc = await firestore.collection("users").doc(userId).get();
+            const userData = userDoc.data() || {};
+            const studentName = userData.firstName
+                ? `${userData.firstName} ${userData.lastName || ""}`.trim()
+                : userData.userName || "Learner";
+
+            await firestore.runTransaction(async (t) => {
+                const wSnap = await t.get(walletRef);
+                const currentBal = Number(wSnap.data()?.balance) || 0;
+                const totalSpending = Number(wSnap.data()?.totalSpending) || 0;
+
+                if (currentBal < coursePrice) {
+                    throw new Error(`Insufficient wallet balance. Required: ₦${coursePrice.toLocaleString()}, Available: ₦${currentBal.toLocaleString()}`);
+                }
+
+                const newBal = currentBal - coursePrice;
+                t.update(walletRef, {
+                    balance: newBal,
+                    totalSpending: totalSpending + coursePrice,
+                    updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+                });
+
+                const txRef = walletRef.collection("transactions").doc();
+                t.set(txRef, {
+                    id: txRef.id,
+                    userId,
+                    orderId: bookingRef.id,
+                    type: "course_payment",
+                    direction: "debit",
+                    amount: coursePrice,
+                    balanceBefore: currentBal,
+                    balanceAfter: newBal,
+                    currency: "NGN",
+                    status: "completed",
+                    title: `Course Enrollment: ${courseData.title || "Course"}`,
+                    description: `Enrolled in course using EasyBuka Wallet`,
+                    reference: `wal_crs_${bookingRef.id}`,
+                    createdAt: admin.firestore.FieldValue.serverTimestamp(),
+                });
+
+                t.set(enrollmentRef, {
+                    id: enrollmentId,
+                    userId,
+                    userName: studentName,
+                    userEmail: userData.email || "",
+                    courseId,
+                    courseTitle: courseData.title || "",
+                    providerId,
+                    paymentStatus: "paid",
+                    paymentMethod: "wallet",
+                    paymentReference: `wal_crs_${bookingRef.id}`,
+                    amountPaid: coursePrice,
+                    enrolledAt: admin.firestore.FieldValue.serverTimestamp(),
+                    progress: {
+                        completedLessonIds: [],
+                        currentModuleId: "",
+                        currentLessonId: "",
+                        lastPlaybackPositionSeconds: 0,
+                        inVideoAnswers: {},
+                        completionPercentage: 0,
+                        isCourseCompleted: false,
+                    },
+                    examSchedule: { status: "not_scheduled" },
+                    examAttempts: [],
+                    passed: false,
+                    createdAt: admin.firestore.FieldValue.serverTimestamp(),
+                    updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+                });
+
+                t.set(bookingRef, {
+                    bookingId: enrollmentId,
+                    trackOrderId: bookingRef.id,
+                    orderType: "course",
+                    orderStatus: "confirmed",
+                    paymentStatus: "paid",
+                    paymentMethod: "wallet",
+                    courseName: courseData.title || "",
+                    totalAmount: coursePrice,
+                    userId,
+                    userName: studentName,
+                    userEmail: userData.email || "",
+                    providerId,
+                    paymentReference: `wal_crs_${bookingRef.id}`,
+                    createdAt: admin.firestore.FieldValue.serverTimestamp(),
+                    updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+                });
+
+                // Credit provider wallet (95% payout, 5% platform cut)
+                if (providerId && coursePrice > 0) {
+                    const providerWalletRef = firestore.collection("wallets").doc(providerId);
+                    const pSnap = await t.get(providerWalletRef);
+                    const providerPayout = Math.round(coursePrice * 0.95);
+                    const pCurBal = Number(pSnap.data()?.balance) || 0;
+                    const pCurEarn = Number(pSnap.data()?.totalEarnings) || 0;
+
+                    if (!pSnap.exists) {
+                        t.set(providerWalletRef, {
+                            userId: providerId,
+                            balance: providerPayout,
+                            pendingBalance: 0,
+                            totalEarnings: providerPayout,
+                            totalSpending: 0,
+                            totalWithdrawn: 0,
+                            currency: "NGN",
+                            createdAt: admin.firestore.FieldValue.serverTimestamp(),
+                            updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+                        });
+                    } else {
+                        t.update(providerWalletRef, {
+                            balance: pCurBal + providerPayout,
+                            totalEarnings: pCurEarn + providerPayout,
+                            updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+                        });
+                    }
+
+                    const pTxRef = providerWalletRef.collection("transactions").doc();
+                    t.set(pTxRef, {
+                        id: pTxRef.id,
+                        orderId: bookingRef.id,
+                        type: "course_payout",
+                        direction: "credit",
+                        amount: providerPayout,
+                        balanceBefore: pCurBal,
+                        balanceAfter: pCurBal + providerPayout,
+                        currency: "NGN",
+                        status: "completed",
+                        title: `Course Sale: ${courseData.title || "Course"}`,
+                        description: `Student enrollment earnings`,
+                        createdAt: admin.firestore.FieldValue.serverTimestamp(),
+                    });
+                }
+            });
+
+            return { success: true, enrollmentId, courseId };
+        }
+
+        throw new HttpsError("invalid-argument", `Unsupported wallet payment type '${paymentType}'`);
+    }
+);
+

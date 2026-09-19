@@ -50,9 +50,9 @@ export const WithdrawalColumn = [
         header: "WD. Account info",
         cell: ({ row }) => (
             <div className="text-sm text-text_4">
-                <p>{row.original.toAccountName || "nil"} </p>
-                <p>{row.original.toAccountNo || "nil"} </p>
-                <p>{row.original.toBankName || "nil"} </p>
+                <p className="font-medium text-text_1">{row.original.accountName || row.original.toAccountName || "nil"} </p>
+                <p className="font-mono text-xs text-text_3">{row.original.accountNumber || row.original.toAccountNo || "nil"} </p>
+                <p className="text-xs text-text_3">{row.original.bankName || row.original.toBankName || "nil"} </p>
             </div>
         ),
     },
