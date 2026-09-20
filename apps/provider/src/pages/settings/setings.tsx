@@ -2,8 +2,15 @@ import {Tabs, TabsContent, TabsList, TabsTrigger} from "@/components/ui/tabs.tsx
 import {Header} from "@/components/ui/header.tsx";
 import {Label} from "@/components/ui/label.tsx";
 import {Input} from "@/components/ui/input.tsx";
-import {useState} from "react";
+import {useState, useEffect} from "react";
 import {Button} from "@/components/ui/button.tsx";
+import {useAuth} from "@/context/auth-context.tsx";
+import {db} from "@/config/firebase.ts";
+import {doc, getDoc, updateDoc, GeoPoint, serverTimestamp} from "firebase/firestore";
+import {toast} from "sonner";
+import {Loader2} from "lucide-react";
+import {getAccuratePosition} from "@/lib/geolocation.ts";
+import {reverseGeocode} from "@/lib/utils.ts";
 import {Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue} from "@/components/ui/select.tsx";
 import {Card, CardContent} from "@/components/ui/card.tsx";
 import {StatusBadge} from "@/components/ui/table.tsx";
@@ -34,8 +41,103 @@ import {
 import {RadioGroup, RadioGroupItem} from "@/components/ui/radio-group.tsx";
 
 function SettingsPage() {
+    const { user } = useAuth();
     const[statusFilter, setStatusFilter] = useState<string>("all");
+    const [currentAddress, setCurrentAddress] = useState<string>("");
+    const [currentCoords, setCurrentCoords] = useState<{ lat: number; lng: number } | null>(null);
+    const [updatingLocation, setUpdatingLocation] = useState(false);
     const navigate = useNavigate();
+
+    useEffect(() => {
+        if (!user?.uid) return;
+        const fetchLocation = async () => {
+            try {
+                const snap = await getDoc(doc(db, "users", user.uid));
+                if (snap.exists()) {
+                    const data = snap.data();
+                    if (data?.location?.latitude && data?.location?.longitude) {
+                        setCurrentCoords({
+                            lat: data.location.latitude,
+                            lng: data.location.longitude,
+                        });
+                        if (data.address) {
+                            setCurrentAddress(data.address);
+                        } else {
+                            try {
+                                const addr = await reverseGeocode(data.location.latitude, data.location.longitude);
+                                setCurrentAddress(addr.formattedAddress);
+                            } catch {
+                                setCurrentAddress(`${data.location.latitude.toFixed(4)}, ${data.location.longitude.toFixed(4)}`);
+                            }
+                        }
+                    }
+                }
+            } catch (err) {
+                console.error("Error fetching provider location:", err);
+            }
+        };
+        fetchLocation();
+    }, [user?.uid]);
+
+    const handleUpdateLocation = async () => {
+        if (!user?.uid) {
+            toast.error("You must be logged in to update your location");
+            return;
+        }
+
+        setUpdatingLocation(true);
+        toast.info("Acquiring GPS location...");
+
+        try {
+            let lat: number;
+            let lng: number;
+            let accuracy: number = 0;
+
+            try {
+                const best = await getAccuratePosition({ desiredAccuracyM: 50, timeoutMs: 12000 });
+                lat = best.latitude;
+                lng = best.longitude;
+                accuracy = best.accuracy;
+            } catch {
+                const pos = await new Promise<GeolocationPosition>((resolve, reject) => {
+                    navigator.geolocation.getCurrentPosition(resolve, reject, {
+                        enableHighAccuracy: true,
+                        timeout: 10000,
+                        maximumAge: 0,
+                    });
+                });
+                lat = pos.coords.latitude;
+                lng = pos.coords.longitude;
+                accuracy = pos.coords.accuracy;
+            }
+
+            let formattedAddress = "";
+            try {
+                const geoResult = await reverseGeocode(lat, lng);
+                formattedAddress = geoResult.formattedAddress;
+            } catch {
+                formattedAddress = `${lat.toFixed(4)}, ${lng.toFixed(4)}`;
+            }
+
+            await updateDoc(doc(db, "users", user.uid), {
+                location: new GeoPoint(lat, lng),
+                locationAccuracy: accuracy,
+                address: formattedAddress,
+                locationEnabled: true,
+                locationUpdatedAt: new Date().toISOString(),
+                updatedAt: serverTimestamp(),
+            });
+
+            setCurrentCoords({ lat, lng });
+            setCurrentAddress(formattedAddress);
+            toast.success("Location updated successfully!");
+        } catch (error: any) {
+            console.error("Error updating location:", error);
+            toast.error(error?.message || "Failed to acquire location. Please ensure location permissions are enabled.");
+        } finally {
+            setUpdatingLocation(false);
+        }
+    };
 
     const specializations = [
         { id: 1, name: "Tailoring", type: "Services", url: "www.youtube.com", status: "verified", date: "wed 01 Aug 2024, 12:00" },
@@ -260,15 +362,41 @@ function SettingsPage() {
                 </TabsContent>
 
                 <TabsContent value="Account">
-                    <div className={'flex flex-col gap-3  lg:w-[35%] py-4 items-start pb-20'}>
-<div className={'flex flex-col gap-3    items-start'}>
-<p>Location Details</p>
-    <p className={'text-xs text-start'}>Lorem ipsum dolor sit amet, consectetur adipiscing elit. Aliquam eu posuere lorem. Donec pulvinar orci at enim tincidunt convallis. Etiam consequat justo eu ultrices molestie.  </p>
-</div>
+                    <div className={'flex flex-col gap-3 lg:w-[45%] py-4 items-start pb-20'}>
+                        <div className={'flex flex-col gap-2 items-start w-full'}>
+                            <p className="font-bold text-gray-900 text-sm">Location Details</p>
+                            <p className={'text-xs text-gray-500 text-start'}>
+                                We use your GPS location to match you with nearby service requests and orders. Keep your location updated to receive booking requests near you.
+                            </p>
+                            {currentAddress && (
+                                <div className="mt-2 p-3 bg-amber-50/70 border border-amber-200 rounded-xl text-xs text-gray-700 w-full">
+                                    <span className="font-semibold text-gray-900 block mb-0.5">Current Saved Location:</span>
+                                    <p className="text-gray-600 line-clamp-2">{currentAddress}</p>
+                                    {currentCoords && (
+                                        <p className="text-[10px] text-gray-400 mt-1">
+                                            Coords: {currentCoords.lat.toFixed(5)}, {currentCoords.lng.toFixed(5)}
+                                        </p>
+                                    )}
+                                </div>
+                            )}
+                        </div>
 
-                        <Button className={'flex items-center w-full bg-[#FFDB58] gap-3 mt-6'}>
-                            <p>update Current Location</p>
-                            <GoLocation/>
+                        <Button
+                            onClick={handleUpdateLocation}
+                            disabled={updatingLocation}
+                            className={'flex items-center justify-center w-full bg-[#FFDB58] hover:bg-[#ebd550] text-gray-900 font-medium gap-3 mt-4 cursor-pointer shadow-xs'}
+                        >
+                            {updatingLocation ? (
+                                <>
+                                    <Loader2 className="w-4 h-4 animate-spin" />
+                                    <p>Acquiring GPS...</p>
+                                </>
+                            ) : (
+                                <>
+                                    <p>Update Current Location</p>
+                                    <GoLocation className="text-base" />
+                                </>
+                            )}
                         </Button>
 
                         <p className={'mt-4'}>Change Password</p>

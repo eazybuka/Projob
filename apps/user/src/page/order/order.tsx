@@ -52,6 +52,29 @@ export interface Order {
         resolvedAt: Timestamp | any;
         resolvedBy: string;
     };
+    startOtp?: string;
+    startOtpVerified?: boolean;
+    services?: Array<{
+        serviceId?: string;
+        subcategoryId?: string;
+        subcategoryName?: string;
+        subServiceId?: string;
+        serviceName?: string;
+        subServiceName?: string;
+        price: number;
+        duration?: string;
+    }>;
+    pricing?: {
+        servicesSubtotal: number;
+        transportFee: number;
+        vatAmount: number;
+        grossTotal: number;
+        platformCommissionRate: number;
+        platformCommissionAmount: number;
+        providerServiceEarnings: number;
+        providerTransportEarnings: number;
+        providerTotalPayout: number;
+    };
     escrowSettled?: boolean;
     escrowRefunded?: boolean;
     payoutAmount?: number;

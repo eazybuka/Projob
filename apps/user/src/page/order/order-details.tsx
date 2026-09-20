@@ -1,14 +1,9 @@
-import { useEffect, useRef, useState, useCallback } from "react";
+import { useEffect, useState } from "react";
 import { useParams } from "react-router-dom";
 import { doc, onSnapshot, Timestamp } from "firebase/firestore";
 import { db, functions } from "@/config/firebase";
 import { httpsCallable } from "firebase/functions";
-import {
-    GoogleMap,
-    useJsApiLoader,
-    Marker,
-    DirectionsRenderer,
-} from "@react-google-maps/api";
+import { LiveTrackingMap } from "@/components/map/live-tracking-map.tsx";
 import {
     Breadcrumb,
     BreadcrumbItem,
@@ -35,17 +30,6 @@ import { toast } from "sonner";
 import type { Order } from "@/page/order/order.tsx";
 
 
-const GOOGLE_MAPS_LIBRARIES: ("places" | "geometry")[] = ["places", "geometry"];
-
-const MAP_CONTAINER_STYLE = { width: "100%", height: "320px", borderRadius: "12px" };
-
-// Live-tracking tuning. Named distinctly so tuning one never changes another
-// (see spec 0003b). All client-side; no new secret.
-const STALE_AFTER_MS = 30_000;        // no update within this → show a stale state
-const ROUTE_RECOMPUTE_MS = 30_000;    // redraw the driving route at most this often
-const STOPPED_SPEED_MPS = 1;          // below this, the provider reads as Stopped
-const ARRIVED_RADIUS_M = 50;          // within this of the destination → Arrived
-const ANIM_MS = 10_000;               // interpolate a hop over the ~10s update cadence
 
 const ORDER_STEPS: { status: Order["orderStatus"]; title: string }[] = [
     { status: "confirmed", title: "Order Confirmed" },
@@ -90,213 +74,6 @@ const formatTimestamp = (ts: Timestamp | null | undefined): string => {
 
 const formatCurrency = (n: number) => `₦${n.toLocaleString("en-NG")}`;
 
-type LatLng = { lat: number; lng: number };
-
-interface LiveMapProps {
-    orderId: string;
-    destination: LatLng;
-    // Seed marker if the order still carries the retired providerLocation; the live
-    // channel is the source of truth once points arrive.
-    initialProvider?: LatLng | null;
-}
-
-// A genuinely live provider marker. Subscribes to liveLocations/{orderId}, glides
-// between sparse points with requestAnimationFrame, rotates to the heading, and
-// labels Moving / Stopped / Arrived. Reads only; it never writes location.
-function LiveMap({ orderId, destination, initialProvider }: LiveMapProps) {
-    const { isLoaded } = useJsApiLoader({
-        googleMapsApiKey: import.meta.env.VITE_GOOGLE_MAPS_API_KEY as string,
-        libraries: GOOGLE_MAPS_LIBRARIES,
-    });
-
-    const [directions, setDirections] = useState<google.maps.DirectionsResult | null>(null);
-    const [markerPos, setMarkerPos] = useState<LatLng | null>(initialProvider ?? null);
-    const [heading, setHeading] = useState(0);
-    const [movement, setMovement] = useState<"Moving" | "Stopped" | "Arrived">("Moving");
-    const [lastUpdateMs, setLastUpdateMs] = useState<number | null>(null);
-    const [nowMs, setNowMs] = useState(Date.now());
-
-    const mapRef = useRef<google.maps.Map | null>(null);
-    const displayRef = useRef<LatLng | null>(initialProvider ?? null);
-    const prevPointRef = useRef<LatLng | null>(null);
-    const rafRef = useRef<number | null>(null);
-    const lastRouteAtRef = useRef(0);
-    const fitDoneRef = useRef(false);
-
-    const onMapLoad = useCallback((map: google.maps.Map) => {
-        mapRef.current = map;
-    }, []);
-
-    // Glide the marker from where it currently sits to the newly received point.
-    const animateTo = useCallback((target: LatLng) => {
-        const start = displayRef.current ?? target;
-        const startTime = performance.now();
-        if (rafRef.current != null) cancelAnimationFrame(rafRef.current);
-        const step = (t: number) => {
-            const p = Math.min(1, (t - startTime) / ANIM_MS);
-            const lat = start.lat + (target.lat - start.lat) * p;
-            const lng = start.lng + (target.lng - start.lng) * p;
-            displayRef.current = { lat, lng };
-            setMarkerPos({ lat, lng });
-            if (p < 1) rafRef.current = requestAnimationFrame(step);
-        };
-        rafRef.current = requestAnimationFrame(step);
-    }, []);
-
-    // Recompute the driving route, throttled; fit the map to both points once.
-    const recomputeRoute = useCallback((from: LatLng, to: LatLng) => {
-        const now = Date.now();
-        if (now - lastRouteAtRef.current < ROUTE_RECOMPUTE_MS && directions) return;
-        lastRouteAtRef.current = now;
-        const svc = new window.google.maps.DirectionsService();
-        svc.route(
-            { origin: from, destination: to, travelMode: window.google.maps.TravelMode.DRIVING },
-            (result, status) => {
-                if (status === "OK" && result) {
-                    setDirections(result);
-                    if (!fitDoneRef.current && mapRef.current) {
-                        const bounds = new window.google.maps.LatLngBounds();
-                        bounds.extend(from);
-                        bounds.extend(to);
-                        mapRef.current.fitBounds(bounds);
-                        fitDoneRef.current = true;
-                    }
-                }
-            }
-        );
-    }, [directions]);
-
-    // Subscribe to the live channel.
-    useEffect(() => {
-        if (!isLoaded || !orderId) return;
-
-        const unsub = onSnapshot(doc(db, "liveLocations", orderId), (snap) => {
-            const data = snap.data();
-            if (!snap.exists() || typeof data?.lat !== "number" || typeof data?.lng !== "number") {
-                return; // no point yet → the waiting state stays
-            }
-
-            const point: LatLng = { lat: data.lat, lng: data.lng };
-            // updatedAt is a resolved server Timestamp on the reader side; guard anyway.
-            const updatedMs = data.updatedAt?.toMillis?.() ?? Date.now();
-            setLastUpdateMs(updatedMs);
-
-            const geom = window.google.maps.geometry.spherical;
-            const prev = prevPointRef.current;
-
-            // Heading: keep the previous bearing if the point did not move.
-            if (prev && (prev.lat !== point.lat || prev.lng !== point.lng)) {
-                setHeading(geom.computeHeading(prev, point));
-            }
-
-            // Movement label from speed (distance / time) and distance to destination.
-            const distToDest = geom.computeDistanceBetween(point, destination);
-            if (distToDest < ARRIVED_RADIUS_M) {
-                setMovement("Arrived");
-            } else if (prev && lastUpdateMs) {
-                const dtSec = (updatedMs - lastUpdateMs) / 1000;
-                if (dtSec > 0) {
-                    const speed = geom.computeDistanceBetween(prev, point) / dtSec;
-                    setMovement(speed < STOPPED_SPEED_MPS ? "Stopped" : "Moving");
-                }
-            }
-
-            animateTo(point);
-            recomputeRoute(point, destination);
-            prevPointRef.current = point;
-        });
-
-        return () => {
-            unsub();
-            if (rafRef.current != null) cancelAnimationFrame(rafRef.current);
-        };
-        // destination is stable for an order; animateTo/recomputeRoute are memoised.
-    }, [isLoaded, orderId, destination, animateTo, recomputeRoute, lastUpdateMs]);
-
-    // Staleness ticker.
-    useEffect(() => {
-        const t = setInterval(() => setNowMs(Date.now()), 5000);
-        return () => clearInterval(t);
-    }, []);
-
-    const isStale = lastUpdateMs != null && nowMs - lastUpdateMs > STALE_AFTER_MS;
-    const hasPoint = markerPos != null;
-
-    if (!isLoaded) {
-        return (
-            <div className="w-full h-[320px] rounded-xl bg-gray-100 flex items-center justify-center text-sm text-gray-500">
-                Loading map...
-            </div>
-        );
-    }
-
-    const badge = !hasPoint
-        ? { text: "Waiting for provider location…", cls: "bg-gray-100 text-gray-600" }
-        : isStale
-            ? { text: "Location may be out of date", cls: "bg-amber-100 text-amber-800" }
-            : movement === "Arrived"
-                ? { text: "Arrived", cls: "bg-emerald-100 text-emerald-800" }
-                : movement === "Stopped"
-                    ? { text: "Stopped", cls: "bg-yellow-100 text-yellow-800" }
-                    : { text: "Moving", cls: "bg-blue-100 text-blue-800" };
-
-    return (
-        <div className="space-y-2">
-            <div className="flex items-center gap-2">
-                <span className={`text-xs font-medium px-2.5 py-1 rounded-full ${badge.cls}`}>{badge.text}</span>
-                {hasPoint && !isStale && lastUpdateMs && (
-                    <span className="text-xs text-gray-400">
-                        updated {new Date(lastUpdateMs).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", second: "2-digit" })}
-                    </span>
-                )}
-            </div>
-
-            <GoogleMap
-                mapContainerStyle={MAP_CONTAINER_STYLE}
-                center={markerPos ?? destination}
-                zoom={13}
-                onLoad={onMapLoad}
-                options={{
-                    disableDefaultUI: false,
-                    zoomControl: true,
-                    streetViewControl: false,
-                    mapTypeControl: false,
-                    fullscreenControl: true,
-                }}
-            >
-                {hasPoint && (
-                    <Marker
-                        position={markerPos!}
-                        title="Your Provider"
-                        icon={{
-                            path: window.google.maps.SymbolPath.FORWARD_CLOSED_ARROW,
-                            scale: 6,
-                            fillColor: isStale ? "#9ca3af" : "#2563eb",
-                            fillOpacity: 1,
-                            strokeColor: "#ffffff",
-                            strokeWeight: 2,
-                            rotation: heading,
-                        }}
-                    />
-                )}
-                <Marker
-                    position={destination}
-                    title="Service Location"
-                    icon={{
-                        url: "https://maps.google.com/mapfiles/ms/icons/red-dot.png",
-                        scaledSize: new window.google.maps.Size(40, 40),
-                    }}
-                />
-                {directions && (
-                    <DirectionsRenderer
-                        directions={directions}
-                        options={{ suppressMarkers: true, preserveViewport: true, polylineOptions: { strokeColor: "#3B82F6", strokeWeight: 4 } }}
-                    />
-                )}
-            </GoogleMap>
-        </div>
-    );
-}
 
 // A tappable 1–5 star input.
 function StarInput({ value, onChange, label }: { value: number; onChange: (n: number) => void; label: string }) {
@@ -554,16 +331,17 @@ function OrderDetailsPage() {
 
             {showLiveMap && (
                 <div className="mb-8 lg:w-[65%]">
-                    <p className="text-sm text-blue-600 font-medium mb-2 flex items-center gap-2">
-                        <span className="w-2 h-2 rounded-full bg-blue-500 animate-pulse inline-block" />
+                    <p className="text-sm text-emerald-800 font-semibold mb-2.5 flex items-center gap-2">
+                        <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-ping inline-block" />
                         Your provider is on the way — live location
                     </p>
-                    <LiveMap
+                    <LiveTrackingMap
                         orderId={order.id}
                         destination={{
                             lat: order.userLocation!.latitude,
                             lng: order.userLocation!.longitude,
                         }}
+                        destinationAddress={order.location}
                         initialProvider={
                             order.providerLocation
                                 ? { lat: order.providerLocation.latitude, lng: order.providerLocation.longitude }
@@ -691,6 +469,36 @@ function OrderDetailsPage() {
                 </div>
             )}
 
+            {/* Doorstep Start-OTP verification card */}
+            {(order.orderStatus === "confirmed" || order.orderStatus === "provider_en_route") && order.startOtp && (
+                <div className="mb-6 lg:w-[65%] rounded-xl border-2 border-amber-300 bg-gradient-to-r from-amber-50 to-yellow-50 p-4 shadow-sm">
+                    <div className="flex items-center justify-between gap-4">
+                        <div className="flex items-start gap-3">
+                            <div className="w-10 h-10 rounded-full bg-amber-200 text-amber-900 flex items-center justify-center font-bold text-lg shrink-0">
+                                🔐
+                            </div>
+                            <div>
+                                <h4 className="text-sm font-bold text-gray-900">Doorstep Verification Code</h4>
+                                <p className="text-xs text-gray-600 mt-0.5">
+                                    Share this 4-digit code with <span className="font-semibold text-gray-800">{order.providerName || "your provider"}</span> when they arrive at your door to verify their presence and start the job.
+                                </p>
+                            </div>
+                        </div>
+                        <div className="bg-white border-2 border-amber-400 rounded-xl px-4 py-2 shadow-sm text-center shrink-0">
+                            <span className="font-mono text-2xl font-black tracking-widest text-amber-900">{order.startOtp}</span>
+                            <p className="text-[10px] text-amber-700 font-medium uppercase tracking-wider mt-0.5">Start Code</p>
+                        </div>
+                    </div>
+                </div>
+            )}
+
+            {order.startOtpVerified && (
+                <div className="mb-6 lg:w-[65%] rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-2.5 flex items-center gap-2 text-xs font-medium text-emerald-800">
+                    <CheckCircle className="w-4 h-4 text-emerald-600 shrink-0" />
+                    <span>Doorstep verification confirmed: service started securely with verified code.</span>
+                </div>
+            )}
+
             <div className="flex flex-col gap-10 lg:w-[65%] text-sm md:text-md lg:text-md">
                 {/* Row 1 — Identifiers */}
                 <div className="flex flex-col gap-2">
@@ -719,20 +527,63 @@ function OrderDetailsPage() {
                     </div>
                 </div>
 
-                {/* Row 3 — Service details */}
+                {/* Row 3 — Service details & Itemized Breakdown */}
                 <div className="flex flex-col gap-2">
                     <div className="flex items-center justify-between gap-2 py-4 px-2 bg-[#FFFEF9] shadow-sm rounded-md">
-                        <p>Services</p>
+                        <p>Service Category</p>
                         <p>{order.service?.serviceName || "—"}</p>
                     </div>
-                    <div className="flex items-center justify-between gap-2 py-4 px-2 bg-[#FFFEF9] shadow-sm rounded-md">
-                        <p>Sub Categories</p>
-                        <p>{order.service?.subcategoryName || "—"}</p>
-                    </div>
-                    <div className="flex items-center justify-between gap-2 py-4 px-2 bg-[#FFFEF9] shadow-sm rounded-md">
-                        <p>Price</p>
-                        <p className="font-semibold">{formatCurrency(order.totalAmount)}</p>
-                    </div>
+                    {order.services && order.services.length > 0 ? (
+                        <div className="py-3 px-3 bg-[#FFFEF9] shadow-sm rounded-md">
+                            <p className="font-medium text-xs uppercase tracking-wider text-gray-500 mb-2">Booked Items ({order.services.length})</p>
+                            <div className="space-y-2 divide-y divide-gray-100">
+                                {order.services.map((item, idx) => (
+                                    <div key={idx} className="flex justify-between items-center pt-1.5 text-xs">
+                                        <div>
+                                            <p className="font-semibold text-gray-800">{item.subServiceName || item.serviceName || "Service Item"}</p>
+                                            <p className="text-gray-500 text-[11px]">{[item.subcategoryName || item.serviceName, item.duration].filter(Boolean).join(" • ")}</p>
+                                        </div>
+                                        <span className="font-medium text-gray-900">{formatCurrency(item.price)}</span>
+                                    </div>
+                                ))}
+                            </div>
+                        </div>
+                    ) : (
+                        <div className="flex items-center justify-between gap-2 py-4 px-2 bg-[#FFFEF9] shadow-sm rounded-md">
+                            <p>Sub Category</p>
+                            <p>{order.service?.subServiceName || order.service?.subcategoryName || "—"}</p>
+                        </div>
+                    )}
+
+                    {/* Financial Summary breakdown */}
+                    {order.pricing && (
+                        <div className="p-3 bg-[#FFFDF5] border border-amber-100 rounded-md text-xs space-y-1.5">
+                            <div className="flex justify-between text-gray-600">
+                                <span>Services Subtotal:</span>
+                                <span>{formatCurrency(order.pricing.servicesSubtotal)}</span>
+                            </div>
+                            <div className="flex justify-between text-gray-600">
+                                <span>Transport Allowance:</span>
+                                <span>{formatCurrency(order.pricing.transportFee)}</span>
+                            </div>
+                            <div className="flex justify-between text-gray-600">
+                                <span>VAT (7.5%):</span>
+                                <span>{formatCurrency(order.pricing.vatAmount)}</span>
+                            </div>
+                            <div className="border-t border-amber-200 pt-1.5 flex justify-between font-bold text-sm text-gray-900">
+                                <span>Total Paid:</span>
+                                <span>{formatCurrency(order.pricing.grossTotal || order.totalAmount)}</span>
+                            </div>
+                        </div>
+                    )}
+
+                    {!order.pricing && (
+                        <div className="flex items-center justify-between gap-2 py-4 px-2 bg-[#FFFEF9] shadow-sm rounded-md">
+                            <p>Total Price</p>
+                            <p className="font-semibold">{formatCurrency(order.totalAmount)}</p>
+                        </div>
+                    )}
+
                     <div className="flex items-center justify-between gap-2 py-4 px-2 bg-[#FFFEF9] shadow-sm rounded-md">
                         <p>Service Date</p>
                         <p>

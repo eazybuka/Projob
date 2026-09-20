@@ -281,7 +281,7 @@ function HomePage() {
 
                 // 1. Fetch from 'reviews' collection
                 try {
-                    const snapReviews = await getDocs(query(collection(db, "reviews"), limit(10)));
+                    const snapReviews = await getDocs(query(collection(db, "reviews"), limit(20)));
                     snapReviews.forEach((d) => {
                         const data = d.data();
                         const comment = data.review || data.comment;
@@ -308,7 +308,7 @@ function HomePage() {
 
                 // 2. Fetch from 'consultationReviews' collection
                 try {
-                    const snapConsultationReviews = await getDocs(query(collection(db, "consultationReviews"), limit(10)));
+                    const snapConsultationReviews = await getDocs(query(collection(db, "consultationReviews"), limit(20)));
                     snapConsultationReviews.forEach((d) => {
                         const data = d.data();
                         const comment = data.comment || data.review;
@@ -333,10 +333,16 @@ function HomePage() {
                     console.warn("Could not load from consultationReviews collection:", err);
                 }
 
-                // 3. Check for any reviewed orders
-                if (list.length < 5) {
+                // 3. Check for any reviewed orders owned by the current user (if logged in)
+                if (list.length < 5 && user?.uid) {
                     try {
-                        const snapOrders = await getDocs(query(collection(db, "orders"), limit(20)));
+                        const snapOrders = await getDocs(
+                            query(
+                                collection(db, "orders"),
+                                where("userId", "==", user.uid),
+                                limit(10)
+                            )
+                        );
                         snapOrders.forEach((d) => {
                             const data = d.data();
                             if (data.review && typeof data.review === "string" && data.review.trim().length > 0) {
@@ -373,7 +379,7 @@ function HomePage() {
         };
 
         fetchRealTestimonials();
-    }, []);
+    }, [user?.uid]);
 
     // Search submit handler
     const handleSearchSubmit = (e?: React.FormEvent | React.KeyboardEvent) => {

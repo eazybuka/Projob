@@ -22,13 +22,22 @@ import {
     SheetTitle,
     SheetTrigger,
 } from "@/components/ui/sheet";
+import {
+    Dialog,
+    DialogContent,
+    DialogDescription,
+    DialogFooter,
+    DialogHeader,
+    DialogTitle,
+} from "@/components/ui/dialog.tsx";
+import { Input } from "@/components/ui/input.tsx";
 import { Badge } from "@/components/ui/badge.tsx";
 import {
     Tooltip,
     TooltipContent,
     TooltipTrigger,
 } from "@/components/ui/tooltip.tsx";
-import { CheckCircle, Lock, AlertTriangle } from "lucide-react";
+import { CheckCircle, Lock, AlertTriangle, KeyRound, ShieldCheck } from "lucide-react";
 import { toast } from "sonner";
 import type {Order} from "@/pages/bookings/bookings.tsx";
 import {useProviderLocationTracker} from "@/hooks/useProviderLocationTracker.ts";
@@ -86,7 +95,7 @@ const resolveDueDate = (order: Order): Date | null => {
 // Mirrors SERVICE_START_GRACE_MS in the backend's updateOrderStatus (user repo,
 // functions/src/index.ts): a provider may start a job at most this long before
 // its scheduled dueDate. Keep these two in sync.
-const SERVICE_START_GRACE_MS = 15 * 60 * 1000;
+const SERVICE_START_GRACE_MS = 60 * 60 * 1000;
 
 // The earliest instant "Start Service" is allowed: dueDate − grace. Null when the
 // order has no resolvable due date (the backend fails open in that case too).
@@ -153,9 +162,12 @@ function OrderDetailsPage() {
     const [order, setOrder] = useState<(Order & { statusHistory?: Record<string, Timestamp> }) | null>(null);
     const [loading, setLoading] = useState(true);
     const [updating, setUpdating] = useState(false);
+    const [otpModalOpen, setOtpModalOpen] = useState(false);
+    const [otpInput, setOtpInput] = useState("");
+    const [verifyingOtp, setVerifyingOtp] = useState(false);
 
     useProviderLocationTracker(
-        order?.trackOrderId,
+        order,
         order?.orderStatus === "provider_en_route"
     );
 
@@ -183,6 +195,13 @@ function OrderDetailsPage() {
         const nextStatus = NEXT_STATUS[order.orderStatus];
         if (!nextStatus) return; // no more steps for provider
 
+        // Intercept service_started to verify customer's 4-digit Doorstep Code
+        if (nextStatus === "service_started") {
+            setOtpInput("");
+            setOtpModalOpen(true);
+            return;
+        }
+
         try {
             setUpdating(true);
             const functions = getFunctions();
@@ -193,15 +212,41 @@ function OrderDetailsPage() {
             // provider; the client is notified server-side by updateOrderStatus.
             toast.success(ADVANCE_TOAST[nextStatus] ?? "Order updated.");
         } catch (err: unknown) {
-            // Surface the backend's real message (e.g. "Too early: this service
-            // cannot be started before its scheduled time"). Firebase callables
-            // throw an Error subclass, so the message is on err.message; fall back
-            // to a generic line for anything non-Error.
             const message = err instanceof Error ? err.message : "";
             console.error("Failed to update order status:", message);
             toast.error(message || "Couldn't update the order. Please try again.");
         } finally {
             setUpdating(false);
+        }
+    };
+
+    const handleVerifyOtpAndStart = async (e?: React.FormEvent) => {
+        if (e) e.preventDefault();
+        if (!order || !id) return;
+
+        const cleanOtp = otpInput.trim();
+        if (!cleanOtp) {
+            toast.error("Please enter the 4-digit code provided by the customer.");
+            return;
+        }
+
+        try {
+            setVerifyingOtp(true);
+            const functions = getFunctions();
+            const updateOrderStatus = httpsCallable(functions, "updateOrderStatus");
+            await updateOrderStatus({
+                orderId: id,
+                newStatus: "service_started",
+                startOtp: cleanOtp,
+            });
+            setOtpModalOpen(false);
+            toast.success("Doorstep code verified! Service marked as started.");
+        } catch (err: unknown) {
+            const message = err instanceof Error ? err.message : "";
+            console.error("Failed to verify OTP:", message);
+            toast.error(message || "Invalid Doorstep Code. Please ask the client to check their app screen.");
+        } finally {
+            setVerifyingOtp(false);
         }
     };
 
@@ -474,6 +519,14 @@ function OrderDetailsPage() {
                             {order.paymentStatus === "paid" ? "Paid" : "Unpaid"}
                         </Badge>
                     </div>
+                    {order.startOtpVerified && (
+                        <div className="flex items-center justify-between gap-2 py-4 px-2 bg-emerald-50 border border-emerald-200 shadow-sm rounded-md">
+                            <p className="text-emerald-800 font-medium">Doorstep Arrival Verification</p>
+                            <Badge className="bg-emerald-600 text-white flex items-center gap-1">
+                                <ShieldCheck className="w-3.5 h-3.5" /> Verified
+                            </Badge>
+                        </div>
+                    )}
                     <div className="flex items-center justify-between gap-2 py-4 px-2 bg-[#FFFEF9] shadow-sm rounded-md">
                         <p>Track Order ID</p>
                         <p className="font-mono text-xs">{order.trackOrderId}</p>
@@ -482,32 +535,88 @@ function OrderDetailsPage() {
 
                 {/* Row 3 — Service details */}
                 <div className="flex flex-col gap-2">
-                    <div className="flex items-center justify-between gap-2 py-4 px-2 bg-[#FFFEF9] shadow-sm rounded-md">
-                        <p>Service</p>
-                        <p>{order.service?.serviceName || "—"}</p>
-                    </div>
-                    <div className="flex items-center justify-between gap-2 py-4 px-2 bg-[#FFFEF9] shadow-sm rounded-md">
-                        <p>Sub Category</p>
-                        <p>{order.service?.subcategoryName || "—"}</p>
-                    </div>
-                    <div className="flex items-center justify-between gap-2 py-4 px-2 bg-[#FFFEF9] shadow-sm rounded-md">
-                        <p>Sub Service</p>
-                        <p>{order.service?.subServiceName || "—"}</p>
-                    </div>
+                    {order.services && order.services.length > 0 ? (
+                        <div className="py-4 px-2 bg-[#FFFEF9] shadow-sm rounded-md flex flex-col gap-3">
+                            <div className="flex items-center justify-between border-b pb-2">
+                                <p className="font-semibold text-gray-800">Booked Services ({order.services.length})</p>
+                                <span className="text-xs text-muted-foreground">Itemized Order</span>
+                            </div>
+                            <div className="space-y-2">
+                                {order.services.map((svc, idx) => (
+                                    <div key={idx} className="flex items-center justify-between text-xs py-1 border-b last:border-0">
+                                        <div>
+                                            <p className="font-medium text-gray-900">{svc.name || svc.serviceName || svc.subServiceName || "Service Item"}</p>
+                                            <p className="text-gray-500">{svc.categoryName || svc.duration || ""}</p>
+                                        </div>
+                                        <p className="font-semibold text-gray-800">{formatCurrency(svc.price || 0)}</p>
+                                    </div>
+                                ))}
+                            </div>
+                        </div>
+                    ) : (
+                        <>
+                            <div className="flex items-center justify-between gap-2 py-4 px-2 bg-[#FFFEF9] shadow-sm rounded-md">
+                                <p>Service</p>
+                                <p>{order.service?.serviceName || "—"}</p>
+                            </div>
+                            <div className="flex items-center justify-between gap-2 py-4 px-2 bg-[#FFFEF9] shadow-sm rounded-md">
+                                <p>Sub Category</p>
+                                <p>{order.service?.subcategoryName || "—"}</p>
+                            </div>
+                            <div className="flex items-center justify-between gap-2 py-4 px-2 bg-[#FFFEF9] shadow-sm rounded-md">
+                                <p>Sub Service</p>
+                                <p>{order.service?.subServiceName || "—"}</p>
+                            </div>
+                        </>
+                    )}
+
                     <div className="flex items-center justify-between gap-2 py-4 px-2 bg-[#FFFEF9] shadow-sm rounded-md">
                         <p>Duration</p>
                         <p>{order.service?.duration || order.duration || "—"}</p>
                     </div>
-                    <div className="flex items-center justify-between gap-2 py-4 px-2 bg-[#FFFEF9] shadow-sm rounded-md">
-                        <p>Total Client Paid</p>
-                        <p className="font-semibold">{formatCurrency(order.totalAmount)}</p>
-                    </div>
-                    <div className="flex items-center justify-between gap-2 py-4 px-2 bg-[#FFFEF9] shadow-sm rounded-md">
-                        <p>Your Net Payout</p>
-                        <p className="font-semibold text-emerald-700">
-                            {formatCurrency(order.payoutAmount || Math.round(order.totalAmount * 0.95))}
-                        </p>
-                    </div>
+
+                    {order.pricing ? (
+                        <>
+                            <div className="flex items-center justify-between gap-2 py-4 px-2 bg-[#FFFEF9] shadow-sm rounded-md">
+                                <p>Services Subtotal</p>
+                                <p className="font-medium">{formatCurrency(order.pricing.servicesSubtotal)}</p>
+                            </div>
+                            <div className="flex items-center justify-between gap-2 py-4 px-2 bg-[#FFFEF9] shadow-sm rounded-md">
+                                <div>
+                                    <p>Transport Allowance</p>
+                                    <p className="text-[11px] text-emerald-600 font-medium">100% paid directly to you</p>
+                                </div>
+                                <p className="font-semibold text-emerald-700">{formatCurrency(order.pricing.transportFee)}</p>
+                            </div>
+                            <div className="flex items-center justify-between gap-2 py-4 px-2 bg-[#FFFEF9] shadow-sm rounded-md">
+                                <p>Total Client Paid</p>
+                                <p className="font-semibold">{formatCurrency(order.totalAmount || order.pricing.grossTotal)}</p>
+                            </div>
+                            <div className="flex items-center justify-between gap-2 py-4 px-2 bg-emerald-50/70 border border-emerald-200 shadow-sm rounded-md">
+                                <div>
+                                    <p className="font-bold text-emerald-950">Your Net Escrow Payout</p>
+                                    <p className="text-[11px] text-emerald-700">85% of services + 100% transport allowance</p>
+                                </div>
+                                <p className="font-bold text-base text-emerald-700">
+                                    {formatCurrency(order.payoutAmount || order.pricing.providerTotalPayout)}
+                                </p>
+                            </div>
+                        </>
+                    ) : (
+                        <>
+                            <div className="flex items-center justify-between gap-2 py-4 px-2 bg-[#FFFEF9] shadow-sm rounded-md">
+                                <p>Total Client Paid</p>
+                                <p className="font-semibold">{formatCurrency(order.totalAmount)}</p>
+                            </div>
+                            <div className="flex items-center justify-between gap-2 py-4 px-2 bg-[#FFFEF9] shadow-sm rounded-md">
+                                <p>Your Net Payout</p>
+                                <p className="font-semibold text-emerald-700">
+                                    {formatCurrency(order.payoutAmount || Math.round(order.totalAmount * 0.95))}
+                                </p>
+                            </div>
+                        </>
+                    )}
+
                     <div className="flex items-center justify-between gap-2 py-4 px-2 bg-[#FFFEF9] shadow-sm rounded-md">
                         <p>Due Date</p>
                         <p>
@@ -543,6 +652,61 @@ function OrderDetailsPage() {
                     </div>
                 )}
             </div>
+
+            {/* Doorstep Start-OTP Verification Dialog */}
+            <Dialog open={otpModalOpen} onOpenChange={setOtpModalOpen}>
+                <DialogContent className="sm:max-w-md">
+                    <DialogHeader>
+                        <div className="mx-auto w-12 h-12 rounded-full bg-blue-100 flex items-center justify-center text-blue-600 mb-2">
+                            <KeyRound className="w-6 h-6" />
+                        </div>
+                        <DialogTitle className="text-center text-lg font-bold">
+                            Enter Doorstep Verification Code
+                        </DialogTitle>
+                        <DialogDescription className="text-center text-xs text-muted-foreground">
+                            Ask the customer for the 4-digit security code displayed on their EasyBuka app tracking screen. This verifies your arrival before starting the service.
+                        </DialogDescription>
+                    </DialogHeader>
+
+                    <form onSubmit={handleVerifyOtpAndStart} className="space-y-4 py-3">
+                        <div className="flex flex-col items-center gap-2">
+                            <Input
+                                autoFocus
+                                type="text"
+                                inputMode="numeric"
+                                pattern="[0-9]*"
+                                maxLength={4}
+                                placeholder="4-digit code"
+                                value={otpInput}
+                                onChange={(e) => setOtpInput(e.target.value.replace(/\D/g, "").slice(0, 4))}
+                                className="text-center font-mono text-2xl tracking-[0.5em] w-48 h-12 border-2 border-blue-300 focus:border-blue-600"
+                            />
+                            <p className="text-[11px] text-muted-foreground">
+                                Only the customer can see this code on their device.
+                            </p>
+                        </div>
+
+                        <DialogFooter className="flex-col sm:flex-row gap-2 mt-4">
+                            <Button
+                                type="button"
+                                variant="outline"
+                                onClick={() => setOtpModalOpen(false)}
+                                disabled={verifyingOtp}
+                                className="w-full sm:w-auto"
+                            >
+                                Cancel
+                            </Button>
+                            <Button
+                                type="submit"
+                                disabled={verifyingOtp || otpInput.trim().length !== 4}
+                                className="w-full sm:w-auto bg-blue-600 hover:bg-blue-700"
+                            >
+                                {verifyingOtp ? "Verifying..." : "Verify & Start Service"}
+                            </Button>
+                        </DialogFooter>
+                    </form>
+                </DialogContent>
+            </Dialog>
         </div>
     );
 }

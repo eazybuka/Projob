@@ -1,8 +1,5 @@
 import { useState, useEffect, useMemo } from 'react';
-import { Header } from "@/components/ui/header.tsx";
 import { Input } from "@/components/ui/input.tsx";
-import { FaX } from "react-icons/fa6";
-import { FaSearch } from "react-icons/fa";
 import { Breadcrumb, BreadcrumbItem, BreadcrumbLink, BreadcrumbList, BreadcrumbPage, BreadcrumbSeparator } from "@/components/ui/breadcrumb.tsx";
 import { Label } from "@/components/ui/label.tsx";
 import { Button } from "@/components/ui/button.tsx";
@@ -22,9 +19,25 @@ import {
 import { useAuth } from "@/context/auth-context";
 import { toast } from "sonner";
 import { Card, CardContent } from "@/components/ui/card";
-import { Loader2, AlertCircle, MapPin } from "lucide-react";
+import {
+    Loader2,
+    AlertCircle,
+    MapPin,
+    Calendar,
+    Clock,
+    Phone,
+    FileText,
+    Tag,
+    ArrowLeft,
+    CheckCircle2,
+    ShieldCheck,
+    Lock,
+    Sparkles,
+    Check,
+} from "lucide-react";
 import { Textarea } from "@/components/ui/textarea";
 import { LocationPicker, type PickedLocation } from "@/components/location-picker.tsx";
+import { Badge } from "@/components/ui/badge";
 
 interface CartItem {
     id: string;
@@ -115,7 +128,7 @@ function BookServicePage() {
         }
     };
 
-    // Confirmed pin from the map — this is what actually feeds provider distance matching.
+    // Confirmed pin from the map — this feeds provider distance matching
     const handleLocationChange = (loc: PickedLocation) => {
         setUserLocation({
             latitude: loc.latitude,
@@ -183,7 +196,6 @@ function BookServicePage() {
     };
 
     const getTotalDuration = () => {
-        // Convert all durations to minutes and sum
         const totalMinutes = cartItems.reduce((sum, item) => {
             const duration = item.duration;
             let minutes = 0;
@@ -206,13 +218,21 @@ function BookServicePage() {
     };
 
     // Curfew (10 PM to 6 AM): bookings run 6:00 AM to 10:00 PM, and the provider must
-    // finish by 10:00 PM, so the latest allowed start is 22:00 minus the total duration
-    // of the basket. Drives the time field bounds and the submit-time check below.
+    // finish by 10:00 PM, so the latest allowed start is 22:00 minus total basket duration.
     const durationMin = useMemo(() => totalDurationMinutes(cartItems), [cartItems]);
     const latestStart = latestStartMinutes(durationMin);
     const fitsWindow = latestStart >= DAY_START_MIN;
     const timeMax = fitsWindow ? minutesToTimeStr(latestStart) : '22:00';
     const timeMin = minutesToTimeStr(earliestStartMinutes(preferredDate || ''));
+
+    // Preset instruction chips helper
+    const handleAddPresetNote = (preset: string) => {
+        setAdditionalNotes((prev) => {
+            if (!prev) return preset;
+            if (prev.includes(preset)) return prev;
+            return `${prev}, ${preset}`;
+        });
+    };
 
     const handleSubmitRequest = async () => {
         // Validation
@@ -226,7 +246,7 @@ function BookServicePage() {
             return;
         }
 
-        // Curfew guard (mirrored authoritatively in the createServiceRequest function).
+        // Curfew guard (mirrored authoritatively in createServiceRequest Cloud Function)
         const curfew = validateBookingTime({
             dateStr: preferredDate,
             timeStr: preferredTime,
@@ -238,8 +258,7 @@ function BookServicePage() {
             return;
         }
 
-        // Location is required to match nearby providers. Prompt in place — the map picker
-        // is right here on this page, so there's nowhere to redirect to.
+        // Location is required to match nearby providers
         if (!userLocation) {
             toast.error('Please set your service location on the map above to continue');
             return;
@@ -258,11 +277,6 @@ function BookServicePage() {
         setSubmitting(true);
 
         try {
-            // Creation goes through a Cloud Function so ownership and the 10 PM curfew are
-            // enforced before the request doc exists (Firestore rules deny client creates).
-            // cartIds is denormalized onto the request so the payment page (loaded by request
-            // id) can clean up the cart on checkout without router state. The scheduled* fields
-            // are convenience echoes; the function recomputes them authoritatively.
             const startMin = timeStrToMinutes(preferredTime);
             const createServiceRequest = httpsCallable<
                 Record<string, unknown>,
@@ -301,8 +315,7 @@ function BookServicePage() {
                 promoCode: promoCode,
             });
 
-            // Hand off to the dedicated match result page, keyed by the request id, which
-            // listens for the provider match in real time.
+            // Hand off to dedicated match result page
             navigate(`/services/match-result/${result.data.requestId}`);
         } catch (error) {
             console.error('BookService:', error);
@@ -314,202 +327,393 @@ function BookServicePage() {
 
     if (loading) {
         return (
-            <div className="flex items-center justify-center h-screen">
-                <Loader2 className="w-8 h-8 animate-spin text-[#FFDB58]" />
+            <div className="flex flex-col items-center justify-center min-h-[60vh]">
+                <div className="relative flex items-center justify-center">
+                    <div className="w-16 h-16 rounded-full border-4 border-amber-200 border-t-amber-500 animate-spin" />
+                    <Sparkles className="w-6 h-6 text-amber-500 absolute animate-pulse" />
+                </div>
+                <p className="mt-4 text-sm font-semibold text-slate-600 tracking-wide animate-pulse">
+                    Preparing booking checkout...
+                </p>
             </div>
         );
     }
 
     return (
-        <div className="px-2.5 sm:px-4 md:px-6 pb-16">
-            <Header
-                leftSide={
-                    <Input
-                        placeholder="Search.."
-                        rightIcon={<FaX size={10} />}
-                        leftIcon={<FaSearch size={15} />}
-                    />
-                }
-                EnableProfile
-            />
+        <div className="w-full max-w-7xl mx-auto px-3.5 sm:px-6 lg:px-8 pb-24 lg:pb-16 pt-2">
+            {/* Top Navigation & Breadcrumbs */}
+            <div className="flex items-center justify-between py-3 mb-4">
+                <div className="flex items-center gap-3">
+                    <button
+                        onClick={() => navigate(-1)}
+                        className="inline-flex items-center justify-center w-9 h-9 rounded-xl bg-white border border-slate-200 text-slate-700 hover:bg-amber-50 hover:text-amber-800 hover:border-amber-300 transition-all shadow-2xs cursor-pointer group"
+                        title="Go back"
+                        aria-label="Go back"
+                    >
+                        <ArrowLeft className="w-4 h-4 group-hover:-translate-x-0.5 transition-transform" />
+                    </button>
 
-            <div className="pb-3">
-                <Breadcrumb>
-                    <BreadcrumbList>
-                        <BreadcrumbItem>
-                            <BreadcrumbLink href="/services">Service</BreadcrumbLink>
-                        </BreadcrumbItem>
-                        <BreadcrumbSeparator />
-                        <BreadcrumbItem>
-                            <BreadcrumbPage>Book Service</BreadcrumbPage>
-                        </BreadcrumbItem>
-                    </BreadcrumbList>
-                </Breadcrumb>
+                    <Breadcrumb>
+                        <BreadcrumbList>
+                            <BreadcrumbItem>
+                                <BreadcrumbLink href="/services" className="text-xs sm:text-sm font-medium text-slate-500 hover:text-slate-900">
+                                    Service
+                                </BreadcrumbLink>
+                            </BreadcrumbItem>
+                            <BreadcrumbSeparator />
+                            <BreadcrumbItem>
+                                <BreadcrumbPage className="text-xs sm:text-sm font-bold text-slate-900">
+                                    Book Service
+                                </BreadcrumbPage>
+                            </BreadcrumbItem>
+                        </BreadcrumbList>
+                    </Breadcrumb>
+                </div>
             </div>
 
-            <Card className="mb-6 border-amber-200">
-                <CardContent className="p-4">
-                    <div className="flex items-start gap-2 mb-3">
-                        <MapPin className="w-5 h-5 text-amber-600 mt-0.5 shrink-0" />
-                        <div>
-                            <p className="font-semibold">Confirm your service location</p>
-                            <p className="text-xs text-gray-500">
-                                Auto-location can be off by a lot. Drag the pin (or tap the map) to the exact
-                                spot the provider should come to — this is what we use to match nearby providers.
-                            </p>
+            {/* Visual Checkout Funnel Stepper */}
+            <div className="bg-white rounded-2xl border border-slate-200/90 p-4 sm:p-5 mb-6 shadow-2xs">
+                <div className="flex items-center justify-between max-w-3xl mx-auto">
+                    {/* Step 1: Selected Services (Completed) */}
+                    <div className="flex items-center gap-2">
+                        <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-emerald-100 text-emerald-700 flex items-center justify-center font-bold text-xs shadow-2xs shrink-0">
+                            <Check className="w-4 h-4" />
+                        </div>
+                        <div className="hidden sm:block">
+                            <p className="text-xs font-bold text-slate-900">1. Services Chosen</p>
+                            <p className="text-[10px] text-slate-400">{cartItems.length} items in cart</p>
                         </div>
                     </div>
-                    <LocationPicker
-                        value={userLocation}
-                        onChange={handleLocationChange}
-                        disabled={submitting}
-                    />
-                    {!userLocation && (
-                        <p className="text-xs text-yellow-700 mt-2 flex items-center gap-1">
-                            <AlertCircle className="w-3.5 h-3.5" />
-                            Set your location on the map to continue.
-                        </p>
-                    )}
-                </CardContent>
-            </Card>
 
-            <div className="grid md:grid-cols-2 gap-8">
-                {/* Left Column - Service Details */}
-                <div>
-                    <h2 className="text-2xl font-bold mb-4">Selected Services</h2>
-                    <div className="space-y-3">
-                        {cartItems.map((item, index) => (
-                            <Card key={index} className="border-amber-200">
-                                <CardContent className="p-4">
-                                    <div className="flex justify-between items-start">
-                                        <div className="flex-1">
-                                            <h3 className="font-semibold text-lg">{item.subServiceName}</h3>
-                                            <p className="text-sm text-gray-600">{item.subcategoryName}</p>
-                                            <p className="text-xs text-gray-500">{item.serviceName}</p>
-                                            {item.description && (
-                                                <p className="text-xs text-gray-500 mt-1">{item.description}</p>
-                                            )}
-                                        </div>
-                                        <div className="text-right">
-                                            <p className="font-bold text-lg">₦{item.price.toLocaleString()}</p>
-                                            <p className="text-xs text-gray-500">{item.duration}</p>
-                                        </div>
-                                    </div>
-                                </CardContent>
-                            </Card>
-                        ))}
+                    <div className="flex-1 h-0.5 mx-3 sm:mx-6 bg-emerald-200" />
+
+                    {/* Step 2: Schedule & Pin (Active) */}
+                    <div className="flex items-center gap-2">
+                        <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-amber-400 text-slate-950 flex items-center justify-center font-bold text-xs ring-4 ring-amber-100 shadow-2xs shrink-0">
+                            2
+                        </div>
+                        <div className="hidden sm:block">
+                            <p className="text-xs font-black text-amber-900">2. Schedule & Pin</p>
+                            <p className="text-[10px] text-amber-700 font-medium">Date, time & location</p>
+                        </div>
                     </div>
 
-                    <Card className="mt-4 bg-amber-50 border-amber-200">
-                        <CardContent className="p-4">
-                            <div className="space-y-2">
-                                <div className="flex justify-between">
-                                    <span>Total Duration:</span>
-                                    <span className="font-semibold">{getTotalDuration()}</span>
+                    <div className="flex-1 h-0.5 mx-3 sm:mx-6 bg-slate-200" />
+
+                    {/* Step 3: Match & Dispatch (Upcoming) */}
+                    <div className="flex items-center gap-2 opacity-60">
+                        <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-slate-100 text-slate-400 flex items-center justify-center font-bold text-xs shrink-0">
+                            3
+                        </div>
+                        <div className="hidden sm:block">
+                            <p className="text-xs font-bold text-slate-600">3. Match Provider</p>
+                            <p className="text-[10px] text-slate-400">Live GPS radar search</p>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            {/* Main Booking Two-Column Grid */}
+            <div className="grid grid-cols-1 lg:grid-cols-3 gap-8 items-start">
+                {/* Left Column: Form Details (col-span-2) */}
+                <div className="lg:col-span-2 space-y-6">
+                    {/* Location Picker Card */}
+                    <Card className="rounded-2xl border-slate-200/90 shadow-2xs bg-white overflow-hidden">
+                        <CardContent className="p-4 sm:p-6">
+                            <div className="flex flex-wrap items-start justify-between gap-3 mb-4">
+                                <div className="flex items-start gap-3">
+                                    <div className="w-9 h-9 rounded-xl bg-amber-50 text-amber-600 flex items-center justify-center shrink-0 mt-0.5 border border-amber-200/80">
+                                        <MapPin className="w-5 h-5" />
+                                    </div>
+                                    <div>
+                                        <h3 className="font-extrabold text-base sm:text-lg text-slate-900">
+                                            Confirm your service location
+                                        </h3>
+                                        <p className="text-xs text-slate-500 max-w-xl mt-0.5 leading-relaxed">
+                                            Auto-location can be off by a lot. Drag the pin (or tap the map) to the exact
+                                            spot the provider should come to — this is what we use to match nearby providers.
+                                        </p>
+                                    </div>
                                 </div>
-                                <div className="flex justify-between text-lg font-bold">
-                                    <span>Total Amount:</span>
-                                    <span className="text-green-600">₦{getTotalAmount().toLocaleString()}</span>
+
+                                {userLocation ? (
+                                    <Badge variant="outline" className="bg-emerald-50 text-emerald-700 border-emerald-200 text-xs font-semibold py-1 px-2.5">
+                                        <CheckCircle2 className="w-3.5 h-3.5 mr-1 text-emerald-600" />
+                                        Pin Confirmed
+                                    </Badge>
+                                ) : (
+                                    <Badge variant="outline" className="bg-amber-50 text-amber-700 border-amber-300 text-xs font-semibold py-1 px-2.5 animate-pulse">
+                                        <AlertCircle className="w-3.5 h-3.5 mr-1 text-amber-600" />
+                                        Action Needed
+                                    </Badge>
+                                )}
+                            </div>
+
+                            {/* Embedded Map Picker */}
+                            <div className="rounded-xl overflow-hidden border border-slate-200 shadow-inner">
+                                <LocationPicker
+                                    value={userLocation}
+                                    onChange={handleLocationChange}
+                                    disabled={submitting}
+                                />
+                            </div>
+
+                            {!userLocation && (
+                                <p className="text-xs text-amber-700 mt-2.5 flex items-center gap-1.5 font-medium bg-amber-50 p-2.5 rounded-xl border border-amber-200">
+                                    <AlertCircle className="w-4 h-4 shrink-0 text-amber-600" />
+                                    Set your location on the map to continue.
+                                </p>
+                            )}
+                        </CardContent>
+                    </Card>
+
+                    {/* Schedule & Curfew Card */}
+                    <Card className="rounded-2xl border-slate-200/90 shadow-2xs bg-white overflow-hidden">
+                        <CardContent className="p-4 sm:p-6 space-y-5">
+                            <div className="flex items-center gap-3 pb-3 border-b border-slate-100">
+                                <div className="w-9 h-9 rounded-xl bg-amber-50 text-amber-600 flex items-center justify-center shrink-0 border border-amber-200/80">
+                                    <Calendar className="w-5 h-5" />
+                                </div>
+                                <div>
+                                    <h3 className="font-extrabold text-base sm:text-lg text-slate-900">
+                                        Schedule Appointment
+                                    </h3>
+                                    <p className="text-xs text-slate-500">
+                                        Pick your convenient arrival window within standard working hours.
+                                    </p>
+                                </div>
+                            </div>
+
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                                <div className="space-y-1.5">
+                                    <Label className="text-xs font-bold text-slate-700">Preferred Date *</Label>
+                                    <Input
+                                        type="date"
+                                        value={preferredDate}
+                                        onChange={(e) => setPreferredDate(e.target.value)}
+                                        min={new Date().toISOString().split('T')[0]}
+                                        disabled={submitting}
+                                        className="h-11 rounded-xl border-slate-200 text-sm font-medium focus-visible:ring-amber-400 cursor-pointer"
+                                    />
+                                </div>
+
+                                <div className="space-y-1.5">
+                                    <Label className="text-xs font-bold text-slate-700">Preferred Time *</Label>
+                                    <Input
+                                        type="time"
+                                        value={preferredTime}
+                                        onChange={(e) => setPreferredTime(e.target.value)}
+                                        max={timeMax}
+                                        min={timeMin}
+                                        disabled={submitting}
+                                        className="h-11 rounded-xl border-slate-200 text-sm font-medium focus-visible:ring-amber-400 cursor-pointer"
+                                    />
+                                </div>
+                            </div>
+
+                            {/* Curfew Info Alert Box */}
+                            <div className="rounded-xl p-3.5 text-xs bg-slate-50 border border-slate-200/80">
+                                {fitsWindow ? (
+                                    <div className="flex items-start gap-2.5 text-slate-600">
+                                        <Clock className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                                        <p className="leading-relaxed">
+                                            Bookings run 6:00 AM to 10:00 PM. Latest start for these services is{' '}
+                                            <span className="font-bold text-slate-900">{minutesToTimeStr(latestStart)}</span>{' '}
+                                            so they finish by 10:00 PM.
+                                        </p>
+                                    </div>
+                                ) : (
+                                    <div className="flex items-start gap-2.5 text-amber-800">
+                                        <AlertCircle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                                        <p className="leading-relaxed font-medium">
+                                            These services are too long to fit the 6:00 AM to 10:00 PM window. Remove some or pick another day.
+                                        </p>
+                                    </div>
+                                )}
+                            </div>
+                        </CardContent>
+                    </Card>
+
+                    {/* Address & Contact Information */}
+                    <Card className="rounded-2xl border-slate-200/90 shadow-2xs bg-white overflow-hidden">
+                        <CardContent className="p-4 sm:p-6 space-y-4">
+                            <div className="flex items-center gap-3 pb-3 border-b border-slate-100">
+                                <div className="w-9 h-9 rounded-xl bg-amber-50 text-amber-600 flex items-center justify-center shrink-0 border border-amber-200/80">
+                                    <FileText className="w-5 h-5" />
+                                </div>
+                                <div>
+                                    <h3 className="font-extrabold text-base sm:text-lg text-slate-900">
+                                        Address & Contact Information
+                                    </h3>
+                                    <p className="text-xs text-slate-500">
+                                        The specialist will navigate to this address and call upon arrival.
+                                    </p>
+                                </div>
+                            </div>
+
+                            <div className="space-y-1.5">
+                                <Label className="text-xs font-bold text-slate-700">Service Address *</Label>
+                                <Textarea
+                                    value={address}
+                                    onChange={(e) => setAddress(e.target.value)}
+                                    placeholder="House/Apartment number, street name, landmark..."
+                                    rows={2}
+                                    disabled={submitting}
+                                    className="rounded-xl border-slate-200 text-sm focus-visible:ring-amber-400"
+                                />
+                            </div>
+
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                                <div className="space-y-1.5">
+                                    <Label className="text-xs font-bold text-slate-700">Phone Number *</Label>
+                                    <div className="relative">
+                                        <Phone className="w-4 h-4 text-slate-400 absolute left-3.5 top-3.5" />
+                                        <Input
+                                            type="tel"
+                                            value={phone}
+                                            onChange={(e) => setPhone(e.target.value)}
+                                            placeholder="08012345678"
+                                            disabled={submitting}
+                                            className="pl-10 h-11 rounded-xl border-slate-200 text-sm focus-visible:ring-amber-400"
+                                        />
+                                    </div>
+                                </div>
+
+                                <div className="space-y-1.5">
+                                    <Label className="text-xs font-bold text-slate-700">Promo Code (Optional)</Label>
+                                    <div className="relative">
+                                        <Tag className="w-4 h-4 text-slate-400 absolute left-3.5 top-3.5" />
+                                        <Input
+                                            value={promoCode}
+                                            onChange={(e) => setPromoCode(e.target.value)}
+                                            placeholder="Enter promo code"
+                                            disabled={submitting}
+                                            className="pl-10 h-11 rounded-xl border-slate-200 text-sm focus-visible:ring-amber-400 uppercase"
+                                        />
+                                    </div>
+                                </div>
+                            </div>
+
+                            <div className="space-y-1.5 pt-1">
+                                <Label className="text-xs font-bold text-slate-700">Additional Notes</Label>
+                                <Textarea
+                                    value={additionalNotes}
+                                    onChange={(e) => setAdditionalNotes(e.target.value)}
+                                    placeholder="Any special requests, instructions, or building access codes?"
+                                    rows={2}
+                                    disabled={submitting}
+                                    className="rounded-xl border-slate-200 text-sm focus-visible:ring-amber-400"
+                                />
+
+                                {/* Quick suggestion tags */}
+                                <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                                    <span className="text-[11px] text-slate-400 mr-1">Quick add:</span>
+                                    {["Call on arrival", "Ring bell", "Gate code required", "Parking available"].map((note) => (
+                                        <button
+                                            key={note}
+                                            type="button"
+                                            onClick={() => handleAddPresetNote(note)}
+                                            className="text-[11px] px-2.5 py-1 rounded-full bg-slate-100 hover:bg-amber-100 hover:text-amber-900 text-slate-600 border border-slate-200 transition-colors cursor-pointer"
+                                        >
+                                            + {note}
+                                        </button>
+                                    ))}
                                 </div>
                             </div>
                         </CardContent>
                     </Card>
                 </div>
 
-                {/* Right Column - Booking Form */}
-                <div>
-                    <h2 className="text-2xl font-bold mb-4">Booking Details</h2>
-                    <div className="space-y-4">
-                        <div>
-                            <Label>Preferred Date *</Label>
-                            <Input
-                                type="date"
-                                value={preferredDate}
-                                onChange={(e) => setPreferredDate(e.target.value)}
-                                min={new Date().toISOString().split('T')[0]}
-                                disabled={submitting}
-                            />
-                        </div>
+                {/* Right Column: Sticky Order Summary & Submit (col-span-1) */}
+                <div className="lg:col-span-1">
+                    <div className="sticky top-24 space-y-4">
+                        <Card className="rounded-2xl border-slate-200 shadow-md bg-white overflow-hidden">
+                            <CardContent className="p-5">
+                                <div className="flex items-center justify-between pb-4 border-b border-slate-100 mb-4">
+                                    <h3 className="font-extrabold text-lg text-slate-900">
+                                        Selected Services
+                                    </h3>
+                                    <Badge variant="secondary" className="bg-amber-100 text-amber-900 font-bold text-xs px-2.5 py-0.5">
+                                        {cartItems.length} {cartItems.length === 1 ? "Item" : "Items"}
+                                    </Badge>
+                                </div>
 
-                        <div>
-                            <Label>Preferred Time *</Label>
-                            <Input
-                                type="time"
-                                value={preferredTime}
-                                onChange={(e) => setPreferredTime(e.target.value)}
-                                max={timeMax}
-                                min={timeMin}
-                                disabled={submitting}
-                            />
-                            {fitsWindow ? (
-                                <p className="text-xs text-gray-500 mt-1">
-                                    Bookings run 6:00 AM to 10:00 PM. Latest start for these services is {minutesToTimeStr(latestStart)} so they finish by 10:00 PM.
-                                </p>
-                            ) : (
-                                <p className="text-xs text-yellow-700 mt-1 flex items-center gap-1">
-                                    <AlertCircle className="w-3.5 h-3.5" />
-                                    These services are too long to fit the 6:00 AM to 10:00 PM window. Remove some or pick another day.
-                                </p>
-                            )}
-                        </div>
+                                {/* Items List */}
+                                <div className="space-y-2.5 max-h-64 overflow-y-auto pr-1 mb-4">
+                                    {cartItems.map((item, index) => (
+                                        <div
+                                            key={index}
+                                            className="p-3 rounded-xl bg-slate-50 border border-slate-100 text-xs flex justify-between items-start gap-2"
+                                        >
+                                            <div className="flex-1 min-w-0">
+                                                <h4 className="font-bold text-slate-900 truncate">{item.subServiceName}</h4>
+                                                <p className="text-[11px] text-slate-500 truncate">{item.subcategoryName}</p>
+                                                <p className="text-[10px] text-slate-400 truncate">{item.serviceName}</p>
+                                            </div>
+                                            <div className="text-right shrink-0">
+                                                <p className="font-extrabold text-slate-900">₦{item.price.toLocaleString()}</p>
+                                                <p className="text-[10px] text-slate-500 font-medium">{item.duration}</p>
+                                            </div>
+                                        </div>
+                                    ))}
+                                </div>
 
-                        <div>
-                            <Label>Service Address *</Label>
-                            <Textarea
-                                value={address}
-                                onChange={(e) => setAddress(e.target.value)}
-                                placeholder="Enter your full address"
-                                rows={3}
-                                disabled={submitting}
-                            />
-                        </div>
+                                {/* Metrics Tally */}
+                                <div className="space-y-2 pt-3 border-t border-slate-100 text-xs">
+                                    <div className="flex justify-between text-slate-600">
+                                        <span>Total Duration:</span>
+                                        <span className="font-bold text-slate-900">{getTotalDuration()}</span>
+                                    </div>
+                                    <div className="flex justify-between text-slate-600">
+                                        <span>Specialist Matching:</span>
+                                        <span className="font-bold text-emerald-600">Included</span>
+                                    </div>
+                                    <div className="flex justify-between text-base font-black text-slate-900 pt-2 border-t border-slate-100">
+                                        <span>Total Amount:</span>
+                                        <span className="text-emerald-600">₦{getTotalAmount().toLocaleString()}</span>
+                                    </div>
+                                </div>
 
-                        <div>
-                            <Label>Phone Number *</Label>
-                            <Input
-                                type="tel"
-                                value={phone}
-                                onChange={(e) => setPhone(e.target.value)}
-                                placeholder="08012345678"
-                                disabled={submitting}
-                            />
-                        </div>
+                                {/* Primary Action CTA */}
+                                <Button
+                                    className="w-full h-13 mt-5 rounded-xl bg-gradient-to-r from-amber-400 via-amber-300 to-yellow-400 hover:from-amber-500 hover:to-yellow-500 text-slate-950 font-black text-base shadow-md hover:shadow-lg transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                                    onClick={handleSubmitRequest}
+                                    disabled={submitting || !userLocation}
+                                >
+                                    {submitting ? (
+                                        <>
+                                            <Loader2 className="w-5 h-5 mr-2 animate-spin" />
+                                            Finding Providers...
+                                        </>
+                                    ) : (
+                                        'Find Available Providers'
+                                    )}
+                                </Button>
+                            </CardContent>
+                        </Card>
 
-                        <div>
-                            <Label>Additional Notes</Label>
-                            <Textarea
-                                value={additionalNotes}
-                                onChange={(e) => setAdditionalNotes(e.target.value)}
-                                placeholder="Any special requests or instructions?"
-                                rows={3}
-                                disabled={submitting}
-                            />
-                        </div>
+                        {/* Safety & Trust Badges */}
+                        <div className="rounded-2xl border border-slate-200/80 bg-white p-4 space-y-3 text-xs text-slate-600 shadow-2xs">
+                            <div className="flex items-center gap-2.5">
+                                <div className="w-7 h-7 rounded-lg bg-emerald-50 text-emerald-600 flex items-center justify-center shrink-0">
+                                    <ShieldCheck className="w-4 h-4" />
+                                </div>
+                                <div>
+                                    <p className="font-bold text-slate-900">Vetted & Insured Providers</p>
+                                    <p className="text-[11px] text-slate-500">Every specialist undergoes strict verification.</p>
+                                </div>
+                            </div>
 
-                        <div>
-                            <Label>Promo Code (Optional)</Label>
-                            <Input
-                                value={promoCode}
-                                onChange={(e) => setPromoCode(e.target.value)}
-                                placeholder="Enter promo code"
-                                disabled={submitting}
-                            />
+                            <div className="flex items-center gap-2.5">
+                                <div className="w-7 h-7 rounded-lg bg-amber-50 text-amber-600 flex items-center justify-center shrink-0">
+                                    <Lock className="w-4 h-4" />
+                                </div>
+                                <div>
+                                    <p className="font-bold text-slate-900">Protected Escrow Release</p>
+                                    <p className="text-[11px] text-slate-500">Funds released only upon job completion.</p>
+                                </div>
+                            </div>
                         </div>
-
-                        <Button
-                            className="w-full bg-[#FFDB58] text-gray-800 hover:bg-[#ffd13d] font-semibold py-6 text-lg"
-                            onClick={handleSubmitRequest}
-                            disabled={submitting || !userLocation}
-                        >
-                            {submitting ? (
-                                <>
-                                    <Loader2 className="w-4 h-4 mr-2 animate-spin" />
-                                    Finding Providers...
-                                </>
-                            ) : (
-                                'Find Available Providers'
-                            )}
-                        </Button>
                     </div>
                 </div>
             </div>

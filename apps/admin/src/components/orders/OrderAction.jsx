@@ -1,40 +1,45 @@
-
 import { CgMoreO } from "react-icons/cg";
 import { MdOutlineDeleteOutline } from "react-icons/md";
 import { Link } from "react-router-dom";
 import { useGlobalContext } from "../../context/ContextExport";
 import CustomButton from "../common/CustomButton";
+import toast from "react-hot-toast";
 
 const OrderAction = ({ row }) => {
+    const { deleteItem, deleteItemId, getOrders } = useGlobalContext();
 
-    const { deleteItem, deleteItemId, getOrders } = useGlobalContext()
-
+    const order = row.original || {};
+    // Orders with recorded payments or active escrow progression are protected legal financial records
+    const isProtected = order.paymentStatus === "paid" || 
+                        ["confirmed", "provider_en_route", "service_started", "completed", "approved", "disputed", "refunded"].includes(order.orderStatus);
 
     const handleDelete = () => {
-        if (
-            confirm(
-                "Are you sure you want to Delete this order",
-
-            )) {
-            deleteItem("orders", row.original.id, getOrders)
+        if (isProtected) {
+            toast.error("This order is a protected financial/escrow record and cannot be deleted. Manage or resolve it in Order Details.");
+            return;
         }
-    }
+
+        if (confirm("Are you sure you want to delete this unpaid draft booking?")) {
+            deleteItem("orders", order.id, getOrders);
+        }
+    };
 
     return (
         <div>
             <div className="flex gap-3 items-center">
                 <CustomButton
-                    showAnimation={row.original.id === deleteItemId}
+                    showAnimation={order.id === deleteItemId}
                     loaderSize={"15px"}
-                    className="text-sm text-red-500 rounded-md btn"
+                    className={`text-sm rounded-md btn ${isProtected ? "text-gray-300 hover:text-gray-400" : "text-red-500"}`}
                     onClick={handleDelete}
+                    title={isProtected ? "Protected financial record (cannot be deleted)" : "Delete unpaid draft"}
                     animationColor={"text-red-600"}
                 >
                     <MdOutlineDeleteOutline />
                 </CustomButton>
 
-                <Link to={`/orders/${row.original.id}`}>
-                    <button className="text-sm text-primary_b_dark rounded-md">
+                <Link to={`/orders/${order.id}`} title="View Order Details">
+                    <button className="text-sm text-primary_b_dark rounded-md hover:text-primary transition">
                         <CgMoreO />
                     </button>
                 </Link>

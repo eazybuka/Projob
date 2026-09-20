@@ -22,7 +22,9 @@ import {
     Check,
     RotateCcw,
     DollarSign,
-    ExternalLink
+    ExternalLink,
+    KeyRound,
+    ShieldCheck
 } from "lucide-react";
 
 const formatOrderDate = (ts) => {
@@ -135,12 +137,15 @@ const OrderDetails = () => {
     };
 
     const serviceInfo = order.service || {};
+    const servicesList = Array.isArray(order.services)
+        ? order.services
+        : typeof order.services === "object" && order.services !== null
+        ? Object.values(order.services)
+        : [];
     const serviceName =
         serviceInfo.subServiceName ||
         serviceInfo.serviceName ||
-        (typeof order.services === "object" && order.services !== null
-            ? Object.values(order.services)?.[0]?.name
-            : null) ||
+        (servicesList.length > 0 ? servicesList[0]?.name || servicesList[0]?.serviceName : null) ||
         order.name ||
         "Service Booking";
 
@@ -444,10 +449,28 @@ const OrderDetails = () => {
                     </div>
 
                     <div className="space-y-2.5 text-xs">
-                        <div>
-                            <span className="text-gray-500">Service:</span>
-                            <p className="font-bold text-sm text-text_1 mt-0.5">{serviceName}</p>
-                        </div>
+                        {servicesList.length > 0 ? (
+                            <div>
+                                <span className="text-gray-500 font-medium">Booked Services ({servicesList.length}):</span>
+                                <div className="mt-1 space-y-1.5 bg-gray-50 p-2.5 rounded-lg border">
+                                    {servicesList.map((svc, idx) => (
+                                        <div key={idx} className="flex justify-between items-center text-xs pb-1 border-b last:border-0 last:pb-0">
+                                            <div>
+                                                <p className="font-medium text-gray-900">{svc.name || svc.serviceName || svc.subServiceName || "Service Item"}</p>
+                                                <p className="text-[10px] text-gray-500">{svc.categoryName || svc.duration || ""}</p>
+                                            </div>
+                                            <span className="font-semibold text-gray-800">₦{Number(svc.price || 0).toLocaleString("en-NG")}</span>
+                                        </div>
+                                    ))}
+                                </div>
+                            </div>
+                        ) : (
+                            <div>
+                                <span className="text-gray-500">Service:</span>
+                                <p className="font-bold text-sm text-text_1 mt-0.5">{serviceName}</p>
+                            </div>
+                        )}
+
                         <div className="grid grid-cols-2 gap-2">
                             <div>
                                 <span className="text-gray-500">Scheduled Date:</span>
@@ -459,19 +482,72 @@ const OrderDetails = () => {
                             </div>
                         </div>
 
+                        {/* Doorstep Start-OTP Security */}
+                        <div className="pt-2 border-t">
+                            <span className="text-gray-500">Doorstep Verification Code:</span>
+                            <div className="mt-1">
+                                {order.startOtpVerified ? (
+                                    <span className="inline-flex items-center gap-1.5 text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded text-[11px] font-semibold">
+                                        <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" /> Start-OTP Verified
+                                    </span>
+                                ) : order.startOtp ? (
+                                    <div className="flex items-center gap-2">
+                                        <span className="inline-flex items-center gap-1 text-amber-800 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded text-[11px] font-semibold">
+                                            <KeyRound className="w-3 h-3 text-amber-600" /> Code:
+                                            <span className="font-mono text-xs font-bold text-amber-900 tracking-wider ml-1">{order.startOtp}</span>
+                                        </span>
+                                        <span className="text-[10px] text-gray-500">(Pending Provider Arrival)</span>
+                                    </div>
+                                ) : (
+                                    <span className="text-gray-400 text-xs">—</span>
+                                )}
+                            </div>
+                        </div>
+
                         <div className="pt-2 border-t mt-2">
-                            <div className="flex justify-between py-1">
-                                <span className="text-gray-500">Total Customer Paid:</span>
-                                <span className="font-bold text-text_1">₦{totalAmount.toLocaleString("en-NG")}</span>
-                            </div>
-                            <div className="flex justify-between py-1 text-gray-500">
-                                <span>Platform Commission (5%):</span>
-                                <span>₦{platformFee.toLocaleString("en-NG")}</span>
-                            </div>
-                            <div className="flex justify-between py-1 font-semibold text-emerald-700">
-                                <span>Provider Payout:</span>
-                                <span>₦{payoutAmount.toLocaleString("en-NG")}</span>
-                            </div>
+                            {order.pricing ? (
+                                <div className="space-y-1.5 text-xs">
+                                    <div className="flex justify-between text-gray-600">
+                                        <span>Services Subtotal:</span>
+                                        <span>₦{Number(order.pricing.servicesSubtotal || 0).toLocaleString("en-NG")}</span>
+                                    </div>
+                                    <div className="flex justify-between text-gray-600">
+                                        <span>Transport Allowance (100% to Provider):</span>
+                                        <span className="text-emerald-700 font-medium">₦{Number(order.pricing.transportFee || 0).toLocaleString("en-NG")}</span>
+                                    </div>
+                                    <div className="flex justify-between text-gray-600">
+                                        <span>VAT (7.5%):</span>
+                                        <span>₦{Number(order.pricing.vatAmount || 0).toLocaleString("en-NG")}</span>
+                                    </div>
+                                    <div className="flex justify-between font-bold text-text_1 pt-1 border-t">
+                                        <span>Total Customer Paid:</span>
+                                        <span>₦{Number(order.pricing.grossTotal || totalAmount).toLocaleString("en-NG")}</span>
+                                    </div>
+                                    <div className="flex justify-between text-gray-500">
+                                        <span>Platform Commission (15%):</span>
+                                        <span>₦{Math.round(Number(order.pricing.servicesSubtotal || 0) * 0.15).toLocaleString("en-NG")}</span>
+                                    </div>
+                                    <div className="flex justify-between font-semibold text-emerald-700">
+                                        <span>Net Provider Payout:</span>
+                                        <span>₦{Number(order.payoutAmount || order.pricing.providerTotalPayout || 0).toLocaleString("en-NG")}</span>
+                                    </div>
+                                </div>
+                            ) : (
+                                <div className="space-y-1.5 text-xs">
+                                    <div className="flex justify-between py-1">
+                                        <span className="text-gray-500">Total Customer Paid:</span>
+                                        <span className="font-bold text-text_1">₦{totalAmount.toLocaleString("en-NG")}</span>
+                                    </div>
+                                    <div className="flex justify-between py-1 text-gray-500">
+                                        <span>Platform Commission (5%):</span>
+                                        <span>₦{platformFee.toLocaleString("en-NG")}</span>
+                                    </div>
+                                    <div className="flex justify-between py-1 font-semibold text-emerald-700">
+                                        <span>Provider Payout:</span>
+                                        <span>₦{payoutAmount.toLocaleString("en-NG")}</span>
+                                    </div>
+                                </div>
+                            )}
                         </div>
 
                         <div className="pt-2 border-t">

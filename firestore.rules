@@ -26,7 +26,7 @@ service cloud.firestore {
 
     // Check if user owns the document (for collections where userId is a field)
     function isDocOwner() {
-      return request.auth.uid == resource.data.userId;
+      return resource != null && request.auth.uid == resource.data.userId;
     }
 
     // Check if user will own the document they're creating
@@ -36,7 +36,7 @@ service cloud.firestore {
 
     // For orders where the acting party is the provider
     function isOrderProvider() {
-      return request.auth.uid == resource.data.providerId;
+      return resource != null && request.auth.uid == resource.data.providerId;
     }
 
     // ==========================================
@@ -215,7 +215,7 @@ service cloud.firestore {
     // owner and enforces the 10 PM curfew before the doc exists), mirroring orders
     // below. Client create is intentionally omitted so it can't be bypassed.
     match /serviceRequests/{requestId} {
-      allow read: if isSignedIn() && isDocOwner();
+      allow read: if isSignedIn() && (resource == null || isDocOwner() || isAdmin());
       allow update, delete: if isSignedIn() && isDocOwner();
     }
 
@@ -232,7 +232,7 @@ service cloud.firestore {
     // these rules). Mirrors the hardened `orders` collection. See spec 0004
     // AC-12.
     match /consultationRequests/{requestId} {
-      allow read: if isSignedIn() && isDocOwner();
+      allow read: if isSignedIn() && (resource == null || isDocOwner() || isAdmin());
     }
 
     // Orders - read-only for the owning client or the assigned provider.
@@ -242,7 +242,7 @@ service cloud.firestore {
     // direct-write bypass: every status change and rating must go through a Cloud
     // Function where the gates and ownership checks live. See spec 0003a AC-1.
     match /orders/{orderId} {
-      allow read: if isSignedIn() && (isDocOwner() || isOrderProvider() || isAdmin());
+      allow read: if isSignedIn() && (resource == null || isDocOwner() || isOrderProvider() || isAdmin());
     }
 
     // Live provider location - a dedicated per-order channel the assigned provider
@@ -254,7 +254,7 @@ service cloud.firestore {
     // another order. See spec 0003b AC-6.
     match /liveLocations/{orderId} {
       allow read: if isSignedIn() &&
-        (request.auth.uid == resource.data.userId || request.auth.uid == resource.data.providerId);
+        (resource == null || request.auth.uid == resource.data.userId || request.auth.uid == resource.data.providerId || isAdmin());
       allow create, update: if isSignedIn()
         && request.resource.data.orderId == orderId
         && request.auth.uid == request.resource.data.providerId
@@ -347,6 +347,14 @@ service cloud.firestore {
     // Top-level withdrawals collection for admin pipeline and provider history
     match /withdrawals/{withdrawalId} {
       allow read: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
+      allow write: if isAdmin();
+    }
+
+    // Payments - top-level payment records initialized or verified by backend functions.
+    // Client has read access to their own payment records (e.g. pending course payments in cart).
+    // All writes are backend-only (Admin SDK) to protect payment amounts and status.
+    match /payments/{paymentId} {
+      allow read: if isSignedIn() && (resource == null || isDocOwner() || isAdmin());
       allow write: if isAdmin();
     }
 

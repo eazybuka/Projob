@@ -41,11 +41,8 @@ vi.mock("firebase/functions", () => ({
     },
 }));
 
-vi.mock("@react-google-maps/api", () => ({
-    useJsApiLoader: () => ({ isLoaded: true }),
-    GoogleMap: ({ children }: { children?: React.ReactNode }) => <div data-testid="map">{children}</div>,
-    Marker: () => <div data-testid="marker" />,
-    DirectionsRenderer: () => <div data-testid="route" />,
+vi.mock("@/components/map/live-tracking-map.tsx", () => ({
+    LiveTrackingMap: () => <div data-testid="live-tracking-map" />,
 }));
 
 vi.mock("react-router-dom", async (orig) => {

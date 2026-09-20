@@ -32,8 +32,8 @@ const DEMO_MODE = false;
 
 // Maximum straight-line distance (km) a provider may be from the user and still
 // be notified about a request. Providers farther than this are considered
-// "not nearby" and are skipped.
-const MAX_DISTANCE_KM = 10;
+// "not nearby" and are skipped. Matches the 50km radius on the client.
+const MAX_DISTANCE_KM = 50;
 
 // Frontend origins Paystack is allowed to redirect back to after payment.
 // localhost (any port) is always accepted for local development; production
@@ -236,8 +236,8 @@ const TIMING = DEMO_MODE
     };
 
 // How early before its scheduled dueDate a provider may mark a job "started".
-// Not demo-dependent: a fixed grace so a provider a few minutes early is not blocked.
-const SERVICE_START_GRACE_MS = 15 * 60 * 1000;
+// Relaxed to 60 minutes so providers arriving early can start once Doorstep OTP is entered.
+const SERVICE_START_GRACE_MS = 60 * 60 * 1000;
 
 // The admin account that receives dispute alerts. Mirrors the isAdmin() uid in
 // firestore.rules; keep the two in sync.
@@ -369,21 +369,37 @@ async function sendPushNotification(
     }
 }
 
+// West Africa Time, fixed (no DST). Nigeria market offset used for scheduling and curfew.
+const WAT_OFFSET = "+01:00";
+
 function parseServiceDateTime(preferredDate: any, preferredTime: string): Date | null {
     try {
-        let baseDate: Date;
-        if (preferredDate?.toDate) {
-            baseDate = preferredDate.toDate();
-        } else if (typeof preferredDate === "string") {
-            baseDate = new Date(preferredDate);
+        let datePart = "";
+        if (typeof preferredDate === "string") {
+            datePart = preferredDate.slice(0, 10);
+        } else if (preferredDate?.toDate) {
+            const d = preferredDate.toDate();
+            const watTime = new Date(d.getTime() + 60 * 60 * 1000);
+            datePart = watTime.toISOString().slice(0, 10);
+        } else if (preferredDate instanceof Date) {
+            const watTime = new Date(preferredDate.getTime() + 60 * 60 * 1000);
+            datePart = watTime.toISOString().slice(0, 10);
         } else {
             return null;
         }
 
-        if (!preferredTime) return baseDate;
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(datePart)) return null;
+
+        if (!preferredTime) {
+            const d = new Date(`${datePart}T00:00:00${WAT_OFFSET}`);
+            return isNaN(d.getTime()) ? null : d;
+        }
 
         const timeMatch = preferredTime.match(/(\d{1,2}):(\d{2})\s*(AM|PM)?/i);
-        if (!timeMatch) return baseDate;
+        if (!timeMatch) {
+            const d = new Date(`${datePart}T00:00:00${WAT_OFFSET}`);
+            return isNaN(d.getTime()) ? null : d;
+        }
 
         let hours = parseInt(timeMatch[1], 10);
         const minutes = parseInt(timeMatch[2], 10);
@@ -392,8 +408,10 @@ function parseServiceDateTime(preferredDate: any, preferredTime: string): Date |
         if (meridiem === "PM" && hours < 12) hours += 12;
         if (meridiem === "AM" && hours === 12) hours = 0;
 
-        baseDate.setHours(hours, minutes, 0, 0);
-        return baseDate;
+        const hh = String(hours).padStart(2, "0");
+        const mm = String(minutes).padStart(2, "0");
+        const d = new Date(`${datePart}T${hh}:${mm}:00${WAT_OFFSET}`);
+        return isNaN(d.getTime()) ? null : d;
     } catch {
         return null;
     }
@@ -407,7 +425,6 @@ function parseServiceDateTime(preferredDate: any, preferredTime: string): Date |
 // =============================================================================
 const CURFEW_END_MIN = 22 * 60; // 22:00, inclusive
 const DAY_START_MIN = 6 * 60; // 06:00, bookings open
-const WAT_OFFSET = "+01:00"; // West Africa Time, fixed (no DST)
 // Mirrors packages/shared/src/consultation-window.ts — keep both in sync.
 const CALL_JOIN_EARLY_GRACE_MIN = 10;
 
@@ -769,6 +786,137 @@ export const notifyUserOnAcceptance = onDocumentUpdated(
         } catch (error) {
             logger.error("❌ notifyUserOnAcceptance error:", error);
             throw error;
+        }
+    }
+);
+
+// =============================================================================
+// FUNCTION: Accept Service Booking (Atomic Provider Claim)
+// Solves multi-provider acceptance race condition via Firestore Transaction.
+// =============================================================================
+export const acceptServiceBooking = onCall(
+    { region: "us-central1", secrets: ["EMAIL_PASSWORD"] },
+    async (request) => {
+        try {
+            if (!request.auth) throw new Error("You must be authenticated to accept a booking");
+            const providerId = request.auth.uid;
+            const { requestId } = request.data || {};
+            if (!requestId) throw new Error("requestId is required");
+
+            const requestRef = firestore.collection("serviceRequests").doc(requestId);
+            const providerUserRef = firestore.collection("users").doc(providerId);
+            const providerBookingRef = providerUserRef.collection("incomingBookings").doc(requestId);
+
+            let providerData: any;
+            let reqData: any;
+
+            await firestore.runTransaction(async (tx) => {
+                const reqSnap = await tx.get(requestRef);
+                if (!reqSnap.exists) throw new Error("Booking request not found");
+                reqData = reqSnap.data()!;
+
+                if (reqData.status !== "pending") {
+                    throw new Error("This booking has already been accepted by another provider or is no longer available.");
+                }
+
+                const pSnap = await tx.get(providerUserRef);
+                if (!pSnap.exists) throw new Error("Provider profile not found");
+                providerData = pSnap.data()!;
+
+                if (providerData.role !== "provider") {
+                    throw new Error("Only verified service providers can accept bookings");
+                }
+
+                let distance = 0;
+                if (reqData.userLocation?.latitude && providerData.location?.latitude) {
+                    distance = calculateDistance(
+                        reqData.userLocation.latitude,
+                        reqData.userLocation.longitude,
+                        providerData.location.latitude,
+                        providerData.location.longitude
+                    );
+                }
+
+                const providerName = `${providerData.firstName || ""} ${providerData.lastName || ""}`.trim() || providerData.userName || "A provider";
+
+                tx.update(requestRef, {
+                    status: "accepted",
+                    paymentStatus: "unpaid",
+                    acceptedBy: providerId,
+                    acceptedByName: providerName,
+                    acceptedByPhone: providerData.phoneNumber || providerData.phone || "",
+                    acceptedByEmail: providerData.email || "",
+                    acceptedByProfileImage: providerData.profileImage || "",
+                    acceptedByRating: providerData.rating || 0,
+                    acceptedByDistance: Math.round(distance * 10) / 10,
+                    acceptedAt: admin.firestore.FieldValue.serverTimestamp(),
+                    updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+                    paymentReminderCount: 0,
+                    paymentReminderSent: false,
+                    paymentReminderSentAt: null,
+                });
+
+                tx.set(providerBookingRef, {
+                    status: "accepted",
+                    updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+                }, { merge: true });
+            });
+
+            // Post-transaction: expire all competing pending requests
+            const otherPending = await firestore
+                .collectionGroup("incomingBookings")
+                .where("requestId", "==", requestId)
+                .where("status", "==", "pending")
+                .get();
+
+            const expirePromises = otherPending.docs
+                .filter((d) => d.ref.parent.parent?.id !== providerId)
+                .map((d) =>
+                    d.ref.update({
+                        status: "expired",
+                        expiredReason: "Another provider accepted this request",
+                        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+                    })
+                );
+            await Promise.all(expirePromises);
+
+            if (reqData?.userId) {
+                const userDoc = await firestore.collection("users").doc(reqData.userId).get();
+                const userData = userDoc.data();
+                const providerName = `${providerData.firstName || ""} ${providerData.lastName || ""}`.trim() || "A provider";
+
+                if (userData?.fcmToken) {
+                    await sendPushNotification(
+                        reqData.userId,
+                        userData.fcmToken,
+                        "✅ Service Accepted!",
+                        `${providerName} accepted your request! Please complete payment to confirm your booking.`,
+                        { requestId, providerId, type: "request_accepted", click_action: "OPEN_BOOKING_DETAILS" }
+                    );
+                }
+
+                if (userData?.email) {
+                    const serviceTitle = Array.isArray(reqData.services)
+                        ? reqData.services.map((s: any) => s.subServiceName || s.serviceName).join(", ")
+                        : "Requested Service";
+                    await sendPendingPaymentEmail(
+                        userData.email,
+                        userData.firstName || userData.name || "Customer",
+                        requestId,
+                        providerName,
+                        serviceTitle,
+                        reqData.totalAmount || 0,
+                        reqData.preferredDate || "Scheduled Date",
+                        reqData.preferredTime || "Scheduled Time"
+                    );
+                }
+            }
+
+            logger.log(`✅ acceptServiceBooking: request ${requestId} successfully accepted by provider ${providerId}`);
+            return { success: true, requestId, status: "accepted" };
+        } catch (error: any) {
+            logger.error("❌ acceptServiceBooking error:", error);
+            throw new Error(error.message || "Failed to accept booking");
         }
     }
 );
@@ -1169,8 +1317,30 @@ export const initializePayment = onCall(
             if (!request.auth) throw new Error("User must be authenticated");
 
             const userId = request.auth.uid;
-            const { requestId, cartIds, amount, email, metadata, origin } = request.data;
-            if (!requestId || !cartIds || !amount || !email) throw new Error("Missing required payment data");
+            const { requestId, cartIds, email, metadata, origin } = request.data;
+            if (!requestId || !email) throw new Error("Missing required payment data: requestId and email are required");
+
+            // Server-authoritative price calculation (AC-1 / Security):
+            // Never trust client-supplied amount. Look up the verified service request doc.
+            const requestDoc = await firestore.collection("serviceRequests").doc(requestId).get();
+            if (!requestDoc.exists) throw new Error("Service request not found");
+            const requestData = requestDoc.data()!;
+
+            if (requestData.userId !== userId) {
+                throw new Error("Unauthorized: you do not own this service request");
+            }
+            if (requestData.status !== "accepted" && requestData.status !== "confirmed") {
+                throw new Error(`Cannot pay for request in status '${requestData.status}'`);
+            }
+
+            const servicesList: any[] = Array.isArray(requestData.services) ? requestData.services : [];
+            const servicesSubtotal = servicesList.reduce((acc: number, s: any) => acc + (Number(s?.price) || 0), 0) || Number(requestData.totalAmount) || 0;
+            const distance = Number(requestData.acceptedByDistance) || 0;
+            // Transport formula: ₦1000 base + ₦50/km
+            const transportCost = 1000 + Math.round(distance * 50);
+            const subtotal = servicesSubtotal + transportCost;
+            const vat = Math.round(subtotal * 0.075);
+            const authoritativeTotal = subtotal + vat;
 
             const paystackSecretKey = process.env.PAYSTACK_SECRET_KEY || "";
 
@@ -1178,13 +1348,17 @@ export const initializePayment = onCall(
                 "https://api.paystack.co/transaction/initialize",
                 {
                     email,
-                    amount: amount * 100,
+                    amount: authoritativeTotal * 100, // In kobo
                     currency: "NGN",
                     reference: `${requestId}_${Date.now()}`,
                     callback_url: resolveCallbackUrl(origin),
                     metadata: {
-                        userId, requestId, cartIds,
+                        userId, requestId, cartIds: cartIds || requestData.cartIds || [],
                         custom_fields: [{ display_name: "Service Request", variable_name: "request_id", value: requestId }],
+                        servicesSubtotal,
+                        transportCost,
+                        vat,
+                        authoritativeTotal,
                         ...metadata,
                     },
                     channels: ["card", "bank", "ussd", "qr", "mobile_money", "bank_transfer"],
@@ -1194,7 +1368,8 @@ export const initializePayment = onCall(
 
             if (response.data.status) {
                 await firestore.collection("payments").doc(response.data.data.reference).set({
-                    userId, requestId, cartIds, amount,
+                    userId, requestId, cartIds: cartIds || requestData.cartIds || [],
+                    amount: authoritativeTotal,
                     reference: response.data.data.reference,
                     access_code: response.data.data.access_code,
                     status: "pending",
@@ -1206,6 +1381,7 @@ export const initializePayment = onCall(
                     authorization_url: response.data.data.authorization_url,
                     access_code: response.data.data.access_code,
                     reference: response.data.data.reference,
+                    amount: authoritativeTotal,
                 };
             } else {
                 throw new Error("Failed to initialize payment with Paystack");
@@ -1337,8 +1513,11 @@ export const verifyPayment = onCall(
                         });
                 }
 
-                // 5. Build service object from first service
-                const firstService = requestData.services?.[0] || {};
+                // 5. Build service object from first service (backward compatibility)
+                const servicesList: any[] = Array.isArray(requestData.services) && requestData.services.length > 0
+                    ? requestData.services
+                    : (requestData.services ? [requestData.services] : []);
+                const firstService = servicesList[0] || {};
                 const serviceObject = {
                     serviceName: firstService.serviceName || "",
                     subcategoryName: firstService.subcategoryName || "",
@@ -1349,6 +1528,19 @@ export const verifyPayment = onCall(
                     subcategoryId: firstService.subcategoryId || "",
                     subServiceId: firstService.subServiceId || "",
                 };
+
+                // Authoritative financial breakdown
+                const servicesSubtotal = servicesList.reduce((acc: number, s: any) => acc + (Number(s?.price) || 0), 0) || Number(requestData.totalAmount) || 0;
+                const distance = Number(requestData.acceptedByDistance) || 0;
+                const transportFee = 1000 + Math.round(distance * 50);
+                const subtotal = servicesSubtotal + transportFee;
+                const vatAmount = Math.round(subtotal * 0.075);
+                const grossTotal = subtotal + vatAmount;
+                const platformCommission = Math.round(servicesSubtotal * 0.15) + vatAmount;
+                const providerPayout = Math.round(servicesSubtotal * 0.85) + transportFee;
+
+                // Generate 4-digit start OTP for physical presence verification
+                const startOtp = Math.floor(1000 + Math.random() * 9000).toString();
 
                 // 6. Parse dueDate
                 const dueDateTime = parseServiceDateTime(requestData.preferredDate, requestData.preferredTime);
@@ -1366,9 +1558,23 @@ export const verifyPayment = onCall(
                     orderType: "service",
                     orderStatus: "confirmed",
                     paymentStatus: "paid",
+                    services: servicesList,
                     service: serviceObject,
+                    pricing: {
+                        servicesSubtotal,
+                        transportFee,
+                        vatAmount,
+                        grossTotal,
+                        platformCommissionRate: 0.15,
+                        platformCommissionAmount: platformCommission,
+                        providerServiceEarnings: Math.round(servicesSubtotal * 0.85),
+                        providerTransportEarnings: transportFee,
+                        providerTotalPayout: providerPayout,
+                    },
+                    startOtp,
+                    startOtpVerified: false,
                     duration: firstService.duration || "",
-                    totalAmount: requestData.totalAmount || 0,
+                    totalAmount: grossTotal,
                     dueDate: dueDateTime ? admin.firestore.Timestamp.fromDate(dueDateTime) : null,
                     preferredDate: requestData.preferredDate || null,
                     preferredTime: requestData.preferredTime || null,
@@ -1461,10 +1667,24 @@ async function settleOrderEscrow(
 
     const providerId = orderData.providerId;
     const totalAmount = Number(orderData.totalAmount) || 0;
-    const baseServicePrice = Number(orderData.service?.price);
-    const payoutAmount = (!isNaN(baseServicePrice) && baseServicePrice > 0)
-        ? baseServicePrice
-        : Math.round(totalAmount * 0.95);
+
+    // Use full itemized services list if available, or fall back to single serviceObject
+    const servicesList: any[] = Array.isArray(orderData.services) && orderData.services.length > 0
+        ? orderData.services
+        : (orderData.service ? [orderData.service] : []);
+    const servicesSubtotal = servicesList.reduce((acc: number, s: any) => acc + (Number(s?.price) || 0), 0);
+    const pricing = orderData.pricing || {};
+    const transportFee = Number(pricing.transportFee) || Number(orderData.transportFee) || 0;
+
+    // Fair Payout: Provider receives 85% of services subtotal + 100% of transport fee
+    let payoutAmount = Number(pricing.providerTotalPayout);
+    if (isNaN(payoutAmount) || payoutAmount <= 0) {
+        if (servicesSubtotal > 0) {
+            payoutAmount = Math.round(servicesSubtotal * 0.85) + transportFee;
+        } else {
+            payoutAmount = Math.round(totalAmount * 0.95);
+        }
+    }
     const platformFee = Math.max(0, totalAmount - payoutAmount);
 
     const walletRef = firestore.collection("wallets").doc(providerId);
@@ -1600,6 +1820,14 @@ export const updateOrderStatus = onCall(
                 } else if (Date.now() < dueMs - SERVICE_START_GRACE_MS) {
                     throw new Error("Too early: this service cannot be started before its scheduled time.");
                 }
+
+                // Physical presence gate (Security): verify Doorstep Start-OTP if set on the order
+                if (orderData.startOtp) {
+                    const providedOtp = String(request.data.startOtp || "").trim();
+                    if (!providedOtp || providedOtp !== String(orderData.startOtp).trim()) {
+                        throw new Error("Invalid Start Code: Please ask the customer for the 4-digit start code displayed on their screen.");
+                    }
+                }
             }
 
             // Build the update. Dispute carries a reason and stamps disputedAt so the
@@ -1609,6 +1837,10 @@ export const updateOrderStatus = onCall(
                 [`statusHistory.${newStatus}`]: admin.firestore.FieldValue.serverTimestamp(),
                 updatedAt: admin.firestore.FieldValue.serverTimestamp(),
             };
+            if (newStatus === "service_started" && orderData.startOtp) {
+                updatePayload.startOtpVerified = true;
+                updatePayload.startOtpVerifiedAt = admin.firestore.FieldValue.serverTimestamp();
+            }
             if (newStatus === "disputed") {
                 updatePayload.disputeReason = (typeof disputeReason === "string" && disputeReason.trim())
                     ? disputeReason.trim()
@@ -1845,15 +2077,66 @@ export const resolveOrderDispute = onCall(
                         );
                     }
                 }
-            } else {
-                // Refund customer -> Mark refunded and hold/refund escrow
-                await orderRef.update({
-                    orderStatus: "refunded",
-                    escrowRefunded: true,
-                    escrowRefundedAt: timestamp,
-                    disputeResolution: resolutionData,
-                    "statusHistory.refunded": timestamp,
-                    updatedAt: timestamp,
+                // Refund customer -> Execute real wallet refund into customer's wallet
+                const refundAmount = Number(orderData.totalAmount) || 0;
+                const customerWalletRef = firestore.collection("wallets").doc(orderData.userId);
+                const txRef = customerWalletRef.collection("transactions").doc();
+
+                await firestore.runTransaction(async (tx) => {
+                    const freshOrder = await tx.get(orderRef);
+                    if (!freshOrder.exists) throw new Error("Order not found");
+                    if (freshOrder.data()?.orderStatus !== "disputed") {
+                        throw new Error("Order is no longer in disputed status");
+                    }
+
+                    const walletSnap = await tx.get(customerWalletRef);
+                    const currentBalance = Number(walletSnap.data()?.balance) || 0;
+                    const newBalance = currentBalance + refundAmount;
+
+                    if (!walletSnap.exists) {
+                        tx.set(customerWalletRef, {
+                            userId: orderData.userId,
+                            balance: refundAmount,
+                            currency: "NGN",
+                            totalEarnings: 0,
+                            totalSpending: 0,
+                            createdAt: timestamp,
+                            updatedAt: timestamp,
+                        });
+                    } else {
+                        tx.update(customerWalletRef, {
+                            balance: newBalance,
+                            updatedAt: timestamp,
+                        });
+                    }
+
+                    tx.set(txRef, {
+                        id: txRef.id,
+                        userId: orderData.userId,
+                        orderId,
+                        type: "dispute_refund",
+                        direction: "credit",
+                        amount: refundAmount,
+                        balanceBefore: currentBalance,
+                        balanceAfter: newBalance,
+                        currency: "NGN",
+                        status: "completed",
+                        title: `Dispute Refund: ${orderData.service?.subServiceName || orderData.service?.serviceName || "Service"}`,
+                        description: `Admin resolved dispute in your favor: ${adminNotes?.trim() || "Order refunded"}`,
+                        reference: `ref_${orderId}`,
+                        createdAt: timestamp,
+                    });
+
+                    tx.update(orderRef, {
+                        orderStatus: "refunded",
+                        escrowRefunded: true,
+                        escrowRefundedAt: timestamp,
+                        refundAmount,
+                        refundMethod: "wallet_credit",
+                        disputeResolution: resolutionData,
+                        "statusHistory.refunded": timestamp,
+                        updatedAt: timestamp,
+                    });
                 });
 
                 // Notify client
@@ -1927,8 +2210,8 @@ export const submitReview = onCall(
             if (order.userId !== callerId) {
                 throw new Error("Unauthorized: only the order's client can review it");
             }
-            if (order.orderStatus !== "approved") {
-                throw new Error("Only an approved order can be reviewed");
+            if (order.orderStatus !== "approved" && order.orderStatus !== "refunded") {
+                throw new Error("Only completed or resolved orders can be reviewed");
             }
             if (order.rating != null) {
                 throw new Error("This order has already been reviewed");
@@ -5844,17 +6127,24 @@ export const payWithWallet = onCall(
                 throw new HttpsError("failed-precondition", `Cannot pay for request in status '${requestData.status}'`);
             }
 
-            // Pricing logic matching client payment summary
-            const bookingFee = Number(requestData.totalAmount) || 0;
+            // Pricing logic matching client payment summary & Paystack checkout
+            const servicesList: any[] = Array.isArray(requestData.services) && requestData.services.length > 0
+                ? requestData.services
+                : (requestData.services ? [requestData.services] : []);
+            const servicesSubtotal = servicesList.reduce((acc: number, s: any) => acc + (Number(s?.price) || 0), 0) || Number(requestData.totalAmount) || 0;
             const distance = Number(requestData.acceptedByDistance) || 0;
-            const transportCost = 1500 + distance * 100;
-            const subtotal = bookingFee + transportCost;
-            const vat = subtotal * 0.075;
-            const finalTotal = Math.round(subtotal + vat);
+            const transportFee = 1000 + Math.round(distance * 50);
+            const subtotal = servicesSubtotal + transportFee;
+            const vatAmount = Math.round(subtotal * 0.075);
+            const finalTotal = subtotal + vatAmount;
+            const platformCommission = Math.round(servicesSubtotal * 0.15) + vatAmount;
+            const providerPayout = Math.round(servicesSubtotal * 0.85) + transportFee;
+
+            const startOtp = Math.floor(1000 + Math.random() * 9000).toString();
 
             const orderRef = firestore.collection("orders").doc();
             const orderId = orderRef.id;
-            const firstService = requestData.services?.[0] || {};
+            const firstService = servicesList[0] || {};
             const serviceObject = {
                 serviceName: firstService.serviceName || "",
                 subcategoryName: firstService.subcategoryName || "",
@@ -5927,7 +6217,21 @@ export const payWithWallet = onCall(
                     orderStatus: "confirmed",
                     paymentStatus: "paid",
                     paymentMethod: "wallet",
+                    services: servicesList,
                     service: serviceObject,
+                    pricing: {
+                        servicesSubtotal,
+                        transportFee,
+                        vatAmount,
+                        grossTotal: finalTotal,
+                        platformCommissionRate: 0.15,
+                        platformCommissionAmount: platformCommission,
+                        providerServiceEarnings: Math.round(servicesSubtotal * 0.85),
+                        providerTransportEarnings: transportFee,
+                        providerTotalPayout: providerPayout,
+                    },
+                    startOtp,
+                    startOtpVerified: false,
                     duration: firstService.duration || "",
                     totalAmount: finalTotal,
                     dueDate: dueDateTime ? admin.firestore.Timestamp.fromDate(dueDateTime) : null,

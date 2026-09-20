@@ -22,6 +22,27 @@ vi.mock("@/config/firebase.ts", () => ({ db: {} }));
 
 vi.mock("firebase/firestore", () => ({
     doc: () => ({}),
+    collection: () => ({}),
+    query: () => ({}),
+    where: () => ({}),
+    limit: () => ({}),
+    getDocs: vi.fn().mockResolvedValue({
+        forEach: (cb: (doc: any) => void) => {
+            cb({
+                id: "prov-1",
+                data: () => ({
+                    firstName: "Oluwatayo",
+                    lastName: "David",
+                    role: "provider",
+                    rating: 4.8,
+                    ratingCount: 12,
+                    expertiseType: "dry-cleaning",
+                }),
+            });
+        },
+        docs: [],
+        size: 1,
+    }),
     onSnapshot: (_ref: unknown, next: (s: unknown) => void, error: (e: unknown) => void) => {
         h.onNext = next;
         h.onError = error;

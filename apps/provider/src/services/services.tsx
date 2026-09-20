@@ -5,7 +5,8 @@ import {
 
     Timestamp
 } from 'firebase/firestore';
-import { db , storage } from '../config/firebase';
+import { db , storage, functions } from '../config/firebase';
+import { httpsCallable } from 'firebase/functions';
 import type {Service , Booking , FieldExpert} from "../../interfaces/interfaces.ts";
 import { doc, getDoc, getDocs, updateDoc, serverTimestamp , collection , query , where} from 'firebase/firestore';
 import { ref, uploadBytes, getDownloadURL } from 'firebase/storage';
@@ -353,28 +354,22 @@ export const updateBookingStatus = async (
     newStatus: 'accepted' | 'declined'
 ): Promise<void> => {
     try {
-        // Update the booking in users/{providerId}/incomingBookings/{bookingId}
-        const bookingRef = doc(db, 'users', providerId, 'incomingBookings', bookingId);
-
-        await updateDoc(bookingRef, {
-            status: newStatus,
-            updatedAt: Timestamp.now()
-        });
-
-        console.log(`✅ Booking ${bookingId} updated to ${newStatus}`);
-
-        // Optionally update counts in the services document
         if (newStatus === 'accepted') {
-            const serviceRef = doc(db, SERVICE_PROVIDERS_COLLECTION, providerId);
-            const serviceDoc = await getDoc(serviceRef);
-
-            if (serviceDoc.exists()) {
-                const currentCount = serviceDoc.data().upcomingBookingsCount || 0;
-                await updateDoc(serviceRef, {
-                    upcomingBookingsCount: currentCount + 1,
-                    updatedAt: Timestamp.now()
-                });
-            }
+            // Atomic transaction in backend to prevent race condition
+            const acceptCallable = httpsCallable<{ requestId: string }, { success: boolean }>(
+                functions,
+                'acceptServiceBooking'
+            );
+            await acceptCallable({ requestId: bookingId });
+            console.log(`✅ Booking ${bookingId} atomically accepted via acceptServiceBooking`);
+        } else {
+            // Update the booking in users/{providerId}/incomingBookings/{bookingId}
+            const bookingRef = doc(db, 'users', providerId, 'incomingBookings', bookingId);
+            await updateDoc(bookingRef, {
+                status: newStatus,
+                updatedAt: Timestamp.now()
+            });
+            console.log(`✅ Booking ${bookingId} updated to ${newStatus}`);
         }
     } catch (error) {
         console.error('❌ Error updating booking status:', error);

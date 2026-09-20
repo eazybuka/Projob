@@ -40,6 +40,24 @@ export interface Order {
         price: number;
         duration: string;
     };
+    services?: Array<{
+        name?: string;
+        serviceName?: string;
+        price: number;
+        subServiceName?: string;
+        duration?: string;
+        categoryName?: string;
+    }>;
+    pricing?: {
+        servicesSubtotal: number;
+        transportFee: number;
+        vatAmount: number;
+        grossTotal: number;
+        platformCommissionRate: number;
+        providerTotalPayout: number;
+    };
+    startOtp?: string;
+    startOtpVerified?: boolean;
     totalAmount: number;
     escrowSettled?: boolean;
     payoutAmount?: number;
@@ -49,6 +67,7 @@ export interface Order {
     preferredTime: string;
     userName: string;
     userPhone: string;
+    providerId?: string;
     providerName: string;
     location: string;
     duration?: string | number;
