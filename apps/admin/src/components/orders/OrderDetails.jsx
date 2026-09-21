@@ -5,7 +5,8 @@ import { handleCopy } from "../../lib/func";
 import { useGlobalContext } from "../../context/ContextExport";
 import Loader from "../common/Loader";
 import { httpsCallable } from "firebase/functions";
-import { functions } from "../../config/firebase";
+import { doc, onSnapshot } from "firebase/firestore";
+import { functions, db } from "../../config/firebase";
 import toast from "react-hot-toast";
 import { format, isValid } from "date-fns";
 import {
@@ -77,6 +78,19 @@ const OrderDetails = () => {
         if (orderId) {
             getOrderDoc(orderId);
         }
+    }, [orderId]);
+
+    // The doorstep start code lives in its own collection (orderSecrets), not
+    // on the order doc, so the assigned provider can't read the code meant to
+    // gate their own on-site claim. Admin can still read it here (for
+    // support) via the isAdmin() catch-all in firestore.rules.
+    const [startOtp, setStartOtp] = useState(null);
+    useEffect(() => {
+        if (!orderId) return;
+        const unsub = onSnapshot(doc(db, "orderSecrets", orderId), (snap) => {
+            setStartOtp(snap.exists() ? snap.data().startOtp : null);
+        });
+        return () => unsub();
     }, [orderId]);
 
     const order = data || {};
@@ -490,11 +504,11 @@ const OrderDetails = () => {
                                     <span className="inline-flex items-center gap-1.5 text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded text-[11px] font-semibold">
                                         <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" /> Start-OTP Verified
                                     </span>
-                                ) : order.startOtp ? (
+                                ) : startOtp ? (
                                     <div className="flex items-center gap-2">
                                         <span className="inline-flex items-center gap-1 text-amber-800 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded text-[11px] font-semibold">
                                             <KeyRound className="w-3 h-3 text-amber-600" /> Code:
-                                            <span className="font-mono text-xs font-bold text-amber-900 tracking-wider ml-1">{order.startOtp}</span>
+                                            <span className="font-mono text-xs font-bold text-amber-900 tracking-wider ml-1">{startOtp}</span>
                                         </span>
                                         <span className="text-[10px] text-gray-500">(Pending Provider Arrival)</span>
                                     </div>

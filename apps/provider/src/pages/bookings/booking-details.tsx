@@ -182,7 +182,7 @@ function OrderDetailsPage() {
         const nextStatus = NEXT_STATUS[order.orderStatus];
         if (!nextStatus) return;
 
-        // Intercept service_started to verify customer's 4-digit Doorstep Code
+        // Intercept service_started to verify customer's 6-digit Doorstep Code
         if (nextStatus === "service_started") {
             setOtpInput("");
             setOtpModalOpen(true);
@@ -210,7 +210,7 @@ function OrderDetailsPage() {
 
         const cleanOtp = otpInput.trim();
         if (!cleanOtp) {
-            toast.error("Please enter the 4-digit code provided by the customer.");
+            toast.error("Please enter the 6-digit code provided by the customer.");
             return;
         }
 
@@ -578,8 +578,8 @@ function OrderDetailsPage() {
                                     </div>
                                     <p className="text-xs text-slate-600 mt-1 max-w-md leading-relaxed">
                                         {order.startOtpVerified
-                                            ? "You verified the client's 4-digit code. Work is in progress under escrow security."
-                                            : "Ask the customer for the 4-digit code displayed on their app screen when you reach their doorstep to start the job."}
+                                            ? "You verified the client's 6-digit code. Work is in progress under escrow security."
+                                            : "Ask the customer for the 6-digit code displayed on their app screen when you reach their doorstep to start the job."}
                                     </p>
                                 </div>
                             </div>
@@ -610,7 +610,7 @@ function OrderDetailsPage() {
                                     </h4>
                                     <p className="text-xs text-slate-600 mt-0.5">
                                         {nextStatus === "provider_en_route" && "Notify the client and start streaming live GPS location."}
-                                        {nextStatus === "service_started" && "Verify customer's 4-digit code to begin working."}
+                                        {nextStatus === "service_started" && "Verify customer's 6-digit code to begin working."}
                                         {nextStatus === "completed" && "Mark job complete to request customer approval and release of payment."}
                                     </p>
                                 </div>
@@ -847,7 +847,7 @@ function OrderDetailsPage() {
                             Enter Doorstep Verification Code
                         </DialogTitle>
                         <DialogDescription className="text-center text-xs text-slate-500">
-                            Ask <strong className="text-slate-800">{order.userName}</strong> for the 4-digit code displayed on their app screen upon arrival at their door.
+                            Ask <strong className="text-slate-800">{order.userName}</strong> for the 6-digit code displayed on their app screen upon arrival at their door.
                         </DialogDescription>
                     </DialogHeader>
 
@@ -858,10 +858,10 @@ function OrderDetailsPage() {
                                 type="text"
                                 inputMode="numeric"
                                 pattern="[0-9]*"
-                                maxLength={4}
-                                placeholder="0000"
+                                maxLength={6}
+                                placeholder="000000"
                                 value={otpInput}
-                                onChange={(e) => setOtpInput(e.target.value.replace(/\D/g, "").slice(0, 4))}
+                                onChange={(e) => setOtpInput(e.target.value.replace(/\D/g, "").slice(0, 6))}
                                 className="text-center font-mono text-3xl font-black tracking-[0.5em] w-52 h-14 border-2 border-amber-300 focus-visible:ring-amber-500 rounded-2xl bg-amber-50/50"
                             />
                             <p className="text-[11px] text-slate-400">
@@ -881,7 +881,7 @@ function OrderDetailsPage() {
                             </Button>
                             <Button
                                 type="submit"
-                                disabled={verifyingOtp || otpInput.trim().length !== 4}
+                                disabled={verifyingOtp || otpInput.trim().length !== 6}
                                 className="w-full sm:w-auto rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 text-white font-bold text-xs"
                             >
                                 {verifyingOtp ? "Verifying..." : "Verify & Start Service"}

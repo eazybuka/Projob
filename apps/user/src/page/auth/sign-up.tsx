@@ -1,7 +1,7 @@
 import { zodResolver } from "@hookform/resolvers/zod"
 import { useForm } from "react-hook-form"
 import { z } from "zod"
-import {FaAddressBook, FaEnvelope, FaEyeSlash, FaRegUser} from "react-icons/fa6";
+import {FaEnvelope, FaEyeSlash, FaRegUser} from "react-icons/fa6";
 import { Button } from "../../components/ui/button.tsx"
 import { Link, useNavigate } from "react-router-dom";
 import { Label } from "@/components/ui/label"
@@ -15,8 +15,11 @@ import {
     FormLabel
 } from "../../components/ui/form"
 import { Input } from "../../components/ui/input"
+import PhoneInput from "react-phone-number-input"
+import { isValidPhoneNumber } from "libphonenumber-js"
+import "react-phone-number-input/style.css"
 import { toast } from "sonner";
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { auth, functions } from "@/config/firebase.ts";
 import {
     RecaptchaVerifier,
@@ -48,8 +51,8 @@ const formSchema = z.object({
     email: z.string().email({
         message: "Please enter a valid email address.",
     }),
-    phone_number: z.string().min(10, {
-        message: "Phone number must be at least 10 characters.",
+    phone_number: z.string().refine((val) => isValidPhoneNumber(val || ""), {
+        message: "Please enter a valid phone number.",
     }),
     password: z.string().min(6, {
         message: "Password must be at least 6 characters.",
@@ -84,7 +87,7 @@ function SignUpPage() {
     const [otp, setOtp] = useState("");
     const [confirmationResult, setConfirmationResult] = useState<any>(null);
     const [formData, setFormData] = useState<any>(null);
-    const [recaptchaVerifier, setRecaptchaVerifier] = useState<any>(null);
+    const recaptchaVerifierRef = useRef<RecaptchaVerifier | null>(null);
     const [locationGranted, setLocationGranted] = useState(false);
     const [notificationGranted, setNotificationGranted] = useState(false);
     const [permissionError, setPermissionError] = useState("");
@@ -103,22 +106,26 @@ function SignUpPage() {
         setIsIOS(ios);
     }, []);
 
-    // Initialize reCAPTCHA
+    // Initialize reCAPTCHA. Invisible reCAPTCHA tokens are single-use, so a
+    // stale verifier reused across attempts (e.g. after correcting the phone
+    // number and resubmitting) silently fails to send a second OTP. Always
+    // tear down any previous verifier and mint a fresh one per attempt.
     const setupRecaptcha = () => {
-        if (!recaptchaVerifier) {
-            const verifier = new RecaptchaVerifier(auth, 'recaptcha-container', {
-                size: 'invisible',
-                callback: () => {
-                    console.log("reCAPTCHA solved");
-                },
-                'expired-callback': () => {
-                    toast.error("reCAPTCHA expired. Please try again.");
-                }
-            });
-            setRecaptchaVerifier(verifier);
-            return verifier;
+        if (recaptchaVerifierRef.current) {
+            recaptchaVerifierRef.current.clear();
+            recaptchaVerifierRef.current = null;
         }
-        return recaptchaVerifier;
+        const verifier = new RecaptchaVerifier(auth, 'recaptcha-container', {
+            size: 'invisible',
+            callback: () => {
+                console.log("reCAPTCHA solved");
+            },
+            'expired-callback': () => {
+                toast.error("reCAPTCHA expired. Please try again.");
+            }
+        });
+        recaptchaVerifierRef.current = verifier;
+        return verifier;
     };
 
     async function onSubmit(values: z.infer<typeof formSchema>) {
@@ -126,10 +133,30 @@ function SignUpPage() {
             setLoading(true);
             setFormData(values);
 
-            // Format phone number (ensure it has country code)
-            let phoneNumber = values.phone_number;
-            if (!phoneNumber.startsWith('+')) {
-                phoneNumber = '+234' + phoneNumber.replace(/^0/, '');
+            const phoneNumber = values.phone_number;
+
+            // Check whether this phone number or email is already registered
+            // BEFORE requesting an OTP. signInWithPhoneNumber does not error on
+            // an already-registered number (it silently re-authenticates into
+            // that account), so without this pre-check a repeat signup would
+            // proceed straight through to overwriting the existing profile.
+            toast.info("Checking your details...");
+            const checkAvailability = httpsCallable<
+                { phoneNumber: string; email: string },
+                { phoneTaken: boolean; emailTaken: boolean }
+            >(functions, 'checkContactAvailability');
+            const { data: availability } = await checkAvailability({
+                phoneNumber,
+                email: values.email,
+            });
+
+            if (availability.phoneTaken) {
+                toast.error("This phone number is already registered. Please sign in instead.");
+                return;
+            }
+            if (availability.emailTaken) {
+                toast.error("This email is already registered. Please sign in instead.");
+                return;
             }
 
             toast.info("Initializing phone verification...");
@@ -152,12 +179,6 @@ function SignUpPage() {
                 toast.error("Too many requests. Please try again later.");
             } else {
                 toast.error(e.message || "Failed to send OTP");
-            }
-
-            // Reset reCAPTCHA on error
-            if (recaptchaVerifier) {
-                recaptchaVerifier.clear();
-                setRecaptchaVerifier(null);
             }
         } finally {
             setLoading(false);
@@ -397,11 +418,8 @@ function SignUpPage() {
 
             await linkWithCredential(user, credential);
 
-            // Format phone number with country code
-            let phoneNumber = formData.phone_number;
-            if (!phoneNumber.startsWith('+')) {
-                phoneNumber = '+234' + phoneNumber.replace(/^0/, '');
-            }
+            // phone_number is already a validated E.164 string from PhoneInput
+            const phoneNumber = formData.phone_number;
 
             // Create user collections in Firestore with location
             toast.info("Setting up your account...");
@@ -450,6 +468,8 @@ function SignUpPage() {
                 toast.error("This email is already linked to another account.");
             } else if (e.code === 'functions/unauthenticated') {
                 toast.error("Authentication error. Please try signing up again.");
+            } else if (e.code === 'functions/already-exists') {
+                toast.error("An account already exists for this phone number. Please sign in instead.");
             } else if (e.code === 'functions/failed-precondition') {
                 toast.error("Please ensure location and notifications are enabled.");
             } else if (e.code === 'functions/invalid-argument') {
@@ -561,9 +581,15 @@ function SignUpPage() {
                                         <FormItem>
                                             <FormLabel>Phone Number</FormLabel>
                                             <FormControl>
-                                                <Input placeholder="080XXXXXXXX" {...field}
-                                                       icon={<FaAddressBook />}
-                                                       type={'tel'} />
+                                                <PhoneInput
+                                                    international
+                                                    defaultCountry="NG"
+                                                    disabled={loading}
+                                                    placeholder="Enter phone number"
+                                                    value={field.value}
+                                                    onChange={field.onChange}
+                                                    className="phone-input flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-base shadow-xs outline-none"
+                                                />
                                             </FormControl>
                                             <FormMessage />
                                         </FormItem>

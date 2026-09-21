@@ -2,28 +2,25 @@ import { useEffect, useState } from "react";
 import { AuthContext } from "./ContextExport";
 import { onAuthStateChanged, signInWithEmailAndPassword, signOut } from "firebase/auth";
 import { auth } from "../config/firebase";
-import Cookies from "js-cookie";
 
 
 
 const AuthContextProvider = ({ children }) => {
 
     const [user, setUser] = useState(null);
+    const [loading, setLoading] = useState(true);
 
+    // Session state is the Firebase SDK's own persisted auth state — no
+    // separate cookie needed (a raw ID token in a long-lived cookie outlives
+    // the token's real ~1hr validity and isn't checked by anything anyway).
+    // `loading` stays true until Firebase resolves the persisted session once,
+    // so route guards can wait instead of redirecting on the initial null.
     useEffect(() => {
-        const token = Cookies.get("userToken");
-        if (token) {
-            onAuthStateChanged(auth, (user) => {
-                if (user) {
-                    setUser(user); // Set the authenticated user
-                } else {
-                    setUser(null);
-                    Cookies.remove("userToken"); // Clear cookies if no user
-                }
-            });
-        } else {
-            setUser(null);
-        }
+        const unsubscribe = onAuthStateChanged(auth, (user) => {
+            setUser(user);
+            setLoading(false);
+        });
+        return () => unsubscribe();
     }, []);
 
     // Sign in function
@@ -41,8 +38,6 @@ const AuthContextProvider = ({ children }) => {
                 throw new Error("You are not authorized as an admin");
             }
 
-            const token = await res.user.getIdToken();
-            Cookies.set("userToken", token, { expires: 30 });
             setUser(res.user);
             return res;
         } catch (error) {
@@ -53,7 +48,6 @@ const AuthContextProvider = ({ children }) => {
     const logOut = async () => {
         try {
             await signOut(auth);
-            Cookies.remove('userToken');
             window.location.href = "/auth/login"
         } catch (error) {
             throw new Error(error.message);
@@ -63,9 +57,8 @@ const AuthContextProvider = ({ children }) => {
 
 
     return (
-        <AuthContext.Provider value={{ user, signIn, logOut }}>
+        <AuthContext.Provider value={{ user, loading, signIn, logOut }}>
             {children}
-            {/* {!loading && children} */}
         </AuthContext.Provider>
     );
 };

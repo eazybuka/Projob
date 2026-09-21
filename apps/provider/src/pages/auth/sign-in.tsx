@@ -21,7 +21,13 @@ import { Input } from "../../components/ui/input"
 import { toast } from "sonner";
 import { useState, useEffect } from "react";
 import { auth, db } from "@/config/firebase.ts";
-import { signInWithEmailAndPassword, signOut } from "firebase/auth";
+import {
+    signInWithEmailAndPassword,
+    signOut,
+    setPersistence,
+    browserLocalPersistence,
+    browserSessionPersistence,
+} from "firebase/auth";
 import { doc, getDoc, updateDoc , GeoPoint } from "firebase/firestore";
 import {
     Dialog,
@@ -60,6 +66,10 @@ export function SignInPage() {
     const [isIOS, setIsIOS] = useState(false);
     const [showManualInstructions, setShowManualInstructions] = useState(false);
     const [, setUserEmail] = useState("");
+    // Firebase defaults to local persistence, so unchecking this is the only
+    // way "keep me signed in" actually does anything: it downgrades to
+    // session-only persistence (signed out when the browser closes).
+    const [keepSignedIn, setKeepSignedIn] = useState(true);
     const navigate = useNavigate();
 
     // Detect device type on mount
@@ -124,6 +134,13 @@ export function SignInPage() {
         try {
             setLoading(true);
             toast.info("Signing in...");
+
+            // Must be set before signInWithEmailAndPassword — it governs how
+            // the resulting session is persisted, not the sign-in call itself.
+            await setPersistence(
+                auth,
+                keepSignedIn ? browserLocalPersistence : browserSessionPersistence
+            );
 
             // Sign in with email and password
             const userCredential: UserProps = await signInWithEmailAndPassword(
@@ -564,8 +581,13 @@ export function SignInPage() {
                     </Form>
 
                     <div className="flex items-center gap-3">
-                        <Checkbox className={'border-gray-300'} />
-                        <Label htmlFor="terms">Keep me signed in?</Label>
+                        <Checkbox
+                            id="keep-signed-in"
+                            className={'border-gray-300'}
+                            checked={keepSignedIn}
+                            onCheckedChange={(checked) => setKeepSignedIn(checked === true)}
+                        />
+                        <Label htmlFor="keep-signed-in">Keep me signed in?</Label>
                     </div>
 
                     <div className={'absolute bottom-10'}>

@@ -1,3 +1,4 @@
+import * as crypto from "crypto";
 import * as admin from "firebase-admin";
 import { setGlobalOptions } from "firebase-functions/v2/options";
 import { onDocumentCreated, onDocumentUpdated } from "firebase-functions/v2/firestore";
@@ -29,6 +30,17 @@ firestore.settings({
 
 
 const DEMO_MODE = false;
+
+// Doorstep Start-OTP: a code the customer reads off their screen and hands to
+// the provider in person to prove the provider is physically on-site before
+// a service can be marked started. Must NOT be readable by the provider (see
+// orderSecrets below), must expire, and must be rate-limited against guessing.
+const START_OTP_TTL_MS = 72 * 60 * 60 * 1000; // 72h — comfortably covers any scheduled service window
+const START_OTP_MAX_ATTEMPTS = 5;
+
+function generateStartOtp(): string {
+    return crypto.randomInt(100000, 1000000).toString();
+}
 
 // Maximum straight-line distance (km) a provider may be from the user and still
 // be notified about a request. Providers farther than this are considered
@@ -1551,8 +1563,9 @@ export const verifyPayment = onCall(
                 const platformCommission = Math.round(servicesSubtotal * 0.15) + vatAmount;
                 const providerPayout = Math.round(servicesSubtotal * 0.85) + transportFee;
 
-                // Generate 4-digit start OTP for physical presence verification
-                const startOtp = Math.floor(1000 + Math.random() * 9000).toString();
+                // Generate the doorstep start code (stored separately in
+                // orderSecrets, not on the order doc — see below).
+                const startOtp = generateStartOtp();
 
                 // 6. Parse dueDate
                 const dueDateTime = parseServiceDateTime(requestData.preferredDate, requestData.preferredTime);
@@ -1583,7 +1596,6 @@ export const verifyPayment = onCall(
                         providerTransportEarnings: transportFee,
                         providerTotalPayout: providerPayout,
                     },
-                    startOtp,
                     startOtpVerified: false,
                     duration: firstService.duration || "",
                     totalAmount: grossTotal,
@@ -1612,6 +1624,16 @@ export const verifyPayment = onCall(
                     },
                     createdAt: admin.firestore.FieldValue.serverTimestamp(),
                     updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+                });
+
+                // Doorstep code lives in its own collection, readable only by the
+                // customer (see firestore.rules) — the order doc itself is readable
+                // by the assigned provider too, so the code can't live there.
+                await firestore.collection("orderSecrets").doc(orderId).set({
+                    startOtp,
+                    startOtpExpiresAt: admin.firestore.Timestamp.fromMillis(Date.now() + START_OTP_TTL_MS),
+                    startOtpAttempts: 0,
+                    userId: requestData.userId,
                 });
 
                 logger.log(`✅ Order created: ${orderId} for request ${requestId}`);
@@ -1826,6 +1848,7 @@ export const updateOrderStatus = onCall(
             // before its scheduled dueDate (minus a fixed grace). Fails open with a
             // warning when dueDate is null (a parse failure upstream) rather than
             // blocking a real job over a missing timestamp.
+            let startOtpWasVerified = false;
             if (newStatus === "service_started") {
                 const dueMs = orderData.dueDate?.toMillis?.();
                 if (typeof dueMs !== "number") {
@@ -1834,12 +1857,34 @@ export const updateOrderStatus = onCall(
                     throw new HttpsError("failed-precondition", "Too early: this service cannot be started before its scheduled time.");
                 }
 
-                // Physical presence gate (Security): verify Doorstep Start-OTP if set on the order
-                if (orderData.startOtp) {
-                    const providedOtp = String(request.data.startOtp || "").trim();
-                    if (!providedOtp || providedOtp !== String(orderData.startOtp).trim()) {
-                        throw new HttpsError("invalid-argument", "Invalid Start Code: Please ask the customer for the 4-digit start code displayed on their screen.");
+                // Physical presence gate (Security): verify the Doorstep Start-OTP.
+                // Stored separately in orderSecrets (never on the order doc) so the
+                // assigned provider — who can read the order doc — cannot read the
+                // code meant to gate their own claim of being on-site. Also rate
+                // limited and expiring, unlike the original implementation.
+                const secretRef = firestore.collection("orderSecrets").doc(orderId);
+                const secretDoc = await secretRef.get();
+                if (secretDoc.exists) {
+                    const secretData = secretDoc.data()!;
+                    const attempts = Number(secretData.startOtpAttempts) || 0;
+                    const expiresMs = secretData.startOtpExpiresAt?.toMillis?.();
+
+                    if (attempts >= START_OTP_MAX_ATTEMPTS) {
+                        throw new HttpsError("resource-exhausted", "Too many incorrect attempts. Please contact support to restart doorstep verification.");
                     }
+                    if (typeof expiresMs === "number" && Date.now() > expiresMs) {
+                        throw new HttpsError("failed-precondition", "The start code has expired. Please contact support to restart doorstep verification.");
+                    }
+
+                    const providedOtp = String(request.data.startOtp || "").trim();
+                    if (!providedOtp || providedOtp !== String(secretData.startOtp).trim()) {
+                        await secretRef.update({ startOtpAttempts: admin.firestore.FieldValue.increment(1) });
+                        throw new HttpsError("invalid-argument", "Invalid Start Code: Please ask the customer for the 6-digit start code displayed on their screen.");
+                    }
+
+                    // Verified — delete it so it can't be reused or guessed further.
+                    await secretRef.delete();
+                    startOtpWasVerified = true;
                 }
             }
 
@@ -1850,7 +1895,7 @@ export const updateOrderStatus = onCall(
                 [`statusHistory.${newStatus}`]: admin.firestore.FieldValue.serverTimestamp(),
                 updatedAt: admin.firestore.FieldValue.serverTimestamp(),
             };
-            if (newStatus === "service_started" && orderData.startOtp) {
+            if (newStatus === "service_started" && startOtpWasVerified) {
                 updatePayload.startOtpVerified = true;
                 updatePayload.startOtpVerifiedAt = admin.firestore.FieldValue.serverTimestamp();
             }
@@ -4657,6 +4702,65 @@ export const sendWelcomeEmail = onDocumentCreated(
     }
 );
 
+interface CheckContactAvailabilityData {
+    phoneNumber?: string;
+    email?: string;
+}
+
+// Pre-signup check: does this phone number and/or email already belong to an
+// account? Called before the client requests a phone OTP so a repeat signup
+// on an existing number/email is rejected up front instead of silently
+// re-authenticating into the existing account (Firebase's signInWithPhoneNumber
+// behavior for an already-registered number) or only surfacing the collision
+// after OTP verification (Firebase's behavior for an already-registered email).
+// Intentionally unauthenticated — it must run before the user has any session.
+export const checkContactAvailability = onCall<CheckContactAvailabilityData>(
+    {
+        region: "us-central1",
+    },
+    async (request) => {
+        const { phoneNumber, email } = request.data;
+
+        if (!phoneNumber && !email) {
+            throw new HttpsError(
+                "invalid-argument",
+                "A phone number or email is required"
+            );
+        }
+
+        const result = {
+            phoneTaken: false,
+            emailTaken: false,
+        };
+
+        if (phoneNumber) {
+            try {
+                await admin.auth().getUserByPhoneNumber(phoneNumber);
+                result.phoneTaken = true;
+            } catch (error: any) {
+                if (error.code !== "auth/user-not-found") {
+                    logger.error("checkContactAvailability phone lookup error:", error);
+                    throw new HttpsError("internal", "Could not verify phone number availability");
+                }
+            }
+        }
+
+        if (email) {
+            try {
+                await admin.auth().getUserByEmail(email);
+                result.emailTaken = true;
+            } catch (error: any) {
+                if (error.code !== "auth/user-not-found") {
+                    logger.error("checkContactAvailability email lookup error:", error);
+                    throw new HttpsError("internal", "Could not verify email availability");
+                }
+            }
+        }
+
+        return result;
+    }
+);
+
 interface CreateUserCollectionsData {
     firstName: string;
     lastName: string;
@@ -4731,6 +4835,22 @@ export const createUserCollections = onCall<CreateUserCollectionsData>(
         }
 
         const userId = request.auth.uid;
+
+        // Defense in depth: signInWithPhoneNumber silently re-authenticates into
+        // an existing account when the phone number is already registered (it
+        // does not error), so a repeat signup can reach this point for a UID
+        // that already has a profile. Without this check the batch.set() below
+        // would silently overwrite that profile (resetting verified,
+        // profileComplete, gender, referralCode, etc). checkContactAvailability
+        // is the primary guard (run before OTP send); this is the backstop.
+        const existingUserDoc = await firestore.collection("users").doc(userId).get();
+        if (existingUserDoc.exists) {
+            throw new HttpsError(
+                "already-exists",
+                "An account already exists for this phone number. Please sign in instead."
+            );
+        }
+
         const batch = firestore.batch();
 
         try {
@@ -6299,7 +6419,7 @@ export const payWithWallet = onCall(
             const platformCommission = Math.round(servicesSubtotal * 0.15) + vatAmount;
             const providerPayout = Math.round(servicesSubtotal * 0.85) + transportFee;
 
-            const startOtp = Math.floor(1000 + Math.random() * 9000).toString();
+            const startOtp = generateStartOtp();
 
             const orderRef = firestore.collection("orders").doc();
             const orderId = orderRef.id;
@@ -6389,7 +6509,6 @@ export const payWithWallet = onCall(
                         providerTransportEarnings: transportFee,
                         providerTotalPayout: providerPayout,
                     },
-                    startOtp,
                     startOtpVerified: false,
                     duration: firstService.duration || "",
                     totalAmount: finalTotal,
@@ -6418,6 +6537,17 @@ export const payWithWallet = onCall(
                     },
                     createdAt: admin.firestore.FieldValue.serverTimestamp(),
                     updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+                });
+
+                // Doorstep code lives in its own collection, readable only by the
+                // customer (see firestore.rules) — the order doc itself is readable
+                // by the assigned provider too, so the code can't live there.
+                const orderSecretRef = firestore.collection("orderSecrets").doc(orderId);
+                t.set(orderSecretRef, {
+                    startOtp,
+                    startOtpExpiresAt: admin.firestore.Timestamp.fromMillis(Date.now() + START_OTP_TTL_MS),
+                    startOtpAttempts: 0,
+                    userId: requestData.userId,
                 });
             });
 

@@ -134,6 +134,7 @@ function OrderDetailsPage() {
     // Calling & Messaging state
     const [chatDrawerOpen, setChatDrawerOpen] = useState(false);
     const [copiedOtp, setCopiedOtp] = useState(false);
+    const [startOtp, setStartOtp] = useState<string | null>(null);
 
     // Listen to order doc
     useEffect(() => {
@@ -144,6 +145,20 @@ function OrderDetailsPage() {
                 setOrder({ id: snap.id, ...snap.data() } as any);
             }
             setLoading(false);
+        });
+
+        return () => unsub();
+    }, [id]);
+
+    // The doorstep start code lives in its own collection (orderSecrets), not
+    // on the order doc, so the assigned provider — who can also read the
+    // order doc — can't read the code meant to gate their own on-site claim.
+    // Only the customer (this listener) and admin can read it.
+    useEffect(() => {
+        if (!id) return;
+
+        const unsub = onSnapshot(doc(db, "orderSecrets", id), (snap) => {
+            setStartOtp(snap.exists() ? (snap.data().startOtp as string) : null);
         });
 
         return () => unsub();
@@ -209,8 +224,8 @@ function OrderDetailsPage() {
     };
 
     const handleCopyOtp = () => {
-        if (!order?.startOtp) return;
-        navigator.clipboard.writeText(order.startOtp);
+        if (!startOtp) return;
+        navigator.clipboard.writeText(startOtp);
         setCopiedOtp(true);
         toast.success("Doorstep code copied to clipboard!");
         setTimeout(() => setCopiedOtp(false), 2500);
@@ -542,7 +557,7 @@ function OrderDetailsPage() {
                     </Card>
 
                     {/* Doorstep Verification Code (OTP) Card */}
-                    {(order.orderStatus === "confirmed" || order.orderStatus === "provider_en_route") && order.startOtp && (
+                    {(order.orderStatus === "confirmed" || order.orderStatus === "provider_en_route") && startOtp && (
                         <div className="rounded-3xl border-2 border-amber-400 bg-gradient-to-br from-amber-50 via-yellow-50 to-amber-100/60 p-5 sm:p-6 shadow-sm">
                             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                                 <div className="flex items-start gap-3.5">
@@ -559,7 +574,7 @@ function OrderDetailsPage() {
                                             </Badge>
                                         </div>
                                         <p className="text-xs text-slate-600 mt-1 max-w-md leading-relaxed">
-                                            Share this 4-digit code with <strong className="text-slate-900">{order.providerName || "your specialist"}</strong> only after they arrive at your door. They must enter this code in their app to begin the job.
+                                            Share this 6-digit code with <strong className="text-slate-900">{order.providerName || "your specialist"}</strong> only after they arrive at your door. They must enter this code in their app to begin the job.
                                         </p>
                                     </div>
                                 </div>
@@ -567,7 +582,7 @@ function OrderDetailsPage() {
                                 <div className="flex items-center sm:flex-col items-end sm:items-center justify-between gap-2 bg-white border-2 border-amber-400 rounded-2xl p-3 shadow-xs shrink-0">
                                     <div>
                                         <span className="font-mono text-3xl sm:text-4xl font-black tracking-widest text-amber-950 block text-center">
-                                            {order.startOtp}
+                                            {startOtp}
                                         </span>
                                         <p className="text-[10px] text-amber-700 font-bold uppercase tracking-wider text-center mt-0.5">
                                             Start Code

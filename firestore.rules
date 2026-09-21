@@ -254,6 +254,15 @@ service cloud.firestore {
       allow read: if isSignedIn() && (resource == null || isDocOwner() || isOrderProvider() || isAdmin());
     }
 
+    // Doorstep Start-OTP secrets. Deliberately NOT readable by the assigned
+    // provider (unlike /orders above) — the whole point of this code is that
+    // only the customer can see it and must hand it to the provider in
+    // person, so isOrderProvider() is intentionally excluded here. All writes
+    // are backend-only (Admin SDK bypasses these rules).
+    match /orderSecrets/{orderId} {
+      allow read: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
+    }
+
     // Live provider location - a dedicated per-order channel the assigned provider
     // streams to (about every 10s) while en route, so location updates don't rewrite
     // the whole (now backend-only) order. Read is limited to the order's two parties.

@@ -16,9 +16,11 @@ import {
 import { Input } from "@/components/ui/input"
 import {toast} from "sonner";
 import {useState} from "react";
+import { sendPasswordResetEmail } from "firebase/auth";
+import { auth } from "@/config/firebase.ts";
 const formSchema = z.object({
-    email: z.string().min(2, {
-        message: "email must be at least 2 characters.",
+    email: z.string().email({
+        message: "Please enter a valid email address.",
     }),
 })
 
@@ -34,11 +36,23 @@ function ForgotPasswordPage() {
     async function onSubmit(values: z.infer<typeof formSchema>) {
         try {
             setLoading(true)
-            console.log(values)
-            navigate("/dashboard" , {replace:true})
-            toast.success('login successfully')
+            await sendPasswordResetEmail(auth, values.email)
+            toast.success('If an account exists for that email, a password reset link has been sent.')
+            navigate("/" , {replace:true})
         }catch (e:any) {
-            toast.error(e)
+            // Don't reveal whether the email exists (auth/user-not-found) —
+            // show the same success message either way to avoid account
+            // enumeration via the forgot-password form.
+            if (e.code === 'auth/user-not-found') {
+                toast.success('If an account exists for that email, a password reset link has been sent.')
+                navigate("/" , {replace:true})
+            } else if (e.code === 'auth/invalid-email') {
+                toast.error('Please enter a valid email address.')
+            } else if (e.code === 'auth/too-many-requests') {
+                toast.error('Too many requests. Please try again later.')
+            } else {
+                toast.error(e.message || 'Failed to send reset email')
+            }
         }finally {
             setLoading(false)
         }
