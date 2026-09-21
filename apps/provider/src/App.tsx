@@ -79,6 +79,7 @@ import ProtectedRoute from "@/components/protected-route.tsx";
 import PublicRoute from "@/components/public-route.tsx";
 import {requestNotificationPermission , listenToForegroundMessages} from "@/services/fcmServices.ts";
 import { useProviderBadges } from "@/hooks/use-provider-badges.tsx";
+import { CallProvider } from "@/context/call-context.tsx";
 function DashboardHeader() {
     const { user, signOut } = useAuth();
     const { notificationsCount } = useProviderBadges();
@@ -356,7 +357,8 @@ function App() {
                 </div>
             }>
                 <Router>
-                    <Routes>
+                    <CallProvider>
+                        <Routes>
                         {/* Auth routes — a signed-in provider is sent to the app instead */}
                         <Route element={<PublicRoute />}>
                             <Route path={'/'} element={<AuthLayout />}>
@@ -495,7 +497,8 @@ function App() {
                         {/* Unknown routes → back to sign-in */}
                         <Route path={'*'} element={<Navigate to="/" replace />} />
                     </Routes>
-                </Router>
+                </CallProvider>
+            </Router>
             </Suspense>
         </>
     )

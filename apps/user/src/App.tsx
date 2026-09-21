@@ -63,6 +63,7 @@ import { CartProvider, useCart } from "@/context/cart-context.tsx";
 import { CartDrawer } from "@/components/cart/CartDrawer.tsx";
 import CartPage from "@/page/cart/cart-page.tsx";
 import { ShoppingCart } from "lucide-react";
+import { CallProvider } from "@/context/call-context.tsx";
 
 function DashboardHeader() {
     const { user, signOut } = useAuth();
@@ -370,98 +371,100 @@ function App() {
             }>
                 <CartProvider>
                     <Router>
-                        <Routes>
-                            {/* Public auth routes — a signed-in user is sent to the app instead */}
-                            <Route element={<PublicRoute />}>
-                                <Route path={'/'} element={<AuthLayout />}>
-                                    <Route index element={<SignIn />} />
-                                    <Route path={'/sign-up'} element={<SignUp />} />
-                                    <Route path={'/forgot-password'} element={<ForgotPassword />} />
-                                </Route>
-                            </Route>
-
-
-                            {/* Protected routes — require an authenticated Firebase user */}
-                            <Route element={<ProtectedRoute />}>
-                                <Route path={'/dashboard'} element={<DashboardLayout />}>
-                                    <Route index element={<HomePage/>} />
-                                </Route>
-
-                                <Route path={'/cart'} element={<DashboardLayout />}>
-                                    <Route index element={<CartPage />} />
+                        <CallProvider>
+                            <Routes>
+                                {/* Public auth routes — a signed-in user is sent to the app instead */}
+                                <Route element={<PublicRoute />}>
+                                    <Route path={'/'} element={<AuthLayout />}>
+                                        <Route index element={<SignIn />} />
+                                        <Route path={'/sign-up'} element={<SignUp />} />
+                                        <Route path={'/forgot-password'} element={<ForgotPassword />} />
+                                    </Route>
                                 </Route>
 
 
-                                <Route path={'/services'} element={<DashboardLayout />}>
-                                    <Route index element={<Services/>} />
-                                    <Route path={'book-service'} element={<BookServicePage/>}/>
-                                    <Route path={'payment-summary'} element={<PaymentSummary/>}/>
-                                    <Route path={'match-result/:id'} element={<ServiceMatchResult/>}/>
-                                    <Route path={'service/:id'} element={<ServiceDetails/>}/>
+                                {/* Protected routes — require an authenticated Firebase user */}
+                                <Route element={<ProtectedRoute />}>
+                                    <Route path={'/dashboard'} element={<DashboardLayout />}>
+                                        <Route index element={<HomePage/>} />
+                                    </Route>
+
+                                    <Route path={'/cart'} element={<DashboardLayout />}>
+                                        <Route index element={<CartPage />} />
+                                    </Route>
+
+
+                                    <Route path={'/services'} element={<DashboardLayout />}>
+                                        <Route index element={<Services/>} />
+                                        <Route path={'book-service'} element={<BookServicePage/>}/>
+                                        <Route path={'payment-summary'} element={<PaymentSummary/>}/>
+                                        <Route path={'match-result/:id'} element={<ServiceMatchResult/>}/>
+                                        <Route path={'service/:id'} element={<ServiceDetails/>}/>
+                                    </Route>
+
+
+                                    <Route path={'/events'} element={<DashboardLayout />}>
+                                        <Route index element={<EventPage/>} />
+                                        <Route path={':id'} element={<EventDetailsPage/>}/>
+                                        <Route path={'checkout/:id'} element={<EventCheckoutPage/>}/>
+                                    </Route>
+
+
+                                    <Route path= {'/payment/callback'} element={<DashboardLayout />}>
+                                        <Route index element={<PaymentCallback/>} />
+                                    </Route>
+
+
+                                    <Route path={'/field-experts'} element={<DashboardLayout />}>
+                                        <Route index element={<FieldExpertPage/>} />
+                                        <Route path={':id'} element={<FieldExpertDetails/>}/>
+                                        <Route path={'book-consultation'} element={<BookConsultationPage/>}/>
+                                        <Route path={'message-expert'} element={<MessageExpert/>}/>
+                                        <Route path={'match-result/:id'} element={<ConsultationMatchResult/>}/>
+                                    </Route>
+
+                                    {/* Bare full-screen route (no DashboardLayout chrome) so the
+                                        Stream video call renders edge-to-edge like the provider app. */}
+                                    <Route path={'/field-experts/consultation-call'} element={<ConsultationCall/>}/>
+
+
+                                    <Route path={'/order'} element={<DashboardLayout />}>
+                                        <Route index element={<OrderPage/>} />
+                                        <Route path={':id'} element={<OrderDetailsPage/>}/>
+                                        <Route path={'event/:id'} element={<EventDetailPage/>}/>
+                                        <Route path={'consultation/:id'} element={<ConsultationDetails/>}/>
+                                    </Route>
+
+                                    <Route path={'/wallet'} element={<DashboardLayout />}>
+                                        <Route index element={<WalletPage/>} />
+                                    </Route>
+
+                                    <Route path={'/settings'} element={<DashboardLayout />}>
+                                        <Route index element={<SettingsPage/>} />
+                                    </Route>
+
+
+                                    <Route path={'/courses'} element={<DashboardLayout />}>
+                                        <Route index element={<CoursesPage/>} />
+                                        <Route path={':id'} element={<CourseDetailsPage/>}/>
+                                    </Route>
+
+                                    {/* Full-bleed course classroom, exam & certificate routes */}
+                                    <Route path={'/courses/:id/learn'} element={<CoursePlayerPage />} />
+                                    <Route path={'/courses/:id/exam'} element={<CourseExamPage />} />
+                                    <Route path={'/courses/:id/exam/result'} element={<ExamResultPage />} />
+                                    <Route path={'/courses/:id/certificate'} element={<CertificateViewPage />} />
+                                    <Route path={'/verify-certificate/:id'} element={<CertificateViewPage />} />
                                 </Route>
 
-
-                                <Route path={'/events'} element={<DashboardLayout />}>
-                                    <Route index element={<EventPage/>} />
-                                    <Route path={':id'} element={<EventDetailsPage/>}/>
-                                    <Route path={'checkout/:id'} element={<EventCheckoutPage/>}/>
-                                </Route>
-
-
-                                <Route path= {'/payment/callback'} element={<DashboardLayout />}>
-                                    <Route index element={<PaymentCallback/>} />
-                                </Route>
-
-
-                                <Route path={'/field-experts'} element={<DashboardLayout />}>
-                                    <Route index element={<FieldExpertPage/>} />
-                                    <Route path={':id'} element={<FieldExpertDetails/>}/>
-                                    <Route path={'book-consultation'} element={<BookConsultationPage/>}/>
-                                    <Route path={'message-expert'} element={<MessageExpert/>}/>
-                                    <Route path={'match-result/:id'} element={<ConsultationMatchResult/>}/>
-                                </Route>
-
-                                {/* Bare full-screen route (no DashboardLayout chrome) so the
-                                    Stream video call renders edge-to-edge like the provider app. */}
-                                <Route path={'/field-experts/consultation-call'} element={<ConsultationCall/>}/>
-
-
-                                <Route path={'/order'} element={<DashboardLayout />}>
-                                    <Route index element={<OrderPage/>} />
-                                    <Route path={':id'} element={<OrderDetailsPage/>}/>
-                                    <Route path={'event/:id'} element={<EventDetailPage/>}/>
-                                    <Route path={'consultation/:id'} element={<ConsultationDetails/>}/>
-                                </Route>
-
-                                <Route path={'/wallet'} element={<DashboardLayout />}>
-                                    <Route index element={<WalletPage/>} />
-                                </Route>
-
-                                <Route path={'/settings'} element={<DashboardLayout />}>
-                                    <Route index element={<SettingsPage/>} />
-                                </Route>
-
-
-                                <Route path={'/courses'} element={<DashboardLayout />}>
-                                    <Route index element={<CoursesPage/>} />
-                                    <Route path={':id'} element={<CourseDetailsPage/>}/>
-                                </Route>
-
-                                {/* Full-bleed course classroom, exam & certificate routes */}
-                                <Route path={'/courses/:id/learn'} element={<CoursePlayerPage />} />
-                                <Route path={'/courses/:id/exam'} element={<CourseExamPage />} />
-                                <Route path={'/courses/:id/exam/result'} element={<ExamResultPage />} />
-                                <Route path={'/courses/:id/certificate'} element={<CertificateViewPage />} />
+                                {/* Public verification fallback */}
                                 <Route path={'/verify-certificate/:id'} element={<CertificateViewPage />} />
-                            </Route>
 
-                            {/* Public verification fallback */}
-                            <Route path={'/verify-certificate/:id'} element={<CertificateViewPage />} />
+                                {/* Unknown routes → back to sign-in */}
+                                <Route path={'*'} element={<Navigate to="/" replace />} />
 
-                            {/* Unknown routes → back to sign-in */}
-                            <Route path={'*'} element={<Navigate to="/" replace />} />
-
-                        </Routes>
+                            </Routes>
+                        </CallProvider>
                     </Router>
                 </CartProvider>
             </Suspense>

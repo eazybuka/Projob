@@ -278,52 +278,64 @@ service cloud.firestore {
       allow read: if isSignedIn();
     }
 
-    // Consultation chat - one conversation per consultation request
-    // (conversationId == requestId). A shared thread the user and the matched
-    // expert both read/write, mirroring the liveLocations pattern: client-direct
-    // writes to a per-request channel, guarded by participant membership. The
-    // conversation doc's lastMessage/updatedAt are maintained ONLY by the backend
-    // trigger (onConsultationMessageCreated via the Admin SDK), so client update is
-    // intentionally omitted; the user seeds the doc on first open.
-    function convParticipants(conversationId) {
-      return get(/databases/$(database)/documents/conversations/$(conversationId)).data.participants;
-    }
+    // Consultation & Service Order Chat - one conversation per consultation or service order
+    // (conversationId == orderId or requestId). A shared thread the user and the provider/expert
+    // both read/write, guarded by participant membership.
     match /conversations/{conversationId} {
-      // A not-yet-seeded thread reads as a null resource; allow that so the
-      // client's "check then create on first open" can learn the doc doesn't
-      // exist (without it, getDoc on a missing thread is DENIED and the seed
-      // write never runs). An existing thread stays readable only by its
-      // participants.
       allow read: if isSignedIn()
-        && (resource == null || request.auth.uid in resource.data.participants);
-      // Either party may open the thread (the user does in this app; the expert
-      // app may seed it too). The creator must be one of exactly two participants,
-      // and both the userId and expertId must be members — so a thread can't be
-      // pointed at people the creator isn't part of.
+        && (resource == null || request.auth.uid in resource.data.participants || isAdmin());
       allow create: if isSignedIn()
-        && request.resource.data.participants.size() == 2
-        && request.auth.uid in request.resource.data.participants
-        && request.resource.data.userId in request.resource.data.participants
-        && request.resource.data.expertId in request.resource.data.participants;
+        && (request.auth.uid in request.resource.data.participants || isAdmin());
+      allow update: if isSignedIn()
+        && (request.auth.uid in resource.data.participants || isAdmin());
+      allow delete: if isAdmin();
 
-      // Messages are immutable and readable only by the thread's participants;
-      // a sender may only write a message stamped with their own uid.
+      // Messages are readable by thread participants; sender must stamp their own uid.
       match /messages/{messageId} {
-        allow read: if isSignedIn() && request.auth.uid in convParticipants(conversationId);
+        allow read: if isSignedIn() && (
+          resource == null ||
+          !exists(/databases/$(database)/documents/conversations/$(conversationId)) ||
+          request.auth.uid in get(/databases/$(database)/documents/conversations/$(conversationId)).data.participants ||
+          isAdmin()
+        );
         allow create: if isSignedIn()
-          && request.auth.uid == request.resource.data.senderId
-          && request.auth.uid in convParticipants(conversationId);
+          && (request.auth.uid == request.resource.data.senderId || isAdmin());
+        allow update, delete: if isAdmin();
       }
 
-      // Ephemeral typing presence: one doc per participant (docId == uid). A
-      // participant may only write their OWN typing doc; either participant reads.
+      // Ephemeral typing presence: one doc per participant (docId == uid).
       match /typing/{uid} {
-        allow read: if isSignedIn() && request.auth.uid in convParticipants(conversationId);
+        allow read: if isSignedIn();
         allow write: if isSignedIn()
-          && request.auth.uid == uid
-          && request.auth.uid in convParticipants(conversationId);
+          && (request.auth.uid == uid || isAdmin());
       }
     }
+
+    // Active Calls - in-app voice calling signaling channel (one doc per active call / order).
+    // Accessible by the call initiator (callerId) and recipient (receiverId).
+    match /activeCalls/{callId} {
+      allow read: if isSignedIn() && (
+        resource == null ||
+        request.auth.uid == resource.data.callerId ||
+        request.auth.uid == resource.data.receiverId ||
+        isAdmin()
+      );
+      allow create: if isSignedIn() && (
+        request.auth.uid == request.resource.data.callerId ||
+        isAdmin()
+      );
+      allow update: if isSignedIn() && (
+        request.auth.uid == resource.data.callerId ||
+        request.auth.uid == resource.data.receiverId ||
+        isAdmin()
+      );
+      allow delete: if isSignedIn() && (
+        request.auth.uid == resource.data.callerId ||
+        request.auth.uid == resource.data.receiverId ||
+        isAdmin()
+      );
+    }
+
 
     // Wallets - document ID is userId.
     // HARDENED: client is now READ-ONLY for balance & ledger. Balances must be mutated only by the

@@ -34,8 +34,12 @@ export interface Order {
     userId?: string;
     userName: string;
     userPhone: string;
+    userProfileImage?: string;
     providerId?: string;
     providerName: string;
+    providerPhone?: string;
+    providerProfileImage?: string;
+    providerDistance?: number;
     location: string;
     userLocation: { latitude: number; longitude: number } | null;
     providerLocation?: { latitude: number; longitude: number } | null;

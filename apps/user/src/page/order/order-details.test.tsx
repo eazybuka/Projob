@@ -22,7 +22,7 @@ const h = vi.hoisted(() => ({
     resultFor: {} as Record<string, () => Promise<unknown>>,
 }));
 
-vi.mock("@/config/firebase", () => ({ db: {}, functions: {} }));
+vi.mock("@/config/firebase", () => ({ db: {}, functions: {}, auth: { currentUser: null } }));
 
 vi.mock("firebase/firestore", () => ({
     doc: (_db: unknown, coll: string, id: string) => ({ coll, id }),

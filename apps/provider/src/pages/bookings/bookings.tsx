@@ -70,6 +70,8 @@ export interface Order {
     providerId?: string;
     providerName: string;
     location: string;
+    userLocation?: { lat: number; lng: number };
+    notes?: string;
     duration?: string | number;
     rating: number | null;
     createdAt: Timestamp;
