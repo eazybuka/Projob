@@ -138,11 +138,18 @@ export function LocationPicker({
                 attributionControl: false,
             });
 
-            // OpenStreetMap Standard Tiles (Richest Nigerian LGAs, towns, and street labels)
-            L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
-                maxZoom: 19,
-                attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
-            }).addTo(map);
+            // Carto (Voyager) tiles for a clean, minimal basemap
+            const cartoKey = (import.meta.env.VITE_CARTO_API_KEY as string | undefined)?.trim();
+            L.tileLayer(
+                cartoKey
+                    ? `https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png?key=${cartoKey}`
+                    : "https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png",
+                {
+                    subdomains: "abcd",
+                    maxZoom: 19,
+                    attribution: '&copy; <a href="https://carto.com/attributions">CARTO</a>',
+                }
+            ).addTo(map);
 
             mapInstanceRef.current = map;
 

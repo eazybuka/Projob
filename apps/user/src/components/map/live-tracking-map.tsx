@@ -124,7 +124,7 @@ export function LiveTrackingMap({
     const [movementStatus, setMovementStatus] = useState<"moving" | "traffic" | "arrived" | "waiting">("waiting");
     const [lastUpdatedText, setLastUpdatedText] = useState<string>("Connecting live feed...");
     const [isMapReady, setIsMapReady] = useState(false);
-    const [currentStyle, setCurrentStyle] = useState<MapStyleKey>("osm");
+    const [currentStyle, setCurrentStyle] = useState<MapStyleKey>("carto");
     const [isLayersMenuOpen, setIsLayersMenuOpen] = useState(false);
 
     // Switch map tile style on the fly

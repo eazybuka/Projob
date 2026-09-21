@@ -67,7 +67,7 @@ interface ServiceCallScreenProps {
 /* ── Helpers ────────────────────────────────────────────────────────────── */
 
 const CALL_TYPE = "default";
-const callIdFor = (orderId: string) => `service-${orderId}`;
+const callIdFor = (orderId: string) => `consult-${orderId}`;
 
 function formatDuration(sec: number) {
     const m = Math.floor(sec / 60);
@@ -174,32 +174,58 @@ export function ServiceCallScreen({
 
         streamSetupStarted.current = true;
         let cancelled = false;
+        let localClient: StreamVideoClient | null = null;
+        let localCall: Call | null = null;
 
         (async () => {
             try {
                 const getToken = httpsCallable<
-                    { requestId: string },
-                    { apiKey: string; token: string; userId: string }
+                    { orderId?: string; requestId?: string },
+                    { apiKey: string; token: string; userId: string; callId?: string }
                 >(functions, "getServiceCallToken");
 
-                const result = await getToken({ requestId: orderId });
+                const result = await getToken({ orderId, requestId: orderId });
                 if (cancelled) return;
 
-                const { apiKey, token, userId } = result.data;
+                const { apiKey, token, userId, callId } = result.data;
+                const activeCallId = callId || callIdFor(orderId);
 
-                const client = StreamVideoClient.getOrCreateInstance({
-                    apiKey,
-                    user: { id: userId, name: currentUser.displayName || "User" },
-                    token,
+                // Fresh client instance avoids stale/disconnected singleton issues
+                const client = new StreamVideoClient({
+                    apiKey: apiKey.trim(),
+                    user: { id: userId.trim(), name: currentUser.displayName || "User" },
+                    token: token.trim(),
                 });
+                localClient = client;
 
-                const call = client.call(CALL_TYPE, callIdFor(orderId));
-                await call.join({ create: true });
+                const call = client.call(CALL_TYPE, activeCallId);
+                localCall = call;
+
+                let joined = false;
+                let lastErr: any = null;
+                for (let attempt = 0; attempt < 2 && !joined && !cancelled; attempt++) {
+                    try {
+                        await call.join({ create: true });
+                        joined = true;
+                    } catch (err) {
+                        lastErr = err;
+                        if (attempt === 0 && !cancelled) {
+                            console.warn("Retrying Stream call.join in 600ms...", err);
+                            await new Promise((r) => setTimeout(r, 600));
+                        }
+                    }
+                }
+
+                if (!joined && lastErr) {
+                    throw lastErr;
+                }
+
                 // Audio-only: disable camera
                 await call.camera.disable().catch(() => undefined);
 
                 if (cancelled) {
                     await call.leave().catch(() => undefined);
+                    await client.disconnectUser().catch(() => undefined);
                     return;
                 }
 
@@ -213,7 +239,11 @@ export function ServiceCallScreen({
             }
         })();
 
-        return () => { cancelled = true; };
+        return () => {
+            cancelled = true;
+            localCall?.leave().catch(() => undefined);
+            localClient?.disconnectUser().catch(() => undefined);
+        };
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [phase, orderId]);
 

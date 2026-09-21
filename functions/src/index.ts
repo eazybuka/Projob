@@ -1778,33 +1778,33 @@ export const updateOrderStatus = onCall(
     { region: "us-central1" },
     async (request) => {
         try {
-            if (!request.auth) throw new Error("User must be authenticated");
+            if (!request.auth) throw new HttpsError("unauthenticated", "User must be authenticated");
 
             const callerId = request.auth.uid;
             const { orderId, newStatus, disputeReason } = request.data;
 
-            if (!orderId || !newStatus) throw new Error("orderId and newStatus are required");
+            if (!orderId || !newStatus) throw new HttpsError("invalid-argument", "orderId and newStatus are required");
 
             const PROVIDER_STATUSES = ["provider_en_route", "service_started", "completed"];
             const CLIENT_STATUSES = ["approved", "disputed"];
             const ALL_VALID = [...PROVIDER_STATUSES, ...CLIENT_STATUSES];
 
             if (!ALL_VALID.includes(newStatus)) {
-                throw new Error(`Invalid status: ${newStatus}. Valid: ${ALL_VALID.join(", ")}`);
+                throw new HttpsError("invalid-argument", `Invalid status: ${newStatus}. Valid: ${ALL_VALID.join(", ")}`);
             }
 
             const orderDoc = await firestore.collection("orders").doc(orderId).get();
-            if (!orderDoc.exists) throw new Error("Order not found");
+            if (!orderDoc.exists) throw new HttpsError("not-found", "Order not found");
 
             const orderData = orderDoc.data()!;
             const currentStatus = orderData.orderStatus;
 
             // Authorization by acting party.
             if (PROVIDER_STATUSES.includes(newStatus) && orderData.providerId !== callerId) {
-                throw new Error("Unauthorized: only the assigned provider can update this order");
+                throw new HttpsError("permission-denied", "Unauthorized: only the assigned provider can update this order");
             }
             if (CLIENT_STATUSES.includes(newStatus) && orderData.userId !== callerId) {
-                throw new Error("Unauthorized: only the client can approve or dispute the order");
+                throw new HttpsError("permission-denied", "Unauthorized: only the client can approve or dispute the order");
             }
 
             // Status may only advance along the state machine; reject any other jump.
@@ -1816,7 +1816,8 @@ export const updateOrderStatus = onCall(
             };
             const allowedNext = VALID_TRANSITIONS[currentStatus] || [];
             if (!allowedNext.includes(newStatus)) {
-                throw new Error(
+                throw new HttpsError(
+                    "failed-precondition",
                     `Invalid transition: ${currentStatus} → ${newStatus}`
                 );
             }
@@ -1830,14 +1831,14 @@ export const updateOrderStatus = onCall(
                 if (typeof dueMs !== "number") {
                     logger.warn(`⚠️ Order ${orderId} has no dueDate; allowing service_started (gate fails open).`);
                 } else if (Date.now() < dueMs - SERVICE_START_GRACE_MS) {
-                    throw new Error("Too early: this service cannot be started before its scheduled time.");
+                    throw new HttpsError("failed-precondition", "Too early: this service cannot be started before its scheduled time.");
                 }
 
                 // Physical presence gate (Security): verify Doorstep Start-OTP if set on the order
                 if (orderData.startOtp) {
                     const providedOtp = String(request.data.startOtp || "").trim();
                     if (!providedOtp || providedOtp !== String(orderData.startOtp).trim()) {
-                        throw new Error("Invalid Start Code: Please ask the customer for the 4-digit start code displayed on their screen.");
+                        throw new HttpsError("invalid-argument", "Invalid Start Code: Please ask the customer for the 4-digit start code displayed on their screen.");
                     }
                 }
             }
@@ -1931,7 +1932,10 @@ export const updateOrderStatus = onCall(
             return { success: true, orderId, newStatus };
         } catch (error: any) {
             logger.error("❌ updateOrderStatus error:", error);
-            throw new Error(error.message || "Failed to update order status");
+            if (error instanceof HttpsError) {
+                throw error;
+            }
+            throw new HttpsError("internal", error.message || "Failed to update order status");
         }
     }
 );
@@ -4208,32 +4212,107 @@ export const getServiceCallToken = onCall(
     { region: "us-central1", secrets: ["STREAM_API_KEY", "STREAM_API_SECRET"] },
     async (request: any) => {
         try {
-            if (!request.auth) throw new Error("User must be authenticated");
+            if (!request.auth) {
+                throw new HttpsError("unauthenticated", "User must be authenticated");
+            }
             const userId = request.auth.uid;
 
-            const { requestId } = request.data || {};
-            if (!requestId) throw new Error("Missing requestId");
+            const targetId = (request.data?.orderId || request.data?.requestId || "").trim();
+            if (!targetId) {
+                throw new HttpsError("invalid-argument", "Missing orderId or requestId");
+            }
 
-            // Validate that the caller is the user or the accepted provider
-            const reqRef = firestore.collection("serviceRequests").doc(requestId);
-            const reqSnap = await reqRef.get();
-            if (!reqSnap.exists) throw new Error("Service request not found");
-            const req = reqSnap.data()!;
+            let participantFound = false;
+            let streamName = "User";
 
-            const isParticipant = userId === req.userId || userId === req.acceptedBy;
-            if (!isParticipant) throw new Error("You are not a participant in this service booking");
+            // 1. Try finding directly in `orders` collection
+            const orderRef = firestore.collection("orders").doc(targetId);
+            const orderSnap = await orderRef.get();
+
+            if (orderSnap.exists) {
+                const order = orderSnap.data()!;
+                const isCustomer = userId === order.userId;
+                const isProvider =
+                    userId === order.providerId ||
+                    userId === order.acceptedBy ||
+                    userId === order.expertId;
+
+                if (isCustomer || isProvider) {
+                    participantFound = true;
+                    streamName = isCustomer
+                        ? (order.userName || order.clientName || "Customer")
+                        : (order.providerName || order.acceptedByName || "Specialist");
+                }
+            }
+
+            // 2. If not found in orders directly, try finding in `serviceRequests` collection
+            if (!participantFound) {
+                const reqRef = firestore.collection("serviceRequests").doc(targetId);
+                const reqSnap = await reqRef.get();
+                if (reqSnap.exists) {
+                    const req = reqSnap.data()!;
+                    const isCustomer = userId === req.userId || userId === req.clientId;
+                    const isProvider = userId === req.acceptedBy || userId === req.providerId;
+
+                    if (isCustomer || isProvider) {
+                        participantFound = true;
+                        streamName = isCustomer
+                            ? (req.userName || req.clientName || "Customer")
+                            : (req.acceptedByName || req.providerName || "Specialist");
+                    }
+                }
+            }
+
+            // 3. If still not found, check if targetId matches bookingId or requestId on an orders doc
+            if (!participantFound) {
+                const byBookingId = await firestore
+                    .collection("orders")
+                    .where("bookingId", "==", targetId)
+                    .limit(1)
+                    .get();
+
+                const orderDoc = !byBookingId.empty
+                    ? byBookingId.docs[0]
+                    : (
+                        await firestore
+                            .collection("orders")
+                            .where("requestId", "==", targetId)
+                            .limit(1)
+                            .get()
+                    ).docs[0];
+
+                if (orderDoc?.exists) {
+                    const order = orderDoc.data();
+                    const isCustomer = userId === order.userId;
+                    const isProvider =
+                        userId === order.providerId ||
+                        userId === order.acceptedBy ||
+                        userId === order.expertId;
+
+                    if (isCustomer || isProvider) {
+                        participantFound = true;
+                        streamName = isCustomer
+                            ? (order.userName || order.clientName || "Customer")
+                            : (order.providerName || order.acceptedByName || "Specialist");
+                    }
+                }
+            }
+
+            if (!participantFound) {
+                logger.warn(`⚠️ getServiceCallToken: user ${userId} not an authorized participant for target ${targetId}`);
+                throw new HttpsError(
+                    "permission-denied",
+                    "You are not an authorized participant in this booking or order"
+                );
+            }
 
             const apiKey = (process.env.STREAM_API_KEY || "").trim();
             const apiSecret = (process.env.STREAM_API_SECRET || "").trim();
-            if (!apiKey || !apiSecret) throw new Error("Video calling is not configured");
+            if (!apiKey || !apiSecret) {
+                throw new HttpsError("failed-precondition", "Stream Video calling is not configured");
+            }
 
             const client = new StreamClient(apiKey, apiSecret);
-
-            // Display name for the Stream tile
-            const isCustomer = userId === req.userId;
-            const streamName = isCustomer
-                ? (req.userName || req.clientName || "Customer")
-                : (req.acceptedByName || "Specialist");
 
             try {
                 await client.upsertUsers([{ id: userId, name: streamName, role: "user" }]);
@@ -4244,11 +4323,25 @@ export const getServiceCallToken = onCall(
             // 4-hour token — plenty for any service booking call
             const token = client.generateUserToken({ user_id: userId, validity_in_seconds: 4 * 3600 });
 
-            logger.log(`✅ getServiceCallToken: minted token for ${userId} on request ${requestId}`);
-            return { success: true, apiKey, token, userId };
+            const callId = `consult-${targetId}`;
+            try {
+                await client.video.call("default", callId).getOrCreate({
+                    data: {
+                        created_by_id: userId,
+                    },
+                });
+            } catch (callErr: any) {
+                logger.warn("⚠️ getServiceCallToken call.getOrCreate failed (non-fatal):", callErr);
+            }
+
+            logger.log(`✅ getServiceCallToken: minted token for ${userId} on ${targetId}`);
+            return { success: true, apiKey, token, userId, callId };
         } catch (error: any) {
             logger.error("❌ getServiceCallToken error:", error);
-            throw new Error(error?.message || "Could not start the service call");
+            if (error instanceof HttpsError) {
+                throw error;
+            }
+            throw new HttpsError("internal", error?.message || "Could not start the service call");
         }
     }
 );

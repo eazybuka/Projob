@@ -39,6 +39,15 @@ service cloud.firestore {
       return resource != null && request.auth.uid == resource.data.providerId;
     }
 
+    // True once an order is fully settled (approved & paid out, or refunded) and
+    // there is no more business between the customer and the provider. Used to
+    // lock further chat messages and call-signaling writes once a service order
+    // reaches a terminal state, even if the client UI is bypassed.
+    function isOrderClosed(orderId) {
+      return exists(/databases/$(database)/documents/orders/$(orderId)) &&
+        get(/databases/$(database)/documents/orders/$(orderId)).data.orderStatus in ['approved', 'refunded'];
+    }
+
     // ==========================================
     // ADMIN HAS FULL ACCESS TO EVERYTHING
     // ==========================================
@@ -286,8 +295,13 @@ service cloud.firestore {
         && (resource == null || request.auth.uid in resource.data.participants || isAdmin());
       allow create: if isSignedIn()
         && (request.auth.uid in request.resource.data.participants || isAdmin());
+      // Service-order threads use conversationId == orderId (see OrderChatDrawer),
+      // so once that order is closed (approved/refunded) further edits to the
+      // thread are blocked server-side. Consultation threads key off requestId
+      // instead, so isOrderClosed() finds no matching order and is a no-op there.
       allow update: if isSignedIn()
-        && (request.auth.uid in resource.data.participants || isAdmin());
+        && (request.auth.uid in resource.data.participants || isAdmin())
+        && (isAdmin() || !isOrderClosed(conversationId));
       allow delete: if isAdmin();
 
       // Messages are readable by thread participants; sender must stamp their own uid.
@@ -299,7 +313,8 @@ service cloud.firestore {
           isAdmin()
         );
         allow create: if isSignedIn()
-          && (request.auth.uid == request.resource.data.senderId || isAdmin());
+          && (request.auth.uid == request.resource.data.senderId || isAdmin())
+          && (isAdmin() || !isOrderClosed(conversationId));
         allow update, delete: if isAdmin();
       }
 
@@ -320,10 +335,12 @@ service cloud.firestore {
         request.auth.uid == resource.data.receiverId ||
         isAdmin()
       );
+      // activeCalls doc id == orderId (see service-call-screen.tsx), so a closed
+      // (approved/refunded) order can no longer start a new call. Admin bypasses.
       allow create: if isSignedIn() && (
         request.auth.uid == request.resource.data.callerId ||
         isAdmin()
-      );
+      ) && (isAdmin() || !isOrderClosed(callId));
       allow update: if isSignedIn() && (
         request.auth.uid == resource.data.callerId ||
         request.auth.uid == resource.data.receiverId ||

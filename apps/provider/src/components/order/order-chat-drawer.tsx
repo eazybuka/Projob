@@ -48,6 +48,8 @@ interface OrderChatDrawerProps {
     };
     peer: CallPeer;
     onStartCall?: () => void;
+    /** When true, the order is closed (approved/refunded) — no more messaging or calling. */
+    locked?: boolean;
 }
 
 // Quick reply chips tailored for provider specialists
@@ -81,6 +83,7 @@ export function OrderChatDrawer({
     currentUser,
     peer,
     onStartCall,
+    locked = false,
 }: OrderChatDrawerProps) {
     const [messages, setMessages] = useState<OrderChatMessage[]>([]);
     const [draft, setDraft] = useState("");
@@ -96,7 +99,7 @@ export function OrderChatDrawer({
 
     // 1. Stream realtime messages from Firestore
     useEffect(() => {
-        if (!orderId || !open) return;
+        if (!orderId || !open || locked) return;
 
         // Ensure parent conversation container exists
         const convRef = doc(db, "conversations", orderId);
@@ -157,7 +160,7 @@ export function OrderChatDrawer({
             unsub();
             unsubTyping();
         };
-    }, [orderId, open, currentUser, peer]);
+    }, [orderId, open, currentUser, peer, locked]);
 
     // 2. Broadcast user typing
     const broadcastTyping = () => {
@@ -174,7 +177,7 @@ export function OrderChatDrawer({
     // 3. Send message
     const handleSendMessage = async (textToSend?: string) => {
         const content = (textToSend || draft).trim();
-        if (!content || !orderId || sending) return;
+        if (!content || !orderId || sending || locked) return;
 
         setSending(true);
         try {
@@ -259,7 +262,7 @@ export function OrderChatDrawer({
                         </div>
 
                         {/* Call Button in Chat Header */}
-                        {onStartCall && (
+                        {onStartCall && !locked && (
                             <Button
                                 size="sm"
                                 variant="outline"
@@ -278,7 +281,11 @@ export function OrderChatDrawer({
                 {/* Privacy and Escrow Security Notice */}
                 <div className="px-4 py-2 bg-emerald-50/70 border-b border-emerald-100 flex items-center gap-2 text-[11px] text-emerald-900 shrink-0">
                     <Lock className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
-                    <span>In-app chat is monitored for safety. Never request direct cash outside escrow.</span>
+                    {locked ? (
+                        <span>This order is closed. Calling and messaging are no longer available.</span>
+                    ) : (
+                        <span>In-app chat is monitored for safety. Never request direct cash outside escrow.</span>
+                    )}
                 </div>
 
                 {/* Messages Feed */}
@@ -326,18 +333,20 @@ export function OrderChatDrawer({
                 </div>
 
                 {/* Quick Reply Suggestion Chips */}
-                <div className="px-3 pt-2 pb-1 bg-white border-t border-slate-100 flex items-center gap-1.5 overflow-x-auto scrollbar-none shrink-0">
-                    {PROVIDER_QUICK_REPLIES.map((suggestion, idx) => (
-                        <button
-                            key={idx}
-                            type="button"
-                            onClick={() => handleSendMessage(suggestion)}
-                            className="whitespace-nowrap px-3 py-1 rounded-full bg-slate-100 hover:bg-emerald-100 text-slate-700 hover:text-emerald-950 text-[11px] font-medium border border-slate-200/80 transition-colors cursor-pointer shrink-0"
-                        >
-                            {suggestion}
-                        </button>
-                    ))}
-                </div>
+                {!locked && (
+                    <div className="px-3 pt-2 pb-1 bg-white border-t border-slate-100 flex items-center gap-1.5 overflow-x-auto scrollbar-none shrink-0">
+                        {PROVIDER_QUICK_REPLIES.map((suggestion, idx) => (
+                            <button
+                                key={idx}
+                                type="button"
+                                onClick={() => handleSendMessage(suggestion)}
+                                className="whitespace-nowrap px-3 py-1 rounded-full bg-slate-100 hover:bg-emerald-100 text-slate-700 hover:text-emerald-950 text-[11px] font-medium border border-slate-200/80 transition-colors cursor-pointer shrink-0"
+                            >
+                                {suggestion}
+                            </button>
+                        ))}
+                    </div>
+                )}
 
                 {/* Input Bar */}
                 <div className="p-3 bg-white border-t border-slate-200 flex items-center gap-2 shrink-0">
@@ -353,13 +362,14 @@ export function OrderChatDrawer({
                                 handleSendMessage();
                             }
                         }}
-                        placeholder={`Message ${peer.name}...`}
-                        className="h-10 text-xs sm:text-sm rounded-xl border-slate-200 focus-visible:ring-emerald-500 bg-slate-50"
+                        placeholder={locked ? "This order is closed" : `Message ${peer.name}...`}
+                        disabled={locked}
+                        className="h-10 text-xs sm:text-sm rounded-xl border-slate-200 focus-visible:ring-emerald-500 bg-slate-50 disabled:opacity-60"
                     />
                     <Button
                         size="icon"
                         onClick={() => handleSendMessage()}
-                        disabled={!draft.trim() || sending}
+                        disabled={!draft.trim() || sending || locked}
                         className="h-10 w-10 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 text-white shrink-0 shadow-xs cursor-pointer disabled:opacity-50"
                     >
                         <Send className="w-4 h-4" />

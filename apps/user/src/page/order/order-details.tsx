@@ -46,7 +46,6 @@ import { toast } from "sonner";
 import type { Order } from "@/page/order/order.tsx";
 import { type CallPeer } from "@/components/call/service-call-screen";
 import { OrderChatDrawer } from "@/components/order/order-chat-drawer.tsx";
-import { useCall } from "@/context/call-context.tsx";
 
 const ORDER_STEPS: { status: Order["orderStatus"]; title: string }[] = [
     { status: "confirmed", title: "Order Confirmed" },
@@ -133,7 +132,6 @@ function OrderDetailsPage() {
     const [submittingReview, setSubmittingReview] = useState(false);
 
     // Calling & Messaging state
-    const { startCall } = useCall();
     const [chatDrawerOpen, setChatDrawerOpen] = useState(false);
     const [copiedOtp, setCopiedOtp] = useState(false);
 
@@ -304,6 +302,10 @@ function OrderDetailsPage() {
     const isApproved = order.orderStatus === "approved";
     const isDisputed = order.orderStatus === "disputed";
     const canReview = isApproved && (order.rating == null);
+    // Once the order is settled (approved & paid out, or refunded) there's no more
+    // business between customer and provider, so calling/messaging is locked.
+    // Firestore rules enforce this server-side too — see isOrderClosed() in firestore.rules.
+    const isOrderLocked = order.orderStatus === "approved" || (order.orderStatus as string) === "refunded";
 
     // Show the scheduled time and a locked hint before the job is due
     const dueMs = order.dueDate?.toDate ? order.dueDate.toDate().getTime() : null;
@@ -504,29 +506,37 @@ function OrderDetailsPage() {
                                 </div>
 
                                 {/* Bolt/inDrive One-Touch Communication Dock */}
-                                <div className="flex items-center gap-2.5 sm:self-center pt-2 sm:pt-0 border-t sm:border-t-0 border-slate-100">
-                                    <Button
-                                        onClick={() => {
-                                            startCall({
-                                                orderId: order.id,
-                                                peer,
-                                            });
-                                        }}
-                                        className="flex-1 sm:flex-initial h-11 px-4 rounded-xl bg-gradient-to-r from-emerald-500 to-emerald-600 hover:from-emerald-600 hover:to-emerald-700 text-white font-bold text-xs gap-2 shadow-xs cursor-pointer"
-                                    >
-                                        <Phone className="w-4 h-4" />
-                                        <span>Call</span>
-                                    </Button>
+                                {isOrderLocked ? (
+                                    <div className="flex items-center gap-2 sm:self-center pt-2 sm:pt-0 border-t sm:border-t-0 border-slate-100 text-xs text-slate-400 font-medium">
+                                        <Lock className="w-3.5 h-3.5" />
+                                        <span>Order closed — calling & messaging disabled</span>
+                                    </div>
+                                ) : (
+                                    <div className="flex items-center gap-2.5 sm:self-center pt-2 sm:pt-0 border-t sm:border-t-0 border-slate-100">
+                                        <Button
+                                            onClick={() => {
+                                                if (!peer.phone) {
+                                                    toast.error("No phone number available for this contact.");
+                                                    return;
+                                                }
+                                                window.location.href = `tel:${peer.phone}`;
+                                            }}
+                                            className="flex-1 sm:flex-initial h-11 px-4 rounded-xl bg-gradient-to-r from-emerald-500 to-emerald-600 hover:from-emerald-600 hover:to-emerald-700 text-white font-bold text-xs gap-2 shadow-xs cursor-pointer"
+                                        >
+                                            <Phone className="w-4 h-4" />
+                                            <span>Call</span>
+                                        </Button>
 
-                                    <Button
-                                        onClick={() => setChatDrawerOpen(true)}
-                                        variant="outline"
-                                        className="flex-1 sm:flex-initial h-11 px-4 rounded-xl border-amber-300 text-amber-950 bg-amber-50 hover:bg-amber-100 font-bold text-xs gap-2 shadow-2xs cursor-pointer"
-                                    >
-                                        <MessageSquare className="w-4 h-4 text-amber-700" />
-                                        <span>Message</span>
-                                    </Button>
-                                </div>
+                                        <Button
+                                            onClick={() => setChatDrawerOpen(true)}
+                                            variant="outline"
+                                            className="flex-1 sm:flex-initial h-11 px-4 rounded-xl border-amber-300 text-amber-950 bg-amber-50 hover:bg-amber-100 font-bold text-xs gap-2 shadow-2xs cursor-pointer"
+                                        >
+                                            <MessageSquare className="w-4 h-4 text-amber-700" />
+                                            <span>Message</span>
+                                        </Button>
+                                    </div>
+                                )}
                             </div>
                         </CardContent>
                     </Card>
@@ -855,9 +865,10 @@ function OrderDetailsPage() {
 
             {/* In-App Chat Drawer (Bolt/inDrive style) */}
             <OrderChatDrawer
-                open={chatDrawerOpen}
+                open={chatDrawerOpen && !isOrderLocked}
                 onOpenChange={setChatDrawerOpen}
                 orderId={order.id}
+                locked={isOrderLocked}
                 currentUser={{
                     uid: currentUserId,
                     displayName: currentUserName,
@@ -866,10 +877,11 @@ function OrderDetailsPage() {
                 peer={peer}
                 onStartCall={() => {
                     setChatDrawerOpen(false);
-                    startCall({
-                        orderId: order.id,
-                        peer,
-                    });
+                    if (!peer.phone) {
+                        toast.error("No phone number available for this contact.");
+                        return;
+                    }
+                    window.location.href = `tel:${peer.phone}`;
                 }}
             />
         </div>
