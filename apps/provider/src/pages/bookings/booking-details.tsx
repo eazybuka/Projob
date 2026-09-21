@@ -53,7 +53,7 @@ import { toast } from "sonner";
 import type { Order } from "@/pages/bookings/bookings.tsx";
 import { useProviderLocationTracker } from "@/hooks/useProviderLocationTracker.ts";
 import { ProviderTrackingMap } from "@/components/map/provider-tracking-map.tsx";
-import { type CallPeer } from "@/components/order/order-call-modal.tsx";
+import { type CallPeer } from "@/components/call/service-call-screen";
 import { OrderChatDrawer } from "@/components/order/order-chat-drawer.tsx";
 import { useCall } from "@/context/call-context.tsx";
 

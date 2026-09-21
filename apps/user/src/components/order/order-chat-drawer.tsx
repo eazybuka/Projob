@@ -27,7 +27,7 @@ import {
     Lock,
     Sparkles,
 } from "lucide-react";
-import type { CallPeer } from "./order-call-modal";
+import type { CallPeer } from "@/components/call/service-call-screen";
 
 export interface OrderChatMessage {
     id: string;

@@ -696,7 +696,7 @@ export const notifyNearbyProviders = onDocumentCreated(
 // FUNCTION 2: Notify user when provider accepts request
 // =============================================================================
 export const notifyUserOnAcceptance = onDocumentUpdated(
-    { document: "users/{providerId}/incomingBookings/{requestId}", region: "us-central1", secrets: ["EMAIL_PASSWORD"] },
+    { document: "users/{providerId}/incomingBookings/{requestId}", region: "us-central1" },
     async (event) => {
         const beforeData = event.data?.before.data();
         const afterData = event.data?.after.data();
@@ -749,21 +749,25 @@ export const notifyUserOnAcceptance = onDocumentUpdated(
                 );
             }
 
-            // Also dispatch transactional email to customer
+            // Also dispatch transactional email to customer (best-effort, won't abort if email not configured)
             if (userData.email) {
-                const serviceTitle = Array.isArray(afterData.services)
-                    ? afterData.services.map((s: any) => s.subServiceName || s.serviceName).join(", ")
-                    : "Requested Service";
-                await sendPendingPaymentEmail(
-                    userData.email,
-                    userData.firstName || userData.name || "Customer",
-                    requestId,
-                    providerName,
-                    serviceTitle,
-                    afterData.totalAmount || 0,
-                    afterData.preferredDate || "Scheduled Date",
-                    afterData.preferredTime || "Scheduled Time"
-                );
+                try {
+                    const serviceTitle = Array.isArray(afterData.services)
+                        ? afterData.services.map((s: any) => s.subServiceName || s.serviceName).join(", ")
+                        : "Requested Service";
+                    await sendPendingPaymentEmail(
+                        userData.email,
+                        userData.firstName || userData.name || "Customer",
+                        requestId,
+                        providerName,
+                        serviceTitle,
+                        afterData.totalAmount || 0,
+                        afterData.preferredDate || "Scheduled Date",
+                        afterData.preferredTime || "Scheduled Time"
+                    );
+                } catch (emailErr) {
+                    logger.warn("⚠️ notifyUserOnAcceptance: email send failed (non-fatal):", emailErr);
+                }
             }
 
             const otherPendingSnapshot = await firestore
@@ -795,7 +799,7 @@ export const notifyUserOnAcceptance = onDocumentUpdated(
 // Solves multi-provider acceptance race condition via Firestore Transaction.
 // =============================================================================
 export const acceptServiceBooking = onCall(
-    { region: "us-central1", secrets: ["EMAIL_PASSWORD"] },
+    { region: "us-central1" },
     async (request) => {
         try {
             if (!request.auth) throw new Error("You must be authenticated to accept a booking");
@@ -896,19 +900,23 @@ export const acceptServiceBooking = onCall(
                 }
 
                 if (userData?.email) {
-                    const serviceTitle = Array.isArray(reqData.services)
-                        ? reqData.services.map((s: any) => s.subServiceName || s.serviceName).join(", ")
-                        : "Requested Service";
-                    await sendPendingPaymentEmail(
-                        userData.email,
-                        userData.firstName || userData.name || "Customer",
-                        requestId,
-                        providerName,
-                        serviceTitle,
-                        reqData.totalAmount || 0,
-                        reqData.preferredDate || "Scheduled Date",
-                        reqData.preferredTime || "Scheduled Time"
-                    );
+                    try {
+                        const serviceTitle = Array.isArray(reqData.services)
+                            ? reqData.services.map((s: any) => s.subServiceName || s.serviceName).join(", ")
+                            : "Requested Service";
+                        await sendPendingPaymentEmail(
+                            userData.email,
+                            userData.firstName || userData.name || "Customer",
+                            requestId,
+                            providerName,
+                            serviceTitle,
+                            reqData.totalAmount || 0,
+                            reqData.preferredDate || "Scheduled Date",
+                            reqData.preferredTime || "Scheduled Time"
+                        );
+                    } catch (emailErr) {
+                        logger.warn("⚠️ acceptServiceBooking: email send failed (non-fatal):", emailErr);
+                    }
                 }
             }
 
@@ -1039,7 +1047,7 @@ export const notifyUserNoProviders = onDocumentUpdated(
 // FUNCTION 5: Payment Timeout Enforcer
 // =============================================================================
 export const enforcePaymentTimeout = onSchedule(
-    { schedule: TIMING.SCHEDULER_PAYMENT, region: "us-central1", timeZone: "Africa/Lagos", secrets: ["EMAIL_PASSWORD"] },
+    { schedule: TIMING.SCHEDULER_PAYMENT, region: "us-central1", timeZone: "Africa/Lagos" },
     async () => {
         const now = Date.now();
 
@@ -1155,12 +1163,16 @@ async function sendPaymentReminder(userId: string, requestId: string, remainingT
     }
 
     if (userData.email) {
-        await sendPaymentReminderEmail(
-            userData.email,
-            userData.firstName || userData.name || "Customer",
-            requestId,
-            remainingText
-        );
+        try {
+            await sendPaymentReminderEmail(
+                userData.email,
+                userData.firstName || userData.name || "Customer",
+                requestId,
+                remainingText
+            );
+        } catch (emailErr) {
+            logger.warn("⚠️ sendPaymentReminder: email send failed (non-fatal):", emailErr);
+        }
     }
 }
 
@@ -4187,6 +4199,60 @@ export const onConsultationMessageCreated = onDocumentCreated(
     }
 );
 
+// =============================================================================
+// FUNCTION: Mint Stream Video token for a service booking audio call
+// Separate from getStreamVideoToken (consultation-only). Works for accepted
+// service bookings so the customer and provider can call each other.
+// =============================================================================
+export const getServiceCallToken = onCall(
+    { region: "us-central1", secrets: ["STREAM_API_KEY", "STREAM_API_SECRET"] },
+    async (request: any) => {
+        try {
+            if (!request.auth) throw new Error("User must be authenticated");
+            const userId = request.auth.uid;
+
+            const { requestId } = request.data || {};
+            if (!requestId) throw new Error("Missing requestId");
+
+            // Validate that the caller is the user or the accepted provider
+            const reqRef = firestore.collection("serviceRequests").doc(requestId);
+            const reqSnap = await reqRef.get();
+            if (!reqSnap.exists) throw new Error("Service request not found");
+            const req = reqSnap.data()!;
+
+            const isParticipant = userId === req.userId || userId === req.acceptedBy;
+            if (!isParticipant) throw new Error("You are not a participant in this service booking");
+
+            const apiKey = (process.env.STREAM_API_KEY || "").trim();
+            const apiSecret = (process.env.STREAM_API_SECRET || "").trim();
+            if (!apiKey || !apiSecret) throw new Error("Video calling is not configured");
+
+            const client = new StreamClient(apiKey, apiSecret);
+
+            // Display name for the Stream tile
+            const isCustomer = userId === req.userId;
+            const streamName = isCustomer
+                ? (req.userName || req.clientName || "Customer")
+                : (req.acceptedByName || "Specialist");
+
+            try {
+                await client.upsertUsers([{ id: userId, name: streamName, role: "user" }]);
+            } catch (e: any) {
+                logger.warn("⚠️ getServiceCallToken upsertUser failed (non-fatal):", e);
+            }
+
+            // 4-hour token — plenty for any service booking call
+            const token = client.generateUserToken({ user_id: userId, validity_in_seconds: 4 * 3600 });
+
+            logger.log(`✅ getServiceCallToken: minted token for ${userId} on request ${requestId}`);
+            return { success: true, apiKey, token, userId };
+        } catch (error: any) {
+            logger.error("❌ getServiceCallToken error:", error);
+            throw new Error(error?.message || "Could not start the service call");
+        }
+    }
+);
+
 /**
  * Mints a short-lived Stream Video user token for the signed-in client so they
  * can join the consultation call. The API secret never leaves the server; the
@@ -4195,6 +4261,7 @@ export const onConsultationMessageCreated = onDocumentCreated(
  * token can't outlive the paid window by much.
  */
 export const getStreamVideoToken = onCall(
+
     { region: "us-central1", secrets: ["STREAM_API_KEY", "STREAM_API_SECRET"] },
     async (request: any) => {
         try {
@@ -4403,7 +4470,6 @@ export const sendWelcomeEmail = onDocumentCreated(
     {
         document: "users/{userId}",
         region: "us-central1",
-        secrets: ["EMAIL_PASSWORD"]
     },
     async (event) => {
         const snapshot = event.data;

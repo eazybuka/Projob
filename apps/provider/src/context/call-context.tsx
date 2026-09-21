@@ -3,7 +3,7 @@ import { collection, query, where, onSnapshot } from "firebase/firestore";
 import { db } from "@/config/firebase";
 import { useAuth } from "@/context/auth-context";
 import { ringtoneManager } from "@/lib/audio-ringtone";
-import { OrderCallModal, type CallPeer } from "@/components/order/order-call-modal";
+import { ServiceCallScreen, type CallPeer } from "@/components/call/service-call-screen";
 
 interface ActiveCallData {
     orderId: string;
@@ -28,7 +28,7 @@ const CallContext = createContext<CallContextType | undefined>(undefined);
 
 export function CallProvider({ children }: { children: React.ReactNode }) {
     const { user } = useAuth();
-    const [modalOpen, setModalOpen] = useState(false);
+    const [callActive, setCallActive] = useState(false);
     const [isInitiator, setIsInitiator] = useState(false);
     const [activeOrderId, setActiveOrderId] = useState<string>("");
     const [activePeer, setActivePeer] = useState<CallPeer | null>(null);
@@ -75,12 +75,12 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
                             photo: data.callerPhoto || "",
                             role: "customer",
                         });
-                        setModalOpen(true);
+                        setCallActive(true);
                     }
-                } else if (!isInitiatorRef.current && modalOpen) {
+                } else if (!isInitiatorRef.current && callActive) {
                     // Document was deleted or status changed to ended by caller
                     ringtoneManager.stopAll();
-                    setModalOpen(false);
+                    setCallActive(false);
                     activeOrderIdRef.current = "";
                     setActiveOrderId("");
                     setActivePeer(null);
@@ -92,7 +92,7 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
         );
 
         return () => unsub();
-    }, [user?.uid, modalOpen]);
+    }, [user?.uid, callActive]);
 
     // 2. Start call initiator trigger
     const startCall = useCallback(
@@ -102,21 +102,19 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
             activeOrderIdRef.current = orderId;
             setActiveOrderId(orderId);
             setActivePeer(peer);
-            setModalOpen(true);
+            setCallActive(true);
         },
         []
     );
 
-    const handleModalOpenChange = useCallback((open: boolean) => {
-        setModalOpen(open);
-        if (!open) {
-            ringtoneManager.stopAll();
-            isInitiatorRef.current = false;
-            setIsInitiator(false);
-            activeOrderIdRef.current = "";
-            setActiveOrderId("");
-            setActivePeer(null);
-        }
+    const handleCallClose = useCallback(() => {
+        ringtoneManager.stopAll();
+        isInitiatorRef.current = false;
+        setIsInitiator(false);
+        activeOrderIdRef.current = "";
+        setActiveOrderId("");
+        setActivePeer(null);
+        setCallActive(false);
     }, []);
 
     const currentUserData = {
@@ -129,20 +127,19 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
         <CallContext.Provider
             value={{
                 startCall,
-                isCallActive: modalOpen,
+                isCallActive: callActive,
                 activeOrderId: activeOrderId || null,
             }}
         >
             {children}
 
-            {modalOpen && activeOrderId && activePeer && (
-                <OrderCallModal
+            {callActive && activeOrderId && activePeer && (
+                <ServiceCallScreen
                     orderId={activeOrderId}
                     currentUser={currentUserData}
                     peer={activePeer}
-                    open={modalOpen}
-                    onOpenChange={handleModalOpenChange}
                     isInitiator={isInitiator}
+                    onClose={handleCallClose}
                 />
             )}
         </CallContext.Provider>

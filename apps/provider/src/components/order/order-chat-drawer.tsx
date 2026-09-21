@@ -27,7 +27,7 @@ import {
     type Timestamp,
 } from "firebase/firestore";
 import { db } from "@/config/firebase.ts";
-import type { CallPeer } from "./order-call-modal.tsx";
+import type { CallPeer } from "@/components/call/service-call-screen";
 
 export interface OrderChatMessage {
     id: string;
