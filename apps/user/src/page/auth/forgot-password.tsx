@@ -1,133 +1,210 @@
-import { zodResolver } from "@hookform/resolvers/zod"
-import { useForm } from "react-hook-form"
-import { z } from "zod"
-import { FaEnvelope  } from "react-icons/fa6";
-import { Button } from "@/components/ui/button.tsx"
-import {useNavigate } from "react-router-dom";
-
+import { zodResolver } from "@hookform/resolvers/zod";
+import { useForm } from "react-hook-form";
+import { z } from "zod";
+import { FaEnvelope } from "react-icons/fa6";
+import { ArrowLeft, CheckCircle2, KeyRound, Sparkles, Mail } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { useNavigate, Link } from "react-router-dom";
 import {
     Form,
     FormControl,
     FormField,
     FormItem,
     FormMessage,
-    FormLabel
-} from "@/components/ui/form"
-import { Input } from "@/components/ui/input"
-import {toast} from "sonner";
-import {useState} from "react";
+    FormLabel,
+} from "@/components/ui/form";
+import { Input } from "@/components/ui/input";
+import { toast } from "sonner";
+import { useState } from "react";
 import { sendPasswordResetEmail } from "firebase/auth";
-import { auth } from "@/config/firebase.ts";
+import { auth } from "@/config/firebase";
+import { BrandLogo } from "@/components/auth/BrandLogo";
+import { BrandLoader } from "@/components/auth/BrandLoader";
+import { AuthVisualShowcase } from "@/components/auth/AuthVisualShowcase";
+
 const formSchema = z.object({
     email: z.string().email({
         message: "Please enter a valid email address.",
     }),
-})
+});
 
-function ForgotPasswordPage() {
+export function ForgotPasswordPage() {
+    const [loading, setLoading] = useState(false);
+    const [isSubmitted, setIsSubmitted] = useState(false);
+    const [submittedEmail, setSubmittedEmail] = useState("");
+    const navigate = useNavigate();
+
     const form = useForm<z.infer<typeof formSchema>>({
         resolver: zodResolver(formSchema),
         defaultValues: {
             email: "",
         },
-    })
-    const[loading , setLoading ]= useState(false)
-    const navigate = useNavigate();
+    });
+
     async function onSubmit(values: z.infer<typeof formSchema>) {
         try {
-            setLoading(true)
-            await sendPasswordResetEmail(auth, values.email)
-            toast.success('If an account exists for that email, a password reset link has been sent.')
-            navigate("/" , {replace:true})
-        }catch (e:any) {
-            // Don't reveal whether the email exists (auth/user-not-found) —
-            // show the same success message either way to avoid account
-            // enumeration via the forgot-password form.
-            if (e.code === 'auth/user-not-found') {
-                toast.success('If an account exists for that email, a password reset link has been sent.')
-                navigate("/" , {replace:true})
-            } else if (e.code === 'auth/invalid-email') {
-                toast.error('Please enter a valid email address.')
-            } else if (e.code === 'auth/too-many-requests') {
-                toast.error('Too many requests. Please try again later.')
+            setLoading(true);
+            await sendPasswordResetEmail(auth, values.email);
+            setSubmittedEmail(values.email);
+            setIsSubmitted(true);
+            toast.success("Password reset instructions sent!");
+        } catch (e: any) {
+            // Protect against email enumeration
+            if (e.code === "auth/user-not-found") {
+                setSubmittedEmail(values.email);
+                setIsSubmitted(true);
+                toast.success("If an account exists, a reset link has been dispatched.");
+            } else if (e.code === "auth/invalid-email") {
+                toast.error("Please enter a valid email address.");
+            } else if (e.code === "auth/too-many-requests") {
+                toast.error("Too many reset requests. Please wait a few minutes.");
             } else {
-                toast.error(e.message || 'Failed to send reset email')
+                toast.error(e.message || "Failed to send reset link.");
             }
-        }finally {
-            setLoading(false)
+        } finally {
+            setLoading(false);
         }
     }
 
     return (
-        <div className={'h-screen flex-row flex  p-2 w-full relative '}>
-            <div className={'flex-col flex gap-2 flex-1'}>
-
-
-                <Form {...form} >
-                    <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-4  pt-10  rounded-lg  w-full lg:w-[400px] "
-
+        <div className="min-h-screen w-full flex bg-[#FAFAFA]">
+            {/* Left Column: Interaction Area */}
+            <div className="flex-1 flex flex-col justify-between p-6 sm:p-10 lg:p-14 overflow-y-auto">
+                {/* Brand Header */}
+                <div className="flex items-center justify-between w-full max-w-md mx-auto">
+                    <BrandLogo variant="portal" size="md" onClick={() => navigate("/")} />
+                    <Link
+                        to="/"
+                        className="text-xs sm:text-sm font-semibold text-amber-700 hover:text-amber-900 transition-colors"
                     >
-                        <h1 className={'font-semibold text-gray-700 text-start text-2xl mb-20'}>Forgot Password ?</h1>
-                        <FormField
-                            disabled={loading}
-                            control={form.control}
-                            name={'email'}
-                            render={({ field }) => (
-                                <FormItem>
-                                    <FormLabel>Email</FormLabel>
+                        Back to sign in
+                    </Link>
+                </div>
 
-                                    <FormControl>
-                                        <Input placeholder="Email" {...field}
-                                               icon={<FaEnvelope/>}
-                                               type={'email'}
+                {/* Center Content Box */}
+                <div className="w-full max-w-md mx-auto my-auto py-8">
+                    {isSubmitted ? (
+                        /* Success View */
+                        <div className="space-y-6 text-center animate-in fade-in zoom-in-95 duration-300">
+                            <div className="mx-auto w-16 h-16 rounded-2xl bg-emerald-50 border border-emerald-200 flex items-center justify-center shadow-xs">
+                                <Mail className="w-8 h-8 text-emerald-600 animate-bounce" />
+                            </div>
 
-                                        />
+                            <div className="space-y-2">
+                                <h1 className="text-2xl font-extrabold tracking-tight text-gray-900">
+                                    Check your inbox
+                                </h1>
+                                <p className="text-sm text-gray-500 max-w-sm mx-auto leading-relaxed">
+                                    We sent password reset instructions to{" "}
+                                    <span className="font-semibold text-gray-900">{submittedEmail}</span>.
+                                    Follow the link in the email to set a new password.
+                                </p>
+                            </div>
 
+                            <div className="p-4 rounded-2xl bg-amber-50/70 border border-amber-200 text-xs text-amber-900 space-y-1 text-left">
+                                <p className="font-bold flex items-center gap-1.5">
+                                    <CheckCircle2 className="w-3.5 h-3.5 text-amber-600" />
+                                    Didn't receive the email?
+                                </p>
+                                <p className="text-amber-800">
+                                    Please check your Spam/Junk folder or wait up to 2 minutes. You can also request a new reset email below.
+                                </p>
+                            </div>
 
-                                    </FormControl>
+                            <div className="space-y-2 pt-2">
+                                <Button
+                                    type="button"
+                                    onClick={() => setIsSubmitted(false)}
+                                    variant="outline"
+                                    className="w-full h-11 border-gray-200 font-semibold rounded-xl hover:bg-gray-50 cursor-pointer"
+                                >
+                                    Resend to a different email
+                                </Button>
 
-                                    <FormMessage />
-                                </FormItem>
-                            )}
-                        />
-
-
-
-
-
-
-
-                        <Button type="submit"
-                                variant={'default'}
-                                className={'bg-[#FFDB58] w-full cursor-pointer '}
-                                disabled={loading}
-
-                        >{loading ?
-                            'loading..'
-                            : "Send Code"}</Button>
-
-                        <div className="flex justify-center">
-                            <Button variant={'link'} className={'cursor-pointer '} onClick={()=>{
-                                navigate('/')
-                            }}>
-                                Back to login
-                            </Button>
+                                <Button
+                                    type="button"
+                                    onClick={() => navigate("/")}
+                                    className="w-full h-11 bg-gradient-to-r from-[#FFDB58] via-amber-400 to-yellow-500 hover:brightness-105 text-gray-950 font-bold shadow-md shadow-amber-500/20 rounded-xl cursor-pointer"
+                                >
+                                    Return to Sign In
+                                </Button>
+                            </div>
                         </div>
-                    </form>
+                    ) : (
+                        /* Request Reset Form */
+                        <div className="space-y-6">
+                            <button
+                                type="button"
+                                onClick={() => navigate("/")}
+                                className="inline-flex items-center gap-1.5 text-xs sm:text-sm font-medium text-gray-500 hover:text-gray-900 transition-colors cursor-pointer group"
+                            >
+                                <ArrowLeft className="w-4 h-4 group-hover:-translate-x-0.5 transition-transform" />
+                                <span>Back to sign in</span>
+                            </button>
 
-                </Form>
+                            <div className="space-y-2">
+                                <div className="w-12 h-12 rounded-2xl bg-amber-100/70 border border-amber-200 flex items-center justify-center shadow-xs">
+                                    <KeyRound className="w-6 h-6 text-amber-700" />
+                                </div>
+                                <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-gray-900">
+                                    Forgot password?
+                                </h1>
+                                <p className="text-sm text-gray-500">
+                                    Enter your registered email address and we'll send you a link to reset your password.
+                                </p>
+                            </div>
 
+                            <Form {...form}>
+                                <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-4">
+                                    <FormField
+                                        control={form.control}
+                                        name="email"
+                                        render={({ field }) => (
+                                            <FormItem>
+                                                <FormLabel className="text-xs font-bold text-gray-700">Email Address</FormLabel>
+                                                <FormControl>
+                                                    <Input
+                                                        placeholder="name@example.com"
+                                                        type="email"
+                                                        autoComplete="email"
+                                                        disabled={loading}
+                                                        leftIcon={<FaEnvelope className="w-4 h-4 text-gray-400" />}
+                                                        className="h-11 rounded-xl border-gray-200 focus:border-amber-400 focus:ring-amber-300"
+                                                        {...field}
+                                                    />
+                                                </FormControl>
+                                                <FormMessage className="text-xs" />
+                                            </FormItem>
+                                        )}
+                                    />
 
+                                    <Button
+                                        type="submit"
+                                        disabled={loading}
+                                        className="w-full h-11 bg-gradient-to-r from-[#FFDB58] via-amber-400 to-yellow-500 hover:brightness-105 text-gray-950 font-bold shadow-md shadow-amber-500/20 rounded-xl transition-all cursor-pointer flex items-center justify-center gap-2"
+                                    >
+                                        {loading ? <BrandLoader size="sm" /> : "Send Reset Link"}
+                                    </Button>
+                                </form>
+                            </Form>
+                        </div>
+                    )}
+                </div>
+
+                {/* Footer */}
+                <div className="w-full max-w-md mx-auto flex items-center justify-between text-[11px] text-gray-400 border-t border-gray-100 pt-4">
+                    <span>© {new Date().getFullYear()} Projob Technologies</span>
+                    <span className="flex items-center gap-1 text-gray-500">
+                        <Sparkles className="w-3 h-3 text-amber-500" />
+                        Account Security
+                    </span>
+                </div>
             </div>
 
-
-            {/*picture*/}
-            <div className={'h-screen overflow-hidden hidden lg:block'}>
-                <img src={'https://placehold.co/600x700'} alt={'img'} className={'object-fit'}/>
-            </div>
+            {/* Right Column: Visual Showcase */}
+            <AuthVisualShowcase portalType="user" className="flex-1" />
         </div>
-    )
+    );
 }
-
 
 export default ForgotPasswordPage;

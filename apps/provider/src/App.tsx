@@ -12,6 +12,7 @@ import SignUpPage from "@/pages/auth/sign-up.tsx";
 import ForgotPasswordPage from "@/pages/auth/forgot-password.tsx";
 import './App.css'
 import { Toaster, toast } from "sonner";
+import { BrandLoader } from "@/components/auth/BrandLoader.tsx";
 import { SidebarProvider, useSidebar } from "@/components/ui/sidebar.tsx";
 import { AppSidebar } from "@/components/ui/app-sidebar.tsx";
 import { Suspense, useEffect, useState } from "react";
@@ -352,8 +353,8 @@ function App() {
         <>
             <Toaster />
             <Suspense fallback={
-                <div className="flex h-screen justify-center items-center">
-                    <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-gray-900"></div>
+                <div className="flex h-screen justify-center items-center bg-[#FAFAFA]">
+                    <BrandLoader size="lg" message="Loading Provider Portal..." />
                 </div>
             }>
                 <Router>

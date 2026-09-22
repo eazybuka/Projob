@@ -10,6 +10,7 @@ import SignIn from "@/page/auth/sign-in.tsx";
 import SignUp from "@/page/auth/sign-up.tsx";
 import ForgotPassword from "@/page/auth/forgot-password.tsx";
 import { Toaster } from "@/components/ui/sonner.tsx";
+import { BrandLoader } from "@/components/auth/BrandLoader.tsx";
 import { SidebarProvider, useSidebar } from "@/components/ui/sidebar.tsx";
 import { AppSidebar } from "@/components/ui/app-sidebar.tsx";
 import { lazy, Suspense } from "react";
@@ -365,8 +366,8 @@ function App() {
         <>
             <Toaster />
             <Suspense fallback={
-                <div className="flex h-screen justify-center items-center">
-                    <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-gray-900"></div>
+                <div className="flex h-screen justify-center items-center bg-[#FAFAFA]">
+                    <BrandLoader size="lg" message="Loading Projob Portal..." />
                 </div>
             }>
                 <CartProvider>

@@ -1,44 +1,43 @@
-import { zodResolver } from "@hookform/resolvers/zod"
-import { useForm } from "react-hook-form"
-import { z } from "zod"
-import {FaEnvelope, FaEyeSlash, FaRegUser} from "react-icons/fa6";
-import { Button } from "../../components/ui/button.tsx"
+import { zodResolver } from "@hookform/resolvers/zod";
+import { useForm } from "react-hook-form";
+import { z } from "zod";
+import { FaEnvelope, FaRegUser } from "react-icons/fa6";
+import { Eye, EyeOff, Lock, Sparkles, ArrowRight, ShieldCheck } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import { Link, useNavigate } from "react-router-dom";
-import { Label } from "@/components/ui/label"
-import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
+import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import {
     Form,
     FormControl,
     FormField,
     FormItem,
     FormMessage,
-    FormLabel
-} from "../../components/ui/form"
-import { Input } from "../../components/ui/input"
-import PhoneInput from "react-phone-number-input"
-import { isValidPhoneNumber } from "libphonenumber-js"
-import "react-phone-number-input/style.css"
+    FormLabel,
+} from "@/components/ui/form";
+import { Input } from "@/components/ui/input";
+import PhoneInput from "react-phone-number-input";
+import { isValidPhoneNumber } from "libphonenumber-js";
+import "react-phone-number-input/style.css";
 import { toast } from "sonner";
 import { useState, useEffect, useRef } from "react";
-import { auth, functions } from "@/config/firebase.ts";
-import { getAccuratePosition } from "@/lib/geolocation.ts";
+import { auth, functions } from "@/config/firebase";
 import {
     RecaptchaVerifier,
     signInWithPhoneNumber,
     updateProfile,
     EmailAuthProvider,
-    linkWithCredential
+    linkWithCredential,
+    GoogleAuthProvider,
+    signInWithPopup,
 } from "firebase/auth";
 import { httpsCallable } from "firebase/functions";
-import {
-    Dialog,
-    DialogContent,
-    DialogDescription,
-    DialogFooter,
-    DialogHeader,
-    DialogTitle,
-} from "@/components/ui/dialog";
-import { MapPin, Bell, AlertCircle } from "lucide-react";
+import { getAccuratePosition } from "@/lib/geolocation";
+import { BrandLogo } from "@/components/auth/BrandLogo";
+import { BrandLoader } from "@/components/auth/BrandLoader";
+import { AuthVisualShowcase } from "@/components/auth/AuthVisualShowcase";
+import { OtpVerificationScreen } from "@/components/auth/OtpVerificationScreen";
+import { PermissionsScreen } from "@/components/auth/PermissionsScreen";
+import { PasswordStrengthMeter } from "@/components/auth/PasswordStrengthMeter";
 
 const formSchema = z.object({
     first_name: z.string().min(2, {
@@ -62,89 +61,120 @@ const formSchema = z.object({
     }),
     referral_code: z.string().optional(),
 }).refine((data) => data.password === data.confirm_password, {
-    message: "Passwords don't match",
+    message: "Passwords do not match.",
     path: ["confirm_password"],
 });
 
-function SignUpPage() {
-    const form = useForm<z.infer<typeof formSchema>>({
-        resolver: zodResolver(formSchema),
-        defaultValues: {
-            email: "",
-            password: "",
-            first_name: '',
-            last_name: '',
-            confirm_password: '',
-            gender: undefined,
-            referral_code: '',
-            phone_number: ''
-        },
-    })
+export function SignUpPage() {
+    const navigate = useNavigate();
 
+    // Steps: 1: Provider Details -> 2: Phone Verification Screen -> 3: Permissions
+    const [step, setStep] = useState<1 | 2 | 3>(1);
     const [loading, setLoading] = useState(false);
-    const [showOTPModal, setShowOTPModal] = useState(false);
-    const [showPermissionsModal, setShowPermissionsModal] = useState(false);
-    const [otp, setOtp] = useState("");
+    const [loadingMessage, setLoadingMessage] = useState("");
+    const [showPassword, setShowPassword] = useState(false);
+    const [showConfirmPassword, setShowConfirmPassword] = useState(false);
+
+    // Form & Auth state
     const [confirmationResult, setConfirmationResult] = useState<any>(null);
     const [formData, setFormData] = useState<any>(null);
+    const [verifiedUser, setVerifiedUser] = useState<any>(null);
     const recaptchaVerifierRef = useRef<RecaptchaVerifier | null>(null);
+
+    // Permissions state
     const [locationGranted, setLocationGranted] = useState(false);
     const [notificationGranted, setNotificationGranted] = useState(false);
     const [permissionError, setPermissionError] = useState("");
     const [isMobile, setIsMobile] = useState(false);
     const [isIOS, setIsIOS] = useState(false);
     const [showManualInstructions, setShowManualInstructions] = useState(false);
-    const navigate = useNavigate();
 
-    // Detect device type on mount
+    const form = useForm<z.infer<typeof formSchema>>({
+        resolver: zodResolver(formSchema),
+        defaultValues: {
+            first_name: "",
+            last_name: "",
+            email: "",
+            gender: undefined,
+            phone_number: "",
+            password: "",
+            confirm_password: "",
+            referral_code: "",
+        },
+    });
+
+    const watchedPassword = form.watch("password");
+
     useEffect(() => {
         const userAgent = navigator.userAgent || navigator.vendor || (window as any).opera;
         const mobile = /android|webos|iphone|ipad|ipod|blackberry|iemobile|opera mini/i.test(userAgent.toLowerCase());
         const ios = /iPad|iPhone|iPod/.test(userAgent) && !(window as any).MSStream;
-
         setIsMobile(mobile);
         setIsIOS(ios);
     }, []);
 
-    // Initialize reCAPTCHA. Invisible reCAPTCHA tokens are single-use, so a
-    // stale verifier reused across attempts (e.g. after correcting the phone
-    // number and resubmitting) silently fails to send a second OTP. Always
-    // tear down any previous verifier and mint a fresh one per attempt.
     const setupRecaptcha = () => {
         if (recaptchaVerifierRef.current) {
             recaptchaVerifierRef.current.clear();
             recaptchaVerifierRef.current = null;
         }
-        const verifier = new RecaptchaVerifier(auth, 'recaptcha-container', {
-            size: 'invisible',
+        const verifier = new RecaptchaVerifier(auth, "recaptcha-container", {
+            size: "invisible",
             callback: () => {
                 console.log("reCAPTCHA solved");
             },
-            'expired-callback': () => {
+            "expired-callback": () => {
                 toast.error("reCAPTCHA expired. Please try again.");
-            }
+            },
         });
         recaptchaVerifierRef.current = verifier;
         return verifier;
     };
 
-    async function onSubmit(values: z.infer<typeof formSchema>) {
+    const handleGoogleSignUp = async () => {
+        try {
+            setLoading(true);
+            setLoadingMessage("Connecting with Google...");
+
+            const provider = new GoogleAuthProvider();
+            const result = await signInWithPopup(auth, provider);
+
+            if (result.user) {
+                const nameParts = (result.user.displayName || "").split(" ");
+                const firstName = nameParts[0] || "";
+                const lastName = nameParts.slice(1).join(" ") || "";
+
+                if (firstName) form.setValue("first_name", firstName);
+                if (lastName) form.setValue("last_name", lastName);
+                if (result.user.email) form.setValue("email", result.user.email);
+
+                toast.success("Google account linked! Please complete your phone verification below.");
+            }
+        } catch (e: any) {
+            console.error("Google sign up error:", e);
+            if (e.code !== "auth/popup-closed-by-user") {
+                toast.error(e.message || "Could not connect Google account.");
+            }
+        } finally {
+            setLoading(false);
+            setLoadingMessage("");
+        }
+    };
+
+    // Step 1: Submit Details & Send SMS OTP
+    async function onSubmitDetails(values: z.infer<typeof formSchema>) {
         try {
             setLoading(true);
             setFormData(values);
+            setLoadingMessage("Verifying provider contact availability...");
 
             const phoneNumber = values.phone_number;
 
-            // Check whether this phone number or email is already registered
-            // BEFORE requesting an OTP. signInWithPhoneNumber does not error on
-            // an already-registered number (it silently re-authenticates into
-            // that account), so without this pre-check a repeat signup would
-            // proceed straight through to overwriting the existing profile.
-            toast.info("Checking your details...");
             const checkAvailability = httpsCallable<
                 { phoneNumber: string; email: string },
                 { phoneTaken: boolean; emailTaken: boolean }
-            >(functions, 'checkContactAvailability');
+            >(functions, "checkContactAvailability");
+
             const { data: availability } = await checkAvailability({
                 phoneNumber,
                 email: values.email,
@@ -159,702 +189,561 @@ function SignUpPage() {
                 return;
             }
 
-            toast.info("Initializing phone verification...");
+            setLoadingMessage("Sending 6-digit SMS verification code...");
 
-            // Setup and show reCAPTCHA
             const verifier = setupRecaptcha();
-
-            // Send OTP
             const confirmation = await signInWithPhoneNumber(auth, phoneNumber, verifier);
             setConfirmationResult(confirmation);
-            setShowOTPModal(true);
 
-            toast.success("OTP sent to your phone number!");
+            setStep(2);
+            toast.success("SMS verification code sent!");
         } catch (e: any) {
-            console.error("Error sending OTP:", e);
-
-            if (e.code === 'auth/invalid-phone-number') {
-                toast.error("Invalid phone number format");
-            } else if (e.code === 'auth/too-many-requests') {
-                toast.error("Too many requests. Please try again later.");
+            console.error("Error initiating phone verification:", e);
+            if (e.code === "auth/invalid-phone-number") {
+                toast.error("Invalid phone number format.");
+            } else if (e.code === "auth/too-many-requests") {
+                toast.error("Too many requests. Please wait a few minutes and try again.");
             } else {
-                toast.error(e.message || "Failed to send OTP");
+                toast.error(e.message || "Failed to send verification SMS.");
             }
         } finally {
             setLoading(false);
+            setLoadingMessage("");
         }
     }
 
-    async function verifyOTP() {
-        if (!otp || otp.length < 6) {
-            toast.error("Please enter a valid 6-digit OTP");
+    // Step 2: Verify Phone OTP
+    async function handleVerifyOtp(otpCode: string) {
+        if (!otpCode || otpCode.length !== 6) {
+            toast.error("Please enter a valid 6-digit code.");
             return;
         }
 
         try {
             setLoading(true);
+            setLoadingMessage("Confirming phone verification...");
 
-            // Verify the OTP
-            const result = await confirmationResult.confirm(otp);
+            const result = await confirmationResult.confirm(otpCode);
             const user = result.user;
 
-            // Update user profile with name
             await updateProfile(user, {
-                displayName: `${formData.first_name} ${formData.last_name}`
+                displayName: `${formData.first_name} ${formData.last_name}`,
             });
 
-            toast.success("Phone number verified successfully!");
+            setVerifiedUser(user);
+            toast.success("Phone verified successfully! 🎉");
 
-            // Close OTP modal and open permissions modal
-            setShowOTPModal(false);
-            setShowPermissionsModal(true);
-
+            setStep(3);
         } catch (e: any) {
             console.error("Error verifying OTP:", e);
-
-            if (e.code === 'auth/invalid-verification-code') {
-                toast.error("Invalid OTP. Please try again.");
-            } else if (e.code === 'auth/code-expired') {
-                toast.error("OTP expired. Please request a new one.");
-                setShowOTPModal(false);
+            if (e.code === "auth/invalid-verification-code") {
+                toast.error("Invalid code. Please check and retry.");
+            } else if (e.code === "auth/code-expired") {
+                toast.error("Verification code expired. Please request a new one.");
             } else {
-                toast.error(e.message || "Failed to verify OTP");
+                toast.error(e.message || "Failed to verify phone number.");
             }
         } finally {
             setLoading(false);
+            setLoadingMessage("");
         }
     }
 
-    const requestLocationPermission = async () => {
+    const handleResendOtp = async () => {
+        if (!formData?.phone_number) return;
         try {
-            if (!navigator.geolocation) {
-                setPermissionError('Geolocation is not supported by your browser');
-                return false;
+            setLoading(true);
+            setLoadingMessage("Sending fresh verification code...");
+            const verifier = setupRecaptcha();
+            const confirmation = await signInWithPhoneNumber(auth, formData.phone_number, verifier);
+            setConfirmationResult(confirmation);
+            toast.success("New 6-digit code sent!");
+        } catch (e: any) {
+            console.error("Error resending OTP:", e);
+            toast.error("Could not resend code. Please try again later.");
+        } finally {
+            setLoading(false);
+            setLoadingMessage("");
+        }
+    };
+
+    // Step 3: Permissions
+    const handleEnablePermissions = async () => {
+        try {
+            setLoading(true);
+            setPermissionError("");
+
+            let locSuccess = false;
+            if (navigator.geolocation) {
+                locSuccess = await new Promise((resolve) => {
+                    navigator.geolocation.getCurrentPosition(
+                        () => resolve(true),
+                        () => resolve(false),
+                        { enableHighAccuracy: true, timeout: 8000 }
+                    );
+                });
+            }
+            setLocationGranted(locSuccess);
+
+            let notifSuccess = false;
+            if ("Notification" in window) {
+                const permission = await Notification.requestPermission();
+                notifSuccess = permission === "granted";
+            }
+            setNotificationGranted(notifSuccess);
+
+            if (!locSuccess || !notifSuccess) {
+                setShowManualInstructions(true);
+                setPermissionError("Both location and notifications are required for provider dispatches.");
+            }
+        } catch (err: any) {
+            console.error("Permissions error:", err);
+            setPermissionError("Error enabling permissions. Please check device settings.");
+        } finally {
+            setLoading(false);
+        }
+    };
+
+    // Complete Registration for Provider
+    const handleCompleteRegistration = async () => {
+        if (!locationGranted || !notificationGranted) {
+            toast.error("Please grant both location and notification permissions to continue.");
+            return;
+        }
+
+        try {
+            setLoading(true);
+            setLoadingMessage("Setting up your provider profile...");
+
+            const position = await getAccuratePosition();
+            const locationData = {
+                latitude: position.latitude,
+                longitude: position.longitude,
+                accuracy: position.accuracy,
+            };
+
+            const user = verifiedUser || auth.currentUser;
+            if (!user) {
+                throw new Error("No verified user found. Please restart signup.");
             }
 
-            // Check if permissions API is available (not available on iOS)
-            if ('permissions' in navigator) {
-                try {
-                    const permissionStatus = await navigator.permissions.query({ name: 'geolocation' as PermissionName });
-
-                    if (permissionStatus.state === 'granted') {
-                        setLocationGranted(true);
-                        setPermissionError('');
-                        return true;
-                    } else if (permissionStatus.state === 'denied') {
-                        setShowManualInstructions(true);
-                        setPermissionError('Location permission was denied. Please enable it in your browser/device settings.');
-                        return false;
-                    }
-                } catch (err) {
-                    console.log('Permissions API not fully supported, falling back to direct request');
+            const credential = EmailAuthProvider.credential(formData.email, formData.password);
+            try {
+                await linkWithCredential(user, credential);
+            } catch (linkErr: any) {
+                if (linkErr.code !== "auth/provider-already-linked") {
+                    console.warn("Credential link notice:", linkErr);
                 }
             }
 
-            // Request location directly (works on all platforms)
-            return new Promise((resolve) => {
-                const timeoutId = setTimeout(() => {
-                    console.log('Location request timed out');
-                    if (isMobile) {
-                        setShowManualInstructions(true);
-                        setPermissionError('Location request timed out. Please enable location in your device settings and try again.');
-                    }
-                    resolve(false);
-                }, 10000); // 10 second timeout
-
-                navigator.geolocation.getCurrentPosition(
-                    (position) => {
-                        clearTimeout(timeoutId);
-                        console.log('Location granted:', position.coords);
-                        setLocationGranted(true);
-                        setPermissionError('');
-                        resolve(true);
-                    },
-                    (error) => {
-                        clearTimeout(timeoutId);
-                        console.error('Location error:', error);
-
-                        let errorMessage = 'Location permission denied.';
-
-                        switch(error.code) {
-                            case error.PERMISSION_DENIED:
-                                setShowManualInstructions(true);
-                                errorMessage = isMobile
-                                    ? 'Location permission denied. Please enable it in your device settings.'
-                                    : 'Location permission denied. Please enable it in your browser settings.';
-                                break;
-                            case error.POSITION_UNAVAILABLE:
-                                errorMessage = 'Location information is unavailable. Please check your device settings.';
-                                break;
-                            case error.TIMEOUT:
-                                errorMessage = 'Location request timed out. Please try again.';
-                                break;
-                        }
-
-                        setPermissionError(errorMessage);
-                        resolve(false);
-                    },
-                    {
-                        enableHighAccuracy: true,
-                        timeout: 10000,
-                        maximumAge: 0
-                    }
-                );
-            });
-        } catch (err) {
-            console.error('Error requesting location:', err);
-            setPermissionError('Failed to request location permission');
-            return false;
-        }
-    };
-
-    const requestNotificationPermission = async () => {
-        try {
-            if (!('Notification' in window)) {
-                setPermissionError('Notifications are not supported by your browser');
-                return false;
-            }
-
-            // Check current permission state
-            const currentPermission = Notification.permission;
-
-            if (currentPermission === 'granted') {
-                setNotificationGranted(true);
-                setPermissionError('');
-                return true;
-            }
-
-            if (currentPermission === 'denied') {
-                setShowManualInstructions(true);
-                setPermissionError(isMobile
-                    ? 'Notification permission was denied. Please enable it in your device settings.'
-                    : 'Notification permission was denied. Please enable it in your browser settings.');
-                return false;
-            }
-
-            // Request notification permission
-            const permission = await Notification.requestPermission();
-
-            if (permission === 'granted') {
-                setNotificationGranted(true);
-                setPermissionError('');
-                return true;
-            } else {
-                setShowManualInstructions(true);
-                setPermissionError(isMobile
-                    ? 'Notification permission denied. Please enable it in your device settings.'
-                    : 'Notification permission denied. Please enable it in your browser settings.');
-                return false;
-            }
-        } catch (err) {
-            console.error('Error requesting notification:', err);
-            setPermissionError('Failed to request notification permission');
-            return false;
-        }
-    };
-
-    const handleEnablePermissions = async () => {
-        setLoading(true);
-        setPermissionError('');
-        setShowManualInstructions(false);
-
-        const locationResult = await requestLocationPermission();
-        const notificationResult = await requestNotificationPermission();
-
-        setLoading(false);
-
-        if (!locationResult || !notificationResult) {
-            if (!locationResult && !notificationResult) {
-                setPermissionError('Both location and notifications must be enabled to continue');
-            } else if (!locationResult) {
-                setPermissionError('Location must be enabled to continue');
-            } else {
-                setPermissionError('Notifications must be enabled to continue');
-            }
-        }
-    };
-
-    // Add this interface at the top
-    interface LocationData {
-        latitude: number;
-        longitude: number;
-        accuracy: number;
-    }
-
-// Update the handleCompleteSignup function
-    async function handleCompleteSignup() {
-        if (!locationGranted || !notificationGranted) {
-            toast.error("Both location and notifications must be enabled to continue");
-            setPermissionError("Both location and notifications must be enabled to continue");
-            return;
-        }
-
-        try {
-            setLoading(true);
-
-            // Capture current location coordinates.
-            // Let the GPS converge and keep the most accurate reading, and reject
-            // a fix worse than 5km (Wi-Fi/cell/IP estimates that can be many km
-            // off) so we never store a wildly wrong provider location — that is
-            // what makes a provider appear far from a client who is actually near.
-            toast.info("Getting your location...");
-            const best = await getAccuratePosition({ desiredAccuracyM: 50, timeoutMs: 15000, maxAcceptableM: 5000 });
-
-            const locationData: LocationData = {
-                latitude: best.latitude,
-                longitude: best.longitude,
-                accuracy: best.accuracy
-            };
-
-            // Get the current user (already authenticated via phone)
-            const user = auth.currentUser;
-            if (!user) {
-                throw new Error("No authenticated user found");
-            }
-
-            // Link email/password credentials to the phone account
-            toast.info("Linking email and password to your account...");
-            const credential = EmailAuthProvider.credential(
-                formData.email,
-                formData.password
-            );
-
-            await linkWithCredential(user, credential);
-
-            // phone_number is already a validated E.164 string from PhoneInput
-            const phoneNumber = formData.phone_number;
-
-            // Create user collections in Firestore with location
-            toast.info("Setting up your account...");
-            const createCollections = httpsCallable(functions, 'createUserCollections');
+            setLoadingMessage("Creating your provider account...");
+            const createCollections = httpsCallable(functions, "createUserCollections");
             await createCollections({
                 firstName: formData.first_name,
                 lastName: formData.last_name,
                 email: formData.email,
-                phoneNumber: phoneNumber,
+                phoneNumber: formData.phone_number,
                 gender: formData.gender || null,
                 referralCode: formData.referral_code || null,
-                location: locationData, // Pass location data
+                location: locationData,
                 locationEnabled: locationGranted,
                 notificationsEnabled: notificationGranted,
-                role: "provider"
+                role: "provider",
             });
 
-            toast.success("Account created successfully! Welcome to Easy Buka 🎉");
-
-            // Close permissions modal
-            setShowPermissionsModal(false);
-
-            // Navigate to dashboard
+            toast.success("Provider account created successfully! Welcome to Projob 🎉");
             setTimeout(() => {
                 navigate("/dashboard", { replace: true });
-            }, 1500);
-
+            }, 800);
         } catch (e: any) {
             console.error("Error completing signup:", e);
-
-            // Handle location-specific errors
-            if (e instanceof GeolocationPositionError) {
-                toast.error("Failed to get your location. Please ensure location services are enabled.");
-                setPermissionError("Failed to get your location. Please try again.");
-                return;
-            }
-
-            // Handle specific auth errors
-            if (e.code === 'auth/email-already-in-use') {
-                toast.error("This email is already registered. Please use a different email or sign in.");
-            } else if (e.code === 'auth/weak-password') {
-                toast.error("Password is too weak. Please use a stronger password.");
-            } else if (e.code === 'auth/invalid-email') {
-                toast.error("Invalid email address.");
-            } else if (e.code === 'auth/provider-already-linked') {
-                toast.error("This email is already linked to another account.");
-            } else if (e.code === 'functions/unauthenticated') {
-                toast.error("Authentication error. Please try signing up again.");
-            } else if (e.code === 'functions/already-exists') {
+            if (e.code === "auth/email-already-in-use") {
+                toast.error("This email is already registered. Please sign in instead.");
+            } else if (e.code === "functions/already-exists") {
                 toast.error("An account already exists for this phone number. Please sign in instead.");
-            } else if (e.code === 'functions/failed-precondition') {
-                toast.error("Please ensure location and notifications are enabled.");
-            } else if (e.code === 'functions/invalid-argument') {
-                toast.error("Invalid location data. Please try again.");
             } else {
-                toast.error(e.message || "Failed to complete registration");
+                toast.error(e.message || "Failed to complete provider registration.");
             }
         } finally {
             setLoading(false);
+            setLoadingMessage("");
         }
-    }
+    };
 
     return (
-        <>
-            <div className={'h-screen flex-row flex w-full relative overflow-hidden px-2'}>
-                <div className={'flex-col flex flex-1 h-full overflow-y-auto scrollbar-hide py-4 px-4 justify-between'}>
-                    <div className={'flex-1 flex flex-col justify-center'}>
-                        <Form {...form}>
-                            <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-4 rounded-lg w-full lg:w-[400px]">
-                                <h1 className={'font-semibold text-gray-700 text-start text-2xl'}>Sign up</h1>
-                                <h2 className={'mb-10 text-start'}>Sign up to provide your services.</h2>
-
-                                {/* First Name */}
-                                <FormField
-                                    disabled={loading}
-                                    control={form.control}
-                                    name={'first_name'}
-                                    render={({ field }) => (
-                                        <FormItem>
-                                            <FormLabel>First Name</FormLabel>
-                                            <FormControl>
-                                                <Input placeholder="Input first name" {...field}
-                                                       icon={<FaRegUser />} />
-                                            </FormControl>
-                                            <FormMessage />
-                                        </FormItem>
-                                    )}
-                                />
-
-                                {/* Last Name */}
-                                <FormField
-                                    disabled={loading}
-                                    control={form.control}
-                                    name={'last_name'}
-                                    render={({ field }) => (
-                                        <FormItem>
-                                            <FormLabel>Last Name</FormLabel>
-                                            <FormControl>
-                                                <Input placeholder="Input last name" {...field}
-                                                       icon={<FaRegUser />} />
-                                            </FormControl>
-                                            <FormMessage />
-                                        </FormItem>
-                                    )}
-                                />
-
-                                {/* Email */}
-                                <FormField
-                                    disabled={loading}
-                                    control={form.control}
-                                    name={'email'}
-                                    render={({ field }) => (
-                                        <FormItem>
-                                            <FormLabel>Email</FormLabel>
-                                            <FormControl>
-                                                <Input placeholder="Input email" {...field}
-                                                       icon={<FaEnvelope />}
-                                                       type={'email'} />
-                                            </FormControl>
-                                            <FormMessage />
-                                        </FormItem>
-                                    )}
-                                />
-
-                                {/* Gender */}
-                                <FormField
-                                    disabled={loading}
-                                    control={form.control}
-                                    name={'gender'}
-                                    render={({ field }) => (
-                                        <FormItem>
-                                            <FormControl>
-                                                <>
-                                                    <Label className={'mb-4'}>Gender</Label>
-                                                    <RadioGroup defaultValue=" " className={'flex'}
-                                                                onValueChange={field.onChange}
-                                                                value={field.value}>
-                                                        <div className="flex items-center space-x-2">
-                                                            <RadioGroupItem value="Male" id="Male" />
-                                                            <Label>Male</Label>
-                                                        </div>
-                                                        <div className="flex items-center space-x-2">
-                                                            <RadioGroupItem value="Female" id="Female" />
-                                                            <Label>Female</Label>
-                                                        </div>
-                                                    </RadioGroup>
-                                                </>
-                                            </FormControl>
-                                            <FormMessage />
-                                        </FormItem>
-                                    )}
-                                />
-
-                                {/* Phone Number */}
-                                <FormField
-                                    disabled={loading}
-                                    control={form.control}
-                                    name={'phone_number'}
-                                    render={({ field }) => (
-                                        <FormItem>
-                                            <FormLabel>Phone Number</FormLabel>
-                                            <FormControl>
-                                                <PhoneInput
-                                                    international
-                                                    defaultCountry="NG"
-                                                    disabled={loading}
-                                                    placeholder="Enter phone number"
-                                                    value={field.value}
-                                                    onChange={field.onChange}
-                                                    className="phone-input flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-base shadow-xs outline-none"
-                                                />
-                                            </FormControl>
-                                            <FormMessage />
-                                        </FormItem>
-                                    )}
-                                />
-
-                                {/* Password */}
-                                <FormField
-                                    disabled={loading}
-                                    control={form.control}
-                                    name="password"
-                                    render={({ field }) => (
-                                        <FormItem>
-                                            <FormLabel>Password</FormLabel>
-                                            <FormControl>
-                                                <Input placeholder="******" {...field}
-                                                       icon={<FaEyeSlash />}
-                                                       type={'password'} />
-                                            </FormControl>
-                                            <FormMessage />
-                                        </FormItem>
-                                    )}
-                                />
-
-                                {/* Confirm Password */}
-                                <FormField
-                                    disabled={loading}
-                                    control={form.control}
-                                    name="confirm_password"
-                                    render={({ field }) => (
-                                        <FormItem>
-                                            <FormLabel>Confirm Password</FormLabel>
-                                            <FormControl>
-                                                <Input placeholder="*****" {...field}
-                                                       icon={<FaEyeSlash />}
-                                                       type={'password'} />
-                                            </FormControl>
-                                            <FormMessage />
-                                        </FormItem>
-                                    )}
-                                />
-
-                                {/* Referral Code */}
-                                <FormField
-                                    disabled={loading}
-                                    control={form.control}
-                                    name="referral_code"
-                                    render={({ field }) => (
-                                        <FormItem>
-                                            <FormLabel>Referral Code (Optional)</FormLabel>
-                                            <FormControl>
-                                                <Input placeholder="Input referral code" {...field} />
-                                            </FormControl>
-                                            <FormMessage />
-                                        </FormItem>
-                                    )}
-                                />
-
-                                {/* Invisible reCAPTCHA Container */}
-                                <div id="recaptcha-container"></div>
-
-                                <Button type="submit"
-                                        variant={'default'}
-                                        className={'bg-[#FFDB58] w-full cursor-pointer hover:bg-[#ffd13d]'}
-                                        disabled={loading}>
-                                    {loading ? 'Sending OTP...' : "Sign up"}
-                                </Button>
-                            </form>
-                        </Form>
-                    </div>
-
-                    <div className={'flex justify-start mt-4'}>
-                        <h2>Already have an account? <Link to={'/'} className={'text-[#FFDB58] font-bold cursor-pointer'}>Login</Link></h2>
-                    </div>
+        <div className="min-h-screen w-full flex bg-[#FAFAFA]">
+            {/* Left Column: Form & Steps */}
+            <div className="flex-1 flex flex-col justify-between p-6 sm:p-10 lg:p-14 overflow-y-auto">
+                <div className="flex items-center justify-between w-full max-w-md mx-auto">
+                    <BrandLogo variant="provider" size="md" onClick={() => navigate("/")} />
+                    <Link
+                        to="/"
+                        className="text-xs sm:text-sm font-semibold text-amber-700 hover:text-amber-900 transition-colors"
+                    >
+                        Sign in instead
+                    </Link>
                 </div>
 
-                {/* Picture */}
-                <div className={'h-full overflow-hidden hidden lg:block flex-1'}>
-                    <img src={'https://placehold.co/600x900'} alt={'img'}
-                         className={'object-cover w-full h-full'} />
+                <div className="w-full max-w-md mx-auto my-auto py-6">
+                    {/* Step indicator */}
+                    <div className="flex items-center justify-center gap-2 mb-6">
+                        <div
+                            className={`h-1.5 rounded-full transition-all duration-300 ${
+                                step === 1 ? "w-8 bg-amber-500" : "w-4 bg-emerald-500"
+                            }`}
+                        />
+                        <div
+                            className={`h-1.5 rounded-full transition-all duration-300 ${
+                                step === 2
+                                    ? "w-8 bg-amber-500"
+                                    : step > 2
+                                    ? "w-4 bg-emerald-500"
+                                    : "w-4 bg-gray-200"
+                            }`}
+                        />
+                        <div
+                            className={`h-1.5 rounded-full transition-all duration-300 ${
+                                step === 3 ? "w-8 bg-amber-500" : "w-4 bg-gray-200"
+                            }`}
+                        />
+                    </div>
+
+                    {step === 2 ? (
+                        <OtpVerificationScreen
+                            phoneNumber={formData?.phone_number || ""}
+                            onVerify={handleVerifyOtp}
+                            onResend={handleResendOtp}
+                            onChangeNumber={() => setStep(1)}
+                            loading={loading}
+                            title="Confirm Provider Phone"
+                            description="We sent a 6-digit verification code to confirm this phone number is active for direct job requests."
+                        />
+                    ) : step === 3 ? (
+                        <PermissionsScreen
+                            locationGranted={locationGranted}
+                            notificationGranted={notificationGranted}
+                            loading={loading}
+                            permissionError={permissionError}
+                            showManualInstructions={showManualInstructions}
+                            isIOS={isIOS}
+                            isMobile={isMobile}
+                            onEnablePermissions={handleEnablePermissions}
+                            onContinue={handleCompleteRegistration}
+                        />
+                    ) : (
+                        <div className="space-y-6">
+                            <div className="space-y-1">
+                                <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-gray-900">
+                                    Join as a Provider
+                                </h1>
+                                <p className="text-sm text-gray-500">
+                                    Start accepting bookings, manage appointments, and get direct bank payouts.
+                                </p>
+                            </div>
+
+                            <Button
+                                type="button"
+                                variant="outline"
+                                onClick={handleGoogleSignUp}
+                                disabled={loading}
+                                className="w-full h-11 border-gray-200 hover:bg-gray-50 text-gray-700 font-semibold rounded-xl flex items-center justify-center gap-2.5 transition-all cursor-pointer"
+                            >
+                                <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24">
+                                    <path
+                                        fill="#4285F4"
+                                        d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"
+                                    />
+                                    <path
+                                        fill="#34A853"
+                                        d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"
+                                    />
+                                    <path
+                                        fill="#FBBC05"
+                                        d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z"
+                                    />
+                                    <path
+                                        fill="#EA4335"
+                                        d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z"
+                                    />
+                                </svg>
+                                <span>Sign up with Google</span>
+                            </Button>
+
+                            <div className="relative flex items-center justify-center">
+                                <div className="border-t border-gray-200 w-full" />
+                                <span className="bg-[#FAFAFA] px-3 text-[11px] uppercase tracking-wider text-gray-400 font-bold shrink-0">
+                                    Or fill your details
+                                </span>
+                                <div className="border-t border-gray-200 w-full" />
+                            </div>
+
+                            <Form {...form}>
+                                <form onSubmit={form.handleSubmit(onSubmitDetails)} className="space-y-4">
+                                    <div className="grid grid-cols-2 gap-3">
+                                        <FormField
+                                            control={form.control}
+                                            name="first_name"
+                                            render={({ field }) => (
+                                                <FormItem>
+                                                    <FormLabel className="text-xs font-bold text-gray-700">First Name</FormLabel>
+                                                    <FormControl>
+                                                        <Input
+                                                            placeholder="John"
+                                                            disabled={loading}
+                                                            leftIcon={<FaRegUser className="w-3.5 h-3.5 text-gray-400" />}
+                                                            className="h-10 rounded-xl border-gray-200 focus:border-amber-400"
+                                                            {...field}
+                                                        />
+                                                    </FormControl>
+                                                    <FormMessage className="text-[11px]" />
+                                                </FormItem>
+                                            )}
+                                        />
+
+                                        <FormField
+                                            control={form.control}
+                                            name="last_name"
+                                            render={({ field }) => (
+                                                <FormItem>
+                                                    <FormLabel className="text-xs font-bold text-gray-700">Last Name</FormLabel>
+                                                    <FormControl>
+                                                        <Input
+                                                            placeholder="Doe"
+                                                            disabled={loading}
+                                                            leftIcon={<FaRegUser className="w-3.5 h-3.5 text-gray-400" />}
+                                                            className="h-10 rounded-xl border-gray-200 focus:border-amber-400"
+                                                            {...field}
+                                                        />
+                                                    </FormControl>
+                                                    <FormMessage className="text-[11px]" />
+                                                </FormItem>
+                                            )}
+                                        />
+                                    </div>
+
+                                    <FormField
+                                        control={form.control}
+                                        name="email"
+                                        render={({ field }) => (
+                                            <FormItem>
+                                                <FormLabel className="text-xs font-bold text-gray-700">Business / Work Email</FormLabel>
+                                                <FormControl>
+                                                    <Input
+                                                        placeholder="john.expert@example.com"
+                                                        type="email"
+                                                        disabled={loading}
+                                                        leftIcon={<FaEnvelope className="w-3.5 h-3.5 text-gray-400" />}
+                                                        className="h-10 rounded-xl border-gray-200 focus:border-amber-400"
+                                                        {...field}
+                                                    />
+                                                </FormControl>
+                                                <FormMessage className="text-[11px]" />
+                                            </FormItem>
+                                        )}
+                                    />
+
+                                    <FormField
+                                        control={form.control}
+                                        name="phone_number"
+                                        render={({ field }) => (
+                                            <FormItem>
+                                                <div className="flex items-center justify-between">
+                                                    <FormLabel className="text-xs font-bold text-gray-700">
+                                                        Mobile Phone Number
+                                                    </FormLabel>
+                                                    <span className="text-[10px] font-bold text-amber-700 flex items-center gap-1">
+                                                        <ShieldCheck className="w-3 h-3 text-amber-600" />
+                                                        Requires SMS Confirmation
+                                                    </span>
+                                                </div>
+                                                <FormControl>
+                                                    <div className="rounded-xl border border-gray-200 bg-white px-3 py-1.5 focus-within:border-amber-400 focus-within:ring-2 focus-within:ring-amber-300/40 transition-all">
+                                                        <PhoneInput
+                                                            international
+                                                            defaultCountry="NG"
+                                                            disabled={loading}
+                                                            placeholder="Enter mobile number"
+                                                            value={field.value}
+                                                            onChange={field.onChange}
+                                                            className="phone-input flex h-7 w-full bg-transparent text-sm outline-none"
+                                                        />
+                                                    </div>
+                                                </FormControl>
+                                                <FormMessage className="text-[11px]" />
+                                            </FormItem>
+                                        )}
+                                    />
+
+                                    <FormField
+                                        control={form.control}
+                                        name="gender"
+                                        render={({ field }) => (
+                                            <FormItem>
+                                                <FormLabel className="text-xs font-bold text-gray-700">Gender (Optional)</FormLabel>
+                                                <FormControl>
+                                                    <RadioGroup
+                                                        onValueChange={field.onChange}
+                                                        value={field.value}
+                                                        className="grid grid-cols-2 gap-3"
+                                                    >
+                                                        <label
+                                                            htmlFor="male-option-provider"
+                                                            className={`flex items-center gap-2 p-2.5 rounded-xl border text-xs font-semibold cursor-pointer transition-all ${
+                                                                field.value === "Male"
+                                                                    ? "border-amber-500 bg-amber-50/50 text-gray-900"
+                                                                    : "border-gray-200 hover:border-gray-300 text-gray-600"
+                                                            }`}
+                                                        >
+                                                            <RadioGroupItem value="Male" id="male-option-provider" />
+                                                            <span>Male</span>
+                                                        </label>
+
+                                                        <label
+                                                            htmlFor="female-option-provider"
+                                                            className={`flex items-center gap-2 p-2.5 rounded-xl border text-xs font-semibold cursor-pointer transition-all ${
+                                                                field.value === "Female"
+                                                                    ? "border-amber-500 bg-amber-50/50 text-gray-900"
+                                                                    : "border-gray-200 hover:border-gray-300 text-gray-600"
+                                                            }`}
+                                                        >
+                                                            <RadioGroupItem value="Female" id="female-option-provider" />
+                                                            <span>Female</span>
+                                                        </label>
+                                                    </RadioGroup>
+                                                </FormControl>
+                                            </FormItem>
+                                        )}
+                                    />
+
+                                    <FormField
+                                        control={form.control}
+                                        name="password"
+                                        render={({ field }) => (
+                                            <FormItem>
+                                                <FormLabel className="text-xs font-bold text-gray-700">Password</FormLabel>
+                                                <FormControl>
+                                                    <div className="relative">
+                                                        <Input
+                                                            placeholder="Create a strong password"
+                                                            type={showPassword ? "text" : "password"}
+                                                            disabled={loading}
+                                                            leftIcon={<Lock className="w-3.5 h-3.5 text-gray-400" />}
+                                                            className="h-10 rounded-xl border-gray-200 pr-10 focus:border-amber-400"
+                                                            {...field}
+                                                        />
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => setShowPassword(!showPassword)}
+                                                            className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 cursor-pointer"
+                                                        >
+                                                            {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                                                        </button>
+                                                    </div>
+                                                </FormControl>
+                                                <PasswordStrengthMeter password={watchedPassword} />
+                                                <FormMessage className="text-[11px]" />
+                                            </FormItem>
+                                        )}
+                                    />
+
+                                    <FormField
+                                        control={form.control}
+                                        name="confirm_password"
+                                        render={({ field }) => (
+                                            <FormItem>
+                                                <FormLabel className="text-xs font-bold text-gray-700">Confirm Password</FormLabel>
+                                                <FormControl>
+                                                    <div className="relative">
+                                                        <Input
+                                                            placeholder="Re-enter password"
+                                                            type={showConfirmPassword ? "text" : "password"}
+                                                            disabled={loading}
+                                                            leftIcon={<Lock className="w-3.5 h-3.5 text-gray-400" />}
+                                                            className="h-10 rounded-xl border-gray-200 pr-10 focus:border-amber-400"
+                                                            {...field}
+                                                        />
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => setShowConfirmPassword(!showConfirmPassword)}
+                                                            className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 cursor-pointer"
+                                                        >
+                                                            {showConfirmPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                                                        </button>
+                                                    </div>
+                                                </FormControl>
+                                                <FormMessage className="text-[11px]" />
+                                            </FormItem>
+                                        )}
+                                    />
+
+                                    <FormField
+                                        control={form.control}
+                                        name="referral_code"
+                                        render={({ field }) => (
+                                            <FormItem>
+                                                <FormLabel className="text-xs font-bold text-gray-700">
+                                                    Partner Referral Code <span className="text-gray-400 font-normal">(Optional)</span>
+                                                </FormLabel>
+                                                <FormControl>
+                                                    <Input
+                                                        placeholder="e.g. PRO2026"
+                                                        disabled={loading}
+                                                        className="h-10 rounded-xl border-gray-200 focus:border-amber-400 uppercase"
+                                                        {...field}
+                                                    />
+                                                </FormControl>
+                                                <FormMessage className="text-[11px]" />
+                                            </FormItem>
+                                        )}
+                                    />
+
+                                    <div id="recaptcha-container"></div>
+
+                                    <Button
+                                        type="submit"
+                                        disabled={loading}
+                                        className="w-full h-11 bg-gradient-to-r from-[#FFDB58] via-amber-400 to-yellow-500 hover:brightness-105 text-gray-950 font-bold shadow-md shadow-amber-500/20 rounded-xl transition-all cursor-pointer flex items-center justify-center gap-2 mt-2"
+                                    >
+                                        {loading ? (
+                                            <BrandLoader size="sm" />
+                                        ) : (
+                                            <>
+                                                <span>Continue to Phone Verification</span>
+                                                <ArrowRight className="w-4 h-4" />
+                                            </>
+                                        )}
+                                    </Button>
+                                </form>
+                            </Form>
+
+                            <div className="text-center pt-2">
+                                <p className="text-xs sm:text-sm text-gray-500">
+                                    Already have a provider account?{" "}
+                                    <Link to="/" className="text-amber-800 hover:text-amber-950 font-bold underline">
+                                        Sign in
+                                    </Link>
+                                </p>
+                            </div>
+                        </div>
+                    )}
+                </div>
+
+                <div className="w-full max-w-md mx-auto flex items-center justify-between text-[11px] text-gray-400 border-t border-gray-100 pt-4">
+                    <span>© {new Date().getFullYear()} Projob Provider Network</span>
+                    <span className="flex items-center gap-1 text-gray-500">
+                        <Sparkles className="w-3 h-3 text-amber-500" />
+                        Zero Commission Setup
+                    </span>
                 </div>
             </div>
 
-            {/* OTP Verification Modal */}
-            <Dialog open={showOTPModal} onOpenChange={setShowOTPModal}>
-                <DialogContent className="sm:max-w-[425px]">
-                    <DialogHeader>
-                        <DialogTitle>Verify OTP</DialogTitle>
-                        <DialogDescription>
-                            Enter the 6-digit code sent to your phone number
-                        </DialogDescription>
-                    </DialogHeader>
-                    <div className="grid gap-4 py-4">
-                        <div className="space-y-2">
-                            <Label htmlFor="otp">OTP Code</Label>
-                            <Input
-                                id="otp"
-                                placeholder="Enter 6-digit OTP"
-                                value={otp}
-                                onChange={(e) => setOtp(e.target.value.replace(/\D/g, '').slice(0, 6))}
-                                maxLength={6}
-                                disabled={loading}
-                                className="text-center text-2xl tracking-widest"
-                            />
-                        </div>
-                    </div>
-                    <DialogFooter className="gap-2 sm:gap-0">
-                        <Button
-                            type="button"
-                            variant="outline"
-                            onClick={() => {
-                                setShowOTPModal(false);
-                                setOtp("");
-                            }}
-                            disabled={loading}
-                        >
-                            Close
-                        </Button>
-                        <Button
-                            type="button"
-                            onClick={verifyOTP}
-                            className="bg-[#FFDB58] hover:bg-[#ffd13d] text-gray-800"
-                            disabled={loading || otp.length < 6}
-                        >
-                            {loading ? 'Verifying...' : 'Verify'}
-                        </Button>
-                    </DialogFooter>
-                </DialogContent>
-            </Dialog>
+            <AuthVisualShowcase portalType="provider" className="flex-1" />
 
-            {/* Permissions Modal */}
-            <Dialog open={showPermissionsModal} onOpenChange={() => {
-                if (!loading) {
-                    toast.error("You must enable location and notifications to continue");
-                }
-            }}>
-                <DialogContent className="sm:max-w-[500px]" onInteractOutside={(e) => e.preventDefault()}>
-                    <DialogHeader>
-                        <DialogTitle className="text-2xl">Enable Required Permissions</DialogTitle>
-                        <DialogDescription>
-                            To use Easy Buka, you must enable location and notifications
-                        </DialogDescription>
-                    </DialogHeader>
-
-                    <div className="space-y-4 py-4">
-                        {/* Location Permission */}
-                        <div className={`border rounded-lg p-4 transition-all ${locationGranted ? 'border-green-500 bg-green-50' : 'border-gray-200'}`}>
-                            <div className="flex items-start gap-3">
-                                <div className={`p-2 rounded-full ${locationGranted ? 'bg-green-500' : 'bg-[#FFDB58]'}`}>
-                                    <MapPin className={`w-6 h-6 ${locationGranted ? 'text-white' : 'text-gray-700'}`} />
-                                </div>
-                                <div className="flex-1">
-                                    <h3 className="font-semibold text-gray-800 mb-1">Location Services</h3>
-                                    <p className="text-sm text-gray-600">
-                                        We need your location to show you nearby services and field experts
-                                    </p>
-                                    {locationGranted && (
-                                        <p className="text-sm text-green-600 mt-2 font-medium">✓ Enabled</p>
-                                    )}
-                                </div>
-                            </div>
-                        </div>
-
-                        {/* Notification Permission */}
-                        <div className={`border rounded-lg p-4 transition-all ${notificationGranted ? 'border-green-500 bg-green-50' : 'border-gray-200'}`}>
-                            <div className="flex items-start gap-3">
-                                <div className={`p-2 rounded-full ${notificationGranted ? 'bg-green-500' : 'bg-[#FFDB58]'}`}>
-                                    <Bell className={`w-6 h-6 ${notificationGranted ? 'text-white' : 'text-gray-700'}`} />
-                                </div>
-                                <div className="flex-1">
-                                    <h3 className="font-semibold text-gray-800 mb-1">Notifications</h3>
-                                    <p className="text-sm text-gray-600">
-                                        Stay updated with booking confirmations, messages, and important updates
-                                    </p>
-                                    {notificationGranted && (
-                                        <p className="text-sm text-green-600 mt-2 font-medium">✓ Enabled</p>
-                                    )}
-                                </div>
-                            </div>
-                        </div>
-
-                        {/* Manual Instructions for Mobile */}
-                        {showManualInstructions && (
-                            <div className="bg-blue-50 border border-blue-200 rounded-lg p-4">
-                                <div className="flex items-start gap-2">
-                                    <AlertCircle className="w-5 h-5 text-blue-600 mt-0.5 flex-shrink-0" />
-                                    <div className="flex-1">
-                                        <h4 className="font-semibold text-blue-900 mb-2">Manual Permission Settings</h4>
-
-                                        {isIOS ? (
-                                            <div className="text-sm text-blue-800 space-y-2">
-                                                <p className="font-medium">For iPhone/iPad:</p>
-                                                <ol className="list-decimal list-inside space-y-1 ml-2">
-                                                    <li>Open <strong>Settings</strong> app</li>
-                                                    <li>Scroll down and tap <strong>Safari</strong> (or your browser)</li>
-                                                    <li>Tap <strong>Location</strong> → Select <strong>Allow</strong></li>
-                                                    <li>Go back and ensure <strong>Notifications</strong> are enabled</li>
-                                                    <li>Return to this page and tap "Enable Permissions" again</li>
-                                                </ol>
-                                            </div>
-                                        ) : isMobile ? (
-                                            <div className="text-sm text-blue-800 space-y-2">
-                                                <p className="font-medium">For Android:</p>
-                                                <ol className="list-decimal list-inside space-y-1 ml-2">
-                                                    <li>Open <strong>Settings</strong> → <strong>Apps</strong></li>
-                                                    <li>Find your browser (Chrome, Firefox, etc.)</li>
-                                                    <li>Tap <strong>Permissions</strong></li>
-                                                    <li>Enable <strong>Location</strong> and <strong>Notifications</strong></li>
-                                                    <li>Return to this page and tap "Enable Permissions" again</li>
-                                                </ol>
-                                            </div>
-                                        ) : (
-                                            <div className="text-sm text-blue-800 space-y-2">
-                                                <p className="font-medium">For Desktop Browser:</p>
-                                                <ol className="list-decimal list-inside space-y-1 ml-2">
-                                                    <li>Click the lock/info icon in the address bar</li>
-                                                    <li>Select <strong>Site settings</strong> or <strong>Permissions</strong></li>
-                                                    <li>Enable <strong>Location</strong> and <strong>Notifications</strong></li>
-                                                    <li>Refresh the page and try again</li>
-                                                </ol>
-                                            </div>
-                                        )}
-                                    </div>
-                                </div>
-                            </div>
-                        )}
-
-                        {permissionError && (
-                            <div className="bg-red-50 border border-red-200 rounded-lg p-3">
-                                <p className="text-sm text-red-600">{permissionError}</p>
-                            </div>
-                        )}
-                    </div>
-
-                    <DialogFooter className="gap-2 sm:gap-0">
-                        {(!locationGranted || !notificationGranted) && (
-                            <Button
-                                type="button"
-                                onClick={handleEnablePermissions}
-                                disabled={loading}
-                                className="w-full bg-[#FFDB58] hover:bg-[#ffd13d] text-gray-800"
-                            >
-                                {loading ? 'Requesting Permissions...' : 'Enable Permissions'}
-                            </Button>
-                        )}
-
-                        {locationGranted && notificationGranted && (
-                            <Button
-                                type="button"
-                                onClick={handleCompleteSignup}
-                                disabled={loading}
-                                className="w-full bg-[#FFDB58] hover:bg-[#ffd13d] text-gray-800"
-                            >
-                                {loading ? 'Creating Account...' : 'Continue to Dashboard'}
-                            </Button>
-                        )}
-                    </DialogFooter>
-                </DialogContent>
-            </Dialog>
-        </>
-    )
+            {loading && loadingMessage && (
+                <BrandLoader fullscreen message={loadingMessage} />
+            )}
+        </div>
+    );
 }
 
 export default SignUpPage;

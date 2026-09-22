@@ -1,106 +1,131 @@
-import { zodResolver } from "@hookform/resolvers/zod"
-import { useForm } from "react-hook-form"
-import { z } from "zod"
-import { FaEnvelope, FaEye } from "react-icons/fa6";
-import { Button } from "../../components/ui/button.tsx"
+import { zodResolver } from "@hookform/resolvers/zod";
+import { useForm } from "react-hook-form";
+import { z } from "zod";
+import { FaEnvelope } from "react-icons/fa6";
+import { Eye, EyeOff, Phone, Lock, Sparkles, ArrowRight } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import { useNavigate, Link } from "react-router-dom";
-import { Checkbox } from "@/components/ui/checkbox"
-import { Label } from "@/components/ui/label"
-import {calculateDistance} from "@/lib/utils.ts";
-import {getAccuratePosition} from "@/lib/geolocation.ts";
-import type {UserProps , User} from "../../../interfaces/interfaces.ts";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Label } from "@/components/ui/label";
 import {
     Form,
     FormControl,
     FormField,
     FormItem,
     FormMessage,
-    FormLabel
-} from "../../components/ui/form"
-import { Input } from "../../components/ui/input"
+    FormLabel,
+} from "@/components/ui/form";
+import { Input } from "@/components/ui/input";
+import PhoneInput from "react-phone-number-input";
+import { isValidPhoneNumber } from "libphonenumber-js";
+import "react-phone-number-input/style.css";
 import { toast } from "sonner";
-import { useState, useEffect } from "react";
-import { auth, db } from "@/config/firebase.ts";
+import { useState, useEffect, useRef } from "react";
+import { auth, db } from "@/config/firebase";
 import {
     signInWithEmailAndPassword,
+    signInWithPhoneNumber,
+    GoogleAuthProvider,
+    signInWithPopup,
     signOut,
     setPersistence,
     browserLocalPersistence,
     browserSessionPersistence,
+    RecaptchaVerifier,
 } from "firebase/auth";
-import { doc, getDoc, updateDoc , GeoPoint } from "firebase/firestore";
-import {
-    Dialog,
-    DialogContent,
-    DialogDescription,
-    DialogFooter,
-    DialogHeader,
-    DialogTitle,
-} from "@/components/ui/dialog";
-import { MapPin, Bell, AlertCircle } from "lucide-react";
+import { doc, getDoc, updateDoc, GeoPoint } from "firebase/firestore";
+import { getAccuratePosition } from "@/lib/geolocation";
+import { BrandLogo } from "@/components/auth/BrandLogo";
+import { BrandLoader } from "@/components/auth/BrandLoader";
+import { AuthVisualShowcase } from "@/components/auth/AuthVisualShowcase";
+import { OtpVerificationScreen } from "@/components/auth/OtpVerificationScreen";
+import { PermissionsScreen } from "@/components/auth/PermissionsScreen";
 
-const formSchema = z.object({
+const emailSchema = z.object({
     email: z.string().email({
         message: "Please enter a valid email address.",
     }),
     password: z.string().min(6, {
         message: "Password must be at least 6 characters.",
     }),
-})
+});
 
 export function SignInPage() {
-    const form = useForm<z.infer<typeof formSchema>>({
-        resolver: zodResolver(formSchema),
-        defaultValues: {
-            email: "",
-            password: ""
-        },
-    })
+    const navigate = useNavigate();
 
+    const [authMode, setAuthMode] = useState<"email" | "phone">("email");
     const [loading, setLoading] = useState(false);
-    const [showPermissionsModal, setShowPermissionsModal] = useState(false);
+    const [loadingMessage, setLoadingMessage] = useState("");
+    const [showPassword, setShowPassword] = useState(false);
+    const [keepSignedIn, setKeepSignedIn] = useState(true);
+
+    // Phone OTP login state
+    const [phoneVal, setPhoneVal] = useState<string>("");
+    const [phoneError, setPhoneError] = useState("");
+    const [confirmationResult, setConfirmationResult] = useState<any>(null);
+    const [isOtpStep, setIsOtpStep] = useState(false);
+    const recaptchaVerifierRef = useRef<RecaptchaVerifier | null>(null);
+
+    // Permissions step
+    const [isPermissionsStep, setIsPermissionsStep] = useState(false);
+    const [pendingUser, setPendingUser] = useState<any>(null);
     const [locationGranted, setLocationGranted] = useState(false);
     const [notificationGranted, setNotificationGranted] = useState(false);
     const [permissionError, setPermissionError] = useState("");
     const [isMobile, setIsMobile] = useState(false);
     const [isIOS, setIsIOS] = useState(false);
     const [showManualInstructions, setShowManualInstructions] = useState(false);
-    const [, setUserEmail] = useState("");
-    // Firebase defaults to local persistence, so unchecking this is the only
-    // way "keep me signed in" actually does anything: it downgrades to
-    // session-only persistence (signed out when the browser closes).
-    const [keepSignedIn, setKeepSignedIn] = useState(true);
-    const navigate = useNavigate();
 
-    // Detect device type on mount
+    const emailForm = useForm<z.infer<typeof emailSchema>>({
+        resolver: zodResolver(emailSchema),
+        defaultValues: {
+            email: "",
+            password: "",
+        },
+    });
+
     useEffect(() => {
         const userAgent = navigator.userAgent || navigator.vendor || (window as any).opera;
         const mobile = /android|webos|iphone|ipad|ipod|blackberry|iemobile|opera mini/i.test(userAgent.toLowerCase());
         const ios = /iPad|iPhone|iPod/.test(userAgent) && !(window as any).MSStream;
-
         setIsMobile(mobile);
         setIsIOS(ios);
     }, []);
 
-    // Check current browser permissions status
+    const setupRecaptcha = () => {
+        if (recaptchaVerifierRef.current) {
+            recaptchaVerifierRef.current.clear();
+            recaptchaVerifierRef.current = null;
+        }
+        const verifier = new RecaptchaVerifier(auth, "recaptcha-container", {
+            size: "invisible",
+            callback: () => {
+                console.log("reCAPTCHA solved");
+            },
+            "expired-callback": () => {
+                toast.error("reCAPTCHA expired. Please try again.");
+            },
+        });
+        recaptchaVerifierRef.current = verifier;
+        return verifier;
+    };
+
     const checkCurrentPermissions = async () => {
         let hasLocation = false;
         let hasNotification = false;
 
-        // Check location permission
         try {
             if (navigator.geolocation) {
-                // Try Permissions API first (not available on iOS)
-                if ('permissions' in navigator) {
+                if ("permissions" in navigator) {
                     try {
-                        const locationPermission = await navigator.permissions.query({ name: 'geolocation' as PermissionName });
-                        hasLocation = locationPermission.state === 'granted';
+                        const locationPermission = await navigator.permissions.query({
+                            name: "geolocation" as PermissionName,
+                        });
+                        hasLocation = locationPermission.state === "granted";
                     } catch (err: any) {
-                        console.log('Permissions API not supported, will check via getCurrentPosition');
+                        console.log("Permissions API not supported, fallback to getCurrentPosition");
                     }
                 }
-
-                // For iOS or if Permissions API not available, try to get position
                 if (!hasLocation) {
                     hasLocation = await new Promise((resolve) => {
                         navigator.geolocation.getCurrentPosition(
@@ -110,647 +135,587 @@ export function SignInPage() {
                         );
                     });
                 }
-
                 setLocationGranted(hasLocation);
             }
         } catch (err) {
-            console.error('Error checking location permission:', err);
+            console.error("Error checking location permission:", err);
         }
 
-        // Check notification permission
         try {
-            if ('Notification' in window) {
-                hasNotification = Notification.permission === 'granted';
+            if ("Notification" in window) {
+                hasNotification = Notification.permission === "granted";
                 setNotificationGranted(hasNotification);
             }
         } catch (err) {
-            console.error('Error checking notification permission:', err);
+            console.error("Error checking notification permission:", err);
         }
 
         return { hasLocation, hasNotification };
     };
 
-    async function onSubmit(values: z.infer<typeof formSchema>) {
+    const processProviderPostLogin = async (user: any) => {
+        const userDocRef = doc(db, "users", user.uid);
+        const userDocSnap = await getDoc(userDocRef);
+
+        if (!userDocSnap.exists()) {
+            toast.error("No service provider account found for this user. Please register first.");
+            await signOut(auth);
+            return;
+        }
+
+        const userData = userDocSnap.data();
+
+        if (userData?.role !== "provider") {
+            toast.error("This account is registered as a Client. Please sign in via the Client Portal.");
+            await signOut(auth);
+            return;
+        }
+
+        setPendingUser(user);
+
+        const { hasLocation, hasNotification } = await checkCurrentPermissions();
+
+        if (hasLocation && hasNotification) {
+            // Update active provider location
+            try {
+                const position = await getAccuratePosition();
+                await updateDoc(userDocRef, {
+                    locationEnabled: true,
+                    notificationsEnabled: true,
+                    lastSignIn: new Date().toISOString(),
+                    locationAccuracy: position.accuracy,
+                    locationUpdatedAt: new Date().toISOString(),
+                });
+
+                await updateDoc(doc(db, "activeProviders", user.uid), {
+                    location: new GeoPoint(position.latitude, position.longitude),
+                    isOnline: true,
+                    locationUpdatedAt: new Date().toISOString(),
+                    lastSignIn: new Date().toISOString(),
+                });
+            } catch (posErr) {
+                console.warn("Could not immediately update active position:", posErr);
+            }
+
+            toast.success("Welcome back! Signed in to Provider Portal 🎉");
+            setTimeout(() => {
+                navigate("/dashboard", { replace: true });
+            }, 600);
+        } else {
+            setIsPermissionsStep(true);
+        }
+    };
+
+    // 1. Email + Password
+    async function onEmailSubmit(values: z.infer<typeof emailSchema>) {
         try {
             setLoading(true);
-            toast.info("Signing in...");
+            setLoadingMessage("Authenticating provider credentials...");
 
-            // Must be set before signInWithEmailAndPassword — it governs how
-            // the resulting session is persisted, not the sign-in call itself.
             await setPersistence(
                 auth,
                 keepSignedIn ? browserLocalPersistence : browserSessionPersistence
             );
 
-            // Sign in with email and password
-            const userCredential: UserProps = await signInWithEmailAndPassword(
+            const userCredential = await signInWithEmailAndPassword(
                 auth,
                 values.email,
                 values.password
             );
 
-            const user: User = userCredential.user;
-
-            // Check if user exists and has uid
-            if (!user || !user.uid) {
+            if (!userCredential.user?.uid) {
                 toast.error("Authentication failed. Please try again.");
                 await signOut(auth);
                 return;
             }
 
-            // Fetch user document from Firestore to check role
-            const userDocRef = doc(db, "users", user.uid);
-            const userDocSnap = await getDoc(userDocRef);
-
-            if (!userDocSnap.exists()) {
-                toast.error("You are not a service provider.");
-                await signOut(auth);
-                return;
-            }
-
-            const userData = userDocSnap.data();
-
-            // Check if user role is provider
-            if (userData?.role !== 'provider') {
-                toast.error("You are not a service provider.");
-                await signOut(auth);
-                return;
-            }
-
-            setUserEmail(values.email);
-
-            // Check ACTUAL current browser permissions
-            const { hasLocation, hasNotification } = await checkCurrentPermissions();
-
-            if (hasLocation && hasNotification) {
-                // User has both permissions enabled in browser right now
-                // Update database to reflect current status
-                await updateDoc(doc(db, "users", user.uid), {
-                    locationEnabled: true,
-                    notificationsEnabled: true,
-                    lastSignIn: new Date().toISOString()
-                });
-
-                toast.success("Signed in successfully!");
-                setTimeout(() => {
-                    navigate("/dashboard", { replace: true });
-                }, 1000);
-            } else {
-                // User needs to enable permissions NOW
-                toast.warning("Please enable location and notifications to continue");
-                setShowPermissionsModal(true);
-            }
-
+            await processProviderPostLogin(userCredential.user);
         } catch (e: any) {
             console.error("Sign in error:", e);
-
-            // Handle specific errors
-            if (e.code === 'auth/user-not-found') {
-                toast.error("No account found with this email. Please sign up first.");
-            } else if (e.code === 'auth/wrong-password') {
+            if (e.code === "auth/user-not-found") {
+                toast.error("No account found with this email. Please register as a provider.");
+            } else if (e.code === "auth/wrong-password") {
                 toast.error("Incorrect password. Please try again.");
-            } else if (e.code === 'auth/invalid-email') {
+            } else if (e.code === "auth/invalid-email") {
                 toast.error("Invalid email address format.");
-            } else if (e.code === 'auth/user-disabled') {
+            } else if (e.code === "auth/user-disabled") {
                 toast.error("This account has been disabled. Please contact support.");
-            } else if (e.code === 'auth/too-many-requests') {
-                toast.error("Too many failed attempts. Please try again later.");
-            } else if (e.code === 'auth/invalid-credential') {
+            } else if (e.code === "auth/too-many-requests") {
+                toast.error("Too many failed attempts. Please try again in a few minutes.");
+            } else if (e.code === "auth/invalid-credential") {
                 toast.error("Invalid email or password. Please check your credentials.");
             } else {
                 toast.error(e.message || "Failed to sign in. Please try again.");
             }
         } finally {
             setLoading(false);
+            setLoadingMessage("");
         }
     }
 
-    const requestLocationPermission = async () => {
+    // 2. Phone OTP: Request
+    const handleSendPhoneOtp = async () => {
+        if (!phoneVal || !isValidPhoneNumber(phoneVal)) {
+            setPhoneError("Please enter a valid phone number.");
+            return;
+        }
+        setPhoneError("");
+
         try {
-            if (!navigator.geolocation) {
-                setPermissionError('Geolocation is not supported by your browser');
-                return false;
-            }
+            setLoading(true);
+            setLoadingMessage("Sending 6-digit verification code...");
 
-            // Check if permissions API is available (not available on iOS)
-            if ('permissions' in navigator) {
-                try {
-                    const permissionStatus = await navigator.permissions.query({ name: 'geolocation' as PermissionName });
-
-                    if (permissionStatus.state === 'granted') {
-                        setLocationGranted(true);
-                        setPermissionError('');
-                        return true;
-                    } else if (permissionStatus.state === 'denied') {
-                        setShowManualInstructions(true);
-                        setPermissionError('Location permission was denied. Please enable it in your browser/device settings.');
-                        return false;
-                    }
-                } catch (err:any) {
-                    console.log('Permissions API not fully supported, falling back to direct request');
-                }
-            }
-
-            // Request location directly (works on all platforms)
-            return new Promise((resolve) => {
-                const timeoutId = setTimeout(() => {
-                    console.log('Location request timed out');
-                    if (isMobile) {
-                        setShowManualInstructions(true);
-                        setPermissionError('Location request timed out. Please enable location in your device settings and try again.');
-                    }
-                    resolve(false);
-                }, 10000); // 10 second timeout
-
-                navigator.geolocation.getCurrentPosition(
-                    (position) => {
-                        clearTimeout(timeoutId);
-                        console.log('Location granted:', position.coords);
-                        setLocationGranted(true);
-                        setPermissionError('');
-                        resolve(true);
-                    },
-                    (error) => {
-                        clearTimeout(timeoutId);
-                        console.error('Location error:', error);
-
-                        let errorMessage = 'Location permission denied.';
-
-                        switch(error.code) {
-                            case error.PERMISSION_DENIED:
-                                setShowManualInstructions(true);
-                                errorMessage = isMobile
-                                    ? 'Location permission denied. Please enable it in your device settings.'
-                                    : 'Location permission denied. Please enable it in your browser settings.';
-                                break;
-                            case error.POSITION_UNAVAILABLE:
-                                errorMessage = 'Location information is unavailable. Please check your device settings.';
-                                break;
-                            case error.TIMEOUT:
-                                errorMessage = 'Location request timed out. Please try again.';
-                                break;
-                        }
-
-                        setPermissionError(errorMessage);
-                        resolve(false);
-                    },
-                    {
-                        enableHighAccuracy: true,
-                        timeout: 10000,
-                        maximumAge: 0
-                    }
-                );
-            });
-        } catch (err) {
-            console.error('Error requesting location:', err);
-            setPermissionError('Failed to request location permission');
-            return false;
-        }
-    };
-
-    const requestNotificationPermission = async () => {
-        try {
-            if (!('Notification' in window)) {
-                setPermissionError('Notifications are not supported by your browser');
-                return false;
-            }
-
-            // Check current permission state
-            const currentPermission = Notification.permission;
-
-            if (currentPermission === 'granted') {
-                setNotificationGranted(true);
-                setPermissionError('');
-                return true;
-            }
-
-            if (currentPermission === 'denied') {
-                setShowManualInstructions(true);
-                setPermissionError(isMobile
-                    ? 'Notification permission was denied. Please enable it in your device settings.'
-                    : 'Notification permission was denied. Please enable it in your browser settings.');
-                return false;
-            }
-
-            // Request notification permission
-            const permission = await Notification.requestPermission();
-
-            if (permission === 'granted') {
-                setNotificationGranted(true);
-                setPermissionError('');
-                return true;
+            const verifier = setupRecaptcha();
+            const confirmation = await signInWithPhoneNumber(auth, phoneVal, verifier);
+            setConfirmationResult(confirmation);
+            setIsOtpStep(true);
+            toast.success("Security code sent via SMS!");
+        } catch (e: any) {
+            console.error("Error sending OTP:", e);
+            if (e.code === "auth/invalid-phone-number") {
+                toast.error("Invalid phone number format.");
+            } else if (e.code === "auth/too-many-requests") {
+                toast.error("Too many requests. Please wait a few minutes.");
             } else {
-                setShowManualInstructions(true);
-                setPermissionError(isMobile
-                    ? 'Notification permission denied. Please enable it in your device settings.'
-                    : 'Notification permission denied. Please enable it in your browser settings.');
-                return false;
+                toast.error(e.message || "Failed to send verification SMS.");
             }
-        } catch (err) {
-            console.error('Error requesting notification:', err);
-            setPermissionError('Failed to request notification permission');
-            return false;
+        } finally {
+            setLoading(false);
+            setLoadingMessage("");
         }
     };
 
-    const handleEnablePermissions = async () => {
-        setLoading(true);
-        setPermissionError('');
-        setShowManualInstructions(false);
-
-        const locationResult = await requestLocationPermission();
-        const notificationResult = await requestNotificationPermission();
-
-        setLoading(false);
-
-        if (!locationResult || !notificationResult) {
-            if (!locationResult && !notificationResult) {
-                setPermissionError('Both location and notifications must be enabled to continue');
-            } else if (!locationResult) {
-                setPermissionError('Location must be enabled to continue');
-            } else {
-                setPermissionError('Notifications must be enabled to continue');
-            }
-        }
-    };
-
-
-
-    const handleContinueToDashboard = async () => {
-        if (!locationGranted || !notificationGranted) {
-            toast.error("Both location and notifications must be enabled to continue");
-            setPermissionError("Both location and notifications must be enabled to continue");
+    // 3. Verify Phone OTP
+    const handleVerifyPhoneOtp = async (code: string) => {
+        if (!code || code.length !== 6) {
+            toast.error("Please enter the complete 6-digit code.");
             return;
         }
 
         try {
             setLoading(true);
+            setLoadingMessage("Verifying security code...");
 
-            const user = auth.currentUser;
-            if (!user) {
-                throw new Error("No authenticated user found");
-            }
+            const result = await confirmationResult.confirm(code);
+            const user = result.user;
 
-            // Get current location — converge on the most accurate reading and
-            // reject a fix worse than 5km (coarse Wi-Fi/cell/IP estimate) so a
-            // wildly wrong location is never stored for matching.
-            toast.info("Checking your location...");
-            const best = await getAccuratePosition({ desiredAccuracyM: 50, timeoutMs: 15000, maxAcceptableM: 5000 });
-
-            const currentLat = best.latitude;
-            const currentLng = best.longitude;
-            const accuracy = best.accuracy;
-
-            // Fetch user's stored location
-            const userDocRef = doc(db, "users", user.uid);
-            const userDocSnap = await getDoc(userDocRef);
-
-            if (!userDocSnap.exists()) {
-                throw new Error("User document not found");
-            }
-
-            const userData = userDocSnap.data();
-            const storedLocation = userData?.location;
-
-            let shouldUpdate = false;
-            const SIGNIFICANT_DISTANCE = 100;
-
-            if (!storedLocation) {
-                // No stored location, definitely update
-                shouldUpdate = true;
-                console.log("No stored location found, will update");
-            } else {
-                // Calculate distance from stored location
-                const storedLat = storedLocation.latitude;
-                const storedLng = storedLocation.longitude;
-                const distance = calculateDistance(currentLat, currentLng, storedLat, storedLng);
-
-                console.log(`Distance from stored location: ${distance.toFixed(2)} meters`);
-
-                if (distance > SIGNIFICANT_DISTANCE) {
-                    shouldUpdate = true;
-                    toast.info(`Location changed by ${Math.round(distance)}m, updating...`);
-                } else {
-                    console.log("Location hasn't changed significantly, skipping update");
-                }
-            }
-
-            // Update if needed
-            if (shouldUpdate) {
-                await updateDoc(userDocRef, {
-                    location: new GeoPoint(currentLat, currentLng),
-                    locationAccuracy: accuracy,
-                    locationUpdatedAt: new Date().toISOString(),
-                    locationEnabled: locationGranted,
-                    notificationsEnabled: notificationGranted,
-                    lastSignIn: new Date().toISOString()
-                });
-
-                // Update activeProviders if provider
-                if (userData?.role === 'provider') {
-                    await updateDoc(doc(db, "users", user.uid), {
-                        location: new GeoPoint(currentLat, currentLng),
-                        isOnline: true,
-                        locationUpdatedAt: new Date().toISOString(),
-                        lastSignIn: new Date().toISOString()
-                    });
-                }
-
-                toast.success("Location updated! Welcome back 🎉");
-            } else {
-                await updateDoc(userDocRef, {
-                    locationEnabled: locationGranted,
-                    notificationsEnabled: notificationGranted,
-                    lastSignIn: new Date().toISOString()
-                });
-
-                if (userData?.role === 'provider') {
-                    await updateDoc(doc(db, "users", user.uid), {
-                        isOnline: true,
-                        lastSignIn: new Date().toISOString()
-                    });
-                }
-
-                toast.success("Welcome back! 🎉");
-            }
-
-            setShowPermissionsModal(false);
-
-            setTimeout(() => {
-                navigate("/dashboard", { replace: true });
-            }, 1000);
-
+            await processProviderPostLogin(user);
         } catch (e: any) {
-            console.error("Error updating location:", e);
+            console.error("Error verifying OTP:", e);
+            if (e.code === "auth/invalid-verification-code") {
+                toast.error("Incorrect verification code. Please check and retry.");
+            } else if (e.code === "auth/code-expired") {
+                toast.error("Verification code expired. Please request a new one.");
+                setIsOtpStep(false);
+            } else {
+                toast.error(e.message || "Failed to verify code.");
+            }
+        } finally {
+            setLoading(false);
+            setLoadingMessage("");
+        }
+    };
 
-            if (e instanceof GeolocationPositionError) {
-                toast.error("Failed to get your current location. Please ensure location services are enabled.");
-                setPermissionError("Failed to get location. Please try again.");
+    // 4. Google Sign In
+    const handleGoogleSignIn = async () => {
+        try {
+            setLoading(true);
+            setLoadingMessage("Connecting with Google...");
+
+            await setPersistence(
+                auth,
+                keepSignedIn ? browserLocalPersistence : browserSessionPersistence
+            );
+
+            const provider = new GoogleAuthProvider();
+            const result = await signInWithPopup(auth, provider);
+
+            if (!result.user) {
+                toast.error("Google sign in was cancelled.");
                 return;
             }
 
-            toast.error(e.message || "Failed to update location");
+            await processProviderPostLogin(result.user);
+        } catch (e: any) {
+            console.error("Google sign in error:", e);
+            if (e.code === "auth/popup-closed-by-user") {
+                toast.info("Sign-in popup closed.");
+            } else {
+                toast.error(e.message || "Failed to sign in with Google.");
+            }
+        } finally {
+            setLoading(false);
+            setLoadingMessage("");
+        }
+    };
+
+    // Permissions handlers
+    const handleEnablePermissions = async () => {
+        try {
+            setLoading(true);
+            setPermissionError("");
+
+            let locSuccess = false;
+            if (navigator.geolocation) {
+                locSuccess = await new Promise((resolve) => {
+                    navigator.geolocation.getCurrentPosition(
+                        () => resolve(true),
+                        () => resolve(false),
+                        { enableHighAccuracy: true, timeout: 8000 }
+                    );
+                });
+            }
+            setLocationGranted(locSuccess);
+
+            let notifSuccess = false;
+            if ("Notification" in window) {
+                const permission = await Notification.requestPermission();
+                notifSuccess = permission === "granted";
+            }
+            setNotificationGranted(notifSuccess);
+
+            if (!locSuccess || !notifSuccess) {
+                setShowManualInstructions(true);
+                setPermissionError("Both location and notifications are required for provider dispatches.");
+            }
+        } catch (err: any) {
+            console.error("Permissions error:", err);
+            setPermissionError("Error enabling permissions. Please check device settings.");
+        } finally {
+            setLoading(false);
+        }
+    };
+
+    const handleContinueAfterPermissions = async () => {
+        if (!pendingUser) return;
+        try {
+            setLoading(true);
+            const userDocRef = doc(db, "users", pendingUser.uid);
+
+            const position = await getAccuratePosition();
+            await updateDoc(userDocRef, {
+                locationEnabled: true,
+                notificationsEnabled: true,
+                lastSignIn: new Date().toISOString(),
+                locationAccuracy: position.accuracy,
+                locationUpdatedAt: new Date().toISOString(),
+            });
+
+            await updateDoc(doc(db, "activeProviders", pendingUser.uid), {
+                location: new GeoPoint(position.latitude, position.longitude),
+                isOnline: true,
+                locationUpdatedAt: new Date().toISOString(),
+                lastSignIn: new Date().toISOString(),
+            });
+
+            toast.success("All set! Welcome to Projob Provider Portal 🎉");
+            navigate("/dashboard", { replace: true });
+        } catch (e: any) {
+            console.error("Error finalizing login:", e);
+            toast.error("Failed to update status. Please try again.");
         } finally {
             setLoading(false);
         }
     };
 
     const handleCancelPermissions = async () => {
-        try {
-            // Sign out the user if they refuse to grant permissions
-            await signOut(auth);
-            setShowPermissionsModal(false);
-            setLocationGranted(false);
-            setNotificationGranted(false);
-            setPermissionError("");
-            setShowManualInstructions(false);
-            toast.info("You must enable location and notifications to use the app");
-        } catch (e: any) {
-            console.error("Error signing out:", e);
-        }
+        await signOut(auth);
+        setIsPermissionsStep(false);
+        setPendingUser(null);
     };
 
     return (
-        <>
-            <div className={'h-screen flex-row flex p-2 w-full relative'}>
-                <div className={'flex-col flex gap-2 flex-1'}>
-                    <Form {...form}>
-                        <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-4 pt-10 rounded-lg w-full lg:w-[400px]">
-                            <h1 className={'font-semibold text-gray-700 text-start text-2xl mb-20'}>Sign in</h1>
-
-                            <FormField
-                                disabled={loading}
-                                control={form.control}
-                                name={'email'}
-                                render={({ field }) => (
-                                    <FormItem>
-                                        <FormLabel>Email</FormLabel>
-                                        <FormControl>
-                                            <Input
-                                                placeholder="Email"
-                                                {...field}
-                                                icon={<FaEnvelope />}
-                                                type={'email'}
-                                            />
-                                        </FormControl>
-                                        <FormMessage />
-                                    </FormItem>
-                                )}
-                            />
-
-                            <FormField
-                                disabled={loading}
-                                control={form.control}
-                                name="password"
-                                render={({ field }) => (
-                                    <FormItem>
-                                        <FormLabel>Password</FormLabel>
-                                        <FormControl>
-                                            <Input
-                                                placeholder="*****"
-                                                {...field}
-                                                icon={<FaEye />}
-                                                type={'password'}
-                                            />
-                                        </FormControl>
-                                        <FormMessage />
-                                    </FormItem>
-                                )}
-                            />
-
-                            <div className="flex justify-end">
-                                <Button
-                                    variant={'link'}
-                                    className={'cursor-pointer'}
-                                    onClick={() => navigate('/forgot-password')}
-                                    type="button"
-                                >
-                                    forgot password?
-                                </Button>
-                            </div>
-
-                            <Button
-                                type="submit"
-                                variant={'default'}
-                                className={'bg-[#FFDB58] w-full cursor-pointer hover:bg-[#ffd13d]'}
-                                disabled={loading}
-                            >
-                                {loading ? 'loading...' : "Login"}
-                            </Button>
-                        </form>
-                    </Form>
-
-                    <div className="flex items-center gap-3">
-                        <Checkbox
-                            id="keep-signed-in"
-                            className={'border-gray-300'}
-                            checked={keepSignedIn}
-                            onCheckedChange={(checked) => setKeepSignedIn(checked === true)}
-                        />
-                        <Label htmlFor="keep-signed-in">Keep me signed in?</Label>
-                    </div>
-
-                    <div className={'absolute bottom-10'}>
-                        <h2>
-                            Don't have an account{' '}
-                            <Link to={'/sign-up'} className={'text-[#FFDB58] font-bold cursor-pointer'}>
-                                Sign up
-                            </Link>
-                        </h2>
-                    </div>
+        <div className="min-h-screen w-full flex bg-[#FAFAFA]">
+            {/* Left Column: Form & Interaction Area */}
+            <div className="flex-1 flex flex-col justify-between p-6 sm:p-10 lg:p-14 overflow-y-auto">
+                <div className="flex items-center justify-between w-full max-w-md mx-auto">
+                    <BrandLogo variant="provider" size="md" onClick={() => navigate("/")} />
+                    <Link
+                        to="/sign-up"
+                        className="text-xs sm:text-sm font-semibold text-amber-700 hover:text-amber-900 transition-colors"
+                    >
+                        Register as Provider
+                    </Link>
                 </div>
 
-                {/* Picture */}
-                <div className={'h-screen overflow-hidden hidden lg:block'}>
-                    <img
-                        src={'https://placehold.co/600x700'}
-                        alt={'img'}
-                        className={'object-fit'}
-                    />
+                <div className="w-full max-w-md mx-auto my-auto py-8">
+                    {isPermissionsStep ? (
+                        <PermissionsScreen
+                            locationGranted={locationGranted}
+                            notificationGranted={notificationGranted}
+                            loading={loading}
+                            permissionError={permissionError}
+                            showManualInstructions={showManualInstructions}
+                            isIOS={isIOS}
+                            isMobile={isMobile}
+                            onEnablePermissions={handleEnablePermissions}
+                            onContinue={handleContinueAfterPermissions}
+                            onCancel={handleCancelPermissions}
+                        />
+                    ) : isOtpStep ? (
+                        <OtpVerificationScreen
+                            phoneNumber={phoneVal}
+                            onVerify={handleVerifyPhoneOtp}
+                            onResend={handleSendPhoneOtp}
+                            onChangeNumber={() => setIsOtpStep(false)}
+                            loading={loading}
+                            title="Provider Phone Login"
+                            description="Enter the 6-digit security code sent to your provider phone number to access your portal."
+                        />
+                    ) : (
+                        <div className="space-y-6">
+                            <div className="space-y-1.5">
+                                <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-gray-900">
+                                    Provider Sign In
+                                </h1>
+                                <p className="text-sm text-gray-500">
+                                    Sign in to view new job dispatches, client messages, and manage your earnings.
+                                </p>
+                            </div>
+
+                            <div className="flex p-1 rounded-xl bg-gray-100/90 border border-gray-200/80">
+                                <button
+                                    type="button"
+                                    onClick={() => {
+                                        setAuthMode("email");
+                                        setPhoneError("");
+                                    }}
+                                    className={`flex-1 py-2 text-xs sm:text-sm font-bold rounded-lg transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
+                                        authMode === "email"
+                                            ? "bg-white text-gray-900 shadow-xs"
+                                            : "text-gray-500 hover:text-gray-900"
+                                    }`}
+                                >
+                                    <FaEnvelope className="w-3.5 h-3.5" />
+                                    <span>Email & Password</span>
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={() => setAuthMode("phone")}
+                                    className={`flex-1 py-2 text-xs sm:text-sm font-bold rounded-lg transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
+                                        authMode === "phone"
+                                            ? "bg-white text-gray-900 shadow-xs"
+                                            : "text-gray-500 hover:text-gray-900"
+                                    }`}
+                                >
+                                    <Phone className="w-3.5 h-3.5" />
+                                    <span>Phone & OTP</span>
+                                </button>
+                            </div>
+
+                            <div className="space-y-3">
+                                <Button
+                                    type="button"
+                                    variant="outline"
+                                    onClick={handleGoogleSignIn}
+                                    disabled={loading}
+                                    className="w-full h-11 border-gray-200 hover:bg-gray-50 text-gray-700 font-semibold rounded-xl flex items-center justify-center gap-2.5 transition-all cursor-pointer"
+                                >
+                                    <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24">
+                                        <path
+                                            fill="#4285F4"
+                                            d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"
+                                        />
+                                        <path
+                                            fill="#34A853"
+                                            d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"
+                                        />
+                                        <path
+                                            fill="#FBBC05"
+                                            d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z"
+                                        />
+                                        <path
+                                            fill="#EA4335"
+                                            d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z"
+                                        />
+                                    </svg>
+                                    <span>Continue with Google</span>
+                                </Button>
+
+                                <div className="relative flex items-center justify-center">
+                                    <div className="border-t border-gray-200 w-full" />
+                                    <span className="bg-[#FAFAFA] px-3 text-[11px] uppercase tracking-wider text-gray-400 font-bold shrink-0">
+                                        Or sign in with {authMode === "email" ? "email" : "phone"}
+                                    </span>
+                                    <div className="border-t border-gray-200 w-full" />
+                                </div>
+                            </div>
+
+                            {authMode === "email" && (
+                                <Form {...emailForm}>
+                                    <form onSubmit={emailForm.handleSubmit(onEmailSubmit)} className="space-y-4">
+                                        <FormField
+                                            control={emailForm.control}
+                                            name="email"
+                                            render={({ field }) => (
+                                                <FormItem>
+                                                    <FormLabel className="text-xs font-bold text-gray-700">Provider Email</FormLabel>
+                                                    <FormControl>
+                                                        <Input
+                                                            placeholder="provider@example.com"
+                                                            type="email"
+                                                            autoComplete="email"
+                                                            disabled={loading}
+                                                            leftIcon={<FaEnvelope className="w-4 h-4 text-gray-400" />}
+                                                            className="h-11 rounded-xl border-gray-200 focus:border-amber-400 focus:ring-amber-300"
+                                                            {...field}
+                                                        />
+                                                    </FormControl>
+                                                    <FormMessage className="text-xs" />
+                                                </FormItem>
+                                            )}
+                                        />
+
+                                        <FormField
+                                            control={emailForm.control}
+                                            name="password"
+                                            render={({ field }) => (
+                                                <FormItem>
+                                                    <div className="flex items-center justify-between">
+                                                        <FormLabel className="text-xs font-bold text-gray-700">Password</FormLabel>
+                                                        <Link
+                                                            to="/forgot-password"
+                                                            className="text-xs text-amber-700 hover:text-amber-900 font-semibold"
+                                                        >
+                                                            Forgot password?
+                                                        </Link>
+                                                    </div>
+                                                    <FormControl>
+                                                        <div className="relative">
+                                                            <Input
+                                                                placeholder="Enter your password"
+                                                                type={showPassword ? "text" : "password"}
+                                                                autoComplete="current-password"
+                                                                disabled={loading}
+                                                                leftIcon={<Lock className="w-4 h-4 text-gray-400" />}
+                                                                className="h-11 rounded-xl border-gray-200 pr-10 focus:border-amber-400 focus:ring-amber-300"
+                                                                {...field}
+                                                            />
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => setShowPassword(!showPassword)}
+                                                                className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 cursor-pointer"
+                                                            >
+                                                                {showPassword ? (
+                                                                    <EyeOff className="w-4 h-4" />
+                                                                ) : (
+                                                                    <Eye className="w-4 h-4" />
+                                                                )}
+                                                            </button>
+                                                        </div>
+                                                    </FormControl>
+                                                    <FormMessage className="text-xs" />
+                                                </FormItem>
+                                            )}
+                                        />
+
+                                        <div className="flex items-center justify-between pt-1">
+                                            <div className="flex items-center gap-2">
+                                                <Checkbox
+                                                    id="keep-signed-in-provider"
+                                                    checked={keepSignedIn}
+                                                    onCheckedChange={(checked) => setKeepSignedIn(checked === true)}
+                                                    className="border-gray-300 rounded data-[state=checked]:bg-amber-500 data-[state=checked]:border-amber-500"
+                                                />
+                                                <Label htmlFor="keep-signed-in-provider" className="text-xs text-gray-600 cursor-pointer select-none">
+                                                    Keep me signed in
+                                                </Label>
+                                            </div>
+                                        </div>
+
+                                        <Button
+                                            type="submit"
+                                            disabled={loading}
+                                            className="w-full h-11 bg-gradient-to-r from-[#FFDB58] via-amber-400 to-yellow-500 hover:brightness-105 text-gray-950 font-bold shadow-md shadow-amber-500/20 rounded-xl transition-all cursor-pointer flex items-center justify-center gap-2"
+                                        >
+                                            {loading ? (
+                                                <BrandLoader size="sm" />
+                                            ) : (
+                                                <>
+                                                    <span>Sign In to Dashboard</span>
+                                                    <ArrowRight className="w-4 h-4" />
+                                                </>
+                                            )}
+                                        </Button>
+                                    </form>
+                                </Form>
+                            )}
+
+                            {authMode === "phone" && (
+                                <div className="space-y-4">
+                                    <div className="space-y-1.5">
+                                        <Label className="text-xs font-bold text-gray-700">Provider Phone Number</Label>
+                                        <div className="rounded-xl border border-gray-200 bg-white px-3 py-1.5 focus-within:border-amber-400 focus-within:ring-2 focus-within:ring-amber-300/40 transition-all">
+                                            <PhoneInput
+                                                international
+                                                defaultCountry="NG"
+                                                disabled={loading}
+                                                placeholder="Enter phone number"
+                                                value={phoneVal}
+                                                onChange={(val) => {
+                                                    setPhoneVal(val || "");
+                                                    if (phoneError) setPhoneError("");
+                                                }}
+                                                className="phone-input flex h-8 w-full bg-transparent text-sm outline-none"
+                                            />
+                                        </div>
+                                        {phoneError ? (
+                                            <p className="text-xs text-red-500 mt-1">{phoneError}</p>
+                                        ) : (
+                                            <p className="text-[11px] text-gray-400">
+                                                We'll send a 6-digit confirmation code via SMS.
+                                            </p>
+                                        )}
+                                    </div>
+
+                                    <div id="recaptcha-container"></div>
+
+                                    <Button
+                                        type="button"
+                                        onClick={handleSendPhoneOtp}
+                                        disabled={loading || !phoneVal}
+                                        className="w-full h-11 bg-gradient-to-r from-[#FFDB58] via-amber-400 to-yellow-500 hover:brightness-105 text-gray-950 font-bold shadow-md shadow-amber-500/20 rounded-xl transition-all cursor-pointer flex items-center justify-center gap-2"
+                                    >
+                                        {loading ? (
+                                            <BrandLoader size="sm" />
+                                        ) : (
+                                            <>
+                                                <span>Send Verification Code</span>
+                                                <ArrowRight className="w-4 h-4" />
+                                            </>
+                                        )}
+                                    </Button>
+                                </div>
+                            )}
+
+                            <div className="text-center pt-2">
+                                <p className="text-xs sm:text-sm text-gray-500">
+                                    New service provider?{" "}
+                                    <Link to="/sign-up" className="text-amber-800 hover:text-amber-950 font-bold underline">
+                                        Join Projob network
+                                    </Link>
+                                </p>
+                            </div>
+                        </div>
+                    )}
+                </div>
+
+                <div className="w-full max-w-md mx-auto flex items-center justify-between text-[11px] text-gray-400 border-t border-gray-100 pt-4">
+                    <span>© {new Date().getFullYear()} Projob Provider Network</span>
+                    <span className="flex items-center gap-1 text-gray-500">
+                        <Sparkles className="w-3 h-3 text-amber-500" />
+                        Direct Bank Settlement
+                    </span>
                 </div>
             </div>
 
-            {/* Permissions Modal */}
-            <Dialog
-                open={showPermissionsModal}
-                onOpenChange={(open) => {
-                    if (!open && !loading) {
-                        handleCancelPermissions();
-                    }
-                }}
-            >
-                <DialogContent className="sm:max-w-[500px]" onInteractOutside={(e) => e.preventDefault()}>
-                    <DialogHeader>
-                        <DialogTitle className="text-2xl">Enable Required Permissions</DialogTitle>
-                        <DialogDescription>
-                            To use Easy Buka, you must enable location and notifications
-                        </DialogDescription>
-                    </DialogHeader>
+            <AuthVisualShowcase portalType="provider" className="flex-1" />
 
-                    <div className="space-y-4 py-4">
-                        {/* Location Permission */}
-                        <div className={`border rounded-lg p-4 transition-all ${locationGranted ? 'border-green-500 bg-green-50' : 'border-gray-200'}`}>
-                            <div className="flex items-start gap-3">
-                                <div className={`p-2 rounded-full ${locationGranted ? 'bg-green-500' : 'bg-[#FFDB58]'}`}>
-                                    <MapPin className={`w-6 h-6 ${locationGranted ? 'text-white' : 'text-gray-700'}`} />
-                                </div>
-                                <div className="flex-1">
-                                    <h3 className="font-semibold text-gray-800 mb-1">Location Services</h3>
-                                    <p className="text-sm text-gray-600">
-                                        We need your location to show you nearby services and field experts
-                                    </p>
-                                    {locationGranted && (
-                                        <p className="text-sm text-green-600 mt-2 font-medium">✓ Enabled</p>
-                                    )}
-                                </div>
-                            </div>
-                        </div>
-
-                        {/* Notification Permission */}
-                        <div className={`border rounded-lg p-4 transition-all ${notificationGranted ? 'border-green-500 bg-green-50' : 'border-gray-200'}`}>
-                            <div className="flex items-start gap-3">
-                                <div className={`p-2 rounded-full ${notificationGranted ? 'bg-green-500' : 'bg-[#FFDB58]'}`}>
-                                    <Bell className={`w-6 h-6 ${notificationGranted ? 'text-white' : 'text-gray-700'}`} />
-                                </div>
-                                <div className="flex-1">
-                                    <h3 className="font-semibold text-gray-800 mb-1">Notifications</h3>
-                                    <p className="text-sm text-gray-600">
-                                        Stay updated with booking confirmations, messages, and important updates
-                                    </p>
-                                    {notificationGranted && (
-                                        <p className="text-sm text-green-600 mt-2 font-medium">✓ Enabled</p>
-                                    )}
-                                </div>
-                            </div>
-                        </div>
-
-                        {/* Manual Instructions for Mobile */}
-                        {showManualInstructions && (
-                            <div className="bg-blue-50 border border-blue-200 rounded-lg p-4">
-                                <div className="flex items-start gap-2">
-                                    <AlertCircle className="w-5 h-5 text-blue-600 mt-0.5 flex-shrink-0" />
-                                    <div className="flex-1">
-                                        <h4 className="font-semibold text-blue-900 mb-2">Manual Permission Settings</h4>
-
-                                        {isIOS ? (
-                                            <div className="text-sm text-blue-800 space-y-2">
-                                                <p className="font-medium">For iPhone/iPad:</p>
-                                                <ol className="list-decimal list-inside space-y-1 ml-2">
-                                                    <li>Open <strong>Settings</strong> app</li>
-                                                    <li>Scroll down and tap <strong>Safari</strong> (or your browser)</li>
-                                                    <li>Tap <strong>Location</strong> → Select <strong>Allow</strong></li>
-                                                    <li>Go back and ensure <strong>Notifications</strong> are enabled</li>
-                                                    <li>Return to this page and tap "Enable Permissions" again</li>
-                                                </ol>
-                                            </div>
-                                        ) : isMobile ? (
-                                            <div className="text-sm text-blue-800 space-y-2">
-                                                <p className="font-medium">For Android:</p>
-                                                <ol className="list-decimal list-inside space-y-1 ml-2">
-                                                    <li>Open <strong>Settings</strong> → <strong>Apps</strong></li>
-                                                    <li>Find your browser (Chrome, Firefox, etc.)</li>
-                                                    <li>Tap <strong>Permissions</strong></li>
-                                                    <li>Enable <strong>Location</strong> and <strong>Notifications</strong></li>
-                                                    <li>Return to this page and tap "Enable Permissions" again</li>
-                                                </ol>
-                                            </div>
-                                        ) : (
-                                            <div className="text-sm text-blue-800 space-y-2">
-                                                <p className="font-medium">For Desktop Browser:</p>
-                                                <ol className="list-decimal list-inside space-y-1 ml-2">
-                                                    <li>Click the lock/info icon in the address bar</li>
-                                                    <li>Select <strong>Site settings</strong> or <strong>Permissions</strong></li>
-                                                    <li>Enable <strong>Location</strong> and <strong>Notifications</strong></li>
-                                                    <li>Refresh the page and try again</li>
-                                                </ol>
-                                            </div>
-                                        )}
-                                    </div>
-                                </div>
-                            </div>
-                        )}
-
-                        {permissionError && (
-                            <div className="bg-red-50 border border-red-200 rounded-lg p-3">
-                                <p className="text-sm text-red-600">{permissionError}</p>
-                            </div>
-                        )}
-                    </div>
-
-                    <DialogFooter className="gap-2 sm:gap-0">
-                        <Button
-                            type="button"
-                            variant="outline"
-                            onClick={handleCancelPermissions}
-                            disabled={loading}
-                        >
-                            Cancel
-                        </Button>
-
-                        {(!locationGranted || !notificationGranted) && (
-                            <Button
-                                type="button"
-                                onClick={handleEnablePermissions}
-                                disabled={loading}
-                                className="bg-[#FFDB58] hover:bg-[#ffd13d] text-gray-800"
-                            >
-                                {loading ? 'Requesting Permissions...' : 'Enable Permissions'}
-                            </Button>
-                        )}
-
-                        {locationGranted && notificationGranted && (
-                            <Button
-                                type="button"
-                                onClick={handleContinueToDashboard}
-                                disabled={loading}
-                                className="bg-[#FFDB58] hover:bg-[#ffd13d] text-gray-800"
-                            >
-                                {loading ? 'Updating...' : 'Continue to Dashboard'}
-                            </Button>
-                        )}
-                    </DialogFooter>
-                </DialogContent>
-            </Dialog>
-        </>
-    )
+            {loading && loadingMessage && (
+                <BrandLoader fullscreen message={loadingMessage} />
+            )}
+        </div>
+    );
 }
+
+export default SignInPage;

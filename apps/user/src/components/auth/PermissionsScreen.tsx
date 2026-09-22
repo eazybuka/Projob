@@ -1,0 +1,198 @@
+import React from "react";
+import { MapPin, Bell, ShieldCheck, CheckCircle2, AlertCircle } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { BrandLoader } from "./BrandLoader";
+
+interface PermissionsScreenProps {
+    locationGranted: boolean;
+    notificationGranted: boolean;
+    loading: boolean;
+    permissionError?: string;
+    showManualInstructions?: boolean;
+    isIOS?: boolean;
+    isMobile?: boolean;
+    onEnablePermissions: () => Promise<void> | void;
+    onContinue: () => Promise<void> | void;
+    onCancel?: () => void;
+}
+
+export const PermissionsScreen: React.FC<PermissionsScreenProps> = ({
+    locationGranted,
+    notificationGranted,
+    loading,
+    permissionError,
+    showManualInstructions,
+    isIOS,
+    isMobile,
+    onEnablePermissions,
+    onContinue,
+    onCancel,
+}) => {
+    const allGranted = locationGranted && notificationGranted;
+
+    return (
+        <div className="w-full max-w-md mx-auto space-y-6 animate-in fade-in duration-300">
+            {/* Header */}
+            <div className="text-center space-y-2">
+                <div className="mx-auto w-14 h-14 rounded-2xl bg-amber-50 border border-amber-200 flex items-center justify-center shadow-xs">
+                    <ShieldCheck className="w-7 h-7 text-amber-600" />
+                </div>
+                <h2 className="text-2xl font-bold tracking-tight text-gray-900">
+                    Enable Required Permissions
+                </h2>
+                <p className="text-sm text-gray-500 max-w-sm mx-auto">
+                    To deliver accurate service dispatch and instant booking updates, Easy Buka requires location and notification access.
+                </p>
+            </div>
+
+            {/* Permission Cards */}
+            <div className="space-y-3">
+                {/* Location Card */}
+                <div
+                    className={`p-4 rounded-2xl border transition-all duration-300 ${
+                        locationGranted
+                            ? "bg-emerald-50/70 border-emerald-300 shadow-xs"
+                            : "bg-white border-gray-200 hover:border-amber-300"
+                    }`}
+                >
+                    <div className="flex items-start gap-3.5">
+                        <div
+                            className={`p-2.5 rounded-xl shrink-0 ${
+                                locationGranted ? "bg-emerald-500 text-white" : "bg-amber-100 text-amber-800"
+                            }`}
+                        >
+                            <MapPin className="w-5 h-5" />
+                        </div>
+                        <div className="flex-1">
+                            <div className="flex items-center justify-between">
+                                <h3 className="font-semibold text-gray-900 text-sm">
+                                    Location Services
+                                </h3>
+                                {locationGranted && (
+                                    <span className="inline-flex items-center gap-1 text-xs font-bold text-emerald-600">
+                                        <CheckCircle2 className="w-3.5 h-3.5" />
+                                        Enabled
+                                    </span>
+                                )}
+                            </div>
+                            <p className="text-xs text-gray-500 mt-1 leading-relaxed">
+                                Used to find nearby experts, calculate travel time, and verify job arrivals accurately.
+                            </p>
+                        </div>
+                    </div>
+                </div>
+
+                {/* Notifications Card */}
+                <div
+                    className={`p-4 rounded-2xl border transition-all duration-300 ${
+                        notificationGranted
+                            ? "bg-emerald-50/70 border-emerald-300 shadow-xs"
+                            : "bg-white border-gray-200 hover:border-amber-300"
+                    }`}
+                >
+                    <div className="flex items-start gap-3.5">
+                        <div
+                            className={`p-2.5 rounded-xl shrink-0 ${
+                                notificationGranted ? "bg-emerald-500 text-white" : "bg-amber-100 text-amber-800"
+                            }`}
+                        >
+                            <Bell className="w-5 h-5" />
+                        </div>
+                        <div className="flex-1">
+                            <div className="flex items-center justify-between">
+                                <h3 className="font-semibold text-gray-900 text-sm">
+                                    Push Notifications
+                                </h3>
+                                {notificationGranted && (
+                                    <span className="inline-flex items-center gap-1 text-xs font-bold text-emerald-600">
+                                        <CheckCircle2 className="w-3.5 h-3.5" />
+                                        Enabled
+                                    </span>
+                                )}
+                            </div>
+                            <p className="text-xs text-gray-500 mt-1 leading-relaxed">
+                                Never miss booking confirmations, expert arrival alerts, direct messages, or payment notices.
+                            </p>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            {/* Error Message */}
+            {permissionError && (
+                <div className="p-3.5 rounded-xl bg-red-50 border border-red-200 text-xs text-red-600 flex items-start gap-2">
+                    <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                    <span>{permissionError}</span>
+                </div>
+            )}
+
+            {/* Manual Instructions if Blocked */}
+            {showManualInstructions && (
+                <div className="p-4 rounded-2xl bg-blue-50/80 border border-blue-200 text-xs text-blue-900 space-y-2">
+                    <p className="font-bold flex items-center gap-1.5">
+                        <AlertCircle className="w-4 h-4 text-blue-600" />
+                        Manual Permissions Setup:
+                    </p>
+                    {isIOS ? (
+                        <ol className="list-decimal list-inside space-y-1 ml-1 text-blue-800">
+                            <li>Open your device <strong>Settings</strong> app</li>
+                            <li>Select <strong>Safari</strong> (or your browser)</li>
+                            <li>Tap <strong>Location</strong> → Set to <strong>Allow</strong></li>
+                            <li>Ensure <strong>Notifications</strong> are allowed</li>
+                            <li>Return here and tap "Grant Permissions"</li>
+                        </ol>
+                    ) : isMobile ? (
+                        <ol className="list-decimal list-inside space-y-1 ml-1 text-blue-800">
+                            <li>Open <strong>Settings</strong> → <strong>Apps</strong></li>
+                            <li>Select your browser (Chrome/Firefox)</li>
+                            <li>Tap <strong>Permissions</strong> → Enable <strong>Location</strong> & <strong>Notifications</strong></li>
+                            <li>Return here and tap "Grant Permissions"</li>
+                        </ol>
+                    ) : (
+                        <ol className="list-decimal list-inside space-y-1 ml-1 text-blue-800">
+                            <li>Click the lock icon in your browser address bar</li>
+                            <li>Set <strong>Location</strong> and <strong>Notifications</strong> to <strong>Allow</strong></li>
+                            <li>Refresh the page and continue</li>
+                        </ol>
+                    )}
+                </div>
+            )}
+
+            {/* Action Buttons */}
+            <div className="space-y-3 pt-2">
+                {!allGranted ? (
+                    <Button
+                        type="button"
+                        onClick={onEnablePermissions}
+                        disabled={loading}
+                        className="w-full h-11 bg-gradient-to-r from-[#FFDB58] via-amber-400 to-yellow-500 hover:brightness-105 text-gray-950 font-bold shadow-md shadow-amber-500/20 rounded-xl transition-all cursor-pointer flex items-center justify-center gap-2"
+                    >
+                        {loading ? <BrandLoader size="sm" /> : "Grant Required Permissions"}
+                    </Button>
+                ) : (
+                    <Button
+                        type="button"
+                        onClick={onContinue}
+                        disabled={loading}
+                        className="w-full h-11 bg-gradient-to-r from-[#FFDB58] via-amber-400 to-yellow-500 hover:brightness-105 text-gray-950 font-bold shadow-md shadow-amber-500/20 rounded-xl transition-all cursor-pointer flex items-center justify-center gap-2"
+                    >
+                        {loading ? <BrandLoader size="sm" /> : "Complete Setup & Enter Portal 🎉"}
+                    </Button>
+                )}
+
+                {onCancel && (
+                    <button
+                        type="button"
+                        onClick={onCancel}
+                        disabled={loading}
+                        className="w-full text-center text-xs font-semibold text-gray-400 hover:text-gray-700 py-1 transition-colors cursor-pointer"
+                    >
+                        Cancel & Sign Out
+                    </button>
+                )}
+            </div>
+        </div>
+    );
+};
+
+export default PermissionsScreen;
