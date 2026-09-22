@@ -16,8 +16,8 @@ import {
 import { Input } from "@/components/ui/input";
 import { toast } from "sonner";
 import { useState } from "react";
-import { sendPasswordResetEmail } from "firebase/auth";
-import { auth } from "@/config/firebase";
+import { auth, functions } from "@/config/firebase";
+import { httpsCallable } from "firebase/functions";
 import { BrandLogo } from "@/components/auth/BrandLogo";
 import { BrandLoader } from "@/components/auth/BrandLoader";
 import { AuthVisualShowcase } from "@/components/auth/AuthVisualShowcase";
@@ -44,22 +44,21 @@ export function ForgotPasswordPage() {
     async function onSubmit(values: z.infer<typeof formSchema>) {
         try {
             setLoading(true);
-            await sendPasswordResetEmail(auth, values.email);
+            const sendReset = httpsCallable<{ email: string }, { success: boolean }>(
+                functions,
+                "sendPasswordResetLink"
+            );
+            await sendReset({ email: values.email });
+            // Always show success to prevent email enumeration
             setSubmittedEmail(values.email);
             setIsSubmitted(true);
-            toast.success("Password reset instructions sent!");
+            toast.success("If an account exists, a reset link has been dispatched.");
         } catch (e: any) {
-            // Protect against email enumeration
-            if (e.code === "auth/user-not-found") {
-                setSubmittedEmail(values.email);
-                setIsSubmitted(true);
-                toast.success("If an account exists, a reset link has been dispatched.");
-            } else if (e.code === "auth/invalid-email") {
+            console.error("Password reset error:", e);
+            if (e.message?.includes("invalid-argument")) {
                 toast.error("Please enter a valid email address.");
-            } else if (e.code === "auth/too-many-requests") {
-                toast.error("Too many reset requests. Please wait a few minutes.");
             } else {
-                toast.error(e.message || "Failed to send reset link.");
+                toast.error("Failed to send reset link. Please try again.");
             }
         } finally {
             setLoading(false);

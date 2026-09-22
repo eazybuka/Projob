@@ -4603,7 +4603,121 @@ function getVisionClient(): ImageAnnotatorClient {
     return visionClient;
 }
 
-// Send welcome email when a new user document is created
+// =============================================================================
+// EMAIL TEMPLATE SYSTEM
+// Beautiful, world-class Projob-branded HTML emails for all auth flows.
+// Shared design: dark header, amber accent bar, white content card, clean footer.
+// =============================================================================
+
+function buildBaseEmail(params: {
+    preheader: string;
+    headerTitle: string;
+    headerEmoji: string;
+    bodyHtml: string;
+}): string {
+    const year = new Date().getFullYear();
+    const appUrl = PRODUCTION_ORIGINS[0] || "https://projob.ng";
+    return `<!DOCTYPE html>
+<html lang="en" xmlns="http://www.w3.org/1999/xhtml">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta http-equiv="X-UA-Compatible" content="IE=edge" />
+  <title>${params.headerTitle} — Projob</title>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap');
+    *{box-sizing:border-box;margin:0;padding:0;}
+    body{font-family:'Inter',-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;background-color:#f1f5f9;color:#1e293b;-webkit-font-smoothing:antialiased;}
+    table{border-collapse:collapse;mso-table-lspace:0;mso-table-rspace:0;}
+    img{border:0;max-width:100%;}
+    .email-wrapper{width:100%;background-color:#f1f5f9;padding:40px 16px;}
+    .email-card{max-width:600px;margin:0 auto;background:#ffffff;border-radius:20px;overflow:hidden;border:1px solid #e2e8f0;box-shadow:0 4px 24px rgba(0,0,0,0.08);}
+    .email-header{background:#0f172a;padding:24px 32px;}
+    .email-accent-bar{height:4px;background:linear-gradient(90deg,#FFDB58 0%,#F59E0B 50%,#FFDB58 100%);}
+    .email-title-block{background:linear-gradient(160deg,#0f172a 0%,#1e293b 100%);padding:40px 40px 36px;text-align:center;}
+    .email-content{padding:40px 40px 32px;}
+    .greeting{font-size:17px;font-weight:700;color:#0f172a;margin-bottom:12px;}
+    .body-text{font-size:15px;color:#475569;line-height:1.75;margin-bottom:16px;}
+    .feature-list{background:#f8fafc;border:1px solid #e2e8f0;border-radius:14px;padding:8px 20px;margin:24px 0;}
+    .feature-item{display:flex;align-items:flex-start;gap:14px;padding:14px 0;border-bottom:1px solid #f1f5f9;}
+    .feature-item:last-child{border-bottom:none;}
+    .feature-icon{width:32px;height:32px;border-radius:50%;background:linear-gradient(135deg,#FFDB58,#F59E0B);display:flex;align-items:center;justify-content:center;font-size:14px;flex-shrink:0;margin-top:1px;text-align:center;line-height:32px;}
+    .feature-text{font-size:14px;color:#334155;line-height:1.6;}
+    .feature-label{font-size:13px;font-weight:700;color:#0f172a;display:block;margin-bottom:2px;}
+    .cta-block{text-align:center;margin:32px 0 24px;}
+    .cta-btn{display:inline-block;background:linear-gradient(135deg,#FFDB58 0%,#F59E0B 100%);color:#0f172a;font-size:15px;font-weight:800;text-decoration:none;padding:16px 40px;border-radius:50px;letter-spacing:-0.2px;box-shadow:0 4px 16px rgba(245,158,11,0.40);}
+    .info-card{background:#f8fafc;border:1px solid #e2e8f0;border-radius:12px;padding:16px 20px;margin:20px 0;}
+    .info-row{display:flex;align-items:center;gap:12px;padding:8px 0;border-bottom:1px solid #f1f5f9;}
+    .info-row:last-child{border-bottom:none;}
+    .security-note{background:#f0fdf4;border:1px solid #bbf7d0;border-radius:10px;padding:14px 18px;margin-top:20px;font-size:13px;color:#166534;line-height:1.6;}
+    .warning-note{background:#fffbeb;border:1px solid #fde68a;border-radius:10px;padding:14px 18px;margin-top:20px;font-size:13px;color:#92400e;line-height:1.6;}
+    .email-footer{background:#f8fafc;border-top:1px solid #e2e8f0;padding:24px 40px;text-align:center;}
+    .footer-text{font-size:12px;color:#94a3b8;line-height:1.7;}
+    .footer-link{color:#64748b;text-decoration:underline;}
+    @media(max-width:600px){.email-content{padding:28px 22px 24px;}.email-title-block{padding:30px 22px;}.email-footer{padding:20px 22px;}.cta-btn{padding:14px 28px;}.email-header{padding:20px 22px;}}
+  </style>
+</head>
+<body>
+  <div style="display:none;max-height:0;overflow:hidden;font-size:1px;line-height:1px;color:#f1f5f9;">${params.preheader}&nbsp;&#8204;&nbsp;&#8204;&nbsp;&#8204;&nbsp;&#8204;&nbsp;&#8204;&nbsp;&#8204;&nbsp;&#8204;&nbsp;&#8204;&nbsp;&#8204;&nbsp;&#8204;</div>
+  <div class="email-wrapper">
+    <div class="email-card">
+
+      <!-- Header -->
+      <div class="email-header">
+        <table width="100%" cellpadding="0" cellspacing="0">
+          <tr>
+            <td style="vertical-align:middle;">
+              <table cellpadding="0" cellspacing="0">
+                <tr>
+                  <td style="vertical-align:middle;">
+                    <div style="width:36px;height:36px;border-radius:10px;background:linear-gradient(135deg,#FFDB58,#F59E0B);text-align:center;line-height:36px;font-size:18px;">⚡</div>
+                  </td>
+                  <td style="vertical-align:middle;padding-left:12px;">
+                    <span style="font-size:20px;font-weight:900;color:#ffffff;letter-spacing:-0.5px;">Projob</span>
+                    <span style="font-size:10px;color:#FFDB58;font-weight:600;margin-left:8px;text-transform:uppercase;letter-spacing:1.5px;">Trusted Services</span>
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+        </table>
+      </div>
+
+      <!-- Amber accent bar -->
+      <div class="email-accent-bar"></div>
+
+      <!-- Dark title block -->
+      <div class="email-title-block">
+        <div style="font-size:44px;margin-bottom:14px;">${params.headerEmoji}</div>
+        <h1 style="font-size:26px;font-weight:900;color:#ffffff;letter-spacing:-0.5px;margin:0;line-height:1.2;">${params.headerTitle}</h1>
+      </div>
+
+      <!-- Body content -->
+      <div class="email-content">
+        ${params.bodyHtml}
+      </div>
+
+      <!-- Footer -->
+      <div class="email-footer">
+        <p class="footer-text">
+          &copy; ${year} Projob Technologies Ltd. All rights reserved.<br/>
+          <a href="${appUrl}" class="footer-link">Visit Projob</a> &nbsp;&middot;&nbsp;
+          <a href="${appUrl}/help" class="footer-link">Help Center</a> &nbsp;&middot;&nbsp;
+          <a href="${appUrl}/privacy" class="footer-link">Privacy Policy</a>
+        </p>
+        <p class="footer-text" style="margin-top:10px;font-size:11px;color:#cbd5e1;">
+          You're receiving this email because you have a Projob account.<br/>
+          Projob Technologies Ltd &mdash; Lagos, Nigeria.
+        </p>
+      </div>
+
+    </div>
+  </div>
+</body>
+</html>`;
+}
+
+// Upgraded sendWelcomeEmail — differentiates Client vs Provider with tailored copy
 export const sendWelcomeEmail = onDocumentCreated(
     {
         document: "users/{userId}",
@@ -4611,93 +4725,411 @@ export const sendWelcomeEmail = onDocumentCreated(
     },
     async (event) => {
         const snapshot = event.data;
-        if (!snapshot) {
-            logger.log("No data associated with the event");
-            return;
-        }
+        if (!snapshot) return;
 
         const userData = snapshot.data();
         const email = userData.email;
-        const displayName = `${userData.firstName} ${userData.lastName}` || "User";
+        const firstName = userData.firstName || "there";
+        const role = userData.role || "client";
+        const appUrl = PRODUCTION_ORIGINS[0] || "https://projob.ng";
 
         if (!email) {
-            logger.log("No email for user");
+            logger.log("sendWelcomeEmail: no email on user doc, skipping");
             return;
         }
 
-        const mailOptions = {
-            from: "Easy Buka <eazybuka@gmail.com>",
-            to: email,
-            subject: "Welcome to Easy Buka! 🎉",
-            html: `
-      <!DOCTYPE html>
-      <html>
-        <head>
-          <style>
-            body {
-              font-family: Arial, sans-serif;
-              line-height: 1.6;
-              color: #333;
-            }
-            .container {
-              max-width: 600px;
-              margin: 0 auto;
-              padding: 20px;
-              background-color: #f9f9f9;
-            }
-            .header {
-              background-color: #FFDB58;
-              padding: 30px;
-              text-align: center;
-              border-radius: 10px 10px 0 0;
-            }
-            .content {
-              background-color: white;
-              padding: 30px;
-              border-radius: 0 0 10px 10px;
-            }
-            .button {
-              display: inline-block;
-              padding: 12px 30px;
-              background-color: #FFDB58;
-              color: #333;
-              text-decoration: none;
-              border-radius: 5px;
-              margin-top: 20px;
-            }
-          </style>
-        </head>
-        <body>
-          <div class="container">
-            <div class="header">
-              <h1 style="margin: 0; color: #333;">Welcome to Easy Buka!</h1>
+        const isProvider = role === "provider";
+
+        const clientBody = `
+          <p class="greeting">Hi ${firstName}! 👋</p>
+          <p class="body-text">
+            Welcome to <strong style="color:#0f172a;">Projob</strong> — Nigeria's most trusted platform for booking verified, skilled service professionals.
+            Your account is live and ready to go.
+          </p>
+          <p class="body-text">Here's everything waiting for you:</p>
+          <div class="feature-list">
+            <div class="feature-item">
+              <div class="feature-icon">🔍</div>
+              <div class="feature-text">
+                <span class="feature-label">Discover Experts Near You</span>
+                Browse hundreds of verified professionals — plumbers, electricians, tutors, cleaners, and more — right in your area.
+              </div>
             </div>
-            <div class="content">
-              <p>Hi ${displayName},</p>
-              <p>Welcome to Easy Buka! We're thrilled to have you on board.</p>
-              <p>You've successfully created your account and can now access all our amazing services.</p>
-              <p>Here's what you can do next:</p>
-              <ul>
-                <li>Complete your profile</li>
-                <li>Browse available services</li>
-                <li>Book field experts</li>
-                <li>Manage your bookings and wallet</li>
-              </ul>
-              <p>If you have any questions or need assistance, feel free to reach out to our support team.</p>
-              <a href="https://your-app-url.com/dashboard" class="button">Go to Dashboard</a>
-              <p style="margin-top: 30px;">Best regards,<br>The Easy Buka Team</p>
+            <div class="feature-item">
+              <div class="feature-icon">📅</div>
+              <div class="feature-text">
+                <span class="feature-label">Book in Minutes</span>
+                Pick your service, choose a time that works for you, and confirm in seconds. It's that easy.
+              </div>
+            </div>
+            <div class="feature-item">
+              <div class="feature-icon">🔒</div>
+              <div class="feature-text">
+                <span class="feature-label">Pay Safely via Escrow</span>
+                Your payment is held securely and only released to the provider once the job is done to your satisfaction.
+              </div>
+            </div>
+            <div class="feature-item">
+              <div class="feature-icon">💬</div>
+              <div class="feature-text">
+                <span class="feature-label">Chat & Video Consultations</span>
+                Reach out to experts directly through our integrated messaging and one-click video call system.
+              </div>
             </div>
           </div>
-        </body>
-      </html>
-    `,
-        };
+          <div class="cta-block">
+            <a href="${appUrl}/dashboard" class="cta-btn">Explore Services &rarr;</a>
+          </div>
+          <div class="security-note">
+            &#128737; <strong>Your account is secured.</strong> We use end-to-end encryption and bank-grade escrow to keep your money and personal data safe at all times.
+          </div>
+        `;
+
+        const providerBody = `
+          <p class="greeting">Hi ${firstName}! 👋</p>
+          <p class="body-text">
+            Welcome to <strong style="color:#0f172a;">Projob for Professionals</strong> — the platform built to help independent service experts build a
+            sustainable, verified business with guaranteed payouts and zero payment chasing.
+          </p>
+          <p class="body-text">Follow these steps to start receiving bookings:</p>
+          <div class="feature-list">
+            <div class="feature-item">
+              <div class="feature-icon" style="font-weight:800;font-size:13px;">01</div>
+              <div class="feature-text">
+                <span class="feature-label">Complete Your Profile</span>
+                Upload a photo, write your professional bio, and highlight your expertise — clients trust a complete profile.
+              </div>
+            </div>
+            <div class="feature-item">
+              <div class="feature-icon" style="font-weight:800;font-size:13px;">02</div>
+              <div class="feature-text">
+                <span class="feature-label">List Your Services</span>
+                Add the services you offer with clear pricing and time estimates so clients know exactly what to expect.
+              </div>
+            </div>
+            <div class="feature-item">
+              <div class="feature-icon" style="font-weight:800;font-size:13px;">03</div>
+              <div class="feature-text">
+                <span class="feature-label">Get Verified</span>
+                Submit your credentials for Projob verification. A verified badge earns you priority placement and significantly higher booking rates.
+              </div>
+            </div>
+            <div class="feature-item">
+              <div class="feature-icon" style="font-weight:800;font-size:13px;">04</div>
+              <div class="feature-text">
+                <span class="feature-label">Go Live &amp; Earn</span>
+                Accept bookings, complete jobs, and receive automatic wallet payouts — no invoices, no chasing.
+              </div>
+            </div>
+          </div>
+          <div class="cta-block">
+            <a href="${appUrl}/dashboard" class="cta-btn">Set Up Your Profile &rarr;</a>
+          </div>
+          <div class="security-note">
+            &#128176; <strong>Zero setup fee &mdash; guaranteed payouts.</strong> Escrow funds unlock automatically upon job confirmation, transferred directly into your Projob wallet.
+          </div>
+        `;
+
+        const html = buildBaseEmail({
+            preheader: isProvider
+                ? `Welcome to Projob, ${firstName}! Set up your profile and start accepting bookings today.`
+                : `Welcome to Projob, ${firstName}! Browse expert professionals and book your first service.`,
+            headerTitle: isProvider ? `Welcome Aboard, ${firstName}!` : `Welcome to Projob, ${firstName}!`,
+            headerEmoji: isProvider ? "🚀" : "🎉",
+            bodyHtml: isProvider ? providerBody : clientBody,
+        });
 
         try {
-            await getEmailTransporter().sendMail(mailOptions);
-            logger.log("Welcome email sent to:", email);
-        } catch (error) {
-            logger.error("Error sending welcome email:", error);
+            await getEmailTransporter().sendMail({
+                from: "Projob <eazybuka@gmail.com>",
+                to: email,
+                subject: isProvider
+                    ? `Welcome to Projob! Your provider account is ready 🚀`
+                    : `Welcome to Projob! Let's get you started 🎉`,
+                html,
+            });
+            logger.log(`✅ Welcome email (${role}) sent to ${email}`);
+        } catch (error: any) {
+            logger.error("❌ Error sending welcome email:", error.message);
+        }
+    }
+);
+
+// Phone verified confirmation email — called from client after OTP success
+interface SendPhoneVerifiedEmailData {
+    phoneNumber: string;
+}
+export const sendPhoneVerifiedEmail = onCall<SendPhoneVerifiedEmailData>(
+    { region: "us-central1" },
+    async (request) => {
+        if (!request.auth) {
+            throw new HttpsError("unauthenticated", "Must be authenticated.");
+        }
+        const { phoneNumber } = request.data;
+        const userId = request.auth.uid;
+        const appUrl = PRODUCTION_ORIGINS[0] || "https://projob.ng";
+
+        const userDoc = await firestore.collection("users").doc(userId).get();
+        if (!userDoc.exists) {
+            throw new HttpsError("not-found", "User profile not found.");
+        }
+        const userData = userDoc.data()!;
+        const email = userData.email;
+        const firstName = userData.firstName || "there";
+
+        if (!email) {
+            logger.log("sendPhoneVerifiedEmail: no email on record, skipping");
+            return { success: true };
+        }
+
+        const verifiedAt = new Date().toLocaleString("en-NG", {
+            timeZone: "Africa/Lagos",
+            dateStyle: "long",
+            timeStyle: "short",
+        });
+
+        const bodyHtml = `
+          <p class="greeting">Hi ${firstName},</p>
+          <p class="body-text">
+            Your phone number has been <strong style="color:#166534;">successfully verified</strong> on Projob.
+            Your account is now fully active and secured.
+          </p>
+          <div class="info-card">
+            <div class="info-row">
+              <div style="font-size:20px;">📱</div>
+              <div>
+                <span style="font-size:11px;font-weight:700;color:#94a3b8;text-transform:uppercase;letter-spacing:1px;display:block;">Verified Number</span>
+                <span style="font-size:15px;font-weight:700;color:#0f172a;">${phoneNumber}</span>
+              </div>
+            </div>
+            <div class="info-row">
+              <div style="font-size:20px;">🕐</div>
+              <div>
+                <span style="font-size:11px;font-weight:700;color:#94a3b8;text-transform:uppercase;letter-spacing:1px;display:block;">Verified At</span>
+                <span style="font-size:15px;font-weight:700;color:#0f172a;">${verifiedAt} (WAT)</span>
+              </div>
+            </div>
+          </div>
+          <div class="cta-block">
+            <a href="${appUrl}/dashboard" class="cta-btn">Go to Dashboard &rarr;</a>
+          </div>
+          <div class="warning-note">
+            &#128274; <strong>Didn't verify this number?</strong> If you did not initiate this action, please
+            <a href="${appUrl}/help" style="color:#92400e;font-weight:700;">contact our support team</a> immediately to secure your account.
+          </div>
+          <p class="body-text" style="margin-top:20px;font-size:13px;color:#94a3b8;">
+            Projob will <strong>never</strong> ask for your OTP, password, or payment details over email or phone.
+          </p>
+        `;
+
+        const html = buildBaseEmail({
+            preheader: `Your Projob phone number ${phoneNumber} has been verified successfully.`,
+            headerTitle: "Phone Number Verified",
+            headerEmoji: "✅",
+            bodyHtml,
+        });
+
+        try {
+            await getEmailTransporter().sendMail({
+                from: "Projob Security <eazybuka@gmail.com>",
+                to: email,
+                subject: "Your phone number has been verified ✅ — Projob",
+                html,
+            });
+            logger.log(`✅ Phone verified email sent to ${email}`);
+            return { success: true };
+        } catch (error: any) {
+            logger.error("❌ Error sending phone verified email:", error.message);
+            return { success: false };
+        }
+    }
+);
+
+// Provider account verified email — triggered when admin sets verified=true on a provider's user doc
+export const sendProviderVerifiedEmail = onDocumentUpdated(
+    {
+        document: "users/{userId}",
+        region: "us-central1",
+    },
+    async (event) => {
+        const before = event.data?.before?.data();
+        const after = event.data?.after?.data();
+        if (!before || !after) return;
+
+        // Only fire when verified flips false → true for a provider
+        if (before.verified === after.verified) return;
+        if (after.verified !== true) return;
+        if (after.role !== "provider") return;
+
+        const email = after.email;
+        const firstName = after.firstName || "there";
+        const appUrl = PRODUCTION_ORIGINS[0] || "https://projob.ng";
+
+        if (!email) {
+            logger.log("sendProviderVerifiedEmail: no email, skipping");
+            return;
+        }
+
+        const bodyHtml = `
+          <p class="greeting">Congratulations, ${firstName}! &#127881;</p>
+          <p class="body-text">
+            We've reviewed your credentials and are thrilled to confirm that your
+            <strong style="color:#0f172a;">Projob Provider account is now fully verified</strong>.
+            Your profile now displays the trusted Projob Verified badge.
+          </p>
+          <div class="feature-list">
+            <div class="feature-item">
+              <div class="feature-icon">&#9989;</div>
+              <div class="feature-text">
+                <span class="feature-label">Verified Badge Active</span>
+                Your profile now carries the Projob Verified mark — instantly boosting client confidence and your booking conversion rate.
+              </div>
+            </div>
+            <div class="feature-item">
+              <div class="feature-icon">&#128640;</div>
+              <div class="feature-text">
+                <span class="feature-label">Priority Placement</span>
+                Verified providers appear at the top of search results and are prioritised for high-value, nearby service requests.
+              </div>
+            </div>
+            <div class="feature-item">
+              <div class="feature-icon">&#128179;</div>
+              <div class="feature-text">
+                <span class="feature-label">Full Payout Access Unlocked</span>
+                You now have access to same-day wallet settlements with no holding periods.
+              </div>
+            </div>
+            <div class="feature-item">
+              <div class="feature-icon">&#11088;</div>
+              <div class="feature-text">
+                <span class="feature-label">Collect Verified Reviews</span>
+                Only verified providers can receive official Projob client reviews — the most trusted social proof on the platform.
+              </div>
+            </div>
+          </div>
+          <div class="cta-block">
+            <a href="${appUrl}/dashboard" class="cta-btn">Start Accepting Bookings &rarr;</a>
+          </div>
+          <div class="security-note">
+            &#127774; <strong>Pro tip:</strong> Add portfolio photos and fill in every section of your profile to maximise your visibility and first-week booking rate.
+          </div>
+        `;
+
+        const html = buildBaseEmail({
+            preheader: `Great news ${firstName} — your Projob provider account has been verified! Start accepting bookings now.`,
+            headerTitle: "Your Account is Verified!",
+            headerEmoji: "🏅",
+            bodyHtml,
+        });
+
+        try {
+            await getEmailTransporter().sendMail({
+                from: "Projob Team <eazybuka@gmail.com>",
+                to: email,
+                subject: `You're now a Verified Projob Provider 🏅 — ${firstName}, start accepting bookings!`,
+                html,
+            });
+            logger.log(`✅ Provider verified email sent to ${email}`);
+        } catch (error: any) {
+            logger.error("❌ Error sending provider verified email:", error.message);
+        }
+    }
+);
+
+// Custom password reset email — bypasses Firebase Console template restrictions.
+// Uses admin.auth().generatePasswordResetLink() to get the real Firebase-signed
+// reset URL, then delivers it inside our own branded HTML email via nodemailer.
+// The client calls this instead of sendPasswordResetEmail() from the Auth SDK.
+interface SendPasswordResetLinkData {
+    email: string;
+}
+export const sendPasswordResetLink = onCall<SendPasswordResetLinkData>(
+    { region: "us-central1" },
+    async (request) => {
+        const { email } = request.data;
+
+        if (!email || typeof email !== "string" || !email.includes("@")) {
+            throw new HttpsError("invalid-argument", "A valid email address is required.");
+        }
+
+        // generatePasswordResetLink throws auth/user-not-found if the email
+        // isn't registered. We swallow that error and return success anyway to
+        // prevent email enumeration attacks (same behaviour as the client SDK).
+        let resetLink: string;
+        try {
+            resetLink = await admin.auth().generatePasswordResetLink(email.trim().toLowerCase());
+        } catch (err: any) {
+            if (err.code === "auth/user-not-found" || err.code === "auth/email-not-found") {
+                logger.log(`sendPasswordResetLink: no account for ${email} — silent no-op`);
+                return { success: true }; // Don't reveal the account doesn't exist
+            }
+            logger.error("sendPasswordResetLink: generatePasswordResetLink failed:", err.message);
+            throw new HttpsError("internal", "Failed to generate reset link. Please try again.");
+        }
+
+        const bodyHtml = `
+          <p class="greeting">Hi there,</p>
+          <p class="body-text">
+            We received a request to reset the password for the Projob account associated with
+            <strong style="color:#0f172a;">${email}</strong>.
+          </p>
+          <p class="body-text">
+            Click the button below to set a new password. This link is valid for
+            <strong style="color:#0f172a;">1 hour</strong> and can only be used once.
+          </p>
+
+          <div class="cta-block">
+            <a href="${resetLink}" class="cta-btn">Reset My Password &rarr;</a>
+          </div>
+
+          <p style="font-size:12px;color:#94a3b8;text-align:center;margin:10px 0 28px;word-break:break-all;line-height:1.6;">
+            Button not working? Copy this link into your browser:<br/>
+            <a href="${resetLink}" style="color:#64748b;">${resetLink}</a>
+          </p>
+
+          <div class="info-card" style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:12px;padding:20px 24px;margin:0 0 20px;">
+            <p style="font-size:12px;font-weight:700;color:#94a3b8;text-transform:uppercase;letter-spacing:1px;margin-bottom:14px;">What happens next</p>
+            <div style="display:flex;align-items:flex-start;gap:14px;padding:10px 0;border-bottom:1px solid #f1f5f9;">
+              <div style="width:28px;height:28px;border-radius:50%;background:linear-gradient(135deg,#FFDB58,#F59E0B);font-size:12px;font-weight:800;color:#0f172a;text-align:center;line-height:28px;flex-shrink:0;">1</div>
+              <div style="font-size:14px;color:#334155;line-height:1.6;padding-top:4px;">Click the button above to open a secure Projob page where you can enter your new password.</div>
+            </div>
+            <div style="display:flex;align-items:flex-start;gap:14px;padding:10px 0;border-bottom:1px solid #f1f5f9;">
+              <div style="width:28px;height:28px;border-radius:50%;background:linear-gradient(135deg,#FFDB58,#F59E0B);font-size:12px;font-weight:800;color:#0f172a;text-align:center;line-height:28px;flex-shrink:0;">2</div>
+              <div style="font-size:14px;color:#334155;line-height:1.6;padding-top:4px;">Choose a strong password — at least 6 characters with a mix of letters, numbers, and symbols.</div>
+            </div>
+            <div style="display:flex;align-items:flex-start;gap:14px;padding:10px 0;">
+              <div style="width:28px;height:28px;border-radius:50%;background:linear-gradient(135deg,#FFDB58,#F59E0B);font-size:12px;font-weight:800;color:#0f172a;text-align:center;line-height:28px;flex-shrink:0;">3</div>
+              <div style="font-size:14px;color:#334155;line-height:1.6;padding-top:4px;">Once saved, you'll be signed in automatically and redirected to your dashboard.</div>
+            </div>
+          </div>
+
+          <div class="warning-note" style="background:#fff7ed;border:1px solid #fed7aa;border-radius:10px;padding:14px 18px;font-size:13px;color:#9a3412;line-height:1.6;">
+            &#x26A0;&#xFE0F; <strong>Didn't request this?</strong> You can safely ignore this email. Your password won't change and this link expires automatically in 1 hour.
+          </div>
+          <div class="security-note" style="background:#f0fdf4;border:1px solid #bbf7d0;border-radius:10px;padding:14px 18px;margin-top:12px;font-size:13px;color:#166534;line-height:1.6;">
+            &#128737; <strong>Security reminder:</strong> Projob will <em>never</em> ask for your password, OTP, or payment details over email or phone. If you receive such a request, please report it immediately.
+          </div>
+        `;
+
+        const html = buildBaseEmail({
+            preheader: "Reset your Projob password — your secure link is inside. Expires in 1 hour.",
+            headerTitle: "Password Reset Request",
+            headerEmoji: "🔐",
+            bodyHtml,
+        });
+
+        try {
+            await getEmailTransporter().sendMail({
+                from: "Projob Security <eazybuka@gmail.com>",
+                to: email,
+                subject: "Reset your Projob password 🔐",
+                html,
+            });
+            logger.log(`✅ Password reset email sent to ${email}`);
+            return { success: true };
+        } catch (err: any) {
+            logger.error("❌ Error sending password reset email:", err.message);
+            throw new HttpsError("internal", "Failed to send reset email. Please try again.");
         }
     }
 );

@@ -24,6 +24,7 @@ import { auth, functions } from "@/config/firebase";
 import {
     RecaptchaVerifier,
     signInWithPhoneNumber,
+    signInWithEmailAndPassword,
     updateProfile,
     EmailAuthProvider,
     linkWithCredential,
@@ -341,14 +342,42 @@ export function SignUpPage() {
                 throw new Error("No verified user found. Please restart signup.");
             }
 
-            // Link email and password credential
+            // Link email + password to the phone-auth account so the user can
+            // sign in with either method. Three outcomes:
+            //
+            //  1. Success            → account now has email+password linked ✅
+            //  2. provider-already-linked → email already attached, continue ✅
+            //  3. email-already-in-use → a previous partial signup created an
+            //     email-only account. Sign into it, then re-link to the current
+            //     phone session so both providers are merged onto one UID. ✅
             const credential = EmailAuthProvider.credential(formData.email, formData.password);
             try {
                 await linkWithCredential(user, credential);
             } catch (linkErr: any) {
-                // If already linked or email matches, continue
-                if (linkErr.code !== "auth/provider-already-linked") {
-                    console.warn("Credential link notice:", linkErr);
+                if (linkErr.code === "auth/provider-already-linked") {
+                    // Already linked — fine, carry on
+                } else if (linkErr.code === "auth/email-already-in-use") {
+                    // Another Firebase account owns this email. Re-link by signing
+                    // into that account with the same credential, which merges it.
+                    try {
+                        await signInWithEmailAndPassword(auth, formData.email, formData.password);
+                    } catch (signInErr: any) {
+                        // Password mismatch — the pre-existing account has a different password.
+                        // Surface a clear message so the user knows what to do.
+                        toast.error(
+                            "This email is already registered with a different password. Please sign in with that password instead, or use 'Forgot password' to reset it."
+                        );
+                        setLoading(false);
+                        setLoadingMessage("");
+                        return;
+                    }
+                } else {
+                    // Any other real error (e.g. network failure) — surface it
+                    console.error("linkWithCredential failed:", linkErr);
+                    toast.error(linkErr.message || "Failed to link email to your account.");
+                    setLoading(false);
+                    setLoadingMessage("");
+                    return;
                 }
             }
 

@@ -121,9 +121,15 @@ export function SignInPage() {
 
     const setupRecaptcha = () => {
         if (recaptchaVerifierRef.current) {
-            recaptchaVerifierRef.current.clear();
+            try {
+                recaptchaVerifierRef.current.clear();
+            } catch (_) {}
             recaptchaVerifierRef.current = null;
         }
+        // Clear any reCAPTCHA v2 widget markup left from a previous call
+        const container = document.getElementById("recaptcha-container");
+        if (container) container.innerHTML = "";
+
         const verifier = new RecaptchaVerifier(auth, "recaptcha-container", {
             size: "invisible",
             callback: () => {
