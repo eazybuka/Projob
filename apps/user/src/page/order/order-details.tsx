@@ -4,6 +4,7 @@ import { doc, onSnapshot, Timestamp } from "firebase/firestore";
 import { db, functions, auth } from "@/config/firebase";
 import { httpsCallable } from "firebase/functions";
 import { LiveTrackingMap } from "@/components/map/live-tracking-map.tsx";
+import { BrandLoader } from "@/components/auth/BrandLoader";
 import {
     Breadcrumb,
     BreadcrumbItem,
@@ -288,9 +289,8 @@ function OrderDetailsPage() {
 
     if (loading) {
         return (
-            <div className="flex flex-col items-center justify-center min-h-[50vh] text-slate-500 space-y-3">
-                <div className="w-10 h-10 border-4 border-amber-300 border-t-amber-600 rounded-full animate-spin" />
-                <p className="text-sm font-semibold">Loading live order tracking...</p>
+            <div className="flex flex-col items-center justify-center min-h-[50vh]">
+                <BrandLoader size="md" message="Loading live order tracking..." />
             </div>
         );
     }

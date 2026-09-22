@@ -13,7 +13,9 @@ import { Header } from "@/components/ui/header.tsx";
 import { Card, CardContent } from "@/components/ui/card.tsx";
 import { Button } from "@/components/ui/button.tsx";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { Loader2, PackageOpen, User, ChevronRight } from "lucide-react";
+import { PackageOpen, User, ChevronRight } from "lucide-react";
+import { BrandLoader } from "@/components/auth/BrandLoader";
+import { MiniSpinner } from "@/components/ui/mini-spinner";
 import { useAuth } from "@/context/auth-context.tsx";
 import { useFieldExpert, updateConsultationStatus } from "@/hooks/use-field-expert.tsx";
 import type { ConsultationBooking } from "../../../interfaces/interfaces.ts";
@@ -79,7 +81,7 @@ function AllConsultationsPage() {
 
             {loading ? (
                 <div className="w-full flex items-center justify-center py-20">
-                    <Loader2 className="h-8 w-8 animate-spin text-[#E6C34F]" />
+                    <BrandLoader size="md" message="Loading consultations..." />
                 </div>
             ) : (
                 <Tabs defaultValue={initialTab} className="pt-4">
@@ -135,14 +137,14 @@ function AllConsultationsPage() {
                                                     disabled={processing[b.id]}
                                                     onClick={() => act(b, "declined")}
                                                 >
-                                                    {processing[b.id] ? <Loader2 className="h-4 w-4 animate-spin" /> : "Decline"}
+                                                    {processing[b.id] ? <MiniSpinner size="sm" /> : "Decline"}
                                                 </Button>
                                                 <Button
                                                     className="flex-1 bg-[#E6C34F] text-gray-900"
                                                     disabled={processing[b.id]}
                                                     onClick={() => act(b, "accepted")}
                                                 >
-                                                    {processing[b.id] ? <Loader2 className="h-4 w-4 animate-spin" /> : "Accept"}
+                                                    {processing[b.id] ? <MiniSpinner size="sm" /> : "Accept"}
                                                 </Button>
                                             </div>
                                         </CardContent>

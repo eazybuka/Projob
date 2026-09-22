@@ -22,7 +22,7 @@ import { db, storage } from '@/config/firebase';
 import { useAuth } from '@/context/auth-context';
 import { toast } from "sonner";
 import { performOCR } from "@/lib/utils.ts";
-import { Loader2 } from 'lucide-react';
+import { BrandLoader } from "@/components/auth/BrandLoader";
 
 // Define types
 interface SubService {
@@ -535,8 +535,7 @@ function UploadWorkProofPage() {
     if (loadingServices) {
         return (
             <div className="flex items-center justify-center h-screen">
-                <Loader2 className="w-8 h-8 animate-spin text-[#E6C34F]" />
-                <p className="ml-3 text-gray-600">Loading services...</p>
+                <BrandLoader size="md" message="Loading services..." />
             </div>
         );
     }

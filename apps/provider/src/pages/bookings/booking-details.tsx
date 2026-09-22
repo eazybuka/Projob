@@ -13,6 +13,7 @@ import {
 } from "@/components/ui/breadcrumb.tsx";
 import { Button } from "@/components/ui/button.tsx";
 import { Card, CardContent } from "@/components/ui/card.tsx";
+import { BrandLoader } from "@/components/auth/BrandLoader";
 import {
     Sheet,
     SheetClose,
@@ -315,8 +316,7 @@ function OrderDetailsPage() {
     if (loading) {
         return (
             <div className="flex flex-col items-center justify-center min-h-[50vh] text-slate-500 space-y-3">
-                <div className="w-10 h-10 border-4 border-emerald-300 border-t-emerald-600 rounded-full animate-spin" />
-                <p className="text-sm font-semibold">Loading job details & route...</p>
+                <BrandLoader size="md" message="Loading job details & route..." />
             </div>
         );
     }

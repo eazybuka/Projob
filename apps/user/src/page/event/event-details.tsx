@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { useParams, useNavigate } from "react-router-dom";
 import { Header } from "@/components/ui/header.tsx";
+import { BrandLoader } from "@/components/auth/BrandLoader";
 import { Button } from "@/components/ui/button.tsx";
 import { Card, CardContent } from "@/components/ui/card.tsx";
 import {
@@ -115,8 +116,8 @@ function EventDetailsPage() {
 
     if (isLoading) {
         return (
-            <div className="py-24 flex justify-center items-center">
-                <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-[#FFDB58]"></div>
+            <div className="flex flex-col items-center justify-center min-h-[60vh]">
+                <BrandLoader size="md" message="Loading event details..." />
             </div>
         );
     }

@@ -20,7 +20,6 @@ import { useAuth } from "@/context/auth-context";
 import { toast } from "sonner";
 import { Card, CardContent } from "@/components/ui/card";
 import {
-    Loader2,
     AlertCircle,
     MapPin,
     Calendar,
@@ -32,12 +31,13 @@ import {
     CheckCircle2,
     ShieldCheck,
     Lock,
-    Sparkles,
     Check,
 } from "lucide-react";
 import { Textarea } from "@/components/ui/textarea";
 import { LocationPicker, type PickedLocation } from "@/components/location-picker.tsx";
 import { Badge } from "@/components/ui/badge";
+import { BrandLoader } from "@/components/auth/BrandLoader";
+import { MiniSpinner } from "@/components/ui/mini-spinner";
 
 interface CartItem {
     id: string;
@@ -328,13 +328,7 @@ function BookServicePage() {
     if (loading) {
         return (
             <div className="flex flex-col items-center justify-center min-h-[60vh]">
-                <div className="relative flex items-center justify-center">
-                    <div className="w-16 h-16 rounded-full border-4 border-amber-200 border-t-amber-500 animate-spin" />
-                    <Sparkles className="w-6 h-6 text-amber-500 absolute animate-pulse" />
-                </div>
-                <p className="mt-4 text-sm font-semibold text-slate-600 tracking-wide animate-pulse">
-                    Preparing booking checkout...
-                </p>
+                <BrandLoader size="md" message="Preparing booking checkout..." />
             </div>
         );
     }
@@ -682,7 +676,7 @@ function BookServicePage() {
                                 >
                                     {submitting ? (
                                         <>
-                                            <Loader2 className="w-5 h-5 mr-2 animate-spin" />
+                                            <MiniSpinner size="sm" className="mr-2" />
                                             Finding Providers...
                                         </>
                                     ) : (

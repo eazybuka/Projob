@@ -2,9 +2,10 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
 import { Button } from "@/components/ui/button.tsx";
-import { Loader2, LocateFixed, MapPin } from "lucide-react";
+import { LocateFixed, MapPin } from "lucide-react";
 import { getAccuratePosition } from "@/lib/geolocation.ts";
 import { reverseGeocode } from "@/lib/utils.ts";
+import { MiniSpinner } from "@/components/ui/mini-spinner";
 
 const DEFAULT_CENTER = { lat: 9.0765, lng: 7.3986 }; // Nigeria fallback (Abuja)
 
@@ -252,7 +253,7 @@ export function LocationPicker({
                     disabled={disabled || locating}
                 >
                     {locating ? (
-                        <Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin text-amber-600" />
+                        <MiniSpinner size="xs" className="mr-1.5" />
                     ) : (
                         <LocateFixed className="w-3.5 h-3.5 mr-1.5 text-amber-600" />
                     )}

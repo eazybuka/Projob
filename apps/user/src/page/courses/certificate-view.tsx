@@ -11,9 +11,9 @@ import {
     ShieldCheck,
     ArrowLeft,
     Copy,
-    Loader2
 } from "lucide-react";
 import { toast } from "sonner";
+import { BrandLoader } from "@/components/auth/BrandLoader";
 
 function CertificateViewPage() {
     const { id } = useParams<{ id: string }>(); // can be courseId or certificateId
@@ -82,8 +82,7 @@ function CertificateViewPage() {
     if (loading) {
         return (
             <div className="flex flex-col items-center justify-center min-h-[70vh]">
-                <Loader2 className="h-10 w-10 animate-spin text-[#FFDB58]" />
-                <p className="mt-4 text-sm text-gray-500 font-medium">Verifying and rendering certificate...</p>
+                <BrandLoader size="md" message="Verifying and rendering certificate..." />
             </div>
         );
     }

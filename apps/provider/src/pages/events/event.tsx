@@ -5,6 +5,7 @@ import { Link, useNavigate } from "react-router-dom";
 import { Card, CardContent } from "@/components/ui/card.tsx";
 import { Calendar, Clock, MapPin, Users, Ticket, Plus, TrendingUp, CheckCircle2, Sparkles } from "lucide-react";
 import { useAuth } from "@/context/auth-context";
+import { BrandLoader } from "@/components/auth/BrandLoader";
 import { getProviderEvents } from "@/services/eventService";
 import type { EventDocument } from "@easybuka/shared";
 
@@ -160,7 +161,7 @@ function EventPage() {
 
                 {isLoading ? (
                     <div className="py-16 flex justify-center items-center">
-                        <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-amber-500"></div>
+                        <BrandLoader size="md" message="Loading events..." />
                     </div>
                 ) : upcomingEvents.length === 0 ? (
                     <Card className="card-modern border-dashed border-2 border-slate-200/80 bg-white/60">

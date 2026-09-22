@@ -1,5 +1,6 @@
 import { Navigate, Outlet, useLocation } from "react-router-dom";
 import { useAuth } from "@/context/auth-context";
+import { BrandLoader } from "@/components/auth/BrandLoader";
 
 /**
  * Route guard for guest-only pages (sign-in, sign-up, forgot-password).
@@ -22,8 +23,8 @@ function PublicRoute() {
 
     if (loading) {
         return (
-            <div className="flex h-screen justify-center items-center">
-                <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-gray-900" />
+            <div className="flex h-screen justify-center items-center bg-[#FAFAFA]">
+                <BrandLoader size="md" message="Just a moment..." />
             </div>
         );
     }

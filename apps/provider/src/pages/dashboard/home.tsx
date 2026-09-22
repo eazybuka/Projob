@@ -2,6 +2,7 @@ import { useState, useEffect } from "react";
 import { Button } from "@/components/ui/button.tsx";
 import { Calendar } from "@/components/ui/calendar";
 import { Badge } from "@/components/ui/badge.tsx";
+import { MiniSpinner } from "@/components/ui/mini-spinner";
 import { useNavigate } from "react-router-dom";
 import {
     BriefcaseBusiness,
@@ -9,7 +10,6 @@ import {
     CalendarDays,
     Wallet,
     Clock,
-    Loader2,
     ShieldAlert,
     CheckCircle2,
     XCircle,
@@ -596,7 +596,7 @@ function HomePage() {
                                                         className="flex-1 border-slate-200 text-gray-700 hover:bg-red-50 hover:text-red-600 hover:border-red-200 text-xs font-semibold rounded-xl h-10"
                                                         onClick={() => handleDeclineConsultation(consultation)}
                                                     >
-                                                        {isProcessing ? <Loader2 className="w-3.5 h-3.5 animate-spin mr-1" /> : <XCircle className="w-3.5 h-3.5 mr-1 text-red-500" />}
+                                                        {isProcessing ? <MiniSpinner size="xs" className="mr-1" /> : <XCircle className="w-3.5 h-3.5 mr-1 text-red-500" />}
                                                         Decline
                                                     </Button>
                                                     <Button
@@ -604,7 +604,7 @@ function HomePage() {
                                                         className="flex-1 bg-[#FFDB58] hover:bg-amber-400 text-gray-950 font-bold text-xs rounded-xl h-10 shadow-xs"
                                                         onClick={() => handleAcceptConsultation(consultation)}
                                                     >
-                                                        {isProcessing ? <Loader2 className="w-3.5 h-3.5 animate-spin mr-1" /> : <CheckCircle2 className="w-3.5 h-3.5 mr-1" />}
+                                                        {isProcessing ? <MiniSpinner size="xs" className="mr-1" /> : <CheckCircle2 className="w-3.5 h-3.5 mr-1" />}
                                                         Accept
                                                     </Button>
                                                 </div>
@@ -732,7 +732,7 @@ function HomePage() {
                                                         className="flex-1 border-slate-200 text-gray-700 hover:bg-red-50 hover:text-red-600 hover:border-red-200 text-xs font-semibold rounded-xl h-10"
                                                         onClick={() => handleDeclineBooking(booking)}
                                                     >
-                                                        {isProcessing ? <Loader2 className="w-3.5 h-3.5 animate-spin mr-1" /> : <XCircle className="w-3.5 h-3.5 mr-1 text-red-500" />}
+                                                        {isProcessing ? <MiniSpinner size="xs" className="mr-1" /> : <XCircle className="w-3.5 h-3.5 mr-1 text-red-500" />}
                                                         Decline
                                                     </Button>
                                                     <Button
@@ -740,7 +740,7 @@ function HomePage() {
                                                         className="flex-1 bg-[#FFDB58] hover:bg-amber-400 text-gray-950 font-bold text-xs rounded-xl h-10 shadow-xs"
                                                         onClick={() => handleAcceptBooking(booking)}
                                                     >
-                                                        {isProcessing ? <Loader2 className="w-3.5 h-3.5 animate-spin mr-1" /> : <CheckCircle2 className="w-3.5 h-3.5 mr-1" />}
+                                                        {isProcessing ? <MiniSpinner size="xs" className="mr-1" /> : <CheckCircle2 className="w-3.5 h-3.5 mr-1" />}
                                                         Accept
                                                     </Button>
                                                 </div>

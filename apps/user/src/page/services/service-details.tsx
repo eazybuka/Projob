@@ -32,6 +32,7 @@ import { collection, query, where, getDocs, doc, getDoc, orderBy, limit, Timesta
 import { useAuth } from "@/context/auth-context";
 import { useCart } from "@/context/cart-context";
 import { toast } from "sonner";
+import { BrandLoader } from "@/components/auth/BrandLoader";
 
 interface SubService {
     id: string;
@@ -205,13 +206,7 @@ function ServiceDetailsPage() {
     if (fetchingService) {
         return (
             <div className="flex flex-col items-center justify-center min-h-[60vh]">
-                <div className="relative flex items-center justify-center">
-                    <div className="w-16 h-16 rounded-full border-4 border-amber-200 border-t-amber-500 animate-spin" />
-                    <Sparkles className="w-6 h-6 text-amber-500 absolute animate-pulse" />
-                </div>
-                <p className="mt-4 text-sm font-semibold text-slate-600 tracking-wide animate-pulse">
-                    Loading service catalog details...
-                </p>
+                <BrandLoader size="md" message="Loading service details..." />
             </div>
         );
     }

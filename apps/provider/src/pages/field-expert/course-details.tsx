@@ -12,6 +12,8 @@ import { Header } from "@/components/ui/header.tsx";
 import { Button } from "@/components/ui/button.tsx";
 import { Card, CardContent } from "@/components/ui/card.tsx";
 import { Badge } from "@/components/ui/badge";
+import { BrandLoader } from "@/components/auth/BrandLoader";
+import { MiniSpinner } from "@/components/ui/mini-spinner";
 import { useAuth } from "@/context/auth-context.tsx";
 import {
     getCourseById,
@@ -20,7 +22,6 @@ import {
 } from "@/services/courseService";
 import type { CourseDocument, CourseEnrollment } from "@easybuka/shared";
 import {
-    Loader2,
     PlayCircle,
     Users,
     Award,
@@ -106,8 +107,7 @@ function CourseDetailsPage() {
             <div className="w-full py-12">
                 <Header Title="Course Details" />
                 <div className="flex flex-col items-center justify-center py-20">
-                    <Loader2 className="h-10 w-10 animate-spin text-[#E6C34F]" />
-                    <p className="mt-4 text-sm text-gray-500 font-medium">Loading course curriculum and examinees...</p>
+                    <BrandLoader size="md" message="Loading course curriculum and examinees..." />
                 </div>
             </div>
         );
@@ -174,7 +174,7 @@ function CourseDetailsPage() {
                             disabled={isDeleting}
                         >
                             {isDeleting ? (
-                                <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                                <MiniSpinner size="sm" className="mr-2" />
                             ) : (
                                 <Trash2 className="w-4 h-4 mr-2" />
                             )}

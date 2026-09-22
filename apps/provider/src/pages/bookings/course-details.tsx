@@ -15,11 +15,11 @@ import { Button } from "@/components/ui/button.tsx";
 import { Header } from "@/components/ui/header.tsx";
 import { Badge } from "@/components/ui/badge";
 import {
-    Loader2,
     GraduationCap,
     BookOpen,
     ArrowRight
 } from "lucide-react";
+import { BrandLoader } from "@/components/auth/BrandLoader";
 import type { CourseEnrollment } from "@easybuka/shared";
 
 function CourseOrderDetailsPage() {
@@ -96,8 +96,7 @@ function CourseOrderDetailsPage() {
 
             {loading ? (
                 <div className="flex flex-col items-center justify-center py-16">
-                    <Loader2 className="h-8 w-8 animate-spin text-[#E6C34F]" />
-                    <p className="text-xs text-gray-500 mt-2">Loading enrollment records...</p>
+                    <BrandLoader size="md" message="Loading enrollment records..." />
                 </div>
             ) : (
                 <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">

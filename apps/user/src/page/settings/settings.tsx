@@ -44,7 +44,6 @@ import {
     Check,
     Share2,
     MapPin,
-    Loader2,
     Trash2,
     Plus,
     AlertTriangle,
@@ -55,6 +54,7 @@ import {
     Sparkles,
     CheckCircle2
 } from "lucide-react";
+import { MiniSpinner } from "@/components/ui/mini-spinner";
 import { useAuth } from "@/context/auth-context";
 import { auth, db, functions } from "@/config/firebase";
 import { updateProfile, sendPasswordResetEmail } from "firebase/auth";
@@ -672,7 +672,7 @@ export default function SettingsPage() {
                                     >
                                         {savingProfile ? (
                                             <>
-                                                <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                                                <MiniSpinner size="sm" className="mr-2" />
                                                 Saving Changes...
                                             </>
                                         ) : (
@@ -754,7 +754,7 @@ export default function SettingsPage() {
                                                 required
                                             />
                                             {isResolvingAccount && (
-                                                <Loader2 className="absolute right-3 top-1/2 -translate-y-1/2 h-4 w-4 animate-spin text-primary" />
+                                                <MiniSpinner size="xs" className="absolute right-3 top-1/2 -translate-y-1/2" />
                                             )}
                                             {!isResolvingAccount && resolvedAccountName && (
                                                 <CheckCircle2 className="absolute right-3 top-1/2 -translate-y-1/2 h-4 w-4 text-green-600" />
@@ -796,7 +796,7 @@ export default function SettingsPage() {
                                         >
                                             {isSavingBank ? (
                                                 <>
-                                                    <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                                                    <MiniSpinner size="sm" className="mr-2" />
                                                     Saving Account...
                                                 </>
                                             ) : (
@@ -1069,7 +1069,7 @@ export default function SettingsPage() {
                                 >
                                     {updatingLocation ? (
                                         <>
-                                            <Loader2 className="h-4 w-4 animate-spin" />
+                                            <MiniSpinner size="sm" />
                                             <span>Acquiring GPS...</span>
                                         </>
                                     ) : (
@@ -1112,7 +1112,7 @@ export default function SettingsPage() {
                                 >
                                     {sendingResetEmail ? (
                                         <>
-                                            <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                                            <MiniSpinner size="sm" className="mr-2" />
                                             Sending...
                                         </>
                                     ) : (

@@ -6,8 +6,9 @@ import { useState, useEffect } from "react";
 import { useServiceProvider, updateBookingStatus } from "@/hooks/use-service-provider.tsx";
 import { toast } from "sonner";
 import { useAuth } from "@/context/auth-context.tsx";
+import { BrandLoader } from "@/components/auth/BrandLoader";
+import { MiniSpinner } from "@/components/ui/mini-spinner";
 import {
-    Loader2,
     PackageOpen,
     MapPin,
     Phone,
@@ -318,7 +319,7 @@ function ServiceProviderPage() {
                             disabled={isProcessing}
                         >
                             {isProcessing ? (
-                                <Loader2 className="h-5 w-5 animate-spin" />
+                                <MiniSpinner size="sm" />
                             ) : (
                                 'Decline'
                             )}
@@ -329,7 +330,7 @@ function ServiceProviderPage() {
                             disabled={isProcessing}
                         >
                             {isProcessing ? (
-                                <Loader2 className="h-5 w-5 animate-spin" />
+                                <MiniSpinner size="sm" />
                             ) : (
                                 'Accept Booking'
                             )}
@@ -419,7 +420,7 @@ function ServiceProviderPage() {
     if (loading) {
         return (
             <div className="w-full flex items-center justify-center min-h-screen">
-                <Loader2 className="h-8 w-8 animate-spin text-[#E6C34F]" />
+                <BrandLoader size="md" message="Loading bookings..." />
             </div>
         );
     }

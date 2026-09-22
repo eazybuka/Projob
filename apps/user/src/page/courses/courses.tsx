@@ -16,7 +16,6 @@ import { getAllCourses, getUserCourseEnrollment } from "@/services/courseService
 import { useAuth } from "@/context/auth-context";
 import type { CourseDocument } from "@easybuka/shared";
 import {
-    Loader2,
     Lock,
     PlayCircle,
     Star,
@@ -24,6 +23,7 @@ import {
     Award,
     CheckCircle2
 } from "lucide-react";
+import { BrandLoader } from "@/components/auth/BrandLoader";
 
 function CoursesPage() {
     const navigate = useNavigate();
@@ -138,8 +138,7 @@ function CoursesPage() {
             {/* Loading State */}
             {loading ? (
                 <div className="flex flex-col items-center justify-center py-24">
-                    <Loader2 className="h-10 w-10 animate-spin text-[#FFDB58]" />
-                    <p className="mt-4 text-sm text-gray-500 font-medium">Loading courses catalog...</p>
+                    <BrandLoader size="md" message="Loading courses catalog..." />
                 </div>
             ) : filteredCourses.length === 0 ? (
                 <div className="text-center py-20 bg-gray-50/50 rounded-2xl mt-6 border border-dashed border-gray-200">

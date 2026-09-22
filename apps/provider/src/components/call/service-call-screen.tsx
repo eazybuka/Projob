@@ -33,8 +33,8 @@ import {
     Maximize2,
     ShieldCheck,
     Smartphone,
-    Loader2,
 } from "lucide-react";
+import { MiniSpinner } from "@/components/ui/mini-spinner";
 
 /* ── Types ──────────────────────────────────────────────────────────────── */
 
@@ -405,7 +405,7 @@ export function ServiceCallScreen({
 
                 {phase === "connecting" && (
                     <div className="flex items-center gap-2 text-sm text-slate-400">
-                        <Loader2 className="w-4 h-4 animate-spin" />
+                        <MiniSpinner size="sm" />
                         <span>Setting up audio...</span>
                     </div>
                 )}

@@ -20,7 +20,8 @@ import {
     PopoverContent,
     PopoverTrigger,
 } from "@/components/ui/popover";
-import { ChevronDownIcon, Loader2, LocateFixed, MapPin } from "lucide-react";
+import { ChevronDownIcon, LocateFixed, MapPin } from "lucide-react";
+import { MiniSpinner } from "@/components/ui/mini-spinner";
 import { useSearchParams } from "react-router-dom";
 import { doc, getDoc } from "firebase/firestore";
 import { db, functions } from "@/config/firebase";
@@ -421,7 +422,7 @@ function BookConsultationPage() {
                                         disabled={locating}
                                     >
                                         {locating ? (
-                                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                            <MiniSpinner size="xs" />
                                         ) : (
                                             <LocateFixed className="w-3.5 h-3.5" />
                                         )}

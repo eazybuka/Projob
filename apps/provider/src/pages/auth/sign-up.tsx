@@ -148,6 +148,13 @@ export function SignUpPage() {
                 if (lastName) form.setValue("last_name", lastName);
                 if (result.user.email) form.setValue("email", result.user.email);
 
+                // This sign-in only exists to prefill the form — the real
+                // account is created via phone OTP + password below. Delete
+                // it so it doesn't collide with checkContactAvailability's
+                // email lookup (which would otherwise report the email as
+                // already taken and block registration).
+                await result.user.delete();
+
                 toast.success("Google account linked! Please complete your phone verification below.");
             }
         } catch (e: any) {
@@ -332,7 +339,7 @@ export function SignUpPage() {
                 await linkWithCredential(user, credential);
             } catch (linkErr: any) {
                 if (linkErr.code !== "auth/provider-already-linked") {
-                    console.warn("Credential link notice:", linkErr);
+                    throw linkErr;
                 }
             }
 

@@ -7,6 +7,7 @@ import { Calendar, Clock, MapPin, Search, X, Ticket } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import { getPublishedEvents } from "@/services/eventService";
 import type { EventDocument } from "@easybuka/shared";
+import { BrandLoader } from "@/components/auth/BrandLoader";
 
 const CATEGORIES: { label: string; value: string }[] = [
     { label: "All Events", value: "all" },
@@ -198,7 +199,7 @@ function EventPage() {
             {/* Events Grid */}
             {isLoading ? (
                 <div className="py-24 flex justify-center items-center">
-                    <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-[#FFDB58]"></div>
+                    <BrandLoader size="md" message="Loading events..." />
                 </div>
             ) : filteredEvents.length === 0 ? (
                 <div className="border border-dashed border-gray-300 rounded-2xl p-12 text-center bg-gray-50/50">

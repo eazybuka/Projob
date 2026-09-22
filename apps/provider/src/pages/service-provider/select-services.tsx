@@ -13,7 +13,7 @@ import { Button } from "@/components/ui/button.tsx";
 import { useNavigate } from "react-router-dom";
 import { collection, getDocs } from 'firebase/firestore';
 import { db } from '@/config/firebase';
-import { Loader2 } from 'lucide-react';
+import { BrandLoader } from "@/components/auth/BrandLoader";
 import { toast } from 'sonner';
 import type {SubService , Subcategory} from "../../../interfaces/interfaces.ts";
 
@@ -129,7 +129,7 @@ function SelectServicesPage() {
     if (loading) {
         return (
             <div className="flex items-center justify-center h-screen">
-                <Loader2 className="w-8 h-8 animate-spin text-[#E6C34F]" />
+                <BrandLoader size="md" message="Loading services..." />
             </div>
         );
     }

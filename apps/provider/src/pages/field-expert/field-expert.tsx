@@ -7,12 +7,13 @@ import { Link, useNavigate } from "react-router-dom";
 import { Card, CardContent } from "@/components/ui/card.tsx";
 import { FieldExpertCalendar } from "@/components/field-expert-calendar.tsx";
 import { useAuth } from "@/context/auth-context.tsx";
+import { BrandLoader } from "@/components/auth/BrandLoader";
+import { MiniSpinner } from "@/components/ui/mini-spinner";
 import {useFieldExpert ,  updateConsultationStatus } from "@/hooks/use-field-expert.tsx"
 import { toast } from "sonner";
 import { collection, getDocs, limit, orderBy, query, where, onSnapshot } from "firebase/firestore";
 import { db } from "@/config/firebase.ts";
 import {
-    Loader2,
     PackageOpen,
     User,
     Mail,
@@ -388,7 +389,7 @@ function FieldExpertPage() {
                             disabled={isProcessing}
                         >
                             {isProcessing ? (
-                                <Loader2 className="h-5 w-5 animate-spin" />
+                                <MiniSpinner size="sm" />
                             ) : (
                                 "Decline"
                             )}
@@ -399,7 +400,7 @@ function FieldExpertPage() {
                             disabled={isProcessing}
                         >
                             {isProcessing ? (
-                                <Loader2 className="h-5 w-5 animate-spin" />
+                                <MiniSpinner size="sm" />
                             ) : (
                                 "Accept Request"
                             )}
@@ -535,7 +536,7 @@ function FieldExpertPage() {
     if (loading) {
         return (
             <div className="w-full flex items-center justify-center min-h-screen">
-                <Loader2 className="h-8 w-8 animate-spin text-[#E6C34F]" />
+                <BrandLoader size="md" />
             </div>
         );
     }
@@ -932,7 +933,7 @@ function FieldExpertPage() {
 
                                 {reviewsLoading ? (
                                     <div className="flex items-center justify-center py-8">
-                                        <Loader2 className="h-6 w-6 animate-spin text-amber-500" />
+                                        <MiniSpinner size="md" />
                                     </div>
                                 ) : reviews.length === 0 ? (
                                     <Card className="card-modern border-dashed border-2 border-slate-200/80 bg-white/60">

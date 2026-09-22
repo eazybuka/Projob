@@ -17,12 +17,12 @@ import {
 } from "@/components/ui/card.tsx";
 import { Button } from "@/components/ui/button.tsx";
 import { Badge } from "@/components/ui/badge.tsx";
+import { MiniSpinner } from "@/components/ui/mini-spinner";
 import { FaLocationDot, FaX } from "react-icons/fa6";
 import { FaSearch, FaWallet, FaCalendarAlt, FaGraduationCap, FaTools, FaComments, FaClock } from "react-icons/fa";
 import { 
-    ChevronRightIcon, 
-    Star, 
-    Loader2, 
+    ChevronRightIcon,
+    Star,
     ArrowRight,
     Sparkles,
     ShieldCheck,
@@ -706,7 +706,7 @@ function HomePage() {
 
                 {loadingActiveOrder ? (
                     <Card className="w-full card-modern rounded-2xl p-6 flex items-center justify-center">
-                        <Loader2 className="w-6 h-6 animate-spin text-amber-500" />
+                        <MiniSpinner size="md" />
                         <span className="ml-2 text-sm text-gray-500">Checking active bookings...</span>
                     </Card>
                 ) : activeServiceOrder ? (
@@ -1083,7 +1083,7 @@ function HomePage() {
 
                     {loadingTestimonials ? (
                         <div className="flex items-center justify-center p-8 bg-gray-50 rounded-xl">
-                            <Loader2 className="w-6 h-6 animate-spin text-amber-500 mr-2" />
+                            <MiniSpinner size="md" className="mr-2" />
                             <span className="text-sm text-gray-600">Loading community feedback...</span>
                         </div>
                     ) : testimonials.length > 0 ? (

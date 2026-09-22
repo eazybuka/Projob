@@ -23,6 +23,7 @@ import "./consultation-call.css";
 import { ArrowLeft } from "lucide-react";
 import { auth, db, functions } from "@/config/firebase";
 import { Button } from "@/components/ui/button";
+import { BrandLoader } from "@/components/auth/BrandLoader";
 import { CALL_JOIN_EARLY_GRACE_MIN, CALL_TYPE, callIdFor, consultationCallWindow, watInstant } from "@easybuka/shared";
 
 // In-app consultation call, powered by Stream Video. This is the expert side; the
@@ -270,7 +271,7 @@ function ConsultationCallPage() {
     if (!client || !call || !meta) {
         return (
             <div className="fixed inset-0 z-50 flex flex-col items-center justify-center gap-3 bg-black text-white">
-                <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-[#FFDB58]" />
+                <BrandLoader size="md" />
                 <p className="text-sm text-gray-300">Connecting…</p>
             </div>
         );

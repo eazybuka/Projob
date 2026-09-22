@@ -19,7 +19,6 @@ import {
 import { useAuth } from "@/context/auth-context";
 import type { CourseDocument, CourseEnrollment } from "@easybuka/shared";
 import {
-    Loader2,
     Lock,
     PlayCircle,
     CheckCircle2,
@@ -36,6 +35,8 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { useCart } from "@/context/cart-context";
+import { BrandLoader } from "@/components/auth/BrandLoader";
+import { MiniSpinner } from "@/components/ui/mini-spinner";
 
 function CourseDetailsPage() {
     const { id } = useParams<{ id: string }>();
@@ -141,8 +142,7 @@ function CourseDetailsPage() {
     if (loading) {
         return (
             <div className="flex flex-col items-center justify-center min-h-[60vh]">
-                <Loader2 className="h-10 w-10 animate-spin text-[#FFDB58]" />
-                <p className="mt-4 text-sm text-gray-500 font-medium">Loading course syllabus and trailer...</p>
+                <BrandLoader size="md" message="Loading course syllabus and trailer..." />
             </div>
         );
     }
@@ -452,7 +452,7 @@ function CourseDetailsPage() {
                                     >
                                         {isCheckingOut ? (
                                             <>
-                                                <Loader2 className="w-5 h-5 mr-2 animate-spin" />
+                                                <MiniSpinner size="sm" className="mr-2" />
                                                 Connecting to Paystack...
                                             </>
                                         ) : (

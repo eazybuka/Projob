@@ -16,7 +16,8 @@ import { auth, db, functions } from "@/config/firebase";
 import { doc, onSnapshot } from "firebase/firestore";
 import { httpsCallable } from "firebase/functions";
 import { toast } from "sonner";
-import { Wallet, CreditCard, Loader2 } from "lucide-react";
+import { Wallet, CreditCard } from "lucide-react";
+import { MiniSpinner } from "@/components/ui/mini-spinner";
 
 const PRESETS = [2000, 5000, 10000, 20000, 50000, 100000];
 
@@ -172,7 +173,7 @@ function TopUpPage() {
                 >
                     {loading ? (
                         <>
-                            <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                            <MiniSpinner size="sm" className="mr-2" />
                             Connecting to Paystack...
                         </>
                     ) : (

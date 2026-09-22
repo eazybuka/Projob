@@ -87,7 +87,7 @@ export const BrandLoader: React.FC<BrandLoaderProps> = ({
 
     if (fullscreen) {
         return (
-            <div className="fixed inset-0 z-50 flex items-center justify-center bg-white/85 backdrop-blur-md transition-opacity">
+            <div className="fixed inset-0 z-50 flex items-center justify-center bg-white/35 backdrop-blur-[2px] transition-opacity">
                 {content}
             </div>
         );

@@ -13,6 +13,7 @@ import { Button } from "@/components/ui/button.tsx";
 import { Card, CardContent } from "@/components/ui/card.tsx";
 import { DataTable } from "@/components/ui/table.tsx";
 import { createColumnHelper } from "@tanstack/react-table";
+import { BrandLoader } from "@/components/auth/BrandLoader";
 import { Calendar, Clock, MapPin, QrCode, Download, Ticket, AlertCircle } from "lucide-react";
 import { getEventById, getEventAttendees } from "@/services/eventService";
 import type { EventDocument } from "@easybuka/shared";
@@ -141,7 +142,7 @@ function EventDetailsPage() {
     if (isLoading) {
         return (
             <div className="py-24 flex justify-center items-center">
-                <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-[#E6C34F]"></div>
+                <BrandLoader size="md" message="Loading event details..." />
             </div>
         );
     }

@@ -13,6 +13,7 @@ import {
     SelectValue
 } from "@/components/ui/select.tsx";
 import { Card } from "@/components/ui/card.tsx";
+import { MiniSpinner } from "@/components/ui/mini-spinner";
 import { useAuth } from "@/context/auth-context.tsx";
 import { auth } from "@/config/firebase";
 import { useServiceProvider } from "@/hooks/use-service-provider.tsx";
@@ -32,7 +33,6 @@ import {
     Trash2,
     CheckCircle2,
     Sparkles,
-    Loader2,
     ArrowRight,
     ArrowLeft
 } from "lucide-react";
@@ -1256,7 +1256,7 @@ function UploadCoursePage() {
                         >
                             {isSubmitting ? (
                                 <>
-                                    <Loader2 className="w-5 h-5 mr-2 animate-spin" />
+                                    <MiniSpinner size="sm" className="mr-2" />
                                     Publishing Course...
                                 </>
                             ) : (

@@ -1,5 +1,6 @@
 import { useEffect, useState, useRef } from "react";
 import { useParams, useNavigate } from "react-router-dom";
+import { BrandLoader } from "@/components/auth/BrandLoader";
 import {
     Breadcrumb,
     BreadcrumbItem,
@@ -109,9 +110,8 @@ function EventDetailPage() {
 
     if (isLoading || authLoading) {
         return (
-            <div className="py-24 flex flex-col justify-center items-center gap-3">
-                <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-[#FFDB58]"></div>
-                <p className="text-xs text-gray-500 font-medium">Loading your digital pass...</p>
+            <div className="flex flex-col items-center justify-center min-h-[60vh]">
+                <BrandLoader size="md" message="Loading your digital pass..." />
             </div>
         );
     }

@@ -29,13 +29,13 @@ import {
     Calendar,
     ArrowLeft,
     Sparkles,
-    Loader2,
     X,
     Tv,
     PanelRightClose,
     PanelRightOpen
 } from "lucide-react";
 import { toast } from "sonner";
+import { BrandLoader } from "@/components/auth/BrandLoader";
 
 function CoursePlayerPage() {
     const { id } = useParams<{ id: string }>();
@@ -453,9 +453,8 @@ function CoursePlayerPage() {
 
     if (loading) {
         return (
-            <div className="flex flex-col items-center justify-center min-h-[70vh] bg-slate-950 text-slate-100">
-                <Loader2 className="h-10 w-10 animate-spin text-[#FFDB58]" />
-                <p className="mt-4 text-sm text-slate-400 font-medium">Entering interactive classroom...</p>
+            <div className="flex flex-col items-center justify-center min-h-[70vh] bg-slate-950">
+                <BrandLoader size="md" message="Entering interactive classroom..." />
             </div>
         );
     }

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
+import { BrandLoader } from "@/components/auth/BrandLoader";
 import { doc, getDoc } from "firebase/firestore";
 import { httpsCallable } from "firebase/functions";
 import {
@@ -353,8 +354,7 @@ function ConsultationCallPage() {
     if (!client || !call || callStartedAt == null) {
         return (
             <div className="flex h-[100dvh] flex-col items-center justify-center gap-3 bg-black text-center">
-                <div className="h-10 w-10 animate-spin rounded-full border-2 border-[#FFDB58] border-t-transparent" />
-                <p className="text-sm text-white/70">Connecting to {expertName}…</p>
+                <BrandLoader size="md" message={`Connecting to ${expertName}…`} />
             </div>
         );
     }

@@ -25,8 +25,8 @@ import {
     CreditCard,
     TrendingDown,
     Receipt,
-    Loader2,
 } from "lucide-react";
+import { MiniSpinner } from "@/components/ui/mini-spinner";
 import { useAuth } from "@/context/auth-context";
 import { db, functions } from "@/config/firebase";
 import { doc, collection, onSnapshot, query, orderBy } from "firebase/firestore";
@@ -545,7 +545,7 @@ export function WalletPage() {
                         >
                             {isTopUpLoading ? (
                                 <>
-                                    <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                                    <MiniSpinner size="sm" className="mr-2" />
                                     Connecting Paystack...
                                 </>
                             ) : (

@@ -29,9 +29,9 @@ import {
     Wallet,
     Building2,
     CheckCircle2,
-    Loader2,
     Plus
 } from "lucide-react";
+import { MiniSpinner } from "@/components/ui/mini-spinner";
 
 interface BankItem {
     name: string;
@@ -451,7 +451,7 @@ function WithdrawFundsPage() {
                                         className="shrink-0 text-xs font-semibold border-amber-300 text-amber-800 hover:bg-amber-100"
                                     >
                                         {isResolving ? (
-                                            <Loader2 className="w-4 h-4 animate-spin" />
+                                            <MiniSpinner size="sm" />
                                         ) : (
                                             "Verify Name"
                                         )}
@@ -559,7 +559,7 @@ function WithdrawFundsPage() {
                 >
                     {submitting ? (
                         <>
-                            <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                            <MiniSpinner size="sm" className="mr-2" />
                             Submitting Withdrawal...
                         </>
                     ) : (

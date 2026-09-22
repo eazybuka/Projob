@@ -4,7 +4,8 @@ import { httpsCallable } from "firebase/functions";
 import { functions } from "@/config/firebase";
 import { useAuth } from "@/context/auth-context";
 import { toast } from "sonner";
-import { Loader2, CheckCircle, XCircle } from "lucide-react";
+import { CheckCircle, XCircle } from "lucide-react";
+import { BrandLoader } from "@/components/auth/BrandLoader";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 
@@ -175,7 +176,7 @@ function PaymentCallback() {
                 <CardContent className="p-8 text-center">
                     {status === "verifying" && (
                         <>
-                            <Loader2 className="w-16 h-16 animate-spin text-[#FFDB58] mx-auto mb-4" />
+                            <BrandLoader size="md" />
                             <h2 className="text-2xl font-bold mb-2 text-gray-900">Verifying Payment</h2>
                             <p className="text-gray-600">{message}</p>
                         </>

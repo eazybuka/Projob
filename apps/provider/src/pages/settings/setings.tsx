@@ -8,7 +8,7 @@ import {useAuth} from "@/context/auth-context.tsx";
 import {db} from "@/config/firebase.ts";
 import {doc, getDoc, updateDoc, GeoPoint, serverTimestamp} from "firebase/firestore";
 import {toast} from "sonner";
-import {Loader2} from "lucide-react";
+import {MiniSpinner} from "@/components/ui/mini-spinner";
 import {getAccuratePosition} from "@/lib/geolocation.ts";
 import {reverseGeocode} from "@/lib/utils.ts";
 import {Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue} from "@/components/ui/select.tsx";
@@ -388,7 +388,7 @@ function SettingsPage() {
                         >
                             {updatingLocation ? (
                                 <>
-                                    <Loader2 className="w-4 h-4 animate-spin" />
+                                    <MiniSpinner size="sm" />
                                     <p>Acquiring GPS...</p>
                                 </>
                             ) : (

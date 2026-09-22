@@ -6,7 +6,8 @@ import { FaSearch } from "react-icons/fa";
 import { Card, CardContent } from "@/components/ui/card.tsx";
 import { Button } from "@/components/ui/button.tsx";
 import { useNavigate } from "react-router-dom";
-import { MapPin, Loader2 } from "lucide-react";
+import { MapPin } from "lucide-react";
+import { BrandLoader } from "@/components/auth/BrandLoader";
 import { collection, getDocs } from "firebase/firestore";
 import { db } from "@/config/firebase";
 import { toast } from "sonner";
@@ -76,8 +77,7 @@ function FieldExpertPage() {
     if (loading) {
         return (
             <div className="flex flex-col items-center justify-center h-screen">
-                <Loader2 className="w-8 h-8 animate-spin text-[#FFDB58]" />
-                <p className="mt-3 text-gray-600">Loading field experts...</p>
+                <BrandLoader size="md" message="Loading field experts..." />
             </div>
         );
     }

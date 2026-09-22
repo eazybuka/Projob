@@ -4,9 +4,10 @@ import { httpsCallable } from "firebase/functions";
 import { functions } from "@/config/firebase.ts";
 import { useAuth } from "@/context/auth-context.tsx";
 import { toast } from "sonner";
-import { Loader2, CheckCircle, XCircle } from "lucide-react";
+import { CheckCircle, XCircle } from "lucide-react";
 import { Card, CardContent } from "@/components/ui/card.tsx";
 import { Button } from "@/components/ui/button.tsx";
+import { BrandLoader } from "@/components/auth/BrandLoader";
 
 export default function PaymentCallback() {
     const [searchParams] = useSearchParams();
@@ -68,7 +69,7 @@ export default function PaymentCallback() {
                 <CardContent className="space-y-6 pt-4">
                     {status === "verifying" && (
                         <div className="flex flex-col items-center space-y-4">
-                            <Loader2 className="w-16 h-16 text-[#FFDB58] animate-spin" />
+                            <BrandLoader size="lg" />
                             <h2 className="text-xl font-bold text-gray-800">Verifying Payment</h2>
                             <p className="text-gray-500 text-sm">Please wait while we confirm your transaction with Paystack...</p>
                         </div>

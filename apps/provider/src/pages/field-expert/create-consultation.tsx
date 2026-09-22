@@ -20,7 +20,7 @@ import { useConsultationUpload } from "../../hooks/use-upload-consultation.tsx";
 import { useAuth } from "@/context/auth-context.tsx";
 import { useServiceProvider } from "../../hooks/use-service-provider.tsx";
 import { Alert, AlertDescription } from "@/components/ui/alert";
-import { Loader2 } from "lucide-react";
+import { MiniSpinner } from "@/components/ui/mini-spinner";
 import { toast } from "sonner";
 
 function CreateConsultation() {
@@ -300,7 +300,7 @@ function CreateConsultation() {
                 >
                     {uploadLoading ? (
                         <>
-                            <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                            <MiniSpinner size="sm" className="mr-2" />
                             Creating...
                         </>
                     ) : (

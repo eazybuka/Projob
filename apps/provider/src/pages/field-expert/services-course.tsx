@@ -4,9 +4,9 @@ import { Link, useNavigate } from "react-router-dom";
 import { Card, CardContent } from "@/components/ui/card.tsx";
 import { Button } from "@/components/ui/button.tsx";
 import { Badge } from "@/components/ui/badge";
+import { BrandLoader } from "@/components/auth/BrandLoader";
 import { useAuth } from "@/context/auth-context.tsx";
 import {
-    Loader2,
     Plus,
     Users,
     BookOpen,
@@ -55,8 +55,7 @@ function ServicesCourse() {
             <div className="px-2.5 sm:px-4 md:px-6 pb-12">
                 <Header Title={"Courses & Curriculums"} />
                 <div className="flex flex-col items-center justify-center py-20">
-                    <Loader2 className="h-10 w-10 animate-spin text-[#E6C34F]" />
-                    <p className="mt-4 text-sm text-gray-500 font-medium">Loading your course catalog...</p>
+                    <BrandLoader size="md" message="Loading your course catalog..." />
                 </div>
             </div>
         );

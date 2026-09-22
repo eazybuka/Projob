@@ -15,6 +15,8 @@ import { Textarea } from "@/components/ui/textarea.tsx";
 import { Input } from "@/components/ui/input.tsx";
 import { Card, CardContent } from "@/components/ui/card.tsx";
 import { Badge } from "@/components/ui/badge.tsx";
+import { BrandLoader } from "@/components/auth/BrandLoader";
+import { MiniSpinner } from "@/components/ui/mini-spinner";
 import { useAuth } from "@/context/auth-context.tsx";
 import { gradeStudentExam, getProviderEnrollments } from "@/services/courseService";
 import { doc, getDoc } from "firebase/firestore";
@@ -25,7 +27,6 @@ import {
     CheckCircle2,
     XCircle,
     Award,
-    Loader2,
     FileCheck2,
     ArrowLeft,
     Clock,
@@ -245,7 +246,7 @@ function GradeCandidatePage() {
 
             {loading ? (
                 <div className="flex flex-col items-center justify-center py-20 bg-white rounded-2xl border border-gray-100 shadow-sm">
-                    <Loader2 className="h-10 w-10 animate-spin text-[#FFDB58]" />
+                    <BrandLoader size="md" />
                     <p className="mt-4 text-sm text-gray-500 font-medium">
                         {enrollment ? "Loading candidate submission..." : "Loading examinees gradebook..."}
                     </p>
@@ -428,7 +429,7 @@ function GradeCandidatePage() {
                             >
                                 {isSubmitting ? (
                                     <>
-                                        <Loader2 className="w-5 h-5 mr-2 animate-spin" />
+                                        <MiniSpinner size="sm" className="mr-2" />
                                         Submitting Grade...
                                     </>
                                 ) : (

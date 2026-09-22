@@ -23,9 +23,9 @@ import {
     AlertTriangle,
     ArrowLeft,
     ArrowRight,
-    Loader2
 } from "lucide-react";
 import { toast } from "sonner";
+import { BrandLoader } from "@/components/auth/BrandLoader";
 
 function CourseExamPage() {
     const { id } = useParams<{ id: string }>();
@@ -216,8 +216,7 @@ function CourseExamPage() {
     if (loading) {
         return (
             <div className="flex flex-col items-center justify-center min-h-[70vh]">
-                <Loader2 className="h-10 w-10 animate-spin text-[#FFDB58]" />
-                <p className="mt-4 text-sm text-gray-500 font-medium">Entering secure exam environment...</p>
+                <BrandLoader size="md" message="Entering secure exam environment..." />
             </div>
         );
     }

@@ -2,7 +2,8 @@ import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { Header } from "@/components/ui/header.tsx";
 import { Card, CardContent } from "@/components/ui/card.tsx";
-import { Loader2, PackageOpen, User, MessageSquare } from "lucide-react";
+import { PackageOpen, User, MessageSquare } from "lucide-react";
+import { BrandLoader } from "@/components/auth/BrandLoader";
 import { useAuth } from "@/context/auth-context.tsx";
 import {
     subscribeToProviderConversations,
@@ -86,7 +87,7 @@ function MessagesInboxPage() {
 
             {loading ? (
                 <div className="w-full flex items-center justify-center py-20">
-                    <Loader2 className="h-8 w-8 animate-spin text-[#E6C34F]" />
+                    <BrandLoader size="md" message="Loading messages..." />
                 </div>
             ) : shown.length === 0 ? (
                 <Card className="mt-6">
