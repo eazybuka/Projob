@@ -16,7 +16,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { toast } from "sonner";
 import { useState } from "react";
-import { auth, functions } from "@/config/firebase";
+import { functions } from "@/config/firebase";
 import { httpsCallable } from "firebase/functions";
 import { BrandLogo } from "@/components/auth/BrandLogo";
 import { BrandLoader } from "@/components/auth/BrandLoader";
