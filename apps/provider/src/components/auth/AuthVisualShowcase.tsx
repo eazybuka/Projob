@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from "react";
-import { Zap, Lock, Sparkles, CheckCircle2 } from "lucide-react";
+import { Zap, Lock, Sparkles } from "lucide-react";
 import { RiSparklingFill } from "react-icons/ri";
 
 interface Slide {
@@ -133,9 +133,8 @@ export const AuthVisualShowcase: React.FC<AuthVisualShowcaseProps> = ({
                         <button
                             key={idx}
                             onClick={() => setCurrentIdx(idx)}
-                            className={`h-2 rounded-full transition-all duration-300 cursor-pointer ${
-                                idx === currentIdx ? "w-8 bg-amber-400" : "w-2 bg-white/30 hover:bg-white/50"
-                            }`}
+                            className={`h-2 rounded-full transition-all duration-300 cursor-pointer ${idx === currentIdx ? "w-8 bg-amber-400" : "w-2 bg-white/30 hover:bg-white/50"
+                                }`}
                             aria-label={`Go to slide ${idx + 1}`}
                         />
                     ))}
