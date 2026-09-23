@@ -34,11 +34,12 @@ const googleOnboardSchema = z
         phone_number: z.string().refine((val) => isValidPhoneNumber(val || ""), {
             message: "Please enter a valid phone number.",
         }),
-        password: z.string().min(6, {
-            message: "Password must be at least 6 characters.",
-        }),
-        confirm_password: z.string().min(6, {
-            message: "Password must be at least 6 characters.",
+        password: z.string()
+            .min(8, { message: "Password must be at least 8 characters." })
+            .regex(/[A-Za-z]/, { message: "Password must include at least one letter." })
+            .regex(/[0-9]/, { message: "Password must include at least one number." }),
+        confirm_password: z.string().min(8, {
+            message: "Password must be at least 8 characters.",
         }),
         gender: z.string().optional(),
         referral_code: z.string().optional(),

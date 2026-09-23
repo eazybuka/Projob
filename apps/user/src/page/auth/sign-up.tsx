@@ -58,11 +58,12 @@ const formSchema = z.object({
     phone_number: z.string().refine((val) => isValidPhoneNumber(val || ""), {
         message: "Please enter a valid phone number.",
     }),
-    password: z.string().min(6, {
-        message: "Password must be at least 6 characters.",
-    }),
-    confirm_password: z.string().min(6, {
-        message: "Password must be at least 6 characters.",
+    password: z.string()
+        .min(8, { message: "Password must be at least 8 characters." })
+        .regex(/[A-Za-z]/, { message: "Password must include at least one letter." })
+        .regex(/[0-9]/, { message: "Password must include at least one number." }),
+    confirm_password: z.string().min(8, {
+        message: "Password must be at least 8 characters.",
     }),
     referral_code: z.string().optional(),
 }).refine((data) => data.password === data.confirm_password, {
@@ -244,9 +245,11 @@ export function SignUpPage() {
 
             const phoneNumber = values.phone_number;
 
+            const fingerprintId = await getVisitorId();
+
             // Pre-check contact availability
             const checkAvailability = httpsCallable<
-                { phoneNumber: string; email: string },
+                { phoneNumber: string; email: string; fingerprintId?: string },
                 { phoneTaken: boolean; emailTaken: boolean }
             >(functions, "checkContactAvailability");
 
@@ -254,6 +257,7 @@ export function SignUpPage() {
             const { data: availability } = await checkAvailability({
                 phoneNumber,
                 email: values.email,
+                fingerprintId,
             });
             console.log("[OTP][signup] status: contact availability result", availability);
 
@@ -268,8 +272,6 @@ export function SignUpPage() {
                 return;
             }
 
-            console.log("[OTP][signup] status: computing device fingerprint");
-            const fingerprintId = await getVisitorId();
             console.log("[OTP][signup] status: fingerprint ready", { fingerprintId });
 
             const checkPhoneRateLimit = httpsCallable<{ phoneNumber: string; fingerprintId?: string }, { success: boolean }>(
@@ -431,10 +433,12 @@ export function SignUpPage() {
             }
             setNotificationGranted(notifSuccess);
 
-            if (!locSuccess || !camSuccess || !notifSuccess) {
+            if (!locSuccess || !notifSuccess) {
                 setShowManualInstructions(true);
-                setPermissionError("Location, camera, and notifications are all required to use the portal.");
+                setPermissionError("Location and notifications are required to use the portal.");
             }
+            // Camera is optional — a failed/denied grant here is fine and
+            // doesn't block onboarding.
         } catch (err: any) {
             console.error("Permissions error:", err);
             setPermissionError("Error enabling permissions. Please check device settings.");
@@ -445,8 +449,8 @@ export function SignUpPage() {
 
     // Step 3: Complete Signup & Create Firestore Collections
     const handleCompleteRegistration = async () => {
-        if (!locationGranted || !notificationGranted || !cameraGranted) {
-            toast.error("Please grant location, camera, and notification permissions to continue.");
+        if (!locationGranted || !notificationGranted) {
+            toast.error("Please grant location and notification permissions to continue.");
             return;
         }
 

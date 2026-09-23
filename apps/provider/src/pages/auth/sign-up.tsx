@@ -32,6 +32,7 @@ import {
 } from "firebase/auth";
 import { httpsCallable } from "firebase/functions";
 import { getAccuratePosition } from "@/lib/geolocation";
+import { getVisitorId } from "@/lib/fingerprint";
 import { BrandLogo } from "@/components/auth/BrandLogo";
 import { BrandLoader } from "@/components/auth/BrandLoader";
 import { AuthVisualShowcase } from "@/components/auth/AuthVisualShowcase";
@@ -55,11 +56,12 @@ const formSchema = z.object({
     phone_number: z.string().refine((val) => isValidPhoneNumber(val || ""), {
         message: "Please enter a valid phone number.",
     }),
-    password: z.string().min(6, {
-        message: "Password must be at least 6 characters.",
-    }),
-    confirm_password: z.string().min(6, {
-        message: "Password must be at least 6 characters.",
+    password: z.string()
+        .min(8, { message: "Password must be at least 8 characters." })
+        .regex(/[A-Za-z]/, { message: "Password must include at least one letter." })
+        .regex(/[0-9]/, { message: "Password must include at least one number." }),
+    confirm_password: z.string().min(8, {
+        message: "Password must be at least 8 characters.",
     }),
     referral_code: z.string().optional(),
 }).refine((data) => data.password === data.confirm_password, {
@@ -231,14 +233,17 @@ export function SignUpPage() {
 
             const phoneNumber = values.phone_number;
 
+            const fingerprintId = await getVisitorId();
+
             const checkAvailability = httpsCallable<
-                { phoneNumber: string; email: string },
+                { phoneNumber: string; email: string; fingerprintId?: string },
                 { phoneTaken: boolean; emailTaken: boolean }
             >(functions, "checkContactAvailability");
 
             const { data: availability } = await checkAvailability({
                 phoneNumber,
                 email: values.email,
+                fingerprintId,
             });
 
             if (availability.phoneTaken) {
@@ -249,6 +254,12 @@ export function SignUpPage() {
                 toast.error("This email is already registered. Please sign in instead.");
                 return;
             }
+
+            const checkPhoneRateLimit = httpsCallable<{ phoneNumber: string; fingerprintId?: string }, { success: boolean }>(
+                functions,
+                "checkPhoneOtpRateLimit"
+            );
+            await checkPhoneRateLimit({ phoneNumber, fingerprintId });
 
             setLoadingMessage("Sending 6-digit SMS verification code...");
 
@@ -264,6 +275,8 @@ export function SignUpPage() {
                 toast.error("Invalid phone number format.");
             } else if (e.code === "auth/too-many-requests") {
                 toast.error("Too many requests. Please wait a few minutes and try again.");
+            } else if (e.code === "functions/resource-exhausted") {
+                toast.error(e.message || "Too many requests. Please try again later.");
             } else {
                 toast.error(e.message || "Failed to send verification SMS.");
             }
@@ -315,13 +328,25 @@ export function SignUpPage() {
         try {
             setLoading(true);
             setLoadingMessage("Sending fresh verification code...");
+
+            const fingerprintId = await getVisitorId();
+            const checkPhoneRateLimit = httpsCallable<{ phoneNumber: string; fingerprintId?: string }, { success: boolean }>(
+                functions,
+                "checkPhoneOtpRateLimit"
+            );
+            await checkPhoneRateLimit({ phoneNumber: formData.phone_number, fingerprintId });
+
             const verifier = setupRecaptcha();
             const confirmation = await signInWithPhoneNumber(auth, formData.phone_number, verifier);
             setConfirmationResult(confirmation);
             toast.success("New 6-digit code sent!");
         } catch (e: any) {
             console.error("Error resending OTP:", e);
-            toast.error("Could not resend code. Please try again later.");
+            if (e.code === "functions/resource-exhausted") {
+                toast.error(e.message || "Too many requests. Please try again later.");
+            } else {
+                toast.error("Could not resend code. Please try again later.");
+            }
         } finally {
             setLoading(false);
             setLoadingMessage("");
@@ -367,10 +392,12 @@ export function SignUpPage() {
             }
             setNotificationGranted(notifSuccess);
 
-            if (!locSuccess || !camSuccess || !notifSuccess) {
+            if (!locSuccess || !notifSuccess) {
                 setShowManualInstructions(true);
-                setPermissionError("Location, camera, and notifications are all required for provider dispatches.");
+                setPermissionError("Location and notifications are required for provider dispatches.");
             }
+            // Camera is optional — a failed/denied grant here is fine and
+            // doesn't block onboarding.
         } catch (err: any) {
             console.error("Permissions error:", err);
             setPermissionError("Error enabling permissions. Please check device settings.");
@@ -381,8 +408,8 @@ export function SignUpPage() {
 
     // Complete Registration for Provider
     const handleCompleteRegistration = async () => {
-        if (!locationGranted || !notificationGranted || !cameraGranted) {
-            toast.error("Please grant location, camera, and notification permissions to continue.");
+        if (!locationGranted || !notificationGranted) {
+            toast.error("Please grant location and notification permissions to continue.");
             return;
         }
 

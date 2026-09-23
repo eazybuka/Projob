@@ -5215,6 +5215,49 @@ export const sendPasswordResetLink = onCall<SendPasswordResetLinkData>(
 interface CheckContactAvailabilityData {
     phoneNumber?: string;
     email?: string;
+    fingerprintId?: string;
+}
+
+const CONTACT_AVAILABILITY_COOLDOWN_MS = 3 * 1000;
+const CONTACT_AVAILABILITY_DAILY_CAP = 30;
+
+// checkContactAvailability takes an arbitrary phone/email on every call, so —
+// unlike checkPhoneOtpRateLimit or checkEmailRateLimit — there's no stable
+// per-value key to throttle: an attacker enumerating accounts sends a
+// different value each time. The only stable identity available before auth
+// is the caller itself, so this keys on device fingerprint and, as a
+// fallback that also catches fingerprint-stripped requests, the request IP.
+async function enforceContactAvailabilityRateLimit(fingerprintId: string | undefined, ip: string): Promise<void> {
+    const now = Date.now();
+
+    const checkAndBump = async (docId: string) => {
+        const ref = firestore.collection("contactAvailabilityRateLimits").doc(docId);
+        await firestore.runTransaction(async (tx) => {
+            const snap = await tx.get(ref);
+            const data = snap.data();
+
+            if (data?.lastCheckedAt && now - data.lastCheckedAt < CONTACT_AVAILABILITY_COOLDOWN_MS) {
+                throw new HttpsError("resource-exhausted", "Please slow down and try again in a moment.");
+            }
+
+            const windowStillOpen = !!data?.windowStart && now - data.windowStart < DAY_MS;
+            const count = windowStillOpen ? data!.count : 0;
+            if (count >= CONTACT_AVAILABILITY_DAILY_CAP) {
+                throw new HttpsError("resource-exhausted", "Too many requests. Please try again later.");
+            }
+
+            tx.set(ref, {
+                lastCheckedAt: now,
+                windowStart: windowStillOpen ? data!.windowStart : now,
+                count: count + 1,
+            });
+        });
+    };
+
+    await checkAndBump(`ip_${ip}`);
+    if (fingerprintId) {
+        await checkAndBump(`fp_${fingerprintId}`);
+    }
 }
 
 // Pre-signup check: does this phone number and/or email already belong to an
@@ -5229,7 +5272,7 @@ export const checkContactAvailability = onCall<CheckContactAvailabilityData>(
         region: "us-central1",
     },
     async (request) => {
-        const { phoneNumber, email } = request.data;
+        const { phoneNumber, email, fingerprintId } = request.data;
 
         if (!phoneNumber && !email) {
             throw new HttpsError(
@@ -5237,6 +5280,9 @@ export const checkContactAvailability = onCall<CheckContactAvailabilityData>(
                 "A phone number or email is required"
             );
         }
+
+        const ip = request.rawRequest?.ip || "unknown";
+        await enforceContactAvailabilityRateLimit(fingerprintId, ip);
 
         const result = {
             phoneTaken: false,

@@ -30,7 +30,11 @@ export const PermissionsScreen: React.FC<PermissionsScreenProps> = ({
     onContinue,
     onCancel,
 }) => {
-    const allGranted = locationGranted && notificationGranted && cameraGranted;
+    // Camera is intentionally not required to proceed — it's only needed later
+    // for in-app video calls, and the backend doesn't even persist
+    // cameraEnabled at signup. Blocking the entire portal on a camera grant
+    // was pure friction with no functional payoff.
+    const allRequiredGranted = locationGranted && notificationGranted;
 
     const permissions = [
         {
@@ -38,6 +42,7 @@ export const PermissionsScreen: React.FC<PermissionsScreenProps> = ({
             granted: locationGranted,
             icon: MapPin,
             title: "Location Services",
+            required: true,
             description:
                 "Used to find nearby experts, calculate travel time, and verify job arrivals accurately.",
             bgGranted: "bg-emerald-500 text-white",
@@ -48,8 +53,9 @@ export const PermissionsScreen: React.FC<PermissionsScreenProps> = ({
             granted: cameraGranted,
             icon: Camera,
             title: "Camera Access",
+            required: false,
             description:
-                "Required for identity verification, document scanning, and secure in-app video calls.",
+                "Optional — only needed later for secure in-app video calls. You can enable this anytime from settings.",
             bgGranted: "bg-emerald-500 text-white",
             bgPending: "bg-amber-100 text-amber-800",
         },
@@ -58,6 +64,7 @@ export const PermissionsScreen: React.FC<PermissionsScreenProps> = ({
             granted: notificationGranted,
             icon: Bell,
             title: "Push Notifications",
+            required: true,
             description:
                 "Never miss booking confirmations, expert arrival alerts, direct messages, or payment notices.",
             bgGranted: "bg-emerald-500 text-white",
@@ -73,10 +80,10 @@ export const PermissionsScreen: React.FC<PermissionsScreenProps> = ({
                     <ShieldCheck className="w-7 h-7 text-amber-600" />
                 </div>
                 <h2 className="text-2xl font-bold tracking-tight text-gray-900">
-                    Enable Required Permissions
+                    Enable Permissions
                 </h2>
                 <p className="text-sm text-gray-500 max-w-sm mx-auto">
-                    To deliver accurate service dispatch, instant booking updates, and secure verification, Projob requires access to the following.
+                    To deliver accurate service dispatch and instant booking updates, Projob needs location and notification access. Camera access is optional.
                 </p>
             </div>
 
@@ -110,10 +117,18 @@ export const PermissionsScreen: React.FC<PermissionsScreenProps> = ({
                                         <h3 className="font-semibold text-gray-900 text-sm">
                                             {perm.title}
                                         </h3>
-                                        {perm.granted && (
+                                        {perm.granted ? (
                                             <span className="inline-flex items-center gap-1 text-xs font-bold text-emerald-600">
                                                 <CheckCircle2 className="w-3.5 h-3.5" />
                                                 Enabled
+                                            </span>
+                                        ) : (
+                                            <span
+                                                className={`text-[10px] font-bold uppercase tracking-wide ${
+                                                    perm.required ? "text-amber-700" : "text-gray-400"
+                                                }`}
+                                            >
+                                                {perm.required ? "Required" : "Optional"}
                                             </span>
                                         )}
                                     </div>
@@ -147,7 +162,6 @@ export const PermissionsScreen: React.FC<PermissionsScreenProps> = ({
                             <li>Open your device <strong>Settings</strong> app</li>
                             <li>Select <strong>Safari</strong> (or your browser)</li>
                             <li>Tap <strong>Location</strong> → Set to <strong>Allow</strong></li>
-                            <li>Tap <strong>Camera</strong> → Set to <strong>Allow</strong></li>
                             <li>Ensure <strong>Notifications</strong> are allowed</li>
                             <li>Return here and tap "Grant Permissions"</li>
                         </ol>
@@ -155,13 +169,13 @@ export const PermissionsScreen: React.FC<PermissionsScreenProps> = ({
                         <ol className="list-decimal list-inside space-y-1 ml-1 text-blue-800">
                             <li>Open <strong>Settings</strong> → <strong>Apps</strong></li>
                             <li>Select your browser (Chrome/Firefox)</li>
-                            <li>Tap <strong>Permissions</strong> → Enable <strong>Location</strong>, <strong>Camera</strong> &amp; <strong>Notifications</strong></li>
+                            <li>Tap <strong>Permissions</strong> → Enable <strong>Location</strong> &amp; <strong>Notifications</strong></li>
                             <li>Return here and tap "Grant Permissions"</li>
                         </ol>
                     ) : (
                         <ol className="list-decimal list-inside space-y-1 ml-1 text-blue-800">
                             <li>Click the lock icon in your browser address bar</li>
-                            <li>Set <strong>Location</strong>, <strong>Camera</strong> and <strong>Notifications</strong> to <strong>Allow</strong></li>
+                            <li>Set <strong>Location</strong> and <strong>Notifications</strong> to <strong>Allow</strong></li>
                             <li>Refresh the page and continue</li>
                         </ol>
                     )}
@@ -170,7 +184,7 @@ export const PermissionsScreen: React.FC<PermissionsScreenProps> = ({
 
             {/* Action Buttons */}
             <div className="space-y-3 pt-2">
-                {!allGranted ? (
+                {!allRequiredGranted ? (
                     <Button
                         type="button"
                         onClick={onEnablePermissions}

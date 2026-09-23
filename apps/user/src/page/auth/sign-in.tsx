@@ -240,10 +240,11 @@ export function SignInPage() {
 
         const { hasLocation, hasNotification, hasCamera } = await checkCurrentPermissions();
 
-        if (hasLocation && hasNotification && hasCamera) {
+        // Camera is optional — only location and notifications gate entry.
+        if (hasLocation && hasNotification) {
             await updateDoc(userDocRef, {
                 locationEnabled: true,
-                cameraEnabled: true,
+                cameraEnabled: hasCamera,
                 notificationsEnabled: true,
                 lastSignIn: new Date().toISOString(),
             });
@@ -283,18 +284,23 @@ export function SignInPage() {
             await processUserPostLogin(userCredential.user);
         } catch (e: any) {
             console.error("Sign in error:", e);
-            if (e.code === "auth/user-not-found") {
-                toast.error("No account found with this email. Please sign up.");
-            } else if (e.code === "auth/wrong-password") {
-                toast.error("Incorrect password. Please try again.");
+            // "user-not-found" and "wrong-password"/"invalid-credential" are
+            // deliberately given the same generic message — distinguishing
+            // them lets an attacker enumerate which emails have accounts,
+            // which is exactly what forgot-password.tsx and
+            // sendPasswordResetLink avoid by always returning success.
+            if (
+                e.code === "auth/user-not-found" ||
+                e.code === "auth/wrong-password" ||
+                e.code === "auth/invalid-credential"
+            ) {
+                toast.error("Invalid email or password. Please check your credentials.");
             } else if (e.code === "auth/invalid-email") {
                 toast.error("Invalid email address format.");
             } else if (e.code === "auth/user-disabled") {
                 toast.error("This account has been disabled. Please contact support.");
             } else if (e.code === "auth/too-many-requests") {
                 toast.error("Too many failed attempts. Please try again in a few minutes.");
-            } else if (e.code === "auth/invalid-credential") {
-                toast.error("Invalid email or password. Please check your credentials.");
             } else {
                 toast.error(e.message || "Failed to sign in. Please try again.");
             }
@@ -460,10 +466,12 @@ export function SignInPage() {
             }
             setNotificationGranted(notifSuccess);
 
-            if (!locSuccess || !camSuccess || !notifSuccess) {
+            if (!locSuccess || !notifSuccess) {
                 setShowManualInstructions(true);
-                setPermissionError("Location, camera, and notifications are all required to use the portal.");
+                setPermissionError("Location and notifications are required to use the portal.");
             }
+            // Camera is optional — a failed/denied grant here is fine and
+            // doesn't block sign-in.
         } catch (err: any) {
             console.error("Permissions error:", err);
             setPermissionError("Error enabling permissions. Please check device settings.");
@@ -479,7 +487,7 @@ export function SignInPage() {
             const userDocRef = doc(db, "users", pendingUser.uid);
             await updateDoc(userDocRef, {
                 locationEnabled: true,
-                cameraEnabled: true,
+                cameraEnabled: cameraGranted,
                 notificationsEnabled: true,
                 lastSignIn: new Date().toISOString(),
             });
