@@ -8,7 +8,7 @@ import {
     Sparkles,
     CheckCircle2,
 } from "lucide-react";
-import { FaGoogle, FaRegUser } from "react-icons/fa6";
+import { FaGoogle} from "react-icons/fa6";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
@@ -62,7 +62,6 @@ interface GoogleOnboardingScreenProps {
 
 export const GoogleOnboardingScreen: React.FC<GoogleOnboardingScreenProps> = ({
     googleFirstName,
-    googleLastName,
     googleEmail,
     googlePhotoURL,
     loading,
