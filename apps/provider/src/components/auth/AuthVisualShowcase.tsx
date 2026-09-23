@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from "react";
 import { Zap, Lock, Sparkles } from "lucide-react";
-import { RiSparklingFill } from "react-icons/ri";
+import { RiSparklingFill } from "react-icons/ri ";
 
 interface Slide {
     tag: string;
