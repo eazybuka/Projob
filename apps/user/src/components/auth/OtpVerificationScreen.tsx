@@ -13,6 +13,9 @@ interface OtpVerificationScreenProps {
     description?: string;
 }
 
+// Stays at 600s once exhausted; mirrors the server-side schedule in checkPhoneOtpRateLimit
+const RESEND_COOLDOWNS_SEC = [30, 60, 120, 240, 600];
+
 export const OtpVerificationScreen: React.FC<OtpVerificationScreenProps> = ({
     phoneNumber,
     onVerify,
@@ -23,7 +26,8 @@ export const OtpVerificationScreen: React.FC<OtpVerificationScreenProps> = ({
     description = "We sent a 6-digit verification code to confirm your phone number is real and active.",
 }) => {
     const [digits, setDigits] = useState<string[]>(["", "", "", "", "", ""]);
-    const [cooldown, setCooldown] = useState<number>(60);
+    const [resendStep, setResendStep] = useState(0);
+    const [cooldown, setCooldown] = useState<number>(RESEND_COOLDOWNS_SEC[0]);
     const [resending, setResending] = useState<boolean>(false);
     const inputRefs = useRef<(HTMLInputElement | null)[]>([]);
 
@@ -116,9 +120,16 @@ export const OtpVerificationScreen: React.FC<OtpVerificationScreenProps> = ({
         try {
             setResending(true);
             await onResend();
-            setCooldown(60);
+            // Only advance/reset on confirmed success — onResend rethrows on failure.
+            const nextStep = Math.min(resendStep + 1, RESEND_COOLDOWNS_SEC.length - 1);
+            setResendStep(nextStep);
+            setCooldown(RESEND_COOLDOWNS_SEC[nextStep]);
             setDigits(["", "", "", "", "", ""]);
             inputRefs.current[0]?.focus();
+        } catch {
+            // onResend already surfaced a toast with the server's exact wait time.
+            // Re-arm a guard cooldown so the button isn't immediately clickable again.
+            setCooldown(RESEND_COOLDOWNS_SEC[Math.min(resendStep + 1, RESEND_COOLDOWNS_SEC.length - 1)]);
         } finally {
             setResending(false);
         }

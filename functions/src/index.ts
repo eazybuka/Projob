@@ -87,6 +87,78 @@ function getEmailTransporter(): ReturnType<typeof nodemailer.createTransport> {
     return emailTransporter;
 }
 
+const TRANSIENT_MAIL_ERROR_CODES = new Set(["ETIMEDOUT", "ECONNRESET", "ECONNREFUSED", "ESOCKET", "EAI_AGAIN"]);
+
+function isTransientMailError(error: any): boolean {
+    if (error?.code && TRANSIENT_MAIL_ERROR_CODES.has(error.code)) return true;
+    // SMTP 4xx = temporary (throttling/greylisting) -> retry. 5xx = permanent -> don't.
+    if (typeof error?.responseCode === "number") return error.responseCode >= 400 && error.responseCode < 500;
+    return false;
+}
+
+// Retries only transient failures (network blips, SMTP 4xx). Permanent failures
+// (bad auth, invalid recipient) fail fast — retrying those just delays the same
+// error and risks the Gmail account being flagged for repeated bad auth attempts.
+async function sendMailWithRetry(mailOptions: Parameters<ReturnType<typeof nodemailer.createTransport>["sendMail"]>[0]): Promise<void> {
+    const backoffMs = [1000, 3000, 9000];
+    for (let attempt = 0; ; attempt++) {
+        try {
+            await getEmailTransporter().sendMail(mailOptions);
+            return;
+        } catch (error: any) {
+            if (attempt >= backoffMs.length || !isTransientMailError(error)) throw error;
+            logger.log(`✉️ sendMail transient failure (attempt ${attempt + 1}/${backoffMs.length + 1}), retrying in ${backoffMs[attempt]}ms:`, error.message);
+            await new Promise((resolve) => setTimeout(resolve, backoffMs[attempt]));
+        }
+    }
+}
+
+const EMAIL_RATE_LIMIT_COOLDOWN_MS = 60 * 1000; // matches the client's existing 60s OTP resend cooldown
+const EMAIL_RATE_LIMIT_FINGERPRINT_DAILY_CAP = 10;
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+// Throws HttpsError('resource-exhausted', ...) if the recipient (and, if given,
+// the device fingerprint) has sent this email type too recently or too often
+// today. Two independent counters so a device spamming many different emails
+// is caught even though each individual recipient is under their own cap.
+async function checkEmailRateLimit(
+    type: string,
+    recipientKey: string,
+    recipientDailyCap: number,
+    fingerprintId?: string
+): Promise<void> {
+    const now = Date.now();
+
+    const checkAndBump = async (docId: string, dailyCap: number) => {
+        const ref = firestore.collection("emailRateLimits").doc(docId);
+        await firestore.runTransaction(async (tx) => {
+            const snap = await tx.get(ref);
+            const data = snap.data();
+
+            if (data?.lastSentAt && now - data.lastSentAt < EMAIL_RATE_LIMIT_COOLDOWN_MS) {
+                throw new HttpsError("resource-exhausted", "Please wait a moment before requesting this again.");
+            }
+
+            const windowStillOpen = !!data?.windowStart && now - data.windowStart < DAY_MS;
+            const count = windowStillOpen ? data!.count : 0;
+            if (count >= dailyCap) {
+                throw new HttpsError("resource-exhausted", "Too many requests. Please try again later.");
+            }
+
+            tx.set(ref, {
+                lastSentAt: now,
+                windowStart: windowStillOpen ? data!.windowStart : now,
+                count: count + 1,
+            });
+        });
+    };
+
+    await checkAndBump(`${type}_${recipientKey}`, recipientDailyCap);
+    if (fingerprintId) {
+        await checkAndBump(`${type}_fp_${fingerprintId}`, EMAIL_RATE_LIMIT_FINGERPRINT_DAILY_CAP);
+    }
+}
+
 // Send automated payment request email when provider accepts a booking
 async function sendPendingPaymentEmail(
     userEmail: string,
@@ -101,7 +173,6 @@ async function sendPendingPaymentEmail(
     try {
         const appUrl = PRODUCTION_ORIGINS[0] || "https://eazybuka.com";
         const paymentUrl = `${appUrl}/services/payment-summary?requestId=${requestId}`;
-        const transporter = getEmailTransporter();
 
         const mailOptions = {
             from: "Projob <eazybuka@gmail.com>",
@@ -150,7 +221,7 @@ async function sendPendingPaymentEmail(
             `,
         };
 
-        await transporter.sendMail(mailOptions);
+        await sendMailWithRetry(mailOptions);
         logger.log(`✅ Pending payment notification email sent to ${userEmail} for request ${requestId}`);
     } catch (error: any) {
         logger.error(`❌ Failed to send pending payment email to ${userEmail}:`, error.message);
@@ -167,7 +238,6 @@ async function sendPaymentReminderEmail(
     try {
         const appUrl = PRODUCTION_ORIGINS[0] || "https://eazybuka.com";
         const paymentUrl = `${appUrl}/services/payment-summary?requestId=${requestId}`;
-        const transporter = getEmailTransporter();
 
         const mailOptions = {
             from: "Projob <eazybuka@gmail.com>",
@@ -207,7 +277,7 @@ async function sendPaymentReminderEmail(
             `,
         };
 
-        await transporter.sendMail(mailOptions);
+        await sendMailWithRetry(mailOptions);
         logger.log(`✅ Payment reminder email sent to ${userEmail} for request ${requestId}`);
     } catch (error: any) {
         logger.error(`❌ Failed to send reminder email to ${userEmail}:`, error.message);
@@ -708,7 +778,7 @@ export const notifyNearbyProviders = onDocumentCreated(
 // FUNCTION 2: Notify user when provider accepts request
 // =============================================================================
 export const notifyUserOnAcceptance = onDocumentUpdated(
-    { document: "users/{providerId}/incomingBookings/{requestId}", region: "us-central1" },
+    { document: "users/{providerId}/incomingBookings/{requestId}", region: "us-central1", secrets: ["EMAIL_PASSWORD"] },
     async (event) => {
         const beforeData = event.data?.before.data();
         const afterData = event.data?.after.data();
@@ -811,7 +881,7 @@ export const notifyUserOnAcceptance = onDocumentUpdated(
 // Solves multi-provider acceptance race condition via Firestore Transaction.
 // =============================================================================
 export const acceptServiceBooking = onCall(
-    { region: "us-central1" },
+    { region: "us-central1", secrets: ["EMAIL_PASSWORD"] },
     async (request) => {
         try {
             if (!request.auth) throw new Error("You must be authenticated to accept a booking");
@@ -1059,7 +1129,7 @@ export const notifyUserNoProviders = onDocumentUpdated(
 // FUNCTION 5: Payment Timeout Enforcer
 // =============================================================================
 export const enforcePaymentTimeout = onSchedule(
-    { schedule: TIMING.SCHEDULER_PAYMENT, region: "us-central1", timeZone: "Africa/Lagos" },
+    { schedule: TIMING.SCHEDULER_PAYMENT, region: "us-central1", timeZone: "Africa/Lagos", secrets: ["EMAIL_PASSWORD"] },
     async () => {
         const now = Date.now();
 
@@ -4722,6 +4792,7 @@ export const sendWelcomeEmail = onDocumentCreated(
     {
         document: "users/{userId}",
         region: "us-central1",
+        secrets: ["EMAIL_PASSWORD"],
     },
     async (event) => {
         const snapshot = event.data;
@@ -4840,7 +4911,7 @@ export const sendWelcomeEmail = onDocumentCreated(
         });
 
         try {
-            await getEmailTransporter().sendMail({
+            await sendMailWithRetry({
                 from: "Projob <eazybuka@gmail.com>",
                 to: email,
                 subject: isProvider
@@ -4858,9 +4929,10 @@ export const sendWelcomeEmail = onDocumentCreated(
 // Phone verified confirmation email — called from client after OTP success
 interface SendPhoneVerifiedEmailData {
     phoneNumber: string;
+    fingerprintId?: string;
 }
 export const sendPhoneVerifiedEmail = onCall<SendPhoneVerifiedEmailData>(
-    { region: "us-central1" },
+    { region: "us-central1", secrets: ["EMAIL_PASSWORD"] },
     async (request) => {
         if (!request.auth) {
             throw new HttpsError("unauthenticated", "Must be authenticated.");
@@ -4881,6 +4953,8 @@ export const sendPhoneVerifiedEmail = onCall<SendPhoneVerifiedEmailData>(
             logger.log("sendPhoneVerifiedEmail: no email on record, skipping");
             return { success: true };
         }
+
+        await checkEmailRateLimit("phoneVerified", userId, 5, request.data.fingerprintId);
 
         const verifiedAt = new Date().toLocaleString("en-NG", {
             timeZone: "Africa/Lagos",
@@ -4930,7 +5004,7 @@ export const sendPhoneVerifiedEmail = onCall<SendPhoneVerifiedEmailData>(
         });
 
         try {
-            await getEmailTransporter().sendMail({
+            await sendMailWithRetry({
                 from: "Projob Security <eazybuka@gmail.com>",
                 to: email,
                 subject: "Your phone number has been verified ✅ — Projob",
@@ -4950,6 +5024,7 @@ export const sendProviderVerifiedEmail = onDocumentUpdated(
     {
         document: "users/{userId}",
         region: "us-central1",
+        secrets: ["EMAIL_PASSWORD"],
     },
     async (event) => {
         const before = event.data?.before?.data();
@@ -5023,7 +5098,7 @@ export const sendProviderVerifiedEmail = onDocumentUpdated(
         });
 
         try {
-            await getEmailTransporter().sendMail({
+            await sendMailWithRetry({
                 from: "Projob Team <eazybuka@gmail.com>",
                 to: email,
                 subject: `You're now a Verified Projob Provider 🏅 — ${firstName}, start accepting bookings!`,
@@ -5042,15 +5117,18 @@ export const sendProviderVerifiedEmail = onDocumentUpdated(
 // The client calls this instead of sendPasswordResetEmail() from the Auth SDK.
 interface SendPasswordResetLinkData {
     email: string;
+    fingerprintId?: string;
 }
 export const sendPasswordResetLink = onCall<SendPasswordResetLinkData>(
-    { region: "us-central1" },
+    { region: "us-central1", secrets: ["EMAIL_PASSWORD"] },
     async (request) => {
         const { email } = request.data;
 
         if (!email || typeof email !== "string" || !email.includes("@")) {
             throw new HttpsError("invalid-argument", "A valid email address is required.");
         }
+
+        await checkEmailRateLimit("passwordReset", email.trim().toLowerCase(), 5, request.data.fingerprintId);
 
         // generatePasswordResetLink throws auth/user-not-found if the email
         // isn't registered. We swallow that error and return success anyway to
@@ -5119,7 +5197,7 @@ export const sendPasswordResetLink = onCall<SendPasswordResetLinkData>(
         });
 
         try {
-            await getEmailTransporter().sendMail({
+            await sendMailWithRetry({
                 from: "Projob Security <eazybuka@gmail.com>",
                 to: email,
                 subject: "Reset your Projob password 🔐",
@@ -5190,6 +5268,79 @@ export const checkContactAvailability = onCall<CheckContactAvailabilityData>(
         }
 
         return result;
+    }
+);
+
+const PHONE_OTP_COOLDOWN_SCHEDULE_SEC = [30, 60, 120, 240, 600]; // stays at 600s once exhausted
+const PHONE_OTP_DAILY_CAP = 8;
+const PHONE_OTP_FINGERPRINT_DAILY_CAP = 15;
+
+// Exponential per-number cooldown (escalates with attemptCount within a rolling
+// 24h window) plus a daily cap, mirroring checkEmailRateLimit's shape but with
+// an escalating wait instead of a flat one. Also keyed by device fingerprint so
+// one browser cycling through numbers is caught even though each number is
+// under its own cap. signInWithPhoneNumber talks directly to Firebase Identity
+// Platform (not through this backend), so this only protects requests that go
+// through our own UI — it's not a substitute for Firebase's own reCAPTCHA/quota.
+async function enforcePhoneOtpRateLimit(phoneNumber: string, fingerprintId?: string): Promise<void> {
+    const now = Date.now();
+
+    const checkAndBump = async (docId: string, dailyCap: number) => {
+        const ref = firestore.collection("phoneOtpRateLimits").doc(docId);
+        await firestore.runTransaction(async (tx) => {
+            const snap = await tx.get(ref);
+            const data = snap.data();
+
+            const windowStillOpen = !!data?.windowStart && now - data.windowStart < DAY_MS;
+            const attemptCount = windowStillOpen ? (data?.attemptCount ?? 0) : 0;
+
+            const requiredWaitMs =
+                PHONE_OTP_COOLDOWN_SCHEDULE_SEC[Math.min(attemptCount, PHONE_OTP_COOLDOWN_SCHEDULE_SEC.length - 1)] * 1000;
+
+            if (data?.lastSentAt && now - data.lastSentAt < requiredWaitMs) {
+                const waitSeconds = Math.ceil((requiredWaitMs - (now - data.lastSentAt)) / 1000);
+                throw new HttpsError(
+                    "resource-exhausted",
+                    `Please wait ${waitSeconds}s before requesting another code.`,
+                    { waitSeconds }
+                );
+            }
+
+            if (attemptCount >= dailyCap) {
+                throw new HttpsError("resource-exhausted", "Too many verification code requests today. Please try again tomorrow.");
+            }
+
+            tx.set(ref, {
+                lastSentAt: now,
+                windowStart: windowStillOpen ? data!.windowStart : now,
+                attemptCount: attemptCount + 1,
+            });
+        });
+    };
+
+    await checkAndBump(`phone_${phoneNumber}`, PHONE_OTP_DAILY_CAP);
+    if (fingerprintId) {
+        await checkAndBump(`phone_fp_${fingerprintId}`, PHONE_OTP_FINGERPRINT_DAILY_CAP);
+    }
+}
+
+interface CheckPhoneOtpRateLimitData {
+    phoneNumber: string;
+    fingerprintId?: string;
+}
+
+// Client-invoked gate: called right before signInWithPhoneNumber on both the
+// initial send and every resend, in sign-up.tsx and sign-in.tsx. Unauthenticated
+// (runs before the user has any session), same as checkContactAvailability.
+export const checkPhoneOtpRateLimit = onCall<CheckPhoneOtpRateLimitData>(
+    { region: "us-central1" },
+    async (request) => {
+        const { phoneNumber, fingerprintId } = request.data;
+        if (!phoneNumber || typeof phoneNumber !== "string") {
+            throw new HttpsError("invalid-argument", "A valid phone number is required.");
+        }
+        await enforcePhoneOtpRateLimit(phoneNumber.trim(), fingerprintId);
+        return { success: true };
     }
 );
 

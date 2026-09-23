@@ -21,7 +21,7 @@ import { isValidPhoneNumber } from "libphonenumber-js";
 import "react-phone-number-input/style.css";
 import { toast } from "sonner";
 import { useState, useEffect, useRef } from "react";
-import { auth, db } from "@/config/firebase";
+import { auth, db, functions } from "@/config/firebase";
 import {
     signInWithEmailAndPassword,
     signInWithPhoneNumber,
@@ -36,6 +36,8 @@ import {
     RecaptchaVerifier,
 } from "firebase/auth";
 import { doc, getDoc, updateDoc } from "firebase/firestore";
+import { httpsCallable } from "firebase/functions";
+import { getVisitorId } from "@/lib/fingerprint";
 import { BrandLogo } from "@/components/auth/BrandLogo";
 import { BrandLoader } from "@/components/auth/BrandLoader";
 import { AuthVisualShowcase } from "@/components/auth/AuthVisualShowcase";
@@ -284,6 +286,13 @@ export function SignInPage() {
             setLoading(true);
             setLoadingMessage("Sending 6-digit verification code...");
 
+            const fingerprintId = await getVisitorId();
+            const checkPhoneRateLimit = httpsCallable<{ phoneNumber: string; fingerprintId?: string }, { success: boolean }>(
+                functions,
+                "checkPhoneOtpRateLimit"
+            );
+            await checkPhoneRateLimit({ phoneNumber: phoneVal, fingerprintId });
+
             const verifier = setupRecaptcha();
             const confirmation = await signInWithPhoneNumber(auth, phoneVal, verifier);
             setConfirmationResult(confirmation);
@@ -295,9 +304,12 @@ export function SignInPage() {
                 toast.error("Invalid phone number format.");
             } else if (e.code === "auth/too-many-requests") {
                 toast.error("Too many requests. Please try again in a few minutes.");
+            } else if (e.code === "functions/resource-exhausted") {
+                toast.error(e.message || "Too many requests. Please try again later.");
             } else {
                 toast.error(e.message || "Failed to send verification SMS.");
             }
+            throw e; // let OtpVerificationScreen know the send/resend did not succeed
         } finally {
             setLoading(false);
             setLoadingMessage("");
@@ -700,7 +712,9 @@ export function SignInPage() {
 
                                     <Button
                                         type="button"
-                                        onClick={handleSendPhoneOtp}
+                                        onClick={() => {
+                                            handleSendPhoneOtp().catch(() => {});
+                                        }}
                                         disabled={loading || !phoneVal}
                                         className="w-full h-11 bg-gradient-to-r from-[#FFDB58] via-amber-400 to-yellow-500 hover:brightness-105 text-gray-950 font-bold shadow-md shadow-amber-500/20 rounded-xl transition-all cursor-pointer flex items-center justify-center gap-2"
                                     >

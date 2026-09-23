@@ -33,6 +33,7 @@ import {
 } from "firebase/auth";
 import { httpsCallable } from "firebase/functions";
 import { getAccuratePosition } from "@/lib/geolocation";
+import { getVisitorId } from "@/lib/fingerprint";
 import type { LocationData } from "../../../interfaces/interfaces";
 import { BrandLogo } from "@/components/auth/BrandLogo";
 import { BrandLoader } from "@/components/auth/BrandLoader";
@@ -208,6 +209,13 @@ export function SignUpPage() {
                 return;
             }
 
+            const fingerprintId = await getVisitorId();
+            const checkPhoneRateLimit = httpsCallable<{ phoneNumber: string; fingerprintId?: string }, { success: boolean }>(
+                functions,
+                "checkPhoneOtpRateLimit"
+            );
+            await checkPhoneRateLimit({ phoneNumber, fingerprintId });
+
             setLoadingMessage("Sending 6-digit SMS verification code...");
 
             const verifier = setupRecaptcha();
@@ -223,6 +231,8 @@ export function SignUpPage() {
                 toast.error("Invalid phone number format.");
             } else if (e.code === "auth/too-many-requests") {
                 toast.error("Too many requests. Please wait a few minutes and try again.");
+            } else if (e.code === "functions/resource-exhausted") {
+                toast.error(e.message || "Too many requests. Please try again later.");
             } else {
                 toast.error(e.message || "Failed to send verification SMS.");
             }
@@ -276,13 +286,26 @@ export function SignUpPage() {
         try {
             setLoading(true);
             setLoadingMessage("Sending fresh verification code...");
+
+            const fingerprintId = await getVisitorId();
+            const checkPhoneRateLimit = httpsCallable<{ phoneNumber: string; fingerprintId?: string }, { success: boolean }>(
+                functions,
+                "checkPhoneOtpRateLimit"
+            );
+            await checkPhoneRateLimit({ phoneNumber: formData.phone_number, fingerprintId });
+
             const verifier = setupRecaptcha();
             const confirmation = await signInWithPhoneNumber(auth, formData.phone_number, verifier);
             setConfirmationResult(confirmation);
             toast.success("New 6-digit code sent!");
         } catch (e: any) {
             console.error("Error resending OTP:", e);
-            toast.error("Could not resend code. Please try again later.");
+            if (e.code === "functions/resource-exhausted") {
+                toast.error(e.message || "Too many requests. Please try again later.");
+            } else {
+                toast.error("Could not resend code. Please try again later.");
+            }
+            throw e; // let OtpVerificationScreen know the resend did not succeed
         } finally {
             setLoading(false);
             setLoadingMessage("");

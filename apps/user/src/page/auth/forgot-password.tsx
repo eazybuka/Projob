@@ -18,6 +18,7 @@ import { toast } from "sonner";
 import { useState } from "react";
 import { functions } from "@/config/firebase";
 import { httpsCallable } from "firebase/functions";
+import { getVisitorId } from "@/lib/fingerprint";
 import { BrandLogo } from "@/components/auth/BrandLogo";
 import { BrandLoader } from "@/components/auth/BrandLoader";
 import { AuthVisualShowcase } from "@/components/auth/AuthVisualShowcase";
@@ -44,18 +45,21 @@ export function ForgotPasswordPage() {
     async function onSubmit(values: z.infer<typeof formSchema>) {
         try {
             setLoading(true);
-            const sendReset = httpsCallable<{ email: string }, { success: boolean }>(
+            const fingerprintId = await getVisitorId();
+            const sendReset = httpsCallable<{ email: string; fingerprintId?: string }, { success: boolean }>(
                 functions,
                 "sendPasswordResetLink"
             );
-            await sendReset({ email: values.email });
+            await sendReset({ email: values.email, fingerprintId });
             // Always show success to prevent email enumeration
             setSubmittedEmail(values.email);
             setIsSubmitted(true);
             toast.success("If an account exists, a reset link has been dispatched.");
         } catch (e: any) {
             console.error("Password reset error:", e);
-            if (e.message?.includes("invalid-argument")) {
+            if (e.code === "functions/resource-exhausted") {
+                toast.error(e.message || "Too many requests. Please try again later.");
+            } else if (e.message?.includes("invalid-argument")) {
                 toast.error("Please enter a valid email address.");
             } else {
                 toast.error("Failed to send reset link. Please try again.");
