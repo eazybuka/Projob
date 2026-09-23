@@ -71,6 +71,7 @@ export function SignInPage() {
     const [pendingUser, setPendingUser] = useState<any>(null);
     const [locationGranted, setLocationGranted] = useState(false);
     const [notificationGranted, setNotificationGranted] = useState(false);
+    const [cameraGranted, setCameraGranted] = useState(false);
     const [permissionError, setPermissionError] = useState("");
     const [isMobile, setIsMobile] = useState(false);
     const [isIOS, setIsIOS] = useState(false);
@@ -113,6 +114,7 @@ export function SignInPage() {
     const checkCurrentPermissions = async () => {
         let hasLocation = false;
         let hasNotification = false;
+        let hasCamera = false;
 
         try {
             if (navigator.geolocation) {
@@ -141,6 +143,32 @@ export function SignInPage() {
             console.error("Error checking location permission:", err);
         }
 
+        // Check camera permission
+        try {
+            if ("permissions" in navigator) {
+                try {
+                    const cameraPermission = await navigator.permissions.query({
+                        name: "camera" as PermissionName,
+                    });
+                    hasCamera = cameraPermission.state === "granted";
+                } catch {
+                    // Permissions API may not support 'camera' on all browsers
+                    if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+                        try {
+                            const stream = await navigator.mediaDevices.getUserMedia({ video: true });
+                            stream.getTracks().forEach((track) => track.stop());
+                            hasCamera = true;
+                        } catch {
+                            hasCamera = false;
+                        }
+                    }
+                }
+            }
+            setCameraGranted(hasCamera);
+        } catch (err) {
+            console.error("Error checking camera permission:", err);
+        }
+
         try {
             if ("Notification" in window) {
                 hasNotification = Notification.permission === "granted";
@@ -150,7 +178,7 @@ export function SignInPage() {
             console.error("Error checking notification permission:", err);
         }
 
-        return { hasLocation, hasNotification };
+        return { hasLocation, hasNotification, hasCamera };
     };
 
     const processProviderPostLogin = async (user: any) => {
@@ -173,14 +201,15 @@ export function SignInPage() {
 
         setPendingUser(user);
 
-        const { hasLocation, hasNotification } = await checkCurrentPermissions();
+        const { hasLocation, hasNotification, hasCamera } = await checkCurrentPermissions();
 
-        if (hasLocation && hasNotification) {
+        if (hasLocation && hasNotification && hasCamera) {
             // Update active provider location
             try {
                 const position = await getAccuratePosition();
                 await updateDoc(userDocRef, {
                     locationEnabled: true,
+                    cameraEnabled: true,
                     notificationsEnabled: true,
                     lastSignIn: new Date().toISOString(),
                     locationAccuracy: position.accuracy,
@@ -367,6 +396,19 @@ export function SignInPage() {
             }
             setLocationGranted(locSuccess);
 
+            // Camera permission via MediaDevices API
+            let camSuccess = false;
+            if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+                try {
+                    const stream = await navigator.mediaDevices.getUserMedia({ video: true });
+                    stream.getTracks().forEach((track) => track.stop());
+                    camSuccess = true;
+                } catch {
+                    camSuccess = false;
+                }
+            }
+            setCameraGranted(camSuccess);
+
             let notifSuccess = false;
             if ("Notification" in window) {
                 const permission = await Notification.requestPermission();
@@ -374,9 +416,9 @@ export function SignInPage() {
             }
             setNotificationGranted(notifSuccess);
 
-            if (!locSuccess || !notifSuccess) {
+            if (!locSuccess || !camSuccess || !notifSuccess) {
                 setShowManualInstructions(true);
-                setPermissionError("Both location and notifications are required for provider dispatches.");
+                setPermissionError("Location, camera, and notifications are all required for provider dispatches.");
             }
         } catch (err: any) {
             console.error("Permissions error:", err);
@@ -395,6 +437,7 @@ export function SignInPage() {
             const position = await getAccuratePosition();
             await updateDoc(userDocRef, {
                 locationEnabled: true,
+                cameraEnabled: true,
                 notificationsEnabled: true,
                 lastSignIn: new Date().toISOString(),
                 locationAccuracy: position.accuracy,
@@ -443,6 +486,7 @@ export function SignInPage() {
                         <PermissionsScreen
                             locationGranted={locationGranted}
                             notificationGranted={notificationGranted}
+                            cameraGranted={cameraGranted}
                             loading={loading}
                             permissionError={permissionError}
                             showManualInstructions={showManualInstructions}

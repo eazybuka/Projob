@@ -1,11 +1,12 @@
 import React from "react";
-import { MapPin, Bell, ShieldCheck, CheckCircle2, AlertCircle } from "lucide-react";
+import { MapPin, Bell, Camera, ShieldCheck, CheckCircle2, AlertCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { BrandLoader } from "./BrandLoader";
 
 interface PermissionsScreenProps {
     locationGranted: boolean;
     notificationGranted: boolean;
+    cameraGranted: boolean;
     loading: boolean;
     permissionError?: string;
     showManualInstructions?: boolean;
@@ -19,6 +20,7 @@ interface PermissionsScreenProps {
 export const PermissionsScreen: React.FC<PermissionsScreenProps> = ({
     locationGranted,
     notificationGranted,
+    cameraGranted,
     loading,
     permissionError,
     showManualInstructions,
@@ -28,10 +30,44 @@ export const PermissionsScreen: React.FC<PermissionsScreenProps> = ({
     onContinue,
     onCancel,
 }) => {
-    const allGranted = locationGranted && notificationGranted;
+    const allGranted = locationGranted && notificationGranted && cameraGranted;
+
+    const permissions = [
+        {
+            key: "location",
+            granted: locationGranted,
+            icon: MapPin,
+            title: "Location Dispatching",
+            description:
+                "Matches you with clients in your immediate working radius and verifies check-ins.",
+            bgGranted: "bg-emerald-500 text-white",
+            bgPending: "bg-amber-100 text-amber-800",
+        },
+        {
+            key: "camera",
+            granted: cameraGranted,
+            icon: Camera,
+            title: "Camera Access",
+            description:
+                "Required for identity verification, document scanning, and secure in-app video consultations.",
+            bgGranted: "bg-emerald-500 text-white",
+            bgPending: "bg-amber-100 text-amber-800",
+        },
+        {
+            key: "notification",
+            granted: notificationGranted,
+            icon: Bell,
+            title: "Instant Job Notifications",
+            description:
+                "Receive urgent booking requests, video consultation calls, customer messages, and payment notices.",
+            bgGranted: "bg-emerald-500 text-white",
+            bgPending: "bg-amber-100 text-amber-800",
+        },
+    ];
 
     return (
         <div className="w-full max-w-md mx-auto space-y-6 animate-in fade-in duration-300">
+            {/* Header */}
             <div className="text-center space-y-2">
                 <div className="mx-auto w-14 h-14 rounded-2xl bg-amber-50 border border-amber-200 flex items-center justify-center shadow-xs">
                     <ShieldCheck className="w-7 h-7 text-amber-600" />
@@ -40,80 +76,58 @@ export const PermissionsScreen: React.FC<PermissionsScreenProps> = ({
                     Enable Provider Permissions
                 </h2>
                 <p className="text-sm text-gray-500 max-w-sm mx-auto">
-                    To receive nearby job requests, accurately calculate travel distance, and get instant booking alerts, please enable location and notifications.
+                    To receive nearby job requests, accurately calculate travel distance, and get instant booking alerts, please enable the following permissions.
                 </p>
             </div>
 
+            {/* Permission Cards */}
             <div className="space-y-3">
-                <div
-                    className={`p-4 rounded-2xl border transition-all duration-300 ${
-                        locationGranted
-                            ? "bg-emerald-50/70 border-emerald-300 shadow-xs"
-                            : "bg-white border-gray-200 hover:border-amber-300"
-                    }`}
-                >
-                    <div className="flex items-start gap-3.5">
+                {permissions.map((perm, idx) => {
+                    const Icon = perm.icon;
+                    return (
                         <div
-                            className={`p-2.5 rounded-xl shrink-0 ${
-                                locationGranted ? "bg-emerald-500 text-white" : "bg-amber-100 text-amber-800"
+                            key={perm.key}
+                            className={`p-4 rounded-2xl border transition-all duration-300 ${
+                                perm.granted
+                                    ? "bg-emerald-50/70 border-emerald-300 shadow-xs"
+                                    : "bg-white border-gray-200 hover:border-amber-300"
                             }`}
+                            style={{
+                                animationDelay: `${idx * 80}ms`,
+                                animationFillMode: "both",
+                            }}
                         >
-                            <MapPin className="w-5 h-5" />
-                        </div>
-                        <div className="flex-1">
-                            <div className="flex items-center justify-between">
-                                <h3 className="font-semibold text-gray-900 text-sm">
-                                    Location Dispatching
-                                </h3>
-                                {locationGranted && (
-                                    <span className="inline-flex items-center gap-1 text-xs font-bold text-emerald-600">
-                                        <CheckCircle2 className="w-3.5 h-3.5" />
-                                        Enabled
-                                    </span>
-                                )}
+                            <div className="flex items-start gap-3.5">
+                                <div
+                                    className={`p-2.5 rounded-xl shrink-0 transition-colors duration-300 ${
+                                        perm.granted ? perm.bgGranted : perm.bgPending
+                                    }`}
+                                >
+                                    <Icon className="w-5 h-5" />
+                                </div>
+                                <div className="flex-1">
+                                    <div className="flex items-center justify-between">
+                                        <h3 className="font-semibold text-gray-900 text-sm">
+                                            {perm.title}
+                                        </h3>
+                                        {perm.granted && (
+                                            <span className="inline-flex items-center gap-1 text-xs font-bold text-emerald-600">
+                                                <CheckCircle2 className="w-3.5 h-3.5" />
+                                                Enabled
+                                            </span>
+                                        )}
+                                    </div>
+                                    <p className="text-xs text-gray-500 mt-1 leading-relaxed">
+                                        {perm.description}
+                                    </p>
+                                </div>
                             </div>
-                            <p className="text-xs text-gray-500 mt-1 leading-relaxed">
-                                Matches you with clients in your immediate working radius and verifies check-ins.
-                            </p>
                         </div>
-                    </div>
-                </div>
-
-                <div
-                    className={`p-4 rounded-2xl border transition-all duration-300 ${
-                        notificationGranted
-                            ? "bg-emerald-50/70 border-emerald-300 shadow-xs"
-                            : "bg-white border-gray-200 hover:border-amber-300"
-                    }`}
-                >
-                    <div className="flex items-start gap-3.5">
-                        <div
-                            className={`p-2.5 rounded-xl shrink-0 ${
-                                notificationGranted ? "bg-emerald-500 text-white" : "bg-amber-100 text-amber-800"
-                            }`}
-                        >
-                            <Bell className="w-5 h-5" />
-                        </div>
-                        <div className="flex-1">
-                            <div className="flex items-center justify-between">
-                                <h3 className="font-semibold text-gray-900 text-sm">
-                                    Instant Job Notifications
-                                </h3>
-                                {notificationGranted && (
-                                    <span className="inline-flex items-center gap-1 text-xs font-bold text-emerald-600">
-                                        <CheckCircle2 className="w-3.5 h-3.5" />
-                                        Enabled
-                                    </span>
-                                )}
-                            </div>
-                            <p className="text-xs text-gray-500 mt-1 leading-relaxed">
-                                Receive urgent booking requests, video consultation calls, customer messages, and payment notices.
-                            </p>
-                        </div>
-                    </div>
-                </div>
+                    );
+                })}
             </div>
 
+            {/* Error Message */}
             {permissionError && (
                 <div className="p-3.5 rounded-xl bg-red-50 border border-red-200 text-xs text-red-600 flex items-start gap-2">
                     <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
@@ -121,6 +135,7 @@ export const PermissionsScreen: React.FC<PermissionsScreenProps> = ({
                 </div>
             )}
 
+            {/* Manual Instructions if Blocked */}
             {showManualInstructions && (
                 <div className="p-4 rounded-2xl bg-blue-50/80 border border-blue-200 text-xs text-blue-900 space-y-2">
                     <p className="font-bold flex items-center gap-1.5">
@@ -132,6 +147,7 @@ export const PermissionsScreen: React.FC<PermissionsScreenProps> = ({
                             <li>Open your device <strong>Settings</strong> app</li>
                             <li>Select <strong>Safari</strong> (or your browser)</li>
                             <li>Tap <strong>Location</strong> → Set to <strong>Allow</strong></li>
+                            <li>Tap <strong>Camera</strong> → Set to <strong>Allow</strong></li>
                             <li>Ensure <strong>Notifications</strong> are allowed</li>
                             <li>Return here and tap "Grant Permissions"</li>
                         </ol>
@@ -139,19 +155,20 @@ export const PermissionsScreen: React.FC<PermissionsScreenProps> = ({
                         <ol className="list-decimal list-inside space-y-1 ml-1 text-blue-800">
                             <li>Open <strong>Settings</strong> → <strong>Apps</strong></li>
                             <li>Select your browser (Chrome/Firefox)</li>
-                            <li>Tap <strong>Permissions</strong> → Enable <strong>Location</strong> & <strong>Notifications</strong></li>
+                            <li>Tap <strong>Permissions</strong> → Enable <strong>Location</strong>, <strong>Camera</strong> &amp; <strong>Notifications</strong></li>
                             <li>Return here and tap "Grant Permissions"</li>
                         </ol>
                     ) : (
                         <ol className="list-decimal list-inside space-y-1 ml-1 text-blue-800">
                             <li>Click the lock icon in your browser address bar</li>
-                            <li>Set <strong>Location</strong> and <strong>Notifications</strong> to <strong>Allow</strong></li>
+                            <li>Set <strong>Location</strong>, <strong>Camera</strong> and <strong>Notifications</strong> to <strong>Allow</strong></li>
                             <li>Refresh the page and continue</li>
                         </ol>
                     )}
                 </div>
             )}
 
+            {/* Action Buttons */}
             <div className="space-y-3 pt-2">
                 {!allGranted ? (
                     <Button

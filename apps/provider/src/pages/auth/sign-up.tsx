@@ -38,6 +38,8 @@ import { AuthVisualShowcase } from "@/components/auth/AuthVisualShowcase";
 import { OtpVerificationScreen } from "@/components/auth/OtpVerificationScreen";
 import { PermissionsScreen } from "@/components/auth/PermissionsScreen";
 import { PasswordStrengthMeter } from "@/components/auth/PasswordStrengthMeter";
+import { GoogleOnboardingScreen } from "@/components/auth/GoogleOnboardingScreen";
+import type { GoogleOnboardFormValues } from "@/components/auth/GoogleOnboardingScreen";
 
 const formSchema = z.object({
     first_name: z.string().min(2, {
@@ -68,8 +70,8 @@ const formSchema = z.object({
 export function SignUpPage() {
     const navigate = useNavigate();
 
-    // Steps: 1: Provider Details -> 2: Phone Verification Screen -> 3: Permissions
-    const [step, setStep] = useState<1 | 2 | 3>(1);
+    // Steps: 1: Provider Details -> 'google-onboard': Google user onboarding -> 2: Phone Verification -> 3: Permissions
+    const [step, setStep] = useState<1 | 'google-onboard' | 2 | 3>(1);
     const [loading, setLoading] = useState(false);
     const [loadingMessage, setLoadingMessage] = useState("");
     const [showPassword, setShowPassword] = useState(false);
@@ -81,9 +83,19 @@ export function SignUpPage() {
     const [verifiedUser, setVerifiedUser] = useState<any>(null);
     const recaptchaVerifierRef = useRef<RecaptchaVerifier | null>(null);
 
+    // Google onboarding state
+    const [isGoogleFlow, setIsGoogleFlow] = useState(false);
+    const [googleProfile, setGoogleProfile] = useState<{
+        firstName: string;
+        lastName: string;
+        email: string;
+        photoURL?: string;
+    } | null>(null);
+
     // Permissions state
     const [locationGranted, setLocationGranted] = useState(false);
     const [notificationGranted, setNotificationGranted] = useState(false);
+    const [cameraGranted, setCameraGranted] = useState(false);
     const [permissionError, setPermissionError] = useState("");
     const [isMobile, setIsMobile] = useState(false);
     const [isIOS, setIsIOS] = useState(false);
@@ -143,19 +155,28 @@ export function SignUpPage() {
                 const nameParts = (result.user.displayName || "").split(" ");
                 const firstName = nameParts[0] || "";
                 const lastName = nameParts.slice(1).join(" ") || "";
+                const email = result.user.email || "";
+                const photoURL = result.user.photoURL || undefined;
 
+                // Store Google profile for the onboarding screen
+                setGoogleProfile({ firstName, lastName, email, photoURL });
+
+                // Pre-fill the main form with Google data
                 if (firstName) form.setValue("first_name", firstName);
                 if (lastName) form.setValue("last_name", lastName);
-                if (result.user.email) form.setValue("email", result.user.email);
+                if (email) form.setValue("email", email);
 
-                // This sign-in only exists to prefill the form — the real
+                // This sign-in only exists to extract profile info — the real
                 // account is created via phone OTP + password below. Delete
                 // it so it doesn't collide with checkContactAvailability's
                 // email lookup (which would otherwise report the email as
                 // already taken and block registration).
                 await result.user.delete();
 
-                toast.success("Google account linked! Please complete your phone verification below.");
+                // Transition to Google onboarding screen
+                setIsGoogleFlow(true);
+                setStep('google-onboard');
+                toast.success("Google account connected! Complete your profile below.");
             }
         } catch (e: any) {
             console.error("Google sign up error:", e);
@@ -166,6 +187,33 @@ export function SignUpPage() {
             setLoading(false);
             setLoadingMessage("");
         }
+    };
+
+    // Google Onboarding: Collect remaining info and proceed to phone OTP
+    const handleGoogleOnboardSubmit = async (values: GoogleOnboardFormValues) => {
+        if (!googleProfile) return;
+
+        // Merge Google profile data with the onboarding form values
+        const mergedData = {
+            first_name: googleProfile.firstName,
+            last_name: googleProfile.lastName,
+            email: googleProfile.email,
+            phone_number: values.phone_number,
+            password: values.password,
+            confirm_password: values.confirm_password,
+            gender: values.gender,
+            referral_code: values.referral_code,
+        };
+
+        // Update form values so downstream OTP/registration logic works
+        form.setValue("phone_number", values.phone_number);
+        form.setValue("password", values.password);
+        form.setValue("confirm_password", values.confirm_password);
+        if (values.gender) form.setValue("gender", values.gender);
+        if (values.referral_code) form.setValue("referral_code", values.referral_code);
+
+        // Use the same onSubmitDetails flow to send OTP
+        await onSubmitDetails(mergedData as any);
     };
 
     // Step 1: Submit Details & Send SMS OTP
@@ -292,6 +340,20 @@ export function SignUpPage() {
             }
             setLocationGranted(locSuccess);
 
+            // Camera permission via MediaDevices API
+            let camSuccess = false;
+            if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+                try {
+                    const stream = await navigator.mediaDevices.getUserMedia({ video: true });
+                    // Stop the stream immediately — we only need the permission grant
+                    stream.getTracks().forEach((track) => track.stop());
+                    camSuccess = true;
+                } catch {
+                    camSuccess = false;
+                }
+            }
+            setCameraGranted(camSuccess);
+
             let notifSuccess = false;
             if ("Notification" in window) {
                 const permission = await Notification.requestPermission();
@@ -299,9 +361,9 @@ export function SignUpPage() {
             }
             setNotificationGranted(notifSuccess);
 
-            if (!locSuccess || !notifSuccess) {
+            if (!locSuccess || !camSuccess || !notifSuccess) {
                 setShowManualInstructions(true);
-                setPermissionError("Both location and notifications are required for provider dispatches.");
+                setPermissionError("Location, camera, and notifications are all required for provider dispatches.");
             }
         } catch (err: any) {
             console.error("Permissions error:", err);
@@ -313,8 +375,8 @@ export function SignUpPage() {
 
     // Complete Registration for Provider
     const handleCompleteRegistration = async () => {
-        if (!locationGranted || !notificationGranted) {
-            toast.error("Please grant both location and notification permissions to continue.");
+        if (!locationGranted || !notificationGranted || !cameraGranted) {
+            toast.error("Please grant location, camera, and notification permissions to continue.");
             return;
         }
 
@@ -354,6 +416,7 @@ export function SignUpPage() {
                 referralCode: formData.referral_code || null,
                 location: locationData,
                 locationEnabled: locationGranted,
+                cameraEnabled: cameraGranted,
                 notificationsEnabled: notificationGranted,
                 role: "provider",
             });
@@ -394,20 +457,35 @@ export function SignUpPage() {
                 <div className="w-full max-w-md mx-auto my-auto py-6">
                     {/* Step indicator */}
                     <div className="flex items-center justify-center gap-2 mb-6">
+                        {/* Step 1: Details */}
                         <div
                             className={`h-1.5 rounded-full transition-all duration-300 ${
                                 step === 1 ? "w-8 bg-amber-500" : "w-4 bg-emerald-500"
                             }`}
                         />
+                        {/* Google Onboarding step (only shown in Google flow) */}
+                        {isGoogleFlow && (
+                            <div
+                                className={`h-1.5 rounded-full transition-all duration-300 ${
+                                    step === 'google-onboard'
+                                        ? "w-8 bg-amber-500"
+                                        : step === 2 || step === 3
+                                        ? "w-4 bg-emerald-500"
+                                        : "w-4 bg-gray-200"
+                                }`}
+                            />
+                        )}
+                        {/* Step 2: OTP */}
                         <div
                             className={`h-1.5 rounded-full transition-all duration-300 ${
                                 step === 2
                                     ? "w-8 bg-amber-500"
-                                    : step > 2
+                                    : step === 3
                                     ? "w-4 bg-emerald-500"
                                     : "w-4 bg-gray-200"
                             }`}
                         />
+                        {/* Step 3: Permissions */}
                         <div
                             className={`h-1.5 rounded-full transition-all duration-300 ${
                                 step === 3 ? "w-8 bg-amber-500" : "w-4 bg-gray-200"
@@ -415,12 +493,28 @@ export function SignUpPage() {
                         />
                     </div>
 
-                    {step === 2 ? (
+                    {/* Google Onboarding Screen */}
+                    {step === 'google-onboard' && googleProfile ? (
+                        <GoogleOnboardingScreen
+                            googleFirstName={googleProfile.firstName}
+                            googleLastName={googleProfile.lastName}
+                            googleEmail={googleProfile.email}
+                            googlePhotoURL={googleProfile.photoURL}
+                            loading={loading}
+                            onSubmit={handleGoogleOnboardSubmit}
+                            onCancel={() => {
+                                setStep(1);
+                                setIsGoogleFlow(false);
+                                setGoogleProfile(null);
+                                form.reset();
+                            }}
+                        />
+                    ) : step === 2 ? (
                         <OtpVerificationScreen
                             phoneNumber={formData?.phone_number || ""}
                             onVerify={handleVerifyOtp}
                             onResend={handleResendOtp}
-                            onChangeNumber={() => setStep(1)}
+                            onChangeNumber={() => setStep(isGoogleFlow ? 'google-onboard' : 1)}
                             loading={loading}
                             title="Confirm Provider Phone"
                             description="We sent a 6-digit verification code to confirm this phone number is active for direct job requests."
@@ -429,6 +523,7 @@ export function SignUpPage() {
                         <PermissionsScreen
                             locationGranted={locationGranted}
                             notificationGranted={notificationGranted}
+                            cameraGranted={cameraGranted}
                             loading={loading}
                             permissionError={permissionError}
                             showManualInstructions={showManualInstructions}
