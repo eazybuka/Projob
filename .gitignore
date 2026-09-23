@@ -17,3 +17,9 @@ dist/
 
 # firebase
 .firebase/
+
+# crash dumps
+*.stackdump
+
+# IDE
+.idea/
