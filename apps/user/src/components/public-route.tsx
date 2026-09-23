@@ -14,11 +14,17 @@ import { BrandLoader } from "@/components/auth/BrandLoader";
  * This also closes a small hole where a signed-in user could re-run the
  * sign-up flow (re-triggering account/location setup) just by visiting /sign-up.
  *
+ * A Firebase Auth session with no `users/{uid}` profile doc yet means signup
+ * (phone OTP / Google) is still in progress — createUserCollections hasn't run
+ * — so such a user is kept on the guest screens instead of being bounced away,
+ * or they'd never reach the onboarding/permissions step or finish account
+ * creation.
+ *
  * NOTE: Like <ProtectedRoute />, this is a UX/navigation guard, not a security
  * boundary. Real authorization lives in Firestore Security Rules.
  */
 function PublicRoute() {
-    const { user, loading } = useAuth();
+    const { user, hasProfile, loading } = useAuth();
     const location = useLocation();
 
     if (loading) {
@@ -29,7 +35,7 @@ function PublicRoute() {
         );
     }
 
-    if (user) {
+    if (user && hasProfile) {
         const from = (location.state as { from?: { pathname?: string } } | null)?.from?.pathname;
         return <Navigate to={from || "/dashboard"} replace />;
     }

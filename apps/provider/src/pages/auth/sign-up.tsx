@@ -130,6 +130,12 @@ export function SignUpPage() {
             recaptchaVerifierRef.current.clear();
             recaptchaVerifierRef.current = null;
         }
+        const container = document.getElementById("recaptcha-container");
+        if (!container) {
+            // Fail loudly with a clear message instead of letting Firebase throw
+            // a cryptic auth/argument-error when it can't find the container.
+            throw new Error("reCAPTCHA container not found. Please reload the page and try again.");
+        }
         const verifier = new RecaptchaVerifier(auth, "recaptcha-container", {
             size: "invisible",
             callback: () => {
@@ -799,8 +805,6 @@ export function SignUpPage() {
                                         )}
                                     />
 
-                                    <div id="recaptcha-container"></div>
-
                                     <Button
                                         type="submit"
                                         disabled={loading}
@@ -840,6 +844,9 @@ export function SignUpPage() {
             </div>
 
             <AuthVisualShowcase portalType="provider" className="flex-1" />
+
+            {/* Invisible reCAPTCHA container — must always be in DOM across all steps */}
+            <div id="recaptcha-container" style={{ display: "none" }}></div>
 
             {loading && loadingMessage && (
                 <BrandLoader fullscreen message={loadingMessage} />

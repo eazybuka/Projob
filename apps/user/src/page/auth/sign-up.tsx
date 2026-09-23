@@ -139,7 +139,12 @@ export function SignUpPage() {
         // Also clear any reCAPTCHA widget markup left in the container
         // (happens when Firebase falls back from reCAPTCHA Enterprise to v2)
         const container = document.getElementById("recaptcha-container-signup");
-        if (container) container.innerHTML = "";
+        if (!container) {
+            // Fail loudly with a clear message instead of letting Firebase throw
+            // a cryptic auth/argument-error when it can't find the container.
+            throw new Error("reCAPTCHA container not found. Please reload the page and try again.");
+        }
+        container.innerHTML = "";
 
         const verifier = new RecaptchaVerifier(auth, "recaptcha-container-signup", {
             size: "invisible",

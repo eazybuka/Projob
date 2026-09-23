@@ -350,7 +350,7 @@ export const GoogleOnboardingScreen: React.FC<GoogleOnboardingScreenProps> = ({
                     {/* Submit */}
                     <Button
                         type="submit"
-                        disabled={loading}
+                        disabled={loading || form.formState.isSubmitting}
                         className="w-full h-11 bg-gradient-to-r from-[#FFDB58] via-amber-400 to-yellow-500 hover:brightness-105 text-gray-950 font-bold shadow-md shadow-amber-500/20 rounded-xl transition-all cursor-pointer flex items-center justify-center gap-2 mt-2"
                     >
                         {loading ? (

@@ -5272,8 +5272,26 @@ export const checkContactAvailability = onCall<CheckContactAvailabilityData>(
 );
 
 const PHONE_OTP_COOLDOWN_SCHEDULE_SEC = [30, 60, 120, 240, 600]; // stays at 600s once exhausted
-const PHONE_OTP_DAILY_CAP = 8;
+// The escalating cooldown above is the real defense (by the 5th attempt you're
+// already waiting 10min between tries, capping abuse velocity on its own) — this
+// daily cap is just a backstop. Kept generous because SMS delivery in this app's
+// market (Nigeria) is known to be unreliable, so legitimate retries (didn't
+// arrive, resend; typo'd a field, restart signup) can add up fast — a low cap
+// here would turn "SMS didn't arrive" into "locked out for a day."
+const PHONE_OTP_DAILY_CAP = 20;
 const PHONE_OTP_FINGERPRINT_DAILY_CAP = 15;
+
+// "45m" / "3h" / "3h 20m" / "less than a minute" — used in the daily-cap error
+// message so users get an actual ETA instead of a vague "try again tomorrow"
+// (the window resets 24h from their first request, not at midnight).
+function formatRetryAfter(totalSeconds: number): string {
+    const s = Math.max(totalSeconds, 0);
+    const hours = Math.floor(s / 3600);
+    const minutes = Math.ceil((s % 3600) / 60);
+    if (hours > 0) return minutes > 0 ? `${hours}h ${minutes}m` : `${hours}h`;
+    if (minutes > 0) return `${minutes}m`;
+    return "less than a minute";
+}
 
 // Exponential per-number cooldown (escalates with attemptCount within a rolling
 // 24h window) plus a daily cap, mirroring checkEmailRateLimit's shape but with
@@ -5307,7 +5325,13 @@ async function enforcePhoneOtpRateLimit(phoneNumber: string, fingerprintId?: str
             }
 
             if (attemptCount >= dailyCap) {
-                throw new HttpsError("resource-exhausted", "Too many verification code requests today. Please try again tomorrow.");
+                const resetAt = data!.windowStart + DAY_MS;
+                const retryAfterSeconds = Math.ceil((resetAt - now) / 1000);
+                throw new HttpsError(
+                    "resource-exhausted",
+                    `Too many verification code requests today. Please try again in ${formatRetryAfter(retryAfterSeconds)}.`,
+                    { retryAfterSeconds, resetAt }
+                );
             }
 
             tx.set(ref, {
