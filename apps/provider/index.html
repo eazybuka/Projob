@@ -12,9 +12,49 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="default" />
     <meta name="apple-mobile-web-app-title" content="Projob Provider" />
     <title>Projob Provider</title>
+    <style>
+      /* Static splash — paints before the JS bundle downloads/parses so slow
+         connections see the brand loader instead of a blank screen. Mirrors
+         src/components/auth/BrandLoader.tsx. createRoot().render() replaces
+         #root's children on mount, so this markup needs no manual teardown. */
+      html, body { background: #FAFAFA; }
+      #app-splash {
+        position: fixed;
+        inset: 0;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 1rem;
+        background: #FAFAFA;
+      }
+      #app-splash .rings { position: relative; display: flex; align-items: center; justify-content: center; width: 123px; height: 123px; }
+      #app-splash .glow { position: absolute; width: 96px; height: 96px; border-radius: 9999px; background: rgba(251, 191, 36, .25); filter: blur(24px); animation: splash-pulse 2s ease-in-out infinite; will-change: opacity; }
+      #app-splash .ring { position: absolute; width: 112px; height: 112px; border-radius: 9999px; border: 2px solid rgba(251, 191, 36, .4); border-top-color: #f59e0b; border-right-color: transparent; animation: splash-spin 1.8s linear infinite; will-change: transform; }
+      #app-splash .ring-2 { width: 123px; height: 123px; border: 1px solid rgba(253, 230, 138, .5); border-bottom-color: rgba(251, 191, 36, .6); border-left-color: transparent; animation: splash-spin 3s linear infinite reverse; will-change: transform; }
+      #app-splash .badge { position: relative; width: 80px; height: 80px; border-radius: 1rem; display: flex; align-items: center; justify-content: center; background: linear-gradient(to bottom right, #FFDB58, #fbbf24, #eab308); box-shadow: 0 10px 25px -5px rgba(245, 158, 11, .3); animation: splash-bounce 2s ease-in-out infinite; will-change: transform; }
+      #app-splash .badge svg { width: 40px; height: 40px; color: #030712; }
+      #app-splash .msg { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; font-weight: 600; font-size: 1rem; color: #1f2937; text-align: center; padding: 0 1rem; }
+      @keyframes splash-spin { to { transform: rotate(360deg); } }
+      @keyframes splash-pulse { 0%, 100% { opacity: 1; } 50% { opacity: .5; } }
+      @keyframes splash-bounce { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-8%); } }
+    </style>
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root">
+      <div id="app-splash" role="status" aria-live="polite" aria-label="Loading Projob Provider">
+        <div class="rings">
+          <div class="glow"></div>
+          <div class="ring"></div>
+          <div class="ring ring-2"></div>
+          <div class="badge">
+            <svg viewBox="0 0 24 24" fill="currentColor" xmlns="http://www.w3.org/2000/svg"><path d="M14 4.4375C15.3462 4.4375 16.4375 3.34619 16.4375 2H17.5625C17.5625 3.34619 18.6538 4.4375 20 4.4375V5.5625C18.6538 5.5625 17.5625 6.65381 17.5625 8H16.4375C16.4375 6.65381 15.3462 5.5625 14 5.5625V4.4375ZM1 11C4.31371 11 7 8.31371 7 5H9C9 8.31371 11.6863 11 15 11V13C11.6863 13 9 15.6863 9 19H7C7 15.6863 4.31371 13 1 13V11ZM17.25 14C17.25 15.7949 15.7949 17.25 14 17.25V18.75C15.7949 18.75 17.25 20.2051 17.25 22H18.75C18.75 20.2051 20.2051 18.75 22 18.75V17.25C20.2051 17.25 18.75 15.7949 18.75 14H17.25Z"/></svg>
+          </div>
+        </div>
+        <p class="msg">Loading Provider Portal&hellip;</p>
+      </div>
+    </div>
+    <noscript>Please enable JavaScript to use Projob Provider.</noscript>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

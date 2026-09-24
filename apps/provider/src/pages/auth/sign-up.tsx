@@ -454,6 +454,23 @@ export function SignUpPage() {
                 role: "provider",
             });
 
+            // Best-effort — a failed confirmation email must never block signup.
+            console.log("[email][signup] status: sending phone-verified confirmation email");
+            try {
+                const sendPhoneVerified = httpsCallable<{ phoneNumber: string; fingerprintId?: string }, { success: boolean }>(
+                    functions,
+                    "sendPhoneVerifiedEmail"
+                );
+                const fingerprintId = await getVisitorId();
+                const res = await sendPhoneVerified({ phoneNumber: formData.phone_number, fingerprintId });
+                console.log("[email][signup] status: phone-verified email result", res.data);
+            } catch (emailErr: any) {
+                console.error("[email][signup] status: phone-verified email FAILED (non-blocking)", {
+                    code: emailErr.code,
+                    message: emailErr.message,
+                });
+            }
+
             toast.success("Provider account created successfully! Welcome to Projob 🎉");
             setTimeout(() => {
                 navigate("/dashboard", { replace: true });

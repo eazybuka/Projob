@@ -43,20 +43,27 @@ export function ForgotPasswordPage() {
     });
 
     async function onSubmit(values: z.infer<typeof formSchema>) {
+        console.log("[email][forgotPassword] status: submit triggered", { email: values.email });
         try {
             setLoading(true);
+            console.log("[email][forgotPassword] status: computing device fingerprint");
             const fingerprintId = await getVisitorId();
+            console.log("[email][forgotPassword] status: fingerprint ready", { fingerprintId });
+
             const sendReset = httpsCallable<{ email: string; fingerprintId?: string }, { success: boolean }>(
                 functions,
                 "sendPasswordResetLink"
             );
-            await sendReset({ email: values.email, fingerprintId });
+            console.log("[email][forgotPassword] status: calling sendPasswordResetLink callable");
+            const response = await sendReset({ email: values.email, fingerprintId });
+            console.log("[email][forgotPassword] status: callable resolved", response.data);
+
             // Always show success to prevent email enumeration
             setSubmittedEmail(values.email);
             setIsSubmitted(true);
             toast.success("If an account exists, a reset link has been dispatched.");
         } catch (e: any) {
-            console.error("Password reset error:", e);
+            console.error("[email][forgotPassword] status: FAILED", { code: e.code, message: e.message, details: e.details, raw: e });
             if (e.code === "functions/resource-exhausted") {
                 toast.error(e.message || "Too many requests. Please try again later.");
             } else if (e.message?.includes("invalid-argument")) {
