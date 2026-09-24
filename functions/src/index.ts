@@ -38,6 +38,10 @@ const DEMO_MODE = false;
 const START_OTP_TTL_MS = 72 * 60 * 60 * 1000; // 72h — comfortably covers any scheduled service window
 const START_OTP_MAX_ATTEMPTS = 5;
 
+/**
+ * Generate a random 6-digit doorstep start-OTP code.
+ * @return {string} A 6-digit numeric code.
+ */
 function generateStartOtp(): string {
   return crypto.randomInt(100000, 1000000).toString();
 }
@@ -62,6 +66,8 @@ const PRODUCTION_ORIGINS = (process.env.ALLOWED_ORIGINS || process.env.APP_URL |
  *  - Local dev (http://localhost:5173) → redirects back to localhost.
  *  - Production (your Vercel origin, listed in APP_URL/ALLOWED_ORIGINS) → Vercel.
  *  - Missing / unrecognised origin → falls back to the first production origin.
+ * @param {string} [requestedOrigin] The client-supplied origin to validate.
+ * @return {string} The resolved Paystack callback URL.
  */
 function resolveCallbackUrl(requestedOrigin?: string): string {
   const origin = (requestedOrigin || "").trim().replace(/\/+$/, "");
@@ -74,6 +80,11 @@ function resolveCallbackUrl(requestedOrigin?: string): string {
 
 // Gmail transporter for transactional email. Secrets read lazily at runtime.
 let emailTransporter: ReturnType<typeof nodemailer.createTransport> | null = null;
+/**
+ * Get the lazily-initialised, memoized Gmail SMTP transporter used for all
+ * transactional email sends.
+ * @return {Object} The shared transporter instance.
+ */
 function getEmailTransporter(): ReturnType<typeof nodemailer.createTransport> {
   if (!emailTransporter) {
     emailTransporter = nodemailer.createTransport({
@@ -89,6 +100,13 @@ function getEmailTransporter(): ReturnType<typeof nodemailer.createTransport> {
 
 const TRANSIENT_MAIL_ERROR_CODES = new Set(["ETIMEDOUT", "ECONNRESET", "ECONNREFUSED", "ESOCKET", "EAI_AGAIN"]);
 
+/**
+ * Decide whether a nodemailer send failure is worth retrying — transient
+ * network errors and SMTP 4xx codes are, permanent failures (bad auth,
+ * invalid recipient / SMTP 5xx) are not.
+ * @param {any} error The error thrown by transporter.sendMail().
+ * @return {boolean} True if the send should be retried.
+ */
 function isTransientMailError(error: any): boolean {
   if (error?.code && TRANSIENT_MAIL_ERROR_CODES.has(error.code)) return true;
   // SMTP 4xx = temporary (throttling/greylisting) -> retry. 5xx = permanent -> don't.
@@ -96,9 +114,14 @@ function isTransientMailError(error: any): boolean {
   return false;
 }
 
-// Retries only transient failures (network blips, SMTP 4xx). Permanent failures
-// (bad auth, invalid recipient) fail fast — retrying those just delays the same
-// error and risks the Gmail account being flagged for repeated bad auth attempts.
+/**
+ * Send an email, retrying only transient failures (network blips, SMTP 4xx).
+ * Permanent failures (bad auth, invalid recipient) fail fast — retrying those
+ * just delays the same error and risks the Gmail account being flagged for
+ * repeated bad auth attempts.
+ * @param {Object} mailOptions The nodemailer message to send.
+ * @return {Promise<void>} Resolves once the mail is sent (or all retries are exhausted).
+ */
 async function sendMailWithRetry(mailOptions: Parameters<ReturnType<typeof nodemailer.createTransport>["sendMail"]>[0]): Promise<void> {
   const backoffMs = [1000, 3000, 9000];
   for (let attempt = 0; ; attempt++) {
@@ -117,10 +140,17 @@ const EMAIL_RATE_LIMIT_COOLDOWN_MS = 60 * 1000; // matches the client's existing
 const EMAIL_RATE_LIMIT_FINGERPRINT_DAILY_CAP = 10;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-// Throws HttpsError('resource-exhausted', ...) if the recipient (and, if given,
-// the device fingerprint) has sent this email type too recently or too often
-// today. Two independent counters so a device spamming many different emails
-// is caught even though each individual recipient is under their own cap.
+/**
+ * Throws HttpsError('resource-exhausted', ...) if the recipient (and, if given,
+ * the device fingerprint) has sent this email type too recently or too often
+ * today. Two independent counters so a device spamming many different emails
+ * is caught even though each individual recipient is under their own cap.
+ * @param {string} type The email type being rate-limited (e.g. "passwordReset").
+ * @param {string} recipientKey The recipient identity to key the counter on.
+ * @param {number} recipientDailyCap Max sends per recipient per rolling 24h window.
+ * @param {string} [fingerprintId] Optional device fingerprint for a second, independent cap.
+ * @return {Promise<void>} Resolves if under the limit; throws otherwise.
+ */
 async function checkEmailRateLimit(
   type: string,
   recipientKey: string,
@@ -159,7 +189,18 @@ async function checkEmailRateLimit(
   }
 }
 
-// Send automated payment request email when provider accepts a booking
+/**
+ * Send the automated payment request email when a provider accepts a booking.
+ * @param {string} userEmail The client's email address.
+ * @param {string} userName The client's display name.
+ * @param {string} requestId The service request ID (linked in the payment URL).
+ * @param {string} providerName The accepting provider's display name.
+ * @param {string} serviceTitle The booked service's title.
+ * @param {number} amount The total amount due, in naira.
+ * @param {string} scheduledDate The booking's scheduled date.
+ * @param {string} scheduledTime The booking's scheduled time.
+ * @return {Promise<void>} Resolves once the email is sent.
+ */
 async function sendPendingPaymentEmail(
   userEmail: string,
   userName: string,
@@ -228,7 +269,14 @@ async function sendPendingPaymentEmail(
   }
 }
 
-// Send automated payment reminder email during scheduler countdown
+/**
+ * Send the automated payment reminder email during the scheduler countdown.
+ * @param {string} userEmail The client's email address.
+ * @param {string} userName The client's display name.
+ * @param {string} requestId The service request ID (linked in the payment URL).
+ * @param {string} remainingText Human-readable time remaining (e.g. "2 minutes").
+ * @return {Promise<void>} Resolves once the email is sent.
+ */
 async function sendPaymentReminderEmail(
   userEmail: string,
   userName: string,
@@ -342,9 +390,15 @@ const DEFAULT_CONSULTATION_RATE = 5000;
 // (notifyUserNoFieldExperts), so the two never disagree (spec 0004 invariant).
 const MATCH_WINDOW_MS = 1 * 60 * 1000; // 1 minute
 
-// hours × ratePerHour × (1 + VAT). `quotedAmount` is rounded to the nearest
-// whole naira exactly once, here at create time; every later step reads that
-// stored integer (Paystack kobo and the order total), never re-rounds.
+/**
+ * Compute a consultation quote as hours × ratePerHour × (1 + VAT).
+ * `quotedAmount` is rounded to the nearest whole naira exactly once, here at
+ * create time; every later step reads that stored integer (Paystack kobo and
+ * the order total), never re-rounds.
+ * @param {number} hours The consultation duration in hours.
+ * @param {number} ratePerHour The field expert's hourly rate, in naira.
+ * @return {{quotedSubtotal: number, quotedVat: number, quotedAmount: number}} The computed quote breakdown.
+ */
 function computeConsultationQuote(hours: number, ratePerHour: number): {
     quotedSubtotal: number;
     quotedVat: number;
@@ -377,6 +431,14 @@ function computeConsultationQuote(hours: number, ratePerHour: number): {
 // 🔧 HELPERS
 // =============================================================================
 
+/**
+ * Compute the straight-line (haversine) distance between two coordinates.
+ * @param {number} lat1 First point's latitude.
+ * @param {number} lon1 First point's longitude.
+ * @param {number} lat2 Second point's latitude.
+ * @param {number} lon2 Second point's longitude.
+ * @return {number} The distance in kilometers.
+ */
 function calculateDistance(lat1: number, lon1: number, lat2: number, lon2: number): number {
   const R = 6371;
   const dLat = (lat2 - lat1) * (Math.PI / 180);
@@ -391,6 +453,13 @@ function calculateDistance(lat1: number, lon1: number, lat2: number, lon2: numbe
   return R * c;
 }
 
+/**
+ * Check whether a provider's verified services cover the exact
+ * serviceId → subcategoryId → subServiceId requested.
+ * @param {any} requestedService The requested service selection.
+ * @param {any[]} providerVerifiedServices The provider's verified services array.
+ * @return {boolean} True if the provider offers the exact requested service.
+ */
 function checkServiceMatch(requestedService: any, providerVerifiedServices: any[]): boolean {
   const requestServiceId = requestedService.serviceId || "";
   const requestSubcategoryId = requestedService.subcategoryId || "";
@@ -415,6 +484,17 @@ function checkServiceMatch(requestedService: any, providerVerifiedServices: any[
   return false;
 }
 
+/**
+ * Send an FCM push notification, deleting the user's stored token if FCM
+ * reports it as invalid/unregistered.
+ * @param {string} userId The recipient user's ID.
+ * @param {string} fcmToken The recipient's FCM device token.
+ * @param {string} title The notification title.
+ * @param {string} body The notification body text.
+ * @param {Record<string, string>} data Extra data payload delivered with the notification.
+ * @param {string} [channelId] Android notification channel ID.
+ * @return {Promise<void>} Resolves once the send attempt completes.
+ */
 async function sendPushNotification(
   userId: string,
   fcmToken: string,
@@ -454,6 +534,14 @@ async function sendPushNotification(
 // West Africa Time, fixed (no DST). Nigeria market offset used for scheduling and curfew.
 const WAT_OFFSET = "+01:00";
 
+/**
+ * Parse a booking's stored preferred date/time (a Firestore Timestamp,
+ * Date, or "YYYY-MM-DD" string, plus a "H:MM AM/PM" time string) into a
+ * concrete WAT Date instant.
+ * @param {any} preferredDate The stored preferred date value.
+ * @param {string} preferredTime The stored preferred time string.
+ * @return {Date | null} The resolved instant, or null if unparseable.
+ */
 function parseServiceDateTime(preferredDate: any, preferredTime: string): Date | null {
   try {
     let datePart = "";
@@ -510,6 +598,11 @@ const DAY_START_MIN = 6 * 60; // 06:00, bookings open
 // Mirrors packages/shared/src/consultation-window.ts — keep both in sync.
 const CALL_JOIN_EARLY_GRACE_MIN = 10;
 
+/**
+ * Parse a duration string like "1h 30min" into total minutes.
+ * @param {string} duration The duration string to parse.
+ * @return {number} The total minutes, or 0 if unparseable.
+ */
 function parseDurationToMinutes(duration: string): number {
   if (!duration) return 0;
   let minutes = 0;
@@ -520,13 +613,24 @@ function parseDurationToMinutes(duration: string): number {
   return minutes;
 }
 
+/**
+ * Format a minutes-since-midnight value as a zero-padded "HH:MM" string.
+ * @param {number} total Minutes since midnight, clamped to a valid day.
+ * @return {string} The formatted "HH:MM" time string.
+ */
 function minutesToTimeStr(total: number): string {
   const clamped = Math.max(0, Math.min(24 * 60 - 1, Math.round(total)));
   return `${String(Math.floor(clamped / 60)).padStart(2, "0")}:${String(clamped % 60).padStart(2, "0")}`;
 }
 
-// Build the exact instant for a WAT wall-clock date + time. `dateInput` may be a
-// plain "YYYY-MM-DD" (service requests) or a full ISO string (consultation metadata).
+/**
+ * Build the exact instant for a WAT wall-clock date + time. `dateInput` may
+ * be a plain "YYYY-MM-DD" (service requests) or a full ISO string
+ * (consultation metadata).
+ * @param {string} dateInput The date, as "YYYY-MM-DD" or a full ISO string.
+ * @param {string} timeStr The wall-clock time, as "H:MM" or "HH:MM".
+ * @return {Date | null} The resolved WAT instant, or null if unparseable.
+ */
 function toWatInstant(dateInput: string, timeStr: string): Date | null {
   if (!dateInput || !timeStr) return null;
   const datePart = dateInput.slice(0, 10);
@@ -537,10 +641,17 @@ function toWatInstant(dateInput: string, timeStr: string): Date | null {
   return isNaN(d.getTime()) ? null : d;
 }
 
-// Returns a human error message if the booking breaks the curfew, else null.
-//   'finish-by' (services)               → start + durationMin must be <= 22:00
-//   'start-by'  (physical consultations) → start must be <= 22:00
-// Also rejects a time already in the past (beyond a small grace).
+/**
+ * Return a human error message if the booking breaks the curfew, else null.
+ *   'finish-by' (services)               → start + durationMin must be <= 22:00
+ *   'start-by'  (physical consultations) → start must be <= 22:00
+ * Also rejects a time already in the past (beyond a small grace).
+ * @param {string} dateInput The booking date, as "YYYY-MM-DD" or a full ISO string.
+ * @param {string} timeStr The booking's wall-clock start time.
+ * @param {"finish-by" | "start-by"} mode Which curfew boundary to check against.
+ * @param {number} [durationMin] The booking duration in minutes (used by "finish-by").
+ * @return {string | null} A human-readable violation message, or null if allowed.
+ */
 function curfewViolation(
   dateInput: string,
   timeStr: string,
@@ -1229,7 +1340,14 @@ export const enforcePaymentTimeout = onSchedule(
   }
 );
 
-// Send one payment reminder push and email to the user, telling them how long they have left.
+/**
+ * Send one payment reminder push and email to the user, telling them how
+ * long they have left.
+ * @param {string} userId The recipient user's ID.
+ * @param {string} requestId The service request ID (linked in the payment URL).
+ * @param {string} remainingText Human-readable time remaining (e.g. "2 minutes").
+ * @return {Promise<void>} Resolves once the reminder has been dispatched.
+ */
 async function sendPaymentReminder(userId: string, requestId: string, remainingText: string): Promise<void> {
   const userDoc = await firestore.collection("users").doc(userId).get();
   const userData = userDoc.data();
@@ -1753,6 +1871,10 @@ export const verifyPayment = onCall(
 /**
  * Settles escrow payout to the provider's wallet when an order is approved.
  * Guaranteed idempotent via the `escrowSettled` flag on the order doc.
+ * @param {string} orderId The order's document ID.
+ * @param {any} orderData The order's current document data.
+ * @param {string} [reason] Why settlement is happening (audit trail on the wallet transaction).
+ * @return {Promise<Object>} The settlement outcome (success, payoutAmount, alreadySettled).
  */
 async function settleOrderEscrow(
   orderId: string,
@@ -2948,7 +3070,7 @@ export const verifyCoursePayment = onCall(
         await firestore.collection("courses").doc(courseId).update({
           enrolledCount: admin.firestore.FieldValue.increment(1),
           updatedAt: admin.firestore.FieldValue.serverTimestamp(),
-        }).catch(() => {});
+        }).catch(() => {/* best-effort counter, don't block enrollment on it */});
       }
 
       const userDoc = await firestore.collection("users").doc(userId).get();
@@ -3289,6 +3411,12 @@ export const gradeStudentCourseExam = onCall(
 // 🔧 HELPERS (reuse pattern from service matchmaking)
 // =============================================================================
 
+/**
+ * Check whether a field expert's expertise list covers the requested category.
+ * @param {string} requestedCategory The requested consultation category.
+ * @param {any[]} expertExpertise The field expert's expertise array.
+ * @return {boolean} True if the expert covers the requested category.
+ */
 function checkExpertiseMatch(
   requestedCategory: string,
   expertExpertise: any[]
@@ -3301,6 +3429,19 @@ function checkExpertiseMatch(
   );
 }
 
+/**
+ * Send an FCM push notification for a field-expert consultation event.
+ * Field-expert-flow twin of sendPushNotification, taking an explicit
+ * Firestore handle rather than closing over the module-level one.
+ * @param {admin.firestore.Firestore} firestore The Firestore instance to use.
+ * @param {string} userId The recipient user's ID.
+ * @param {string} fcmToken The recipient's FCM device token.
+ * @param {string} title The notification title.
+ * @param {string} body The notification body text.
+ * @param {Record<string, string>} data Extra data payload delivered with the notification.
+ * @param {string} [channelId] Android notification channel ID.
+ * @return {Promise<void>} Resolves once the send attempt completes.
+ */
 async function sendPushNotificationFieldExpert(
   firestore: admin.firestore.Firestore,
   userId: string,
@@ -3996,7 +4137,14 @@ export const enforceConsultationPaymentTimeout = onSchedule(
   }
 );
 
-// One payment reminder push to the user, telling them how long they have left.
+/**
+ * Send one payment reminder push to the user, telling them how long they
+ * have left to pay for their consultation.
+ * @param {string} userId The recipient user's ID.
+ * @param {string} requestId The consultation request ID.
+ * @param {string} remainingText Human-readable time remaining (e.g. "2 minutes").
+ * @return {Promise<void>} Resolves once the reminder has been dispatched.
+ */
 async function sendConsultationPaymentReminder(userId: string, requestId: string, remainingText: string): Promise<void> {
   const userDoc = await firestore.collection("users").doc(userId).get();
   const userData = userDoc.data();
@@ -4661,6 +4809,11 @@ export const notifyConsultationCallPeer = onCall(
 // Gmail transporter for transactional email (defined at top of module)
 // Google Cloud Vision client, lazily initialised (OCR for document verification).
 let visionClient: ImageAnnotatorClient | null = null;
+/**
+ * Get the lazily-initialised, memoized Google Cloud Vision client used for
+ * OCR (document verification, expiry-date extraction).
+ * @return {ImageAnnotatorClient} The shared Vision client instance.
+ */
 function getVisionClient(): ImageAnnotatorClient {
   if (!visionClient) {
     visionClient = new ImageAnnotatorClient();
@@ -4674,6 +4827,12 @@ function getVisionClient(): ImageAnnotatorClient {
 // Shared design: dark header, amber accent bar, white content card, clean footer.
 // =============================================================================
 
+/**
+ * Render the shared Projob-branded HTML email shell (header, accent bar,
+ * content card, footer) around a caller-supplied body.
+ * @param {{preheader: string, headerTitle: string, headerEmoji: string, bodyHtml: string}} params The email's variable content.
+ * @return {string} The complete HTML email document.
+ */
 function buildBaseEmail(params: {
     preheader: string;
     headerTitle: string;
@@ -5225,10 +5384,17 @@ const CONTACT_AVAILABILITY_DAILY_CAP = 30;
 
 // checkContactAvailability takes an arbitrary phone/email on every call, so —
 // unlike checkPhoneOtpRateLimit or checkEmailRateLimit — there's no stable
-// per-value key to throttle: an attacker enumerating accounts sends a
-// different value each time. The only stable identity available before auth
-// is the caller itself, so this keys on device fingerprint and, as a
-// fallback that also catches fingerprint-stripped requests, the request IP.
+/**
+ * Rate-limit checkContactAvailability, which can't rate-limit by the
+ * per-value key it checks (email/phone) — an attacker enumerating accounts
+ * sends a different value each time. The only stable identity available
+ * before auth is the caller itself, so this keys on device fingerprint and,
+ * as a fallback that also catches fingerprint-stripped requests, the
+ * request IP.
+ * @param {string | undefined} fingerprintId The caller's device fingerprint, if available.
+ * @param {string} ip The caller's request IP, used as a fallback key.
+ * @return {Promise<void>} Resolves if under the limit; throws otherwise.
+ */
 async function enforceContactAvailabilityRateLimit(fingerprintId: string | undefined, ip: string): Promise<void> {
   const now = Date.now();
 
@@ -5329,9 +5495,14 @@ const PHONE_OTP_COOLDOWN_SCHEDULE_SEC = [30, 60, 120, 240, 600]; // stays at 600
 const PHONE_OTP_DAILY_CAP = 20;
 const PHONE_OTP_FINGERPRINT_DAILY_CAP = 15;
 
-// "45m" / "3h" / "3h 20m" / "less than a minute" — used in the daily-cap error
-// message so users get an actual ETA instead of a vague "try again tomorrow"
-// (the window resets 24h from their first request, not at midnight).
+/**
+ * Format seconds as "45m" / "3h" / "3h 20m" / "less than a minute" — used in
+ * the daily-cap error message so users get an actual ETA instead of a vague
+ * "try again tomorrow" (the window resets 24h from their first request, not
+ * at midnight).
+ * @param {number} totalSeconds The seconds remaining until retry is allowed.
+ * @return {string} The formatted, human-readable retry-after string.
+ */
 function formatRetryAfter(totalSeconds: number): string {
   const s = Math.max(totalSeconds, 0);
   const hours = Math.floor(s / 3600);
@@ -5341,13 +5512,19 @@ function formatRetryAfter(totalSeconds: number): string {
   return "less than a minute";
 }
 
-// Exponential per-number cooldown (escalates with attemptCount within a rolling
-// 24h window) plus a daily cap, mirroring checkEmailRateLimit's shape but with
-// an escalating wait instead of a flat one. Also keyed by device fingerprint so
-// one browser cycling through numbers is caught even though each number is
-// under its own cap. signInWithPhoneNumber talks directly to Firebase Identity
-// Platform (not through this backend), so this only protects requests that go
-// through our own UI — it's not a substitute for Firebase's own reCAPTCHA/quota.
+/**
+ * Enforce an exponential per-number cooldown (escalates with attemptCount
+ * within a rolling 24h window) plus a daily cap, mirroring
+ * checkEmailRateLimit's shape but with an escalating wait instead of a flat
+ * one. Also keyed by device fingerprint so one browser cycling through
+ * numbers is caught even though each number is under its own cap.
+ * signInWithPhoneNumber talks directly to Firebase Identity Platform (not
+ * through this backend), so this only protects requests that go through our
+ * own UI — it's not a substitute for Firebase's own reCAPTCHA/quota.
+ * @param {string} phoneNumber The phone number being rate-limited.
+ * @param {string} [fingerprintId] Optional device fingerprint for a second, independent cap.
+ * @return {Promise<void>} Resolves if under the limit; throws otherwise.
+ */
 async function enforcePhoneOtpRateLimit(phoneNumber: string, fingerprintId?: string): Promise<void> {
   const now = Date.now();
 
@@ -6346,7 +6523,7 @@ export const validateAndCheckInTicket = onCall(
         const parsed = JSON.parse(scannedCode);
         if (parsed.ticketCode) searchTicketCode = parsed.ticketCode;
         if (parsed.ticketId) searchTicketId = parsed.ticketId;
-      } catch (_) {}
+      } catch (_) {/* not JSON — fall back to treating scannedCode as a plain ticketCode/ticketId */}
 
       let ticketSnap = await firestore.collection("eventTickets").doc(searchTicketId).get();
       if (!ticketSnap.exists) {
@@ -6420,7 +6597,7 @@ export const validateAndCheckInTicket = onCall(
         status: "checked_in",
         checkedIn: true,
         checkedInAt,
-      }).catch(() => {});
+      }).catch(() => {/* best-effort mirror, check-in already recorded above */});
 
       return {
         success: true,
@@ -6480,6 +6657,8 @@ let lastBanksFetchTime = 0;
 
 /**
  * Check if the caller has admin rights.
+ * @param {any} request The onCall request, used for its auth context.
+ * @return {Promise<boolean>} True if the caller is an admin.
  */
 async function verifyAdminAuth(request: any): Promise<boolean> {
   if (!request.auth) return false;
