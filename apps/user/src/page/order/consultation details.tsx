@@ -520,7 +520,7 @@ export default function ConsultationDetailsPage() {
         const lat = loc?.lat ?? loc?.latitude;
         const lng = loc?.lng ?? loc?.longitude;
         if (lat && lng) return { lat, lng };
-        return { lat: 6.5244, lng: 3.3792 };
+        return { lat: 9.0765, lng: 7.3986 };
     }, [order?.userLocation]);
 
     const showLiveMap = isPhysical && (currentStatus === "provider_en_route" || !!order?.userLocation);

@@ -4,7 +4,7 @@ import { getFirestore, doc, onSnapshot, getDoc } from "firebase/firestore";
 import { httpsCallable } from "firebase/functions";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
-import { db, functions } from "@/config/firebase.ts";
+import { db, functions, auth } from "@/config/firebase.ts";
 import { CLIENT_MATCH_TIMEOUT_MS } from "@/lib/consultation-pricing.ts";
 import { Header } from "@/components/ui/header.tsx";
 import {
@@ -557,7 +557,39 @@ export default function ConsultationMatchResult() {
     const [status, setStatus] = useState<MatchStatus>("listening");
     const [requestData, setRequestData] = useState<ConsultationRequestData | null>(null);
     const [matchedExpert, setMatchedExpert] = useState<MatchedExpert | null>(null);
+    const [profileLocation, setProfileLocation] = useState<{
+        latitude: number;
+        longitude: number;
+        address?: string;
+    } | null>(null);
     const timedOutRef = useRef(false);
+
+    // Proactively fetch user profile location so radar map immediately shows real coordinates
+    useEffect(() => {
+        const fetchUserProfileLocation = async () => {
+            const currentUser = auth?.currentUser;
+            if (!currentUser?.uid) return;
+            try {
+                const userDoc = await getDoc(doc(db, "users", currentUser.uid));
+                if (userDoc.exists()) {
+                    const uData = userDoc.data();
+                    const loc = uData.location || uData.coordinates;
+                    const lat = loc?.latitude ?? uData.latitude ?? uData.lat;
+                    const lng = loc?.longitude ?? uData.longitude ?? uData.lng;
+                    if (typeof lat === "number" && typeof lng === "number" && !isNaN(lat) && !isNaN(lng)) {
+                        setProfileLocation({
+                            latitude: lat,
+                            longitude: lng,
+                            address: loc?.address || uData.address || "",
+                        });
+                    }
+                }
+            } catch (e) {
+                console.warn("Failed to load user profile location fallback:", e);
+            }
+        };
+        fetchUserProfileLocation();
+    }, []);
 
     useEffect(() => {
         if (!id) return;
@@ -684,8 +716,8 @@ export default function ConsultationMatchResult() {
             {/* Waiting Radar Map State (Matches service-match-result exactly) */}
             {(status === "listening" || status === "pending") && (
                 <WaitingState
-                    userLocation={requestData?.userLocation ?? null}
-                    userAddress={requestData?.userLocation?.address}
+                    userLocation={requestData?.userLocation || profileLocation}
+                    userAddress={requestData?.userLocation?.address || profileLocation?.address}
                     expertiseType={requestData?.expertiseType}
                     quotedAmount={requestData?.quotedAmount}
                     onCancel={handleCancel}
@@ -696,7 +728,10 @@ export default function ConsultationMatchResult() {
             {status === "accepted" && matchedExpert && requestData && (
                 <MatchedExpertView
                     expert={matchedExpert}
-                    request={requestData}
+                    request={{
+                        ...requestData,
+                        userLocation: requestData.userLocation || profileLocation,
+                    }}
                     onProceed={handleProceedToPayment}
                 />
             )}

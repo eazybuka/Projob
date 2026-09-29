@@ -105,6 +105,7 @@ interface MatchForm {
     experience: string;
     hours: number;
     sessionType: "online" | "physical" | "";
+    userLocation?: { latitude: number; longitude: number; address?: string } | null;
 }
 
 const REASON_PRESETS = [
@@ -142,20 +143,24 @@ function StarDisplay({ rating }: { rating: number }) {
 function MatchModal({
     serviceName,
     ratePerHour,
+    initialUserLocation,
     onClose,
     onSubmit,
 }: {
     serviceName: string;
     ratePerHour: number;
+    initialUserLocation?: { latitude: number; longitude: number; address?: string } | null;
     onClose: () => void;
     onSubmit: (form: MatchForm) => void;
 }) {
     const [step, setStep] = useState(1);
+    const [selectedLocation, setSelectedLocation] = useState(initialUserLocation || null);
     const [form, setForm] = useState<MatchForm>({
         reason: "",
         experience: "",
         hours: MIN_HOURS,
         sessionType: "",
+        userLocation: initialUserLocation || null,
     });
 
     const setReason = (val: string) => setForm((f) => ({ ...f, reason: val }));
@@ -392,6 +397,21 @@ function MatchModal({
                                 </p>
                             </button>
                         </div>
+
+                        {/* Location confirmation badge */}
+                        <div className="p-3.5 rounded-2xl bg-amber-50/70 border border-amber-200/80 flex items-center justify-between text-xs">
+                            <div className="flex items-center gap-2 min-w-0">
+                                <MapPin className="w-4 h-4 text-amber-600 shrink-0" />
+                                <div className="min-w-0">
+                                    <span className="font-bold text-slate-500 block text-[10px] uppercase tracking-wider">
+                                        Your Matched Location
+                                    </span>
+                                    <span className="text-slate-900 font-semibold truncate block text-xs">
+                                        {selectedLocation?.address || "Abuja, FCT, Nigeria"}
+                                    </span>
+                                </div>
+                            </div>
+                        </div>
                     </div>
                 )}
 
@@ -414,7 +434,7 @@ function MatchModal({
                         type="button"
                         onClick={() => {
                             if (step < 3) setStep((s) => s + 1);
-                            else onSubmit(form);
+                            else onSubmit({ ...form, userLocation: selectedLocation });
                         }}
                         disabled={!canNext(step)}
                         className="h-11 px-7 rounded-xl bg-amber-400 hover:bg-amber-500 text-slate-950 font-black text-xs shadow-md disabled:opacity-40"
@@ -477,6 +497,38 @@ export default function FieldExpertDetailsPage() {
     const [topExperts, setTopExperts] = useState<TopExpert[]>([]);
     const [reviews, setReviews] = useState<ReviewItem[]>([]);
     const [discoveryLoading, setDiscoveryLoading] = useState(true);
+    const [userLocation, setUserLocation] = useState<{
+        latitude: number;
+        longitude: number;
+        address?: string;
+    } | null>(null);
+
+    // Preload authenticated user's location from profile or accurate GPS
+    useEffect(() => {
+        const auth = getAuth();
+        const unsub = auth.onAuthStateChanged(async (currentUser) => {
+            if (!currentUser?.uid) return;
+            try {
+                const userDoc = await getDoc(doc(db, "users", currentUser.uid));
+                if (userDoc.exists()) {
+                    const data = userDoc.data();
+                    const loc = data.location || data.coordinates;
+                    const lat = loc?.latitude ?? data.latitude ?? data.lat;
+                    const lng = loc?.longitude ?? data.longitude ?? data.lng;
+                    if (typeof lat === "number" && typeof lng === "number" && !isNaN(lat) && !isNaN(lng)) {
+                        setUserLocation({
+                            latitude: lat,
+                            longitude: lng,
+                            address: loc?.address || data.address || "Abuja, FCT, Nigeria",
+                        });
+                    }
+                }
+            } catch (err) {
+                console.warn("Could not fetch user profile location:", err);
+            }
+        });
+        return () => unsub();
+    }, []);
 
     useEffect(() => {
         if (!id) return;
@@ -583,32 +635,46 @@ export default function FieldExpertDetailsPage() {
 
             const expertiseType = service?.serviceName ?? "General";
 
-            // Resolve genuine user coordinates from profile or browser geolocation
-            let userLocation: { latitude: number; longitude: number; address?: string } | null = null;
-            try {
-                const userDoc = await getDoc(doc(db, "users", currentUser.uid));
-                if (userDoc.exists()) {
-                    const uData = userDoc.data();
-                    if (uData.location?.latitude && uData.location?.longitude) {
-                        userLocation = {
-                            latitude: uData.location.latitude,
-                            longitude: uData.location.longitude,
-                            address: uData.location.address || uData.address || "",
-                        };
+            // Resolve genuine user coordinates from form, profile or browser geolocation
+            let resolvedUserLocation = form.userLocation || userLocation;
+            if (!resolvedUserLocation) {
+                try {
+                    const userDoc = await getDoc(doc(db, "users", currentUser.uid));
+                    if (userDoc.exists()) {
+                        const uData = userDoc.data();
+                        const loc = uData.location || uData.coordinates;
+                        const lat = loc?.latitude ?? uData.latitude ?? uData.lat;
+                        const lng = loc?.longitude ?? uData.longitude ?? uData.lng;
+                        if (typeof lat === "number" && typeof lng === "number" && !isNaN(lat) && !isNaN(lng)) {
+                            resolvedUserLocation = {
+                                latitude: lat,
+                                longitude: lng,
+                                address: loc?.address || uData.address || "Abuja, FCT, Nigeria",
+                            };
+                        }
                     }
+                } catch (err) {
+                    console.warn("Could not fetch user profile location:", err);
                 }
-            } catch (err) {
-                console.warn("Could not fetch user profile location:", err);
             }
 
-            if (!userLocation && typeof navigator !== "undefined" && navigator.geolocation) {
-                userLocation = await new Promise((resolve) => {
+            if (!resolvedUserLocation && typeof navigator !== "undefined" && navigator.geolocation) {
+                resolvedUserLocation = await new Promise((resolve) => {
                     navigator.geolocation.getCurrentPosition(
-                        (pos) => resolve({ latitude: pos.coords.latitude, longitude: pos.coords.longitude }),
+                        (pos) => resolve({ latitude: pos.coords.latitude, longitude: pos.coords.longitude, address: "Current Location" }),
                         () => resolve(null),
-                        { timeout: 3500 }
+                        { enableHighAccuracy: true, timeout: 5000 }
                     );
                 });
+            }
+
+            // Nigeria Fallback: Abuja (9.0765, 7.3986)
+            if (!resolvedUserLocation) {
+                resolvedUserLocation = {
+                    latitude: 9.0765,
+                    longitude: 7.3986,
+                    address: "Abuja, FCT, Nigeria",
+                };
             }
 
             const result = await createConsultationRequest({
@@ -617,7 +683,7 @@ export default function FieldExpertDetailsPage() {
                 userEmail: currentUser.email || "",
                 userProfileImage: currentUser.photoURL || "",
                 expertiseType,
-                userLocation,
+                userLocation: resolvedUserLocation,
                 preferences: {
                     reason: form.reason,
                     experience: form.experience,
@@ -1036,6 +1102,7 @@ export default function FieldExpertDetailsPage() {
                 <MatchModal
                     serviceName={service.serviceName}
                     ratePerHour={ratePerHour}
+                    initialUserLocation={userLocation}
                     onClose={() => setShowModal(false)}
                     onSubmit={handleMatchSubmit}
                 />

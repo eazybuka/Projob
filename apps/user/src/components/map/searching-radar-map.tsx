@@ -163,6 +163,7 @@ export function SearchingRadarMap({
     const mapContainerRef = useRef<HTMLDivElement | null>(null);
     const mapInstanceRef = useRef<L.Map | null>(null);
     const radiusCircleRef = useRef<L.Circle | null>(null);
+    const userMarkerRef = useRef<L.Marker | null>(null);
     const candidateMarkersRef = useRef<L.Marker[]>([]);
 
     // Progressive radius search state: strictly 10km initially, auto-expanding to 15km
@@ -178,9 +179,9 @@ export function SearchingRadarMap({
     const [tickerIndex, setTickerIndex] = useState(0);
     const [isCancelConfirmOpen, setIsCancelConfirmOpen] = useState(false);
 
-    // Fallback coordinates if user location is resolving
-    const centerLat = userLocation?.latitude ?? 6.5244;
-    const centerLng = userLocation?.longitude ?? 3.3792;
+    // Authoritative user location coordinates (defaults to Abuja if resolving or unsupplied)
+    const centerLat = userLocation?.latitude ?? 9.0765;
+    const centerLng = userLocation?.longitude ?? 7.3986;
 
     // ─────────────────────────────────────────────────────────────────────────
     // 1. Fetch Genuine, Verified Candidates from Firestore
@@ -497,10 +498,11 @@ export function SearchingRadarMap({
                 iconAnchor: [90, 90],
             });
 
-            L.marker([centerLat, centerLng], {
+            const userMarker = L.marker([centerLat, centerLng], {
                 icon: userMarkerIcon,
                 zIndexOffset: 500,
             }).addTo(map);
+            userMarkerRef.current = userMarker;
 
             mapInstanceRef.current = map;
         } catch (e) {
@@ -512,21 +514,31 @@ export function SearchingRadarMap({
                 mapInstanceRef.current.remove();
                 mapInstanceRef.current = null;
             }
+            userMarkerRef.current = null;
+            radiusCircleRef.current = null;
         };
-    }, [centerLat, centerLng]);
+    }, []);
 
     // ─────────────────────────────────────────────────────────────────────────
-    // 5. Update Search Radius Circle when Expanding (10km -> 15km)
+    // 5. Update Center Position & Search Radius Circle (10km -> 15km)
     // ─────────────────────────────────────────────────────────────────────────
     useEffect(() => {
+        if (!mapInstanceRef.current) return;
+
+        // 1. Move user marker to authentic user coordinates
+        if (userMarkerRef.current) {
+            userMarkerRef.current.setLatLng([centerLat, centerLng]);
+        }
+
+        // 2. Move search radius circle to authentic coordinates and update radius
         if (radiusCircleRef.current) {
+            radiusCircleRef.current.setLatLng([centerLat, centerLng]);
             radiusCircleRef.current.setRadius(searchRadiusKm * 1000);
         }
-        if (mapInstanceRef.current) {
-            // Adjust map view to encompass the active search perimeter
-            const targetZoom = searchRadiusKm === 10 ? 12 : 11;
-            mapInstanceRef.current.flyTo([centerLat, centerLng], targetZoom, { duration: 1.2 });
-        }
+
+        // 3. Re-center & fly map camera to user location
+        const targetZoom = searchRadiusKm === 10 ? 12 : 11;
+        mapInstanceRef.current.flyTo([centerLat, centerLng], targetZoom, { duration: 1.2 });
     }, [searchRadiusKm, centerLat, centerLng]);
 
     // ─────────────────────────────────────────────────────────────────────────

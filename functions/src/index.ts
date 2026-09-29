@@ -5877,16 +5877,45 @@ export const createConsultationRequest = onCall(
       const requestRef = firestore.collection("consultationRequests").doc();
       const requestId = requestRef.id;
 
-      // Resolve user location (from client payload or user profile)
-      let resolvedLocation = request.data.userLocation || null;
+      // Resolve user location (from client payload or user profile with Abuja fallback)
+      let resolvedLocation: { latitude: number; longitude: number; address: string } | null = null;
+      if (
+        request.data?.userLocation &&
+        typeof Number(request.data.userLocation.latitude) === "number" &&
+        !isNaN(Number(request.data.userLocation.latitude)) &&
+        typeof Number(request.data.userLocation.longitude) === "number" &&
+        !isNaN(Number(request.data.userLocation.longitude))
+      ) {
+        resolvedLocation = {
+          latitude: Number(request.data.userLocation.latitude),
+          longitude: Number(request.data.userLocation.longitude),
+          address: request.data.userLocation.address || "",
+        };
+      }
+
       if (!resolvedLocation) {
         const userDoc = await firestore.collection("users").doc(userId).get();
-        const uLoc = userDoc.data()?.location;
-        if (uLoc && typeof uLoc.latitude === "number" && typeof uLoc.longitude === "number") {
+        const uData = userDoc.data();
+        const uLoc = uData?.location || uData?.coordinates;
+        const lat = uLoc?.latitude ?? uData?.latitude ?? uData?.lat;
+        const lng = uLoc?.longitude ?? uData?.longitude ?? uData?.lng;
+        if (
+          typeof Number(lat) === "number" &&
+          !isNaN(Number(lat)) &&
+          typeof Number(lng) === "number" &&
+          !isNaN(Number(lng))
+        ) {
           resolvedLocation = {
-            latitude: uLoc.latitude,
-            longitude: uLoc.longitude,
-            address: userDoc.data()?.address || "",
+            latitude: Number(lat),
+            longitude: Number(lng),
+            address: uLoc?.address || uData?.address || "Abuja, FCT, Nigeria",
+          };
+        } else {
+          // Nigeria fallback: Abuja coordinates
+          resolvedLocation = {
+            latitude: 9.0765,
+            longitude: 7.3986,
+            address: uData?.address || "Abuja, FCT, Nigeria",
           };
         }
       }
