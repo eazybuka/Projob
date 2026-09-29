@@ -33,7 +33,7 @@ import {
     browserSessionPersistence,
     RecaptchaVerifier,
 } from "firebase/auth";
-import { doc, getDoc, updateDoc, GeoPoint } from "firebase/firestore";
+import { doc, getDoc, updateDoc, setDoc, GeoPoint } from "firebase/firestore";
 import { httpsCallable } from "firebase/functions";
 import { getAccuratePosition } from "@/lib/geolocation";
 import { getVisitorId } from "@/lib/fingerprint";
@@ -211,6 +211,7 @@ export function SignInPage() {
             try {
                 const position = await getAccuratePosition();
                 await updateDoc(userDocRef, {
+                    location: new GeoPoint(position.latitude, position.longitude),
                     locationEnabled: true,
                     cameraEnabled: hasCamera,
                     notificationsEnabled: true,
@@ -219,12 +220,12 @@ export function SignInPage() {
                     locationUpdatedAt: new Date().toISOString(),
                 });
 
-                await updateDoc(doc(db, "activeProviders", user.uid), {
+                await setDoc(doc(db, "activeProviders", user.uid), {
                     location: new GeoPoint(position.latitude, position.longitude),
                     isOnline: true,
                     locationUpdatedAt: new Date().toISOString(),
                     lastSignIn: new Date().toISOString(),
-                });
+                }, { merge: true });
             } catch (posErr) {
                 console.warn("Could not immediately update active position:", posErr);
             }
@@ -453,6 +454,7 @@ export function SignInPage() {
 
             const position = await getAccuratePosition();
             await updateDoc(userDocRef, {
+                location: new GeoPoint(position.latitude, position.longitude),
                 locationEnabled: true,
                 cameraEnabled: cameraGranted,
                 notificationsEnabled: true,
@@ -461,12 +463,12 @@ export function SignInPage() {
                 locationUpdatedAt: new Date().toISOString(),
             });
 
-            await updateDoc(doc(db, "activeProviders", pendingUser.uid), {
+            await setDoc(doc(db, "activeProviders", pendingUser.uid), {
                 location: new GeoPoint(position.latitude, position.longitude),
                 isOnline: true,
                 locationUpdatedAt: new Date().toISOString(),
                 lastSignIn: new Date().toISOString(),
-            });
+            }, { merge: true });
 
             toast.success("All set! Welcome to Projob Provider Portal 🎉");
             navigate("/dashboard", { replace: true });

@@ -19,7 +19,7 @@ import { BrandLoader } from "@/components/auth/BrandLoader.tsx";
 import { SidebarProvider, useSidebar } from "@/components/ui/sidebar.tsx";
 import { AppSidebar } from "@/components/ui/app-sidebar.tsx";
 import { Suspense, useEffect, useState } from "react";
-import { doc, onSnapshot } from "firebase/firestore";
+import { doc, onSnapshot, updateDoc, GeoPoint } from "firebase/firestore";
 import { db } from "@/config/firebase.ts";
 import HomePage from "@/pages/dashboard/home.tsx";
 import VerifyPage from "@/pages/dashboard/verify.tsx";
@@ -100,6 +100,26 @@ function DashboardHeader() {
         // Request notification permission and get FCM token
         requestNotificationPermission(user.uid);
         listenToForegroundMessages(navigate);
+
+        // Synchronize live GPS location to users document so provider appears near clients
+        if (navigator.geolocation) {
+            navigator.geolocation.getCurrentPosition(
+                (pos) => {
+                    const lat = pos.coords.latitude;
+                    const lng = pos.coords.longitude;
+                    if (lat && lng && !isNaN(lat) && !isNaN(lng)) {
+                        updateDoc(doc(db, "users", user.uid), {
+                            location: new GeoPoint(lat, lng),
+                            locationAccuracy: Math.round(pos.coords.accuracy || 0),
+                            locationUpdatedAt: new Date().toISOString(),
+                            locationEnabled: true,
+                        }).catch(() => {});
+                    }
+                },
+                () => {},
+                { enableHighAccuracy: true, timeout: 10000, maximumAge: 30000 }
+            );
+        }
 
         // Live Wallet balance listener
         const unsubWallet = onSnapshot(doc(db, "wallets", user.uid), (snap) => {

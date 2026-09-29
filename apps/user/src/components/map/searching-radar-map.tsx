@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, useMemo } from "react";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
 import { Compass, Radio, Clock, MapPin, AlertCircle } from "lucide-react";
-import { collection, query, where, getDocs, limit } from "firebase/firestore";
+import { collection, query, where, getDocs, doc, getDoc, limit } from "firebase/firestore";
 import { db } from "@/config/firebase";
 import { Button } from "@/components/ui/button";
 
@@ -10,6 +10,9 @@ export interface SearchingRadarMapProps {
     userLocation: { latitude: number; longitude: number } | null;
     userAddress?: string;
     services?: Array<{
+        serviceId?: string;
+        subcategoryId?: string;
+        subServiceId?: string;
         subServiceName?: string;
         serviceName?: string;
         subcategoryName?: string;
@@ -99,6 +102,76 @@ function pickCategoryIcon(category?: string, serviceName?: string): string {
     return "🛠️";
 }
 
+function checkVerifiedServiceMatch(
+    requestedServices: SearchingRadarMapProps["services"],
+    verifiedServices: any[]
+): boolean {
+    if (!requestedServices || requestedServices.length === 0) return true;
+    if (!verifiedServices || !Array.isArray(verifiedServices) || verifiedServices.length === 0) return false;
+
+    return requestedServices.some((req) => {
+        const reqServiceId = req.serviceId || "";
+        const reqSubServiceId = req.subServiceId || "";
+        const reqNames = [req.subServiceName, req.serviceName, req.subcategoryName]
+            .filter(Boolean)
+            .map((s) => s!.toLowerCase().trim());
+
+        return verifiedServices.some((vs: any) => {
+            // 1. Direct ID match if IDs are available
+            if (reqServiceId && vs.id && reqServiceId === vs.id) {
+                if (!reqSubServiceId) return true;
+                const subcats = Array.isArray(vs.subcategories) ? vs.subcategories : [];
+                return subcats.some((sc: any) => {
+                    const subServices = Array.isArray(sc.subServices) ? sc.subServices : [];
+                    return subServices.some((ss: any) => (ss.id || "") === reqSubServiceId);
+                });
+            }
+
+            // 2. Name / category / subcategory text match
+            const vsNames = [vs.name, vs.serviceName, vs.category]
+                .filter(Boolean)
+                .map((s) => String(s).toLowerCase().trim());
+            return reqNames.some((rn) =>
+                vsNames.some((vn) => vn.includes(rn) || rn.includes(vn))
+            );
+        });
+    });
+}
+
+function checkExpertiseCoverage(
+    targetExpertise: string | undefined,
+    requestedServices: SearchingRadarMapProps["services"],
+    expertData: any
+): boolean {
+    const queryExp = (
+        targetExpertise ||
+        requestedServices?.[0]?.subServiceName ||
+        requestedServices?.[0]?.serviceName ||
+        ""
+    ).toLowerCase().trim();
+    if (!queryExp) return true;
+
+    const expertCategory = (expertData.category || "").toLowerCase();
+    const expertiseType = (expertData.expertiseType || "").toLowerCase();
+    const expertises: any[] = Array.isArray(expertData.expertise) ? expertData.expertise : [];
+
+    if (expertCategory && (expertCategory.includes(queryExp) || queryExp.includes(expertCategory))) {
+        return true;
+    }
+    if (expertiseType && (expertiseType.includes(queryExp) || queryExp.includes(expertiseType))) {
+        return true;
+    }
+
+    return expertises.some((e: any) => {
+        const eName = (typeof e === "string" ? e : e?.name || e?.title || "").toLowerCase().trim();
+        const eId = (typeof e === "object" ? e?.id || "" : "").toLowerCase().trim();
+        return (
+            (eName && (eName.includes(queryExp) || queryExp.includes(eName))) ||
+            (eId && (eId === queryExp || eId.includes(queryExp)))
+        );
+    });
+}
+
 function matchesServiceOrExpertise(
     providerData: any,
     searchType: "service" | "field_expert",
@@ -106,20 +179,7 @@ function matchesServiceOrExpertise(
     targetExpertise?: string
 ): boolean {
     if (searchType === "field_expert") {
-        const queryExp = (targetExpertise || requestedServices?.[0]?.subServiceName || "").toLowerCase().trim();
-        if (!queryExp) return true;
-        const expertCategory = (providerData.category || "").toLowerCase();
-        const expertiseType = (providerData.expertiseType || "").toLowerCase();
-        const expertises: string[] = Array.isArray(providerData.expertise)
-            ? providerData.expertise.map((e: any) => (typeof e === "string" ? e : e?.name || "").toLowerCase())
-            : [];
-        return (
-            expertCategory.includes(queryExp) ||
-            queryExp.includes(expertCategory) ||
-            expertiseType.includes(queryExp) ||
-            queryExp.includes(expertiseType) ||
-            expertises.some((e) => e.includes(queryExp) || queryExp.includes(e))
-        );
+        return checkExpertiseCoverage(targetExpertise, requestedServices, providerData);
     }
 
     // For regular services:
@@ -195,146 +255,162 @@ export function SearchingRadarMap({
                 const list: GenuineCandidate[] = [];
 
                 if (searchType === "field_expert") {
-                    // Query field experts
-                    const qUsers = query(
-                        collection(db, "users"),
-                        where("role", "in", ["expert", "provider"]),
-                        limit(50)
-                    );
+                    // Query field-experts collection
                     const qExperts = query(
                         collection(db, "field-experts"),
                         limit(50)
                     );
+                    const snapExperts = await getDocs(qExperts).catch(() => null);
 
-                    const [snapUsers, snapExperts] = await Promise.all([
-                        getDocs(qUsers).catch(() => null),
-                        getDocs(qExperts).catch(() => null),
-                    ]);
+                    if (snapExperts && !snapExperts.empty) {
+                        const expertDocs = snapExperts.docs;
+                        await Promise.all(
+                            expertDocs.map(async (docSnap) => {
+                                const expertData = docSnap.data();
+                                const isVerified =
+                                    expertData.verified === true ||
+                                    expertData.isVerified === true ||
+                                    expertData.verificationStatus === "verified";
+                                if (!isVerified) return;
 
-                    const seenIds = new Set<string>();
+                                if (expertData.offersConsultation === false) return;
+                                if (expertData.isAvailableForConsultations === false) return;
 
-                    const processDoc = (docId: string, data: any) => {
-                        if (seenIds.has(docId)) return;
+                                if (!checkExpertiseCoverage(expertiseType, services, expertData)) {
+                                    return;
+                                }
 
-                        // Strict verification requirement
-                        const isVerified =
-                            data.verified === true ||
-                            data.isVerified === true ||
-                            data.verificationStatus === "verified";
-                        if (!isVerified) return;
+                                // Location: field-experts doc or fallback to users/{docSnap.id}
+                                let loc = expertData.location || expertData.coordinates;
+                                let lat = loc?.latitude ?? loc?._latitude;
+                                let lng = loc?.longitude ?? loc?._longitude;
 
-                        // Check offers consultation
-                        if (data.offersConsultation === false) return;
+                                let userData: any = null;
+                                if (typeof lat !== "number" || typeof lng !== "number" || isNaN(lat) || isNaN(lng)) {
+                                    try {
+                                        const userSnap = await getDoc(doc(db, "users", docSnap.id));
+                                        if (userSnap.exists()) {
+                                            userData = userSnap.data();
+                                            const uLoc = userData.location || userData.coordinates;
+                                            lat = uLoc?.latitude ?? uLoc?._latitude;
+                                            lng = uLoc?.longitude ?? uLoc?._longitude;
+                                        }
+                                    } catch (_) {}
+                                }
 
-                        // Check expertise match
-                        if (!matchesServiceOrExpertise(data, "field_expert", services, expertiseType)) {
-                            return;
-                        }
+                                if (typeof lat !== "number" || typeof lng !== "number" || isNaN(lat) || isNaN(lng)) {
+                                    return;
+                                }
 
-                        // Real coordinates only - NO radial offsets, NO fake placement
-                        const lat = data.location?.latitude ?? data.coordinates?.latitude;
-                        const lng = data.location?.longitude ?? data.coordinates?.longitude;
-                        if (typeof lat !== "number" || typeof lng !== "number" || isNaN(lat) || isNaN(lng)) {
-                            return;
-                        }
+                                const distanceKm = calculateHaversineDistanceKm(centerLat, centerLng, lat, lng);
+                                if (distanceKm > 15) return;
 
-                        const distanceKm = calculateHaversineDistanceKm(centerLat, centerLng, lat, lng);
-                        // Upper bound max 15km
-                        if (distanceKm > 15) return;
+                                const rawName =
+                                    [userData?.firstName, userData?.lastName].filter(Boolean).join(" ").trim() ||
+                                    userData?.name ||
+                                    expertData.userName ||
+                                    expertData.name ||
+                                    expertData.fullName ||
+                                    "Field Expert";
 
-                        const rawName =
-                            [data.firstName, data.lastName].filter(Boolean).join(" ").trim() ||
-                            data.name ||
-                            data.fullName ||
-                            data.businessName ||
-                            "Field Expert";
+                                const rating =
+                                    typeof expertData.rating === "number" && expertData.rating > 0
+                                        ? Number(expertData.rating.toFixed(1))
+                                        : 5.0;
 
-                        const rating =
-                            typeof data.rating === "number" && data.rating > 0
-                                ? Number(data.rating.toFixed(1))
-                                : 5.0;
+                                const category = expertData.category || expertData.expertiseType || expertiseType || "Field Expert";
+                                const icon = pickCategoryIcon(category, expertiseType);
 
-                        const category = data.category || data.expertiseType || "Field Expert";
-                        const icon = pickCategoryIcon(category, expertiseType);
-
-                        seenIds.add(docId);
-                        list.push({
-                            id: docId,
-                            name: formatProviderDisplayName(rawName),
-                            rating,
-                            category,
-                            icon,
-                            lat,
-                            lng,
-                            distanceKm: Number(distanceKm.toFixed(1)),
-                            verified: true,
-                        });
-                    };
-
-                    snapUsers?.forEach((d) => processDoc(d.id, d.data()));
-                    snapExperts?.forEach((d) => processDoc(d.id, d.data()));
+                                list.push({
+                                    id: docSnap.id,
+                                    name: formatProviderDisplayName(rawName),
+                                    rating,
+                                    category,
+                                    icon,
+                                    lat,
+                                    lng,
+                                    distanceKm: Number(distanceKm.toFixed(1)),
+                                    verified: true,
+                                });
+                            })
+                        );
+                    }
                 } else {
-                    // Regular service providers
+                    // Regular service providers: query users collection
                     const q = query(
                         collection(db, "users"),
                         where("role", "==", "provider"),
-                        limit(60)
+                        limit(50)
                     );
                     const snap = await getDocs(q);
 
-                    snap.forEach((d) => {
-                        const data = d.data();
+                    await Promise.all(
+                        snap.docs.map(async (docSnap) => {
+                            const userData = docSnap.data();
+                            if (userData.locationEnabled === false) return;
 
-                        // Strict verification requirement
-                        const isVerified =
-                            data.verified === true ||
-                            data.isVerified === true ||
-                            data.verificationStatus === "verified";
-                        if (!isVerified) return;
+                            const loc = userData.location || userData.coordinates;
+                            const lat = loc?.latitude ?? loc?._latitude;
+                            const lng = loc?.longitude ?? loc?._longitude;
+                            if (typeof lat !== "number" || typeof lng !== "number" || isNaN(lat) || isNaN(lng)) {
+                                return;
+                            }
 
-                        // Check service ordered matches provider's offerings
-                        if (!matchesServiceOrExpertise(data, "service", services)) {
-                            return;
-                        }
+                            const distanceKm = calculateHaversineDistanceKm(centerLat, centerLng, lat, lng);
+                            if (distanceKm > 15) return;
 
-                        // Real coordinates only - NO fake offsets
-                        const lat = data.location?.latitude ?? data.coordinates?.latitude;
-                        const lng = data.location?.longitude ?? data.coordinates?.longitude;
-                        if (typeof lat !== "number" || typeof lng !== "number" || isNaN(lat) || isNaN(lng)) {
-                            return;
-                        }
+                            // Fetch provider's verified services from services/{docSnap.id}
+                            let sData: any = null;
+                            try {
+                                const sSnap = await getDoc(doc(db, "services", docSnap.id));
+                                if (sSnap.exists()) {
+                                    sData = sSnap.data();
+                                }
+                            } catch (_) {}
 
-                        const distanceKm = calculateHaversineDistanceKm(centerLat, centerLng, lat, lng);
-                        if (distanceKm > 15) return;
+                            // Verification check: services doc or user doc
+                            const isVerified =
+                                sData?.verified === true ||
+                                userData.verified === true ||
+                                userData.isVerified === true ||
+                                userData.verificationStatus === "verified";
+                            if (!isVerified) return;
 
-                        const rawName =
-                            [data.firstName, data.lastName].filter(Boolean).join(" ").trim() ||
-                            data.name ||
-                            data.fullName ||
-                            data.businessName ||
-                            data.userName ||
-                            "Service Provider";
+                            const verifiedServices = sData?.verifiedServices || [];
+                            const matches =
+                                checkVerifiedServiceMatch(services, verifiedServices) ||
+                                matchesServiceOrExpertise(userData, "service", services);
+                            if (!matches) return;
 
-                        const rating =
-                            typeof data.rating === "number" && data.rating > 0
-                                ? Number(data.rating.toFixed(1))
-                                : 5.0;
+                            const rawName =
+                                [userData.firstName, userData.lastName].filter(Boolean).join(" ").trim() ||
+                                userData.name ||
+                                userData.fullName ||
+                                userData.businessName ||
+                                userData.userName ||
+                                "Service Provider";
 
-                        const category = data.category || data.servicesOffered || "Provider";
-                        const icon = pickCategoryIcon(category, services[0]?.serviceName);
+                            const rating =
+                                typeof userData.rating === "number" && userData.rating > 0
+                                    ? Number(userData.rating.toFixed(1))
+                                    : 5.0;
 
-                        list.push({
-                            id: d.id,
-                            name: formatProviderDisplayName(rawName),
-                            rating,
-                            category,
-                            icon,
-                            lat,
-                            lng,
-                            distanceKm: Number(distanceKm.toFixed(1)),
-                            verified: true,
-                        });
-                    });
+                            const category = sData?.category || userData.category || userData.servicesOffered || "Provider";
+                            const icon = pickCategoryIcon(category, services[0]?.serviceName);
+
+                            list.push({
+                                id: docSnap.id,
+                                name: formatProviderDisplayName(rawName),
+                                rating,
+                                category,
+                                icon,
+                                lat,
+                                lng,
+                                distanceKm: Number(distanceKm.toFixed(1)),
+                                verified: true,
+                            });
+                        })
+                    );
                 }
 
                 // Sort by nearest genuine distance
@@ -344,7 +420,7 @@ export function SearchingRadarMap({
                     setAllDiscoveredCandidates(list);
                     setIsSearchingDb(false);
 
-                    // If no providers found within 10km, automatically expand search to 15km
+                    // If candidates exist within 15km but none within 10km, immediately expand radius
                     const countWithin10Km = list.filter((c) => c.distanceKm <= 10).length;
                     if (countWithin10Km === 0 && list.length > 0) {
                         setSearchRadiusKm(15);
