@@ -42,6 +42,7 @@ import { BrandLoader } from "@/components/auth/BrandLoader";
 import { AuthVisualShowcase } from "@/components/auth/AuthVisualShowcase";
 import { OtpVerificationScreen } from "@/components/auth/OtpVerificationScreen";
 import { PermissionsScreen } from "@/components/auth/PermissionsScreen";
+import { syncProviderLocation } from "@/lib/location-sync";
 
 const emailSchema = z.object({
     email: z.string().email({
@@ -207,28 +208,15 @@ export function SignInPage() {
 
         // Camera is optional — only location and notifications gate entry.
         if (hasLocation && hasNotification) {
-            // Update active provider location
-            try {
-                const position = await getAccuratePosition();
-                await updateDoc(userDocRef, {
-                    location: new GeoPoint(position.latitude, position.longitude),
-                    locationEnabled: true,
-                    cameraEnabled: hasCamera,
-                    notificationsEnabled: true,
-                    lastSignIn: new Date().toISOString(),
-                    locationAccuracy: position.accuracy,
-                    locationUpdatedAt: new Date().toISOString(),
-                });
+            await updateDoc(userDocRef, {
+                locationEnabled: true,
+                cameraEnabled: hasCamera,
+                notificationsEnabled: true,
+                lastSignIn: new Date().toISOString(),
+            });
 
-                await setDoc(doc(db, "activeProviders", user.uid), {
-                    location: new GeoPoint(position.latitude, position.longitude),
-                    isOnline: true,
-                    locationUpdatedAt: new Date().toISOString(),
-                    lastSignIn: new Date().toISOString(),
-                }, { merge: true });
-            } catch (posErr) {
-                console.warn("Could not immediately update active position:", posErr);
-            }
+            // Synchronize accurate GPS location non-blockingly in background
+            syncProviderLocation({ userId: user.uid }).catch(() => {});
 
             toast.success("Welcome back! Signed in to Provider Portal 🎉");
             setTimeout(() => {
@@ -452,23 +440,15 @@ export function SignInPage() {
             setLoading(true);
             const userDocRef = doc(db, "users", pendingUser.uid);
 
-            const position = await getAccuratePosition();
             await updateDoc(userDocRef, {
-                location: new GeoPoint(position.latitude, position.longitude),
                 locationEnabled: true,
                 cameraEnabled: cameraGranted,
                 notificationsEnabled: true,
                 lastSignIn: new Date().toISOString(),
-                locationAccuracy: position.accuracy,
-                locationUpdatedAt: new Date().toISOString(),
             });
 
-            await setDoc(doc(db, "activeProviders", pendingUser.uid), {
-                location: new GeoPoint(position.latitude, position.longitude),
-                isOnline: true,
-                locationUpdatedAt: new Date().toISOString(),
-                lastSignIn: new Date().toISOString(),
-            }, { merge: true });
+            // Synchronize accurate GPS location non-blockingly in background
+            syncProviderLocation({ userId: pendingUser.uid, force: true }).catch(() => {});
 
             toast.success("All set! Welcome to Projob Provider Portal 🎉");
             navigate("/dashboard", { replace: true });

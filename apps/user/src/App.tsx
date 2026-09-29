@@ -72,6 +72,8 @@ import { useUserConversations } from "@/hooks/use-user-conversations";
 import { ShoppingCart, MessageSquare } from "lucide-react";
 import { CallProvider } from "@/context/call-context.tsx";
 
+import { syncClientLocation } from "@/lib/location-sync.ts";
+
 function DashboardHeader() {
     const { user, signOut } = useAuth();
     const { totalActiveCount, hasAcceptedUnpaid, openCart } = useCart();
@@ -88,6 +90,9 @@ function DashboardHeader() {
         // Request notification permission and get FCM token
         requestNotificationPermission(user.uid);
         listenToForegroundMessages(navigate);
+
+        // Optimally synchronize GPS location in the background
+        syncClientLocation({ userId: user.uid }).catch(() => {});
 
         // Live Wallet balance listener
         const unsubWallet = onSnapshot(doc(db, "wallets", user.uid), (snap) => {

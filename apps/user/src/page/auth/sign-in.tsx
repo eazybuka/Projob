@@ -43,6 +43,7 @@ import { BrandLoader } from "@/components/auth/BrandLoader";
 import { AuthVisualShowcase } from "@/components/auth/AuthVisualShowcase";
 import { OtpVerificationScreen } from "@/components/auth/OtpVerificationScreen";
 import { PermissionsScreen } from "@/components/auth/PermissionsScreen";
+import { syncClientLocation } from "@/lib/location-sync";
 
 const emailSchema = z.object({
     email: z.string().email({
@@ -248,6 +249,9 @@ export function SignInPage() {
                 notificationsEnabled: true,
                 lastSignIn: new Date().toISOString(),
             });
+
+            // Synchronize accurate GPS location non-blockingly in background
+            syncClientLocation({ userId: user.uid }).catch(() => {});
 
             toast.success("Welcome back! Signed in successfully 🎉");
             setTimeout(() => {
@@ -491,6 +495,9 @@ export function SignInPage() {
                 notificationsEnabled: true,
                 lastSignIn: new Date().toISOString(),
             });
+
+            // Synchronize accurate GPS location non-blockingly in background
+            syncClientLocation({ userId: pendingUser.uid, force: true }).catch(() => {});
 
             toast.success("All set! Welcome to Projob 🎉");
             navigate(from, { replace: true });
