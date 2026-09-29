@@ -32,7 +32,7 @@ export interface ServicesProps {
     bookingId: string;
     trackOrderId: string;
     orderType: "service" | "consultation" | "course";
-    orderStatus: "upcoming" | "confirmed" | "provider_en_route" | "service_started" | "completed" | "approved" | "disputed";
+    orderStatus: "upcoming" | "confirmed" | "provider_en_route" | "provider_arrived" | "service_started" | "completed" | "approved" | "disputed" | "refunded" | "cancelled_client_no_show" | "cancelled_provider_no_show" | "cancelled_by_client" | "cancelled";
     paymentStatus: "paid" | "unpaid";
     service?: {
         serviceName: string;
@@ -209,6 +209,8 @@ export interface FieldExpert {
     rating: number;
     ratingCount: number;
     verified: boolean;
+    // Missing/undefined means available — see notifyNearbyFieldExperts matching.
+    isAvailableForConsultations?: boolean;
     amountEarned: number;
     courses: Course[];
     upcomingConsultations: Consultation[];

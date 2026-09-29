@@ -249,18 +249,22 @@ orders.orderStatus (service) :  confirmed → provider_en_route → service_star
 | `getConsultationMatchStatus` | callable | Poll endpoint returning match status (the client actually uses `onSnapshot`, so this is a fallback). |
 | `notifyUserNoFieldExperts` | schedule every 3 min | Marks stale `pending` requests `no_experts_available` + FCM. |
 | `initializeConsultationPayment` | callable | Paystack init, `reference = consultation_{consultationId}_{userId}_{ts}`, stores `payments/{reference}` (`paymentType:'consultation'`). |
-| `verifyConsultationPayment` | callable | Verifies; creates `orders/{id}` (`orderType:'consultation'`, `orderStatus:'upcoming'`); appends to the expert's `field-experts.upcomingConsultations[]`; FCMs the expert. **Idempotent** via stored `bookingId`. |
+| `verifyConsultationPayment` | callable | Verifies; creates `orders/{id}` (`orderType:'consultation'`, `orderStatus:'confirmed'`); appends to the expert's `field-experts.upcomingConsultations[]`; FCMs the expert. **Idempotent** via stored `bookingId`. |
 
 ### Status machine (consultation)
 ```
 consultationRequests.status :  pending → accepted → confirmed | no_experts_available | cancelled  (+ error)
 consultationRequests.paymentStatus :  unpaid → paid
-orders.orderStatus (consultation, online)   :  upcoming
-orders.orderStatus (consultation, physical) :  upcoming → service_started → completed
+orders.orderStatus (consultation, online)   :  confirmed → completed (auto, time-based) → approved
+orders.orderStatus (consultation, physical) :  confirmed → provider_en_route → service_started → completed → approved
 ```
-The physical sub-machine is provider-only (`updateConsultationSessionStatus` callable) and
-reuses the service flow's `service_started`/`completed` vocabulary; online consultations
-never advance past `upcoming` since there's nothing to "arrive at" beyond joining the call.
+The physical sub-machine is provider-only (`updateConsultationSessionStatus` callable, plus the
+doorstep-OTP `service_started` leg via the generic `updateOrderStatus`) and reuses the service
+flow's `provider_en_route`/`service_started`/`completed` vocabulary. Online consultations have no
+provider-attested step — `autoApproveCompletedOrders`'s `autoCompleteEndedOnlineConsultations`
+phase is the sole writer that flips them `confirmed → completed`, once `sessionEndsAt` has passed
+(`autoCompleted: true`). Both sub-machines then fall through the same generic
+`autoApproveCompletedOrders` → `settleOrderEscrow` pipeline as service orders.
 `submitConsultationReview` unlocks on either `orderStatus === "completed"` or the booked
 `sessionEndsAt` passing, whichever comes first — a pure time gate for online sessions.
 

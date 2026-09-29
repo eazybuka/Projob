@@ -1,4 +1,4 @@
-import { collection, deleteDoc, doc, getDoc, getDocs, updateDoc, query, orderBy, limit, where , onSnapshot , setDoc} from "firebase/firestore"
+import { collection, deleteDoc, doc, getDoc, getDocs, updateDoc, query, orderBy, limit, where, onSnapshot, setDoc, addDoc, serverTimestamp, arrayUnion, increment } from "firebase/firestore"
 import { httpsCallable } from "firebase/functions";
 import { db, functions } from "../config/firebase"
 
@@ -641,6 +641,280 @@ export const getOrdersFunc = async () => {
         return err;
     }
 }
+
+
+// ============ COURSES (moderation) ============
+
+// get all courses
+export const getCoursesFunc = async () => {
+    const coursesRef = collection(db, "courses");
+
+    try {
+        const response = await getDocs(coursesRef)
+        return response;
+    } catch (err) {
+        console.log("err", err);
+        return err;
+    }
+}
+
+// get single course
+export const getCourseByIdFunc = async (courseId) => {
+    const courseDoc = doc(db, "courses", courseId)
+    try {
+        const response = await getDoc(courseDoc)
+        return response;
+    } catch (err) {
+        console.log("err", err);
+        return err;
+    }
+}
+
+// get enrollments for a course
+export const getCourseEnrollmentsFunc = async (courseId) => {
+    const enrollmentsRef = collection(db, "courseEnrollments");
+    const q = query(enrollmentsRef, where("courseId", "==", courseId));
+
+    try {
+        const response = await getDocs(q)
+        return response;
+    } catch (err) {
+        console.log("err", err);
+        return err;
+    }
+}
+
+// get certificates issued for a course
+export const getCourseCertificatesFunc = async (courseId) => {
+    const certificatesRef = collection(db, "certificates");
+    const q = query(certificatesRef, where("courseId", "==", courseId));
+
+    try {
+        const response = await getDocs(q)
+        return response;
+    } catch (err) {
+        console.log("err", err);
+        return err;
+    }
+}
+
+// get answer key for a course (admin only)
+export const getCourseAnswerKeyFunc = async (courseId) => {
+    const keyDoc = doc(db, "courseAnswerKeys", courseId);
+    try {
+        const response = await getDoc(keyDoc);
+        if (response.exists()) {
+            return { ...response.data(), id: response.id };
+        }
+        return null;
+    } catch (err) {
+        console.error("Error fetching course answer key:", err);
+        return null;
+    }
+};
+
+// get all open course exam disputes (admin only)
+export const getOpenCourseDisputesFunc = async () => {
+    const enrollmentsRef = collection(db, "courseEnrollments");
+    const q = query(enrollmentsRef, where("disputeStatus", "==", "open"));
+    try {
+        const response = await getDocs(q);
+        return response.docs.map((doc) => ({ ...doc.data(), id: doc.id }));
+    } catch (err) {
+        console.error("Error fetching open course disputes:", err);
+        return [];
+    }
+};
+
+// approve a pending-review course via Cloud Function
+export const approveCourseFn = async (courseId) => {
+    try {
+        const approveFn = httpsCallable(functions, "approveCourse");
+        const res = await approveFn({ courseId });
+        return res.data;
+    } catch (error) {
+        console.error("Error approving course via cloud function:", error);
+        throw error;
+    }
+};
+
+// reject a pending-review course via Cloud Function
+export const rejectCourseFn = async (courseId, reason) => {
+    try {
+        const rejectFn = httpsCallable(functions, "rejectCourse");
+        const res = await rejectFn({ courseId, reason });
+        return res.data;
+    } catch (error) {
+        console.error("Error rejecting course via cloud function:", error);
+        throw error;
+    }
+};
+
+// unpublish a live course via Cloud Function
+export const unpublishCourseFn = async (courseId, reason) => {
+    try {
+        const unpublishFn = httpsCallable(functions, "unpublishCourse");
+        const res = await unpublishFn({ courseId, reason });
+        return res.data;
+    } catch (error) {
+        console.error("Error unpublishing course via cloud function:", error);
+        throw error;
+    }
+};
+
+// revoke a certificate via Cloud Function
+export const revokeCertificateFn = async (certificateId, reason) => {
+    try {
+        const revokeFn = httpsCallable(functions, "revokeCertificate");
+        const res = await revokeFn({ certificateId, reason });
+        return res.data;
+    } catch (error) {
+        console.error("Error revoking certificate via cloud function:", error);
+        throw error;
+    }
+};
+
+// resolve an open exam-grade dispute via Cloud Function with direct Firestore fallback
+export const resolveExamDisputeFn = async (enrollmentId, resolution, overrideScorePercentage, adminNotes) => {
+    try {
+        const resolveFn = httpsCallable(functions, "resolveExamGradeDispute");
+        const res = await resolveFn({ enrollmentId, resolution, overrideScorePercentage, adminNotes });
+        return res.data;
+    } catch (cfError) {
+        console.warn("Cloud function resolveExamGradeDispute failed, executing direct Firestore fallback:", cfError);
+
+        const enrollmentRef = doc(db, "courseEnrollments", enrollmentId);
+        const enSnap = await getDoc(enrollmentRef);
+        if (!enSnap.exists()) {
+            throw new Error("Enrollment document not found");
+        }
+
+        const enData = enSnap.data();
+        const updatePayload = {
+            disputeStatus: "resolved",
+            disputeResolution: {
+                resolvedBy: "admin",
+                resolvedAt: serverTimestamp(),
+                adminNotes: adminNotes || "",
+                resolution,
+                overrode: resolution === "override",
+                grantedRetake: resolution === "grant_retake",
+                overrideScore: resolution === "override" ? Number(overrideScorePercentage) : null,
+            },
+            updatedAt: serverTimestamp(),
+        };
+
+        if (resolution === "override") {
+            const newScore = Number(overrideScorePercentage);
+            let passingScore = 70;
+            if (enData.courseId) {
+                try {
+                    const cSnap = await getDoc(doc(db, "courses", enData.courseId));
+                    if (cSnap.exists()) {
+                        passingScore = cSnap.data()?.examConfig?.passingScorePercentage || 70;
+                    }
+                } catch (cErr) {
+                    console.warn("Could not check passingScore:", cErr);
+                }
+            }
+            const passed = newScore >= passingScore;
+            updatePayload.finalGradePercentage = newScore;
+            updatePayload.passed = passed;
+
+            // Issue certificate if passed and not yet minted
+            let certId = enData.certificateId;
+            if (passed && !certId) {
+                certId = `EB-CERT-${new Date().getFullYear()}-${Math.floor(1000 + Math.random() * 9000)}`;
+                await setDoc(doc(db, "certificates", certId), {
+                    id: certId,
+                    userId: enData.userId,
+                    studentName: enData.userName || "Learner",
+                    courseId: enData.courseId,
+                    courseTitle: enData.courseTitle || "Course",
+                    providerId: enData.providerId || "",
+                    issueDate: serverTimestamp(),
+                    finalGrade: newScore,
+                    enrollmentId,
+                    verificationUrl: `/verify-certificate/${certId}`,
+                    isValid: true,
+                    createdAt: serverTimestamp(),
+                });
+                updatePayload.certificateId = certId;
+                updatePayload.certificateIssuedAt = serverTimestamp();
+            }
+
+            const historyEntry = {
+                finalScorePercentage: newScore,
+                passed,
+                feedback: adminNotes || "Dispute resolution override by admin",
+                gradedBy: "admin",
+                gradedAt: new Date().toISOString(),
+                previousScore: enData.finalGradePercentage || 0,
+            };
+            updatePayload.gradeHistory = arrayUnion(historyEntry);
+        } else if (resolution === "grant_retake") {
+            updatePayload["examSchedule.status"] = "not_scheduled";
+            updatePayload.additionalMaxAttempts = increment(1);
+            updatePayload.passed = false;
+            const historyEntry = {
+                finalScorePercentage: enData.finalGradePercentage || 0,
+                passed: Boolean(enData.passed),
+                feedback: adminNotes || "Free retake granted by admin following dispute review",
+                gradedBy: "admin",
+                gradedAt: new Date().toISOString(),
+                action: "grant_retake",
+            };
+            updatePayload.gradeHistory = arrayUnion(historyEntry);
+        }
+
+        await updateDoc(enrollmentRef, updatePayload);
+
+        // Notify learner
+        if (enData.userId) {
+            try {
+                await addDoc(collection(db, "users", enData.userId, "notifications"), {
+                    title: resolution === "grant_retake"
+                        ? "🎉 Exam Retake Granted"
+                        : resolution === "override"
+                        ? "✅ Exam Grade Revised"
+                        : "📋 Exam Dispute Decision",
+                    body: resolution === "grant_retake"
+                        ? `Admin has granted you a free exam retake in "${enData.courseTitle || "your course"}". You can now take the exam again.`
+                        : resolution === "override"
+                        ? `Admin reviewed your exam dispute and revised your score to ${overrideScorePercentage}%.`
+                        : `Admin has reviewed the marking scheme and upheld the original score.`,
+                    category: "system",
+                    type: "exam_dispute_resolved",
+                    link: `/courses/${enData.courseId}/learn`,
+                    read: false,
+                    createdAt: serverTimestamp(),
+                });
+            } catch (notifErr) {
+                console.warn("Could not dispatch student resolution notification:", notifErr);
+            }
+        }
+
+        // Notify provider
+        if (enData.providerId) {
+            try {
+                await addDoc(collection(db, "users", enData.providerId, "notifications"), {
+                    title: "⚖️ Exam Dispute Resolved by Admin",
+                    body: `Admin resolved the dispute for learner ${enData.userName || "Student"} with outcome: "${resolution}".`,
+                    category: "system",
+                    type: "exam_dispute_resolved",
+                    link: `/bookings/grade-candidate?enrollmentId=${enrollmentId}`,
+                    read: false,
+                    createdAt: serverTimestamp(),
+                });
+            } catch (notifErr) {
+                console.warn("Could not dispatch provider resolution notification:", notifErr);
+            }
+        }
+
+        return { success: true, message: `Dispute resolved successfully (${resolution})` };
+    }
+};
+
 
 
 // getTotal user

@@ -1,14 +1,33 @@
-import React, {  useState, useEffect } from "react";
+import React, { useState, useEffect } from "react";
 import {
     Breadcrumb,
     BreadcrumbItem,
     BreadcrumbLink,
     BreadcrumbList,
     BreadcrumbPage,
-    BreadcrumbSeparator
+    BreadcrumbSeparator,
 } from "@/components/ui/breadcrumb";
 import { useNavigate, useSearchParams } from "react-router-dom";
-import { CalendarIcon,  Upload, X } from "lucide-react";
+import {
+    Calendar as CalendarIcon,
+    Upload,
+    X,
+    Award,
+    FileCheck2,
+    Video,
+    ShieldAlert,
+    ShieldCheck,
+    Sparkles,
+    Trash2,
+    CheckCircle2,
+    Clock,
+    FileText,
+    ArrowRight,
+    HelpCircle,
+    UserCheck,
+    AlertCircle,
+    Loader2,
+} from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Calendar } from "@/components/ui/calendar";
 import { Input } from "@/components/ui/input";
@@ -26,7 +45,7 @@ import {
     SelectValue,
 } from "@/components/ui/select";
 import { Card, CardContent } from "@/components/ui/card";
-import { Alert, AlertDescription } from "@/components/ui/alert";
+import { Badge } from "@/components/ui/badge";
 import { Textarea } from "@/components/ui/textarea";
 import { formatDate, isValidDate, performOCR } from "@/lib/utils";
 import { collection, addDoc, doc, getDoc, getDocs, setDoc, updateDoc } from "firebase/firestore";
@@ -34,7 +53,7 @@ import { ref, uploadBytes, getDownloadURL } from "firebase/storage";
 import { db, storage } from "@/config/firebase";
 import { useAuth } from "@/context/auth-context";
 import { toast } from "sonner";
-import { FaTrash } from "react-icons/fa6";
+import { VerificationStepper } from "@/components/verification/verification-stepper";
 import type { ExpertisePayload } from "./select-expertise";
 
 // Type Definitions — match services-catalog Firestore structure exactly
@@ -108,7 +127,7 @@ function AddDetailsPage() {
     // ── services-catalog data fetched from Firestore ──────────────────────────
     const [services, setServices] = useState<Service[]>([]);
 
-    const [videoUrl, setVideoUrl] = useState('');
+    const [videoUrl, setVideoUrl] = useState("");
 
     const [certifications, setCertifications] = useState<Certification[]>([
         {
@@ -184,13 +203,12 @@ function AddDetailsPage() {
 
     // ── Step 2: once services are loaded, resolve URL params ──────────────────
     useEffect(() => {
-        if (!services.length) return; // wait until Firestore data is ready
+        if (!services.length) return;
 
         const serviceId = searchParams.get("service");
         const subcategoryIds = searchParams.get("subcategories")?.split(",").filter(Boolean) || [];
         const subServiceIds = searchParams.get("subservices")?.split(",").filter(Boolean) || [];
 
-        // Parse consultation payload sent from SelectExpertisePage
         const rawData = searchParams.get("data");
         if (rawData) {
             try {
@@ -215,12 +233,10 @@ function AddDetailsPage() {
             return;
         }
 
-        // Filter subcategories — if IDs were provided use them, otherwise show all
         const subcategories = subcategoryIds.length > 0
             ? service.subcategories.filter((sub) => subcategoryIds.includes(sub.id))
             : service.subcategories;
 
-        // Filter sub-services — if IDs were provided use them, otherwise show all
         const subServices = subServiceIds.length > 0
             ? subcategories.flatMap((sub) =>
                 sub.subServices.filter((ss) => subServiceIds.includes(ss.id))
@@ -400,24 +416,28 @@ function AddDetailsPage() {
         for (const cert of certifications) {
             if (!cert.name.trim()) { toast.error("Please enter certification name"); return false; }
             if (!cert.date) { toast.error("Please select subscription date for all certifications"); return false; }
-            if (!videoUrl.includes('youtube.com') && !videoUrl.includes('youtu.be')) {
-                toast.error('Please enter a valid YouTube URL'); return false;
-            }
             if (!cert.document.file) { toast.error("Please upload certificate document"); return false; }
+        }
+        if (!videoUrl.includes("youtube.com") && !videoUrl.includes("youtu.be")) {
+            toast.error("Please enter a valid YouTube work proof URL");
+            return false;
         }
         if (!selectedIdType) { toast.error("Please select a government ID type"); return false; }
         if (!governmentId.file) { toast.error("Please upload your government ID"); return false; }
         if (!govIdExpiryDate) { toast.error("Please enter government ID expiry date"); return false; }
         if (!passport.file) { toast.error("Please upload your passport photograph"); return false; }
         if (!utilityBill.file) { toast.error("Please upload a utility bill"); return false; }
-        if (!utilityBillDate) { toast.error("Please enter utility bill date"); return false; }
-        if (!bio.trim()) { toast.error("Please write a bio"); return false; }
+        if (!utilityBillDate) { toast.error("Please enter utility bill issue date"); return false; }
+        if (!bio.trim()) { toast.error("Please write a professional bio"); return false; }
 
         const today = new Date();
         today.setHours(0, 0, 0, 0);
         if (govIdExpiryDate) {
             const expiryDate = new Date(govIdExpiryDate);
-            if (expiryDate <= today) { toast.error("Government ID has expired. Please use a valid document."); return false; }
+            if (expiryDate <= today) {
+                toast.error("Government ID has expired. Please use a valid, non-expired document.");
+                return false;
+            }
         }
         return true;
     };
@@ -432,7 +452,7 @@ function AddDetailsPage() {
             const expertiseData = prepareExpertiseData();
             const timestamp = Date.now();
 
-            toast.info("Uploading documents...");
+            toast.info("Uploading professional verification documents...");
 
             const certificationUploads = await Promise.all(
                 certifications.map(async (cert) => {
@@ -457,10 +477,8 @@ function AddDetailsPage() {
                 utilityBill.file ? uploadFileToStorage(utilityBill.file, `field-experts/${userData.userId}/utility_bill_${timestamp}`) : Promise.resolve(""),
             ]);
 
-            toast.info("Submitting verification request...");
+            toast.info("Submitting verification application...");
 
-            // Build consultation data from the payload — keeps existing structure intact
-            // and simply adds the consultation fields alongside
             const consultationData = expertisePayload
                 ? {
                     offersConsultation: expertisePayload.offersConsultation,
@@ -495,10 +513,9 @@ function AddDetailsPage() {
                     utilityBill: { url: utilityBillUrl, issueDate: utilityBillDate, status: "pending" },
                 },
                 videoUrl: videoUrl.trim(),
-                videoStatus: 'pending',
-                // Consultation fields — added without touching the original structure above
+                videoStatus: "pending",
                 ...consultationData,
-                type: 'expert',
+                type: "expert",
                 status: "pending",
                 submittedAt: new Date(),
                 createdAt: new Date(),
@@ -507,9 +524,6 @@ function AddDetailsPage() {
             const expertDocRef = doc(db, "field-experts", userData.userId);
             const expertDoc = await getDoc(expertDocRef);
 
-            // expertise[] is what matching, the Top Experts list, and this dashboard
-            // (`hasServices` in field-expert.tsx) all read — it must live on the
-            // field-experts doc itself, not just the verification request.
             const expertiseEntry = [{ id: expertiseData.service.id, name: expertiseData.service.name }];
 
             if (expertDoc.exists()) {
@@ -517,7 +531,6 @@ function AddDetailsPage() {
                     verifying: true,
                     updatedAt: new Date(),
                     expertise: expertiseEntry,
-                    // Also store consultation preference on the expert doc
                     offersConsultation: consultationData.offersConsultation,
                 });
             } else {
@@ -532,7 +545,7 @@ function AddDetailsPage() {
                 });
             }
 
-            toast.success("Field expert verification request submitted successfully!");
+            toast.success("Field expert verification application submitted successfully!");
             navigate("/field-experts");
         } catch (error) {
             console.error("Error submitting verification:", error);
@@ -550,240 +563,265 @@ function AddDetailsPage() {
     };
 
     return (
-        <div className="py-4 pb-12 px-2.5 sm:px-4 md:px-6 lg:w-[65%]">
-            <div>
-                <Breadcrumb>
-                    <BreadcrumbList>
-                        <BreadcrumbItem>
-                            <BreadcrumbLink href="/field-experts/service-verification">
-                                Service Verification
-                            </BreadcrumbLink>
-                        </BreadcrumbItem>
-                        <BreadcrumbSeparator />
-                        <BreadcrumbItem>
-                            <BreadcrumbLink href="/field-experts/service-verification">
-                                Select Expertise
-                            </BreadcrumbLink>
-                        </BreadcrumbItem>
-                        <BreadcrumbSeparator />
-                        <BreadcrumbItem>
-                            <BreadcrumbPage>Add Details</BreadcrumbPage>
-                        </BreadcrumbItem>
-                    </BreadcrumbList>
-                </Breadcrumb>
+        <div className="py-4 pb-20 px-2.5 sm:px-4 md:px-6 max-w-4xl mx-auto space-y-6">
+            {/* Breadcrumb */}
+            <Breadcrumb>
+                <BreadcrumbList>
+                    <BreadcrumbItem>
+                        <BreadcrumbLink href="/dashboard">Dashboard</BreadcrumbLink>
+                    </BreadcrumbItem>
+                    <BreadcrumbSeparator />
+                    <BreadcrumbItem>
+                        <BreadcrumbLink href="/field-experts">Field Experts</BreadcrumbLink>
+                    </BreadcrumbItem>
+                    <BreadcrumbSeparator />
+                    <BreadcrumbItem>
+                        <BreadcrumbLink href="/field-experts/service-verification">Select Expertise</BreadcrumbLink>
+                    </BreadcrumbItem>
+                    <BreadcrumbSeparator />
+                    <BreadcrumbItem>
+                        <BreadcrumbPage>KYC & Credentials</BreadcrumbPage>
+                    </BreadcrumbItem>
+                </BreadcrumbList>
+            </Breadcrumb>
+
+            {/* Stepper */}
+            <VerificationStepper
+                currentStep={2}
+                title="Work Proof & Identity Verification"
+                subtitle="Provide verifiable documentation, portfolio video, and official KYC credentials to unlock field expert consultations."
+            />
+
+            {/* Important Notice Callout */}
+            <div className="rounded-2xl border border-amber-200/80 bg-amber-50/60 p-4 sm:p-5 flex items-start gap-3.5 shadow-2xs">
+                <div className="w-9 h-9 rounded-xl bg-amber-100 text-amber-900 flex items-center justify-center shrink-0 mt-0.5">
+                    <ShieldAlert className="w-5 h-5 text-amber-700" />
+                </div>
+                <div className="text-start">
+                    <h4 className="text-sm font-bold text-amber-950">Accreditation Requirements</h4>
+                    <p className="text-xs text-amber-800/90 mt-1 leading-relaxed">
+                        To maintain high trust on Easybuka, all certifications, government credentials, and video proofs
+                        undergo automated OCR scan and manual audit by our compliance team before activation.
+                    </p>
+                </div>
             </div>
 
-            {/* Important Notice */}
-            <div className={"py-4"}>
-                <Alert className={"border-[#E6C34F] bg-[#E6C34F]/10"}>
-                    <AlertDescription className={"text-start"}>
-                        <strong>Important:</strong> Please provide all required
-                        certifications and documents for verification. All submissions will
-                        be reviewed by our admin team.
-                    </AlertDescription>
-                </Alert>
-            </div>
-
-            {/* Display selected expertise summary */}
+            {/* Selected Expertise Summary Card */}
             {selectedExpertiseData.service && (
-                <div className={"py-4"}>
-                    <h2 className={"text-xl font-semibold text-start mb-4"}>
-                        Selected Expertise Summary
-                    </h2>
-                    <Card className={"mb-4"}>
-                        <CardContent className={"pt-6"}>
-                            <h3 className={"text-lg font-semibold text-start mb-3"}>
-                                {selectedExpertiseData.service.serviceName}
-                            </h3>
+                <Card className="rounded-3xl border-slate-200/90 shadow-2xs overflow-hidden bg-white">
+                    <CardContent className="p-5 sm:p-6 space-y-4">
+                        <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+                            <div className="flex items-center gap-2.5 text-start">
+                                <Award className="w-5 h-5 text-amber-600 shrink-0" />
+                                <div>
+                                    <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">Field Selected</span>
+                                    <h3 className="text-base sm:text-lg font-black text-slate-900">
+                                        {selectedExpertiseData.service.serviceName}
+                                    </h3>
+                                </div>
+                            </div>
+                            {expertisePayload && (
+                                <Badge className={expertisePayload.offersConsultation ? "bg-amber-100 text-amber-900 border-amber-300 font-bold text-xs" : "bg-slate-100 text-slate-600 border-slate-200"}>
+                                    {expertisePayload.offersConsultation ? "1-on-1 Consultation: Active" : "No Consultations"}
+                                </Badge>
+                            )}
+                        </div>
 
+                        {/* Subcategories list */}
+                        <div className="space-y-3 pt-1">
                             {selectedExpertiseData.subcategories.map((subcategory) => {
                                 const subServicesForCategory = subcategory.subServices.filter((ss) =>
                                     selectedExpertiseData.subServices.some((selected) => selected.id === ss.id)
                                 );
                                 if (subServicesForCategory.length === 0) return null;
 
-                                // Check consultation status for this category from the payload
                                 const catConsultation = expertisePayload?.categories.find(
                                     (c) => c.id === subcategory.id
                                 );
 
                                 return (
-                                    <div key={subcategory.id} className={"mb-4 pl-4 border-l-2 border-[#E6C34F]"}>
-                                        <div className={"flex items-center gap-2 mb-2"}>
-                                            <h4 className={"font-semibold text-start"}>{subcategory.name}</h4>
+                                    <div key={subcategory.id} className="p-3.5 rounded-2xl bg-slate-50/70 border border-slate-100 text-start">
+                                        <div className="flex items-center justify-between mb-2">
+                                            <span className="font-bold text-sm text-slate-800">{subcategory.name}</span>
                                             {expertisePayload?.offersConsultation && catConsultation && (
-                                                <span
-                                                    className={`text-xs px-2 py-0.5 rounded-full font-medium ${
-                                                        catConsultation.offersConsultation
-                                                            ? "bg-[#E6C34F]/20 text-[#b89a2e]"
-                                                            : "bg-gray-100 text-gray-500"
-                                                    }`}
-                                                >
-                                                    {catConsultation.offersConsultation ? "Consultation on" : "No consultation"}
+                                                <span className={`text-[11px] px-2 py-0.5 rounded-full font-semibold ${catConsultation.offersConsultation ? "bg-amber-100 text-amber-900 border border-amber-300" : "bg-slate-200 text-slate-600"}`}>
+                                                    {catConsultation.offersConsultation ? "Advisory Enabled" : "Off"}
                                                 </span>
                                             )}
                                         </div>
-                                        <ul className={"list-disc list-inside text-start space-y-1"}>
-                                            {subServicesForCategory.map((subService) => {
-                                                const ssConsultation = catConsultation?.subServices.find(
-                                                    (ss) => ss.id === subService.id
-                                                );
-                                                return (
-                                                    <li key={subService.id} className={"text-gray-700 flex items-center gap-2"}>
-                                                        <span>{subService.name}</span>
-                                                        {expertisePayload?.offersConsultation && catConsultation?.offersConsultation && ssConsultation && (
-                                                            <span
-                                                                className={`text-xs px-1.5 py-0.5 rounded font-medium ${
-                                                                    ssConsultation.offersConsultation
-                                                                        ? "bg-[#E6C34F]/20 text-[#b89a2e]"
-                                                                        : "bg-gray-100 text-gray-400"
-                                                                }`}
-                                                            >
-                                                                {ssConsultation.offersConsultation ? "On" : "Off"}
-                                                            </span>
-                                                        )}
-                                                    </li>
-                                                );
-                                            })}
-                                        </ul>
+                                        <div className="flex flex-wrap gap-1.5">
+                                            {subServicesForCategory.map((subService) => (
+                                                <span key={subService.id} className="text-xs bg-white px-2.5 py-1 rounded-lg border border-slate-200 text-slate-700 font-medium shadow-2xs">
+                                                    {subService.name}
+                                                </span>
+                                            ))}
+                                        </div>
                                     </div>
                                 );
                             })}
-
-                            {/* Show overall consultation status */}
-                            {expertisePayload && (
-                                <div className={"mt-3 pt-3 border-t border-gray-100 text-sm text-start"}>
-                                    <span className={"text-muted-foreground"}>Consultations: </span>
-                                    <span className={`font-medium ${expertisePayload.offersConsultation ? "text-[#b89a2e]" : "text-gray-500"}`}>
-                                        {expertisePayload.offersConsultation ? "Enabled" : "Not offering"}
-                                    </span>
-                                </div>
-                            )}
-                        </CardContent>
-                    </Card>
-                </div>
+                        </div>
+                    </CardContent>
+                </Card>
             )}
 
-            {/* Certifications Section */}
-            <div className={"py-4"}>
-                <h2 className={"text-xl font-semibold text-start mb-4"}>
-                    Professional Certifications
-                </h2>
+            {/* Section 1: Professional Certifications */}
+            <div className="space-y-4">
+                <div className="flex items-center justify-between text-start">
+                    <div>
+                        <h2 className="text-lg font-black text-slate-900">Professional Certifications</h2>
+                        <p className="text-xs text-slate-500">Add recognized diplomas, trade credentials, or course completions.</p>
+                    </div>
+                    <Badge variant="outline" className="text-xs font-semibold text-slate-600 border-slate-200">
+                        {certifications.length} {certifications.length === 1 ? "Credential" : "Credentials"}
+                    </Badge>
+                </div>
 
                 {certifications.map((cert, index) => (
-                    <Card key={cert.id} className={"mb-6"}>
-                        <CardContent className={"pt-6"}>
-                            <div className={"flex justify-between items-center mb-4"}>
-                                <h3 className={"text-lg font-semibold"}>Certification {index + 1}</h3>
+                    <Card key={cert.id} className="rounded-3xl border-slate-200/90 shadow-2xs overflow-hidden bg-white">
+                        <CardContent className="p-5 sm:p-6 space-y-4">
+                            <div className="flex justify-between items-center pb-2 border-b border-slate-100">
+                                <div className="flex items-center gap-2">
+                                    <div className="w-7 h-7 rounded-lg bg-amber-50 text-amber-700 flex items-center justify-center font-bold text-xs border border-amber-200">
+                                        {index + 1}
+                                    </div>
+                                    <h3 className="text-sm font-bold text-slate-800">Certification #{index + 1}</h3>
+                                </div>
                                 {certifications.length > 1 && (
-                                    <Button variant="ghost" size="sm" onClick={() => removeCertification(cert.id)} disabled={isSubmitting}>
-                                        <FaTrash className={"w-4 h-4 text-red-500"} />
+                                    <Button
+                                        variant="ghost"
+                                        size="sm"
+                                        onClick={() => removeCertification(cert.id)}
+                                        disabled={isSubmitting}
+                                        className="h-8 px-2 text-rose-500 hover:text-rose-700 hover:bg-rose-50"
+                                    >
+                                        <Trash2 className="w-4 h-4 mr-1" />
+                                        <span className="text-xs font-semibold">Remove</span>
                                     </Button>
                                 )}
                             </div>
 
-                            <div className={"mb-4"}>
-                                <Label className={"py-3 mt-3"}>Certification Name *</Label>
-                                <Input
-                                    placeholder={"Input Certification Name"}
-                                    value={cert.name}
-                                    onChange={(e) => updateCertification(cert.id, "name", e.target.value)}
-                                    disabled={isSubmitting}
-                                />
-                            </div>
-
-                            <div className="flex flex-col gap-3">
-                                <Label htmlFor={`date-${cert.id}`} className="px-1 mt-3">Subscription Date *</Label>
-                                <div className="relative">
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                                <div className="text-start space-y-1.5">
+                                    <Label className="text-xs font-bold text-slate-700 uppercase tracking-wider">
+                                        Certificate Title *
+                                    </Label>
                                     <Input
-                                        id={`date-${cert.id}`}
-                                        value={cert.dateString}
-                                        placeholder="June 01, 2025"
-                                        className="bg-background pr-10"
-                                        onChange={(e) => {
-                                            const date = new Date(e.target.value);
-                                            updateCertification(cert.id, "dateString", e.target.value);
-                                            if (isValidDate(date)) {
-                                                updateCertification(cert.id, "date", date);
-                                                setCalendarStates((prev) => ({
-                                                    ...prev,
-                                                    [cert.id]: { ...prev[cert.id], month: date },
-                                                }));
-                                            }
-                                        }}
+                                        placeholder="e.g. Certified Auto Electrician, Licensed Plumber"
+                                        value={cert.name}
+                                        onChange={(e) => updateCertification(cert.id, "name", e.target.value)}
                                         disabled={isSubmitting}
+                                        className="h-11 rounded-xl border-slate-200 text-sm"
                                     />
-                                    <Popover
-                                        open={calendarStates[cert.id]?.open || false}
-                                        onOpenChange={() => toggleCalendar(cert.id)}
-                                    >
-                                        <PopoverTrigger asChild>
-                                            <Button
-                                                variant="ghost"
-                                                className="absolute top-1/2 right-2 size-6 -translate-y-1/2"
-                                                disabled={isSubmitting}
-                                            >
-                                                <CalendarIcon className="size-3.5" />
-                                                <span className="sr-only">Select date</span>
-                                            </Button>
-                                        </PopoverTrigger>
-                                        <PopoverContent className="w-auto overflow-hidden p-0" align="end" alignOffset={-8} sideOffset={10}>
-                                            <Calendar
-                                                mode="single"
-                                                selected={cert.date}
-                                                captionLayout="dropdown"
-                                                month={calendarStates[cert.id]?.month || cert.date}
-                                                onMonthChange={(month) =>
+                                </div>
+
+                                <div className="text-start space-y-1.5">
+                                    <Label htmlFor={`date-${cert.id}`} className="text-xs font-bold text-slate-700 uppercase tracking-wider">
+                                        Date Issued / Subscribed *
+                                    </Label>
+                                    <div className="relative">
+                                        <Input
+                                            id={`date-${cert.id}`}
+                                            value={cert.dateString}
+                                            placeholder="Select date"
+                                            className="h-11 rounded-xl border-slate-200 text-sm pr-10"
+                                            onChange={(e) => {
+                                                const date = new Date(e.target.value);
+                                                updateCertification(cert.id, "dateString", e.target.value);
+                                                if (isValidDate(date)) {
+                                                    updateCertification(cert.id, "date", date);
                                                     setCalendarStates((prev) => ({
                                                         ...prev,
-                                                        [cert.id]: { ...prev[cert.id], month },
-                                                    }))
+                                                        [cert.id]: { ...prev[cert.id], month: date },
+                                                    }));
                                                 }
-                                                onSelect={(date) => {
-                                                    updateCertification(cert.id, "date", date);
-                                                    updateCertification(cert.id, "dateString", formatDate(date));
-                                                    toggleCalendar(cert.id);
-                                                }}
-                                            />
-                                        </PopoverContent>
-                                    </Popover>
+                                            }}
+                                            disabled={isSubmitting}
+                                        />
+                                        <Popover
+                                            open={calendarStates[cert.id]?.open || false}
+                                            onOpenChange={() => toggleCalendar(cert.id)}
+                                        >
+                                            <PopoverTrigger asChild>
+                                                <Button
+                                                    variant="ghost"
+                                                    className="absolute top-1/2 right-2 size-7 -translate-y-1/2 text-slate-400 hover:text-slate-700"
+                                                    disabled={isSubmitting}
+                                                >
+                                                    <CalendarIcon className="size-4" />
+                                                    <span className="sr-only">Select date</span>
+                                                </Button>
+                                            </PopoverTrigger>
+                                            <PopoverContent className="w-auto overflow-hidden p-0 rounded-2xl shadow-xl border-slate-200" align="end">
+                                                <Calendar
+                                                    mode="single"
+                                                    selected={cert.date}
+                                                    captionLayout="dropdown"
+                                                    month={calendarStates[cert.id]?.month || cert.date}
+                                                    onMonthChange={(month) =>
+                                                        setCalendarStates((prev) => ({
+                                                            ...prev,
+                                                            [cert.id]: { ...prev[cert.id], month },
+                                                        }))
+                                                    }
+                                                    onSelect={(date) => {
+                                                        updateCertification(cert.id, "date", date);
+                                                        updateCertification(cert.id, "dateString", formatDate(date));
+                                                        toggleCalendar(cert.id);
+                                                    }}
+                                                />
+                                            </PopoverContent>
+                                        </Popover>
+                                    </div>
                                 </div>
                             </div>
 
-                            <div className="w-full flex flex-col mt-5">
-                                <Label className="block text-sm mb-3 text-start">Upload Certificate Document *</Label>
+                            {/* Document upload dropzone */}
+                            <div className="text-start space-y-2 pt-1">
+                                <Label className="text-xs font-bold text-slate-700 uppercase tracking-wider block">
+                                    Upload Certificate Document *
+                                </Label>
 
                                 {cert.document.preview ? (
-                                    <div className={"relative w-full max-w-sm mb-3"}>
-                                        <img src={cert.document.preview} alt="Certificate Preview" className={"w-full h-auto rounded-lg border"} />
+                                    <div className="relative w-full max-w-sm rounded-2xl overflow-hidden border border-slate-200 shadow-xs">
+                                        <img src={cert.document.preview} alt="Certificate Preview" className="w-full h-44 object-cover" />
                                         <Button
-                                            type="button" variant="destructive" size="icon"
-                                            className={"absolute top-2 right-2"}
+                                            type="button"
+                                            variant="destructive"
+                                            size="icon"
+                                            className="absolute top-2.5 right-2.5 h-8 w-8 rounded-full shadow-md"
                                             onClick={() => updateCertification(cert.id, "document", { file: null, preview: null, url: null, type: "certificate" })}
                                             disabled={isSubmitting}
                                         >
-                                            <X className={"w-4 h-4"} />
+                                            <X className="w-4 h-4" />
                                         </Button>
                                     </div>
                                 ) : cert.document.file ? (
-                                    <div className={"flex items-center justify-between p-3 bg-gray-100 rounded mb-3"}>
-                                        <span className={"text-sm"}>{cert.document.file.name}</span>
+                                    <div className="flex items-center justify-between p-3.5 bg-slate-50 border border-slate-200 rounded-xl">
+                                        <div className="flex items-center gap-2.5 text-xs text-slate-700 font-medium">
+                                            <FileText className="w-4 h-4 text-amber-600" />
+                                            <span>{cert.document.file.name}</span>
+                                        </div>
                                         <Button
-                                            type="button" variant="ghost" size="sm"
+                                            type="button"
+                                            variant="ghost"
+                                            size="sm"
                                             onClick={() => updateCertification(cert.id, "document", { file: null, preview: null, url: null, type: "certificate" })}
                                             disabled={isSubmitting}
+                                            className="text-rose-500 hover:text-rose-700 h-8 px-2"
                                         >
-                                            <FaTrash className={"w-4 h-4"} />
+                                            <Trash2 className="w-4 h-4" />
                                         </Button>
                                     </div>
                                 ) : (
                                     <label
                                         htmlFor={`cert-upload-${cert.id}`}
-                                        className="w-full h-32 border-2 border-dashed border-gray-300 rounded-lg cursor-pointer hover:border-gray-400 transition-colors flex flex-col items-center justify-center gap-2 bg-gray-50 hover:bg-gray-100"
+                                        className="w-full h-32 border-2 border-dashed border-slate-200 rounded-2xl cursor-pointer hover:border-amber-400 hover:bg-amber-50/20 transition-all flex flex-col items-center justify-center gap-1.5 bg-slate-50/50"
                                     >
-                                        <Upload className="w-8 h-8 text-gray-400" />
-                                        <p className="text-sm text-gray-500 text-center">Click to upload a file</p>
-                                        <p className="text-xs text-gray-400">PNG, JPG, PDF up to 5MB</p>
+                                        <div className="w-10 h-10 rounded-full bg-amber-100 flex items-center justify-center text-amber-700 mb-0.5">
+                                            <Upload className="w-4 h-4" />
+                                        </div>
+                                        <p className="text-xs font-bold text-slate-700">Click or drag certificate here</p>
+                                        <p className="text-[11px] text-slate-400">JPG, PNG, PDF up to 5MB</p>
                                     </label>
                                 )}
 
@@ -795,240 +833,368 @@ function AddDetailsPage() {
                                     accept="image/*,.pdf"
                                     disabled={isSubmitting}
                                 />
-                                <p className={"text-xs text-gray-500 mt-1"}>Max file size: 5MB. Accepted formats: JPG, PNG, PDF</p>
                             </div>
                         </CardContent>
                     </Card>
                 ))}
 
                 <Button
-                    className={"bg-[#FFEA99] px-6 py-5 mt-4 text-[#CCAB46] w-full"}
+                    type="button"
+                    variant="outline"
+                    className="w-full h-12 rounded-2xl border-dashed border-amber-300 text-amber-800 hover:bg-amber-50 font-bold text-xs tracking-wide"
                     onClick={addCertification}
                     disabled={isSubmitting}
                 >
-                    Add Another Certification
+                    + Add Another Certification
                 </Button>
             </div>
 
-            {/* Work Proof Video */}
-            <div className={'py-6'}>
-                <Card className={'lg:max-w-[60%]'}>
-                    <CardContent className={'flex flex-col gap-4 pt-6'}>
+            {/* Section 2: Work Proof Video */}
+            <Card className="rounded-3xl border-slate-200/90 shadow-2xs overflow-hidden bg-white">
+                <CardContent className="p-5 sm:p-7 space-y-4 text-start">
+                    <div className="flex items-center gap-3 border-b border-slate-100 pb-3">
+                        <div className="w-10 h-10 rounded-2xl bg-amber-100 text-amber-900 flex items-center justify-center font-bold shrink-0">
+                            <Video className="w-5 h-5 text-amber-700" />
+                        </div>
                         <div>
-                            <h1 className={'text-lg text-start font-semibold mb-2'}>Work Proof Video</h1>
-                            <p className={'text-sm text-start text-gray-600'}>
-                                Provide a YouTube link showcasing your work for all selected services.
+                            <h2 className="text-lg font-black text-slate-950">Work Proof Video *</h2>
+                            <p className="text-xs text-slate-500">
+                                Upload a video to YouTube demonstrating your practical work or hands-on mastery.
                             </p>
                         </div>
-                        <div className={'w-full'}>
+                    </div>
+
+                    <div className="space-y-2">
+                        <Label className="text-xs font-bold text-slate-700 uppercase tracking-wider block">
+                            YouTube Video Link *
+                        </Label>
+                        <Input
+                            placeholder="e.g. https://www.youtube.com/watch?v=XXXXXXXXXXX"
+                            value={videoUrl}
+                            onChange={(e) => setVideoUrl(e.target.value)}
+                            disabled={isSubmitting}
+                            className="h-12 rounded-xl border-slate-200 text-sm"
+                        />
+                        <p className="text-[11px] text-slate-400">
+                            Accepted formats: <code className="text-amber-800 bg-amber-50 px-1.5 py-0.5 rounded">youtube.com/watch?v=...</code> or <code className="text-amber-800 bg-amber-50 px-1.5 py-0.5 rounded">youtu.be/...</code>
+                        </p>
+                    </div>
+                </CardContent>
+            </Card>
+
+            {/* Section 3: Government ID (KYC) */}
+            <Card className="rounded-3xl border-slate-200/90 shadow-2xs overflow-hidden bg-white">
+                <CardContent className="p-5 sm:p-7 space-y-4 text-start">
+                    <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+                        <div className="flex items-center gap-3">
+                            <div className="w-10 h-10 rounded-2xl bg-emerald-100 text-emerald-900 flex items-center justify-center font-bold shrink-0">
+                                <ShieldCheck className="w-5 h-5 text-emerald-700" />
+                            </div>
+                            <div>
+                                <h2 className="text-lg font-black text-slate-950">Government Issued ID *</h2>
+                                <p className="text-xs text-slate-500">Official national identification with automated OCR validation.</p>
+                            </div>
+                        </div>
+                        {isExtractingDate && (
+                            <Badge className="bg-amber-100 text-amber-900 border-amber-300 animate-pulse text-xs font-bold flex items-center gap-1.5">
+                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                OCR Scanning
+                            </Badge>
+                        )}
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                        <div className="space-y-1.5">
+                            <Label htmlFor="id-type" className="text-xs font-bold text-slate-700 uppercase tracking-wider block">
+                                ID Type *
+                            </Label>
+                            <Select value={selectedIdType} onValueChange={setSelectedIdType} disabled={isSubmitting}>
+                                <SelectTrigger id="id-type" className="w-full h-11 rounded-xl border-slate-200 text-sm">
+                                    <SelectValue placeholder="Choose document type" />
+                                </SelectTrigger>
+                                <SelectContent className="rounded-xl shadow-lg border-slate-200">
+                                    {NIGERIAN_ID_TYPES.map((idType) => (
+                                        <SelectItem key={idType.value} value={idType.value} className="text-sm">
+                                            {idType.label}
+                                        </SelectItem>
+                                    ))}
+                                </SelectContent>
+                            </Select>
+                        </div>
+
+                        <div className="space-y-1.5">
+                            <Label htmlFor="gov-id-expiry" className="text-xs font-bold text-slate-700 uppercase tracking-wider block">
+                                Expiry Date * {isExtractingDate && "(Extracting...)"}
+                            </Label>
                             <Input
-                                placeholder={'Enter YouTube Video URL (e.g., https://www.youtube.com/watch?v=...)'}
-                                value={videoUrl}
-                                onChange={(e) => setVideoUrl(e.target.value)}
+                                id="gov-id-expiry"
+                                type="date"
+                                value={govIdExpiryDate}
+                                onChange={(e) => setGovIdExpiryDate(e.target.value)}
+                                disabled={isSubmitting || isExtractingDate}
+                                min={new Date().toISOString().split("T")[0]}
+                                className="h-11 rounded-xl border-slate-200 text-sm"
+                            />
+                            <p className="text-[11px] text-slate-400">
+                                {govIdExpiryDate ? `Extracted expiry: ${new Date(govIdExpiryDate).toLocaleDateString()}` : "Auto-extracted via OCR or enter manually"}
+                            </p>
+                        </div>
+                    </div>
+
+                    {/* ID Document file upload */}
+                    <div className="space-y-2 pt-1">
+                        <Label className="text-xs font-bold text-slate-700 uppercase tracking-wider block">
+                            Upload ID Document (Front) *
+                        </Label>
+
+                        {governmentId.preview ? (
+                            <div className="relative w-full max-w-sm rounded-2xl overflow-hidden border border-slate-200 shadow-xs">
+                                <img src={governmentId.preview} alt="Government ID" className="w-full h-44 object-cover" />
+                                <Button
+                                    type="button"
+                                    variant="destructive"
+                                    size="icon"
+                                    className="absolute top-2.5 right-2.5 h-8 w-8 rounded-full shadow-md"
+                                    onClick={() => handleRemoveFile(setGovernmentId, "govId")}
+                                    disabled={isSubmitting}
+                                >
+                                    <X className="w-4 h-4" />
+                                </Button>
+                            </div>
+                        ) : governmentId.file ? (
+                            <div className="flex items-center justify-between p-3.5 bg-slate-50 border border-slate-200 rounded-xl">
+                                <div className="flex items-center gap-2.5 text-xs text-slate-700 font-medium">
+                                    <FileCheck2 className="w-4 h-4 text-emerald-600" />
+                                    <span>{governmentId.file.name}</span>
+                                </div>
+                                <Button
+                                    type="button"
+                                    variant="ghost"
+                                    size="sm"
+                                    onClick={() => handleRemoveFile(setGovernmentId, "govId")}
+                                    disabled={isSubmitting}
+                                    className="text-rose-500 hover:text-rose-700 h-8 px-2"
+                                >
+                                    <Trash2 className="w-4 h-4" />
+                                </Button>
+                            </div>
+                        ) : (
+                            <label
+                                htmlFor="gov-id"
+                                className="w-full h-32 border-2 border-dashed border-slate-200 rounded-2xl cursor-pointer hover:border-emerald-400 hover:bg-emerald-50/20 transition-all flex flex-col items-center justify-center gap-1.5 bg-slate-50/50"
+                            >
+                                <div className="w-10 h-10 rounded-full bg-emerald-100 flex items-center justify-center text-emerald-700 mb-0.5">
+                                    <Upload className="w-4 h-4" />
+                                </div>
+                                <p className="text-xs font-bold text-slate-700">Click or drag Government ID here</p>
+                                <p className="text-[11px] text-slate-400">JPG, PNG, PDF up to 5MB</p>
+                            </label>
+                        )}
+
+                        <input
+                            id="gov-id"
+                            type="file"
+                            accept="image/jpeg,image/jpg,image/png,application/pdf"
+                            onChange={(e) => handleFileChange(e, setGovernmentId, "govId")}
+                            disabled={isSubmitting || isExtractingDate}
+                            className="hidden"
+                        />
+                    </div>
+                </CardContent>
+            </Card>
+
+            {/* Section 4: Passport Photo & Utility Bill */}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                {/* Passport Photo */}
+                <Card className="rounded-3xl border-slate-200/90 shadow-2xs overflow-hidden bg-white">
+                    <CardContent className="p-5 sm:p-6 space-y-4 text-start">
+                        <div className="flex items-center gap-3 border-b border-slate-100 pb-3">
+                            <div className="w-9 h-9 rounded-xl bg-amber-100 text-amber-900 flex items-center justify-center shrink-0 font-bold">
+                                <UserCheck className="w-5 h-5 text-amber-700" />
+                            </div>
+                            <div>
+                                <h3 className="text-base font-black text-slate-900">Passport Photo *</h3>
+                                <p className="text-[11px] text-slate-500">Recent photo with a plain white background.</p>
+                            </div>
+                        </div>
+
+                        {passport.preview ? (
+                            <div className="relative w-36 h-36 mx-auto rounded-2xl overflow-hidden border-2 border-amber-300 shadow-sm">
+                                <img src={passport.preview} alt="Passport preview" className="w-full h-full object-cover" />
+                                <Button
+                                    type="button"
+                                    variant="destructive"
+                                    size="icon"
+                                    className="absolute top-2 right-2 h-7 w-7 rounded-full shadow-md"
+                                    onClick={() => handleRemoveFile(setPassport, "passport")}
+                                    disabled={isSubmitting}
+                                >
+                                    <X className="w-3.5 h-3.5" />
+                                </Button>
+                            </div>
+                        ) : (
+                            <label
+                                htmlFor="passport"
+                                className="w-full h-32 border-2 border-dashed border-slate-200 rounded-2xl cursor-pointer hover:border-amber-400 hover:bg-amber-50/20 transition-all flex flex-col items-center justify-center gap-1.5 bg-slate-50/50"
+                            >
+                                <Upload className="w-5 h-5 text-slate-400" />
+                                <p className="text-xs font-bold text-slate-700">Upload Passport Photo</p>
+                                <p className="text-[11px] text-slate-400">JPG, PNG up to 5MB</p>
+                            </label>
+                        )}
+
+                        <input
+                            id="passport"
+                            type="file"
+                            accept="image/jpeg,image/jpg,image/png"
+                            onChange={(e) => handleFileChange(e, setPassport, "passport")}
+                            disabled={isSubmitting}
+                            className="hidden"
+                        />
+                    </CardContent>
+                </Card>
+
+                {/* Utility Bill */}
+                <Card className="rounded-3xl border-slate-200/90 shadow-2xs overflow-hidden bg-white">
+                    <CardContent className="p-5 sm:p-6 space-y-4 text-start">
+                        <div className="flex items-center gap-3 border-b border-slate-100 pb-3">
+                            <div className="w-9 h-9 rounded-xl bg-amber-100 text-amber-900 flex items-center justify-center shrink-0 font-bold">
+                                <FileText className="w-5 h-5 text-amber-700" />
+                            </div>
+                            <div>
+                                <h3 className="text-base font-black text-slate-900">Utility Bill *</h3>
+                                <p className="text-[11px] text-slate-500">Proof of address issued in the last 3 months.</p>
+                            </div>
+                        </div>
+
+                        <div className="space-y-1.5">
+                            <Label htmlFor="utility-date" className="text-xs font-bold text-slate-700 uppercase tracking-wider block">
+                                Bill Issue Date *
+                            </Label>
+                            <Input
+                                id="utility-date"
+                                type="date"
+                                value={utilityBillDate}
+                                onChange={(e) => setUtilityBillDate(e.target.value)}
                                 disabled={isSubmitting}
+                                max={new Date().toISOString().split("T")[0]}
+                                className="h-11 rounded-xl border-slate-200 text-sm"
                             />
                         </div>
-                        <div className={'text-start text-sm text-gray-500'}>
-                            <p className={'font-medium mb-1'}>Accepted formats:</p>
-                            <ul className={'list-disc list-inside ml-2 space-y-1'}>
-                                <li>https://www.youtube.com/watch?v=XXXXXXXXXXX</li>
-                                <li>https://youtu.be/XXXXXXXXXXX</li>
-                            </ul>
-                        </div>
-                    </CardContent>
-                </Card>
-            </div>
 
-            {/* Government ID Upload */}
-            <div className={"py-6"}>
-                <Card>
-                    <CardContent className={"flex flex-col gap-4 pt-6"}>
-                        <div>
-                            <h1 className={"text-lg text-start font-semibold mb-2"}>Government Issued ID *</h1>
-                            <p className={"text-sm text-start text-gray-600"}>
-                                Select your ID type and upload a clear copy. Expiry date will be extracted automatically.
-                            </p>
-                        </div>
-                        <div className={"w-full space-y-4"}>
-                            <div>
-                                <Label htmlFor="id-type" className={"text-start block mb-2"}>ID Type *</Label>
-                                <Select value={selectedIdType} onValueChange={setSelectedIdType} disabled={isSubmitting}>
-                                    <SelectTrigger id="id-type" className="w-full">
-                                        <SelectValue placeholder="Select ID type" />
-                                    </SelectTrigger>
-                                    <SelectContent>
-                                        {NIGERIAN_ID_TYPES.map((idType) => (
-                                            <SelectItem key={idType.value} value={idType.value}>{idType.label}</SelectItem>
-                                        ))}
-                                    </SelectContent>
-                                </Select>
-                            </div>
-                            <div>
-                                <Label htmlFor="gov-id" className={"text-start block mb-2"}>Upload ID Document *</Label>
-                                <Input
-                                    id="gov-id" type="file" accept="image/jpeg,image/jpg,image/png,application/pdf"
-                                    onChange={(e) => handleFileChange(e, setGovernmentId, "govId")}
-                                    disabled={isSubmitting || isExtractingDate} className={"cursor-pointer"}
-                                />
-                                <p className={"text-xs text-gray-500 mt-1"}>Max file size: 5MB. Accepted formats: JPG, PNG, PDF</p>
-                            </div>
-                            {governmentId.preview && (
-                                <div className={"relative w-full max-w-sm"}>
-                                    <img src={governmentId.preview} alt="Government ID Preview" className={"w-full h-auto rounded-lg border"} />
-                                    <Button type="button" variant="destructive" size="icon" className={"absolute top-2 right-2"} onClick={() => handleRemoveFile(setGovernmentId, "govId")} disabled={isSubmitting}>
-                                        <FaTrash className={"w-4 h-4"} />
-                                    </Button>
-                                </div>
-                            )}
-                            {governmentId.file && !governmentId.preview && (
-                                <div className={"flex items-center justify-between p-3 bg-gray-100 rounded"}>
-                                    <span className={"text-sm"}>{governmentId.file.name}</span>
-                                    <Button type="button" variant="ghost" size="sm" onClick={() => handleRemoveFile(setGovernmentId, "govId")} disabled={isSubmitting}>
-                                        <FaTrash className={"w-4 h-4"} />
-                                    </Button>
-                                </div>
-                            )}
-                            <div>
-                                <Label htmlFor="gov-id-expiry" className={"text-start block mb-2"}>
-                                    Expiry Date * {isExtractingDate && "(Extracting...)"}
-                                </Label>
-                                <Input
-                                    id="gov-id-expiry" type="date" value={govIdExpiryDate}
-                                    onChange={(e) => setGovIdExpiryDate(e.target.value)}
-                                    disabled={isSubmitting || isExtractingDate}
-                                    min={new Date().toISOString().split("T")[0]}
-                                />
-                                <p className={"text-xs text-gray-500 mt-1"}>
-                                    {govIdExpiryDate ? `Document expires on ${new Date(govIdExpiryDate).toLocaleDateString()}` : "Auto-extracted or enter manually"}
-                                </p>
-                            </div>
-                        </div>
-                    </CardContent>
-                </Card>
-            </div>
-
-            {/* Passport Photograph Upload */}
-            <div className={"py-6"}>
-                <Card>
-                    <CardContent className={"flex flex-col gap-4 pt-6"}>
-                        <div>
-                            <h1 className={"text-lg text-start font-semibold mb-2"}>Passport Photograph *</h1>
-                            <p className={"text-sm text-start text-gray-600"}>
-                                Upload a recent passport-sized photograph with a clear background.
-                            </p>
-                        </div>
-                        <div className={"w-full space-y-4"}>
-                            <div>
-                                <Label htmlFor="passport" className={"text-start block mb-2"}>Upload Passport Photo *</Label>
-                                <Input
-                                    id="passport" type="file" accept="image/jpeg,image/jpg,image/png"
-                                    onChange={(e) => handleFileChange(e, setPassport, "passport")}
-                                    disabled={isSubmitting} className={"cursor-pointer"}
-                                />
-                                <p className={"text-xs text-gray-500 mt-1"}>Max file size: 5MB. Accepted formats: JPG, PNG</p>
-                            </div>
-                            {passport.preview && (
-                                <div className={"relative w-full max-w-xs"}>
-                                    <img src={passport.preview} alt="Passport Preview" className={"w-full h-auto rounded-lg border"} />
-                                    <Button type="button" variant="destructive" size="icon" className={"absolute top-2 right-2"} onClick={() => handleRemoveFile(setPassport, "passport")} disabled={isSubmitting}>
-                                        <FaTrash className={"w-4 h-4"} />
-                                    </Button>
-                                </div>
-                            )}
-                            {passportExpiryDate && (
-                                <div>
-                                    <Label htmlFor="passport-expiry" className={"text-start block mb-2"}>Passport Expiry Date (Optional)</Label>
-                                    <Input id="passport-expiry" type="date" value={passportExpiryDate} onChange={(e) => setPassportExpiryDate(e.target.value)} disabled={isSubmitting} />
-                                </div>
-                            )}
-                        </div>
-                    </CardContent>
-                </Card>
-            </div>
-
-            {/* Utility Bill Upload */}
-            <div className={"py-6"}>
-                <Card>
-                    <CardContent className={"flex flex-col gap-4 pt-6"}>
-                        <div>
-                            <h1 className={"text-lg text-start font-semibold mb-2"}>Utility Bill *</h1>
-                            <p className={"text-sm text-start text-gray-600"}>
-                                Upload a recent utility bill (electricity, water, or gas) as proof of address.
-                            </p>
-                        </div>
-                        <div className={"w-full space-y-4"}>
-                            <div>
-                                <Label htmlFor="utility-bill" className={"text-start block mb-2"}>Upload Utility Bill *</Label>
-                                <Input
-                                    id="utility-bill" type="file" accept="image/jpeg,image/jpg,image/png,application/pdf"
-                                    onChange={(e) => handleFileChange(e, setUtilityBill, "utility")}
-                                    disabled={isSubmitting} className={"cursor-pointer"}
-                                />
-                                <p className={"text-xs text-gray-500 mt-1"}>Max file size: 5MB. Accepted formats: JPG, PNG, PDF</p>
-                            </div>
-                            {utilityBill.preview && (
-                                <div className={"relative w-full max-w-sm"}>
-                                    <img src={utilityBill.preview} alt="Utility Bill Preview" className={"w-full h-auto rounded-lg border"} />
-                                    <Button type="button" variant="destructive" size="icon" className={"absolute top-2 right-2"} onClick={() => handleRemoveFile(setUtilityBill, "utility")} disabled={isSubmitting}>
-                                        <FaTrash className={"w-4 h-4"} />
-                                    </Button>
-                                </div>
-                            )}
-                            {utilityBill.file && !utilityBill.preview && (
-                                <div className={"flex items-center justify-between p-3 bg-gray-100 rounded"}>
-                                    <span className={"text-sm"}>{utilityBill.file.name}</span>
-                                    <Button type="button" variant="ghost" size="sm" onClick={() => handleRemoveFile(setUtilityBill, "utility")} disabled={isSubmitting}>
-                                        <FaTrash className={"w-4 h-4"} />
-                                    </Button>
-                                </div>
-                            )}
-                            <div>
-                                <Label htmlFor="utility-date" className={"text-start block mb-2"}>Bill Issue Date *</Label>
-                                <Input
-                                    id="utility-date" type="date" value={utilityBillDate}
-                                    onChange={(e) => setUtilityBillDate(e.target.value)}
+                        {utilityBill.preview ? (
+                            <div className="relative w-full rounded-2xl overflow-hidden border border-slate-200 shadow-xs">
+                                <img src={utilityBill.preview} alt="Utility Bill" className="w-full h-28 object-cover" />
+                                <Button
+                                    type="button"
+                                    variant="destructive"
+                                    size="icon"
+                                    className="absolute top-2 right-2 h-7 w-7 rounded-full shadow-md"
+                                    onClick={() => handleRemoveFile(setUtilityBill, "utility")}
                                     disabled={isSubmitting}
-                                    max={new Date().toISOString().split("T")[0]}
-                                />
-                                <p className={"text-xs text-gray-500 mt-1"}>Bill must be from the last 3 months</p>
+                                >
+                                    <X className="w-3.5 h-3.5" />
+                                </Button>
                             </div>
-                        </div>
+                        ) : utilityBill.file ? (
+                            <div className="flex items-center justify-between p-3 bg-slate-50 border border-slate-200 rounded-xl">
+                                <span className="text-xs text-slate-700 font-medium truncate">{utilityBill.file.name}</span>
+                                <Button
+                                    type="button"
+                                    variant="ghost"
+                                    size="sm"
+                                    onClick={() => handleRemoveFile(setUtilityBill, "utility")}
+                                    disabled={isSubmitting}
+                                    className="text-rose-500 hover:text-rose-700 h-7 px-1.5"
+                                >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                </Button>
+                            </div>
+                        ) : (
+                            <label
+                                htmlFor="utility-bill"
+                                className="w-full h-24 border-2 border-dashed border-slate-200 rounded-2xl cursor-pointer hover:border-amber-400 hover:bg-amber-50/20 transition-all flex flex-col items-center justify-center gap-1 bg-slate-50/50"
+                            >
+                                <Upload className="w-4 h-4 text-slate-400" />
+                                <p className="text-xs font-bold text-slate-700">Upload Utility Bill</p>
+                                <p className="text-[11px] text-slate-400">JPG, PNG, PDF up to 5MB</p>
+                            </label>
+                        )}
+
+                        <input
+                            id="utility-bill"
+                            type="file"
+                            accept="image/jpeg,image/jpg,image/png,application/pdf"
+                            onChange={(e) => handleFileChange(e, setUtilityBill, "utility")}
+                            disabled={isSubmitting}
+                            className="hidden"
+                        />
                     </CardContent>
                 </Card>
             </div>
 
-            {/* Education */}
-            <div className={"py-4"}>
-                <Label className={"py-3 mt-3"}>Education (optional)</Label>
-                <Input
-                    placeholder={"Education"}
-                    value={education}
-                    onChange={(e) => setEducation(e.target.value)}
-                    disabled={isSubmitting}
-                />
-            </div>
+            {/* Section 5: Education & Professional Bio */}
+            <Card className="rounded-3xl border-slate-200/90 shadow-2xs overflow-hidden bg-white">
+                <CardContent className="p-5 sm:p-7 space-y-4 text-start">
+                    <div className="space-y-1.5">
+                        <Label className="text-xs font-bold text-slate-700 uppercase tracking-wider block">
+                            Highest Educational Qualification (Optional)
+                        </Label>
+                        <Input
+                            placeholder="e.g. B.Eng Electrical Engineering, HND, City & Guilds"
+                            value={education}
+                            onChange={(e) => setEducation(e.target.value)}
+                            disabled={isSubmitting}
+                            className="h-11 rounded-xl border-slate-200 text-sm"
+                        />
+                    </div>
 
-            {/* Bio */}
-            <div className={"py-4"}>
-                <Label className={"py-3 mt-3"}>Write a bio *</Label>
-                <Textarea
-                    placeholder={"Write Something..."}
-                    className={"h-[120px]"}
-                    value={bio}
-                    onChange={(e) => setBio(e.target.value)}
-                    disabled={isSubmitting}
-                />
-            </div>
+                    <div className="space-y-1.5 pt-2">
+                        <Label className="text-xs font-bold text-slate-700 uppercase tracking-wider block">
+                            Professional Bio & Advisory Summary *
+                        </Label>
+                        <Textarea
+                            placeholder="Introduce your background, trade achievements, and what clients will gain during your 1-on-1 consultations..."
+                            className="min-h-[120px] rounded-xl border-slate-200 text-sm resize-none"
+                            value={bio}
+                            onChange={(e) => setBio(e.target.value)}
+                            disabled={isSubmitting}
+                        />
+                        <p className="text-[11px] text-slate-400">
+                            This bio appears on your public Field Expert profile card and consultation matching previews.
+                        </p>
+                    </div>
+                </CardContent>
+            </Card>
 
-            {/* Submit Button */}
-            <div className={"flex w-full py-10"}>
+            {/* Submit Action CTA */}
+            <div className="pt-4 pb-10">
                 <Button
-                    className={"bg-[#E6C34F] px-6 py-5 mt-4 w-full"}
                     onClick={handleContinue}
                     disabled={isSubmitting || isExtractingDate}
+                    className="w-full h-14 rounded-2xl bg-amber-400 hover:bg-amber-500 text-slate-950 font-black text-base shadow-md hover:shadow-lg transition-all flex items-center justify-center gap-2"
                 >
-                    {isSubmitting ? "Submitting..." : isExtractingDate ? "Processing..." : "Submit for Verification"}
+                    {isSubmitting ? (
+                        <>
+                            <Loader2 className="w-5 h-5 animate-spin" />
+                            <span>Submitting Verification Application...</span>
+                        </>
+                    ) : isExtractingDate ? (
+                        <>
+                            <Loader2 className="w-5 h-5 animate-spin" />
+                            <span>Processing ID OCR...</span>
+                        </>
+                    ) : (
+                        <>
+                            <ShieldCheck className="w-5 h-5" />
+                            <span>Submit for Field Expert Verification</span>
+                            <ArrowRight className="w-4 h-4 ml-1" />
+                        </>
+                    )}
                 </Button>
+                <p className="text-xs text-slate-400 text-center mt-3">
+                    By submitting, you agree to Easybuka's Field Expert Code of Conduct and Verification Policy.
+                </p>
             </div>
         </div>
     );

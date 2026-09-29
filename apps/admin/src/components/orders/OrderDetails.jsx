@@ -5,7 +5,7 @@ import { handleCopy } from "../../lib/func";
 import { useGlobalContext } from "../../context/ContextExport";
 import Loader from "../common/Loader";
 import { httpsCallable } from "firebase/functions";
-import { doc, onSnapshot } from "firebase/firestore";
+import { doc, onSnapshot, getDoc } from "firebase/firestore";
 import { functions, db } from "../../config/firebase";
 import toast from "react-hot-toast";
 import { format, isValid } from "date-fns";
@@ -93,6 +93,21 @@ const OrderDetails = () => {
         return () => unsub();
     }, [orderId]);
 
+    // One-time read of the client's dispute-rate counters (denormalized on
+    // users/{uid}.disputeStats by updateOrderStatus) so a pattern of repeat
+    // disputing is visible without a collection-scan query.
+    const [clientDisputeStats, setClientDisputeStats] = useState(null);
+    useEffect(() => {
+        if (!data?.userId) return;
+        let active = true;
+        getDoc(doc(db, "users", data.userId)).then((snap) => {
+            if (active) setClientDisputeStats(snap.exists() ? snap.data().disputeStats || null : null);
+        });
+        return () => {
+            active = false;
+        };
+    }, [data?.userId]);
+
     const order = data || {};
     const statusKey = (order.orderStatus || order.status || "confirmed").toLowerCase();
     const statusConfig = STATUS_CONFIG[statusKey] || {
@@ -164,7 +179,11 @@ const OrderDetails = () => {
         "Service Booking";
 
     const totalAmount = Number(order.totalAmount || 0);
-    const payoutAmount = order.payoutAmount || Number(serviceInfo.price) || Math.round(totalAmount * 0.95);
+    const payoutAmount =
+        order.payoutAmount ||
+        Number(order.pricing?.providerTotalPayout) ||
+        Number(serviceInfo.price) ||
+        Math.round(totalAmount * 0.95);
     const platformFee = order.platformFee || Math.max(0, totalAmount - payoutAmount);
 
     if (isGettingCurrentOrder) {
@@ -243,12 +262,43 @@ const OrderDetails = () => {
                                 Stamped at: {formatOrderDate(order.disputedAt)}
                             </p>
                             <div className="mt-3 p-3.5 bg-white border border-red-200 rounded-lg">
-                                <p className="text-xs font-semibold text-gray-500 uppercase tracking-wider">
-                                    Customer's Reported Issue:
-                                </p>
+                                <div className="flex items-center justify-between gap-2 flex-wrap">
+                                    <p className="text-xs font-semibold text-gray-500 uppercase tracking-wider">
+                                        Customer's Reported Issue:
+                                    </p>
+                                    {clientDisputeStats?.disputesFiled >= 2 && (
+                                        <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-300">
+                                            {clientDisputeStats.disputesFiled} of {clientDisputeStats.completedOrders || 0} completed orders disputed
+                                        </span>
+                                    )}
+                                </div>
                                 <p className="text-sm text-gray-900 mt-1 font-medium italic">
                                     "{order.disputeReason || "No specific reason provided."}"
                                 </p>
+                            </div>
+
+                            <div className="mt-3 p-3.5 bg-white border border-red-200 rounded-lg">
+                                <p className="text-xs font-semibold text-gray-500 uppercase tracking-wider">
+                                    Provider's Response:
+                                </p>
+                                {order.disputeRebuttal ? (
+                                    <>
+                                        <p className="text-sm text-gray-900 mt-1">{order.disputeRebuttal.text}</p>
+                                        {order.disputeRebuttal.evidenceUrls?.length > 0 && (
+                                            <div className="flex flex-wrap gap-2 mt-2.5">
+                                                {order.disputeRebuttal.evidenceUrls.map((url) => (
+                                                    <a key={url} href={url} target="_blank" rel="noopener noreferrer" className="block w-16 h-16 rounded-lg overflow-hidden border border-gray-200 shrink-0">
+                                                        <img src={url} alt="Provider evidence" className="w-full h-full object-cover" />
+                                                    </a>
+                                                ))}
+                                            </div>
+                                        )}
+                                    </>
+                                ) : order.disputedAt && Date.now() - (order.disputedAt.toDate ? order.disputedAt.toDate().getTime() : 0) > 48 * 60 * 60 * 1000 ? (
+                                    <p className="text-sm text-gray-500 mt-1 italic">No response — the 48-hour window has closed.</p>
+                                ) : (
+                                    <p className="text-sm text-gray-500 mt-1 italic">Awaiting provider response (48h window).</p>
+                                )}
                             </div>
 
                             <div className="mt-4 flex flex-wrap items-center gap-3">

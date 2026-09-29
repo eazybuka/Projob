@@ -103,20 +103,29 @@ export function OrderChatDrawer({
 
         // Ensure parent conversation container exists
         const convRef = doc(db, "conversations", orderId);
-        setDoc(
-            convRef,
-            {
-                orderId,
-                participants: [currentUser.uid, peer.id],
-                userId: currentUser.uid,
-                userName: currentUser.displayName || "Customer",
-                expertId: peer.id,
-                expertName: peer.name,
-                title: `Service Order #${orderId.slice(-6).toUpperCase()}`,
-                updatedAt: serverTimestamp(),
-            },
-            { merge: true }
-        ).catch(() => {});
+        const validParticipants = Array.from(
+            new Set(
+                [currentUser.uid, peer.id].filter(
+                    (id): id is string =>
+                        Boolean(id && typeof id === "string" && !["expert", "provider", "customer", "unknown_provider"].includes(id))
+                )
+            )
+        );
+        const payload: Record<string, any> = {
+            orderId,
+            userId: currentUser.uid,
+            userName: currentUser.displayName || "Customer",
+            expertName: peer.name,
+            title: `Service Order #${orderId.slice(-6).toUpperCase()}`,
+            updatedAt: serverTimestamp(),
+        };
+        if (peer.id && !["expert", "provider", "customer", "unknown_provider"].includes(peer.id)) {
+            payload.expertId = peer.id;
+        }
+        if (validParticipants.length > 0) {
+            payload.participants = validParticipants;
+        }
+        setDoc(convRef, payload, { merge: true }).catch(() => {});
 
         // Messages listener
         const msgsRef = collection(db, "conversations", orderId, "messages");

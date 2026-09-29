@@ -3,7 +3,10 @@ import {
     doc,
     getDoc,
     getDocs,
+    query,
+    where,
     updateDoc,
+    addDoc,
     serverTimestamp,
 } from "firebase/firestore";
 import { httpsCallable } from "firebase/functions";
@@ -23,7 +26,9 @@ const CERTIFICATES_COLLECTION = "certificates";
  */
 export const getAllCourses = async (): Promise<CourseDocument[]> => {
     try {
-        const snap = await getDocs(collection(db, COURSES_COLLECTION));
+        const snap = await getDocs(
+            query(collection(db, COURSES_COLLECTION), where("status", "==", "published"))
+        );
         const courses: CourseDocument[] = [];
 
         snap.forEach((doc) => {
@@ -228,6 +233,20 @@ export const updateCourseLessonProgress = async (
 };
 
 /**
+ * Ask the backend whether an in-video checkpoint answer is correct — the
+ * answer key never ships to the client, so this is the only way to know.
+ */
+export const checkInVideoAnswer = async (
+    courseId: string,
+    questionId: string,
+    selectedOptionIndex: number
+): Promise<{ isCorrect: boolean; correctOptionIndex: number }> => {
+    const checkFn = httpsCallable(functions, "checkInVideoAnswer");
+    const res: any = await checkFn({ courseId, questionId, selectedOptionIndex });
+    return res.data;
+};
+
+/**
  * Save user's answer to an in-video question
  */
 export const recordInVideoAnswer = async (
@@ -299,6 +318,85 @@ export const submitExamAnswers = async (
         console.error("Error submitting exam:", error);
         throw error;
     }
+};
+
+/**
+ * Dispute a hand-graded exam result
+ */
+export const flagExamDispute = async (
+    enrollmentId: string,
+    reason: string,
+    category: string = "other",
+    disputedQuestionIds: string[] = [],
+    extraData?: {
+        providerId?: string;
+        courseTitle?: string;
+        userName?: string;
+    }
+): Promise<{ success: boolean; message: string }> => {
+    let cfSucceeded = false;
+    try {
+        const disputeFn = httpsCallable(functions, "flagExamGradeDispute");
+        await disputeFn({ enrollmentId, reason, category, disputedQuestionIds });
+        cfSucceeded = true;
+    } catch (error) {
+        console.warn("Cloud Function flagExamGradeDispute failed, using direct Firestore fallback:", error);
+    }
+
+    try {
+        const enrollmentRef = doc(db, ENROLLMENTS_COLLECTION, enrollmentId);
+
+        // Fallback update if CF failed
+        if (!cfSucceeded) {
+            await updateDoc(enrollmentRef, {
+                disputeStatus: "open",
+                disputeCategory: category,
+                disputeReason: reason.trim(),
+                disputedQuestionIds: disputedQuestionIds,
+                disputedAt: serverTimestamp(),
+                updatedAt: serverTimestamp(),
+            });
+        }
+
+        // Determine provider ID and metadata to notify instructor
+        let targetProviderId = extraData?.providerId;
+        let targetCourseTitle = extraData?.courseTitle || "Course";
+        let targetUserName = extraData?.userName || "A student";
+
+        if (!targetProviderId) {
+            const enSnap = await getDoc(enrollmentRef);
+            if (enSnap.exists()) {
+                const enData = enSnap.data();
+                targetProviderId = enData?.providerId;
+                targetCourseTitle = enData?.courseTitle || targetCourseTitle;
+                targetUserName = enData?.userName || targetUserName;
+                if (!targetProviderId && enData?.courseId) {
+                    const cSnap = await getDoc(doc(db, COURSES_COLLECTION, enData.courseId));
+                    if (cSnap.exists()) {
+                        targetProviderId = cSnap.data()?.providerId;
+                        targetCourseTitle = cSnap.data()?.title || targetCourseTitle;
+                    }
+                }
+            }
+        }
+
+        // Deliver instant in-app notification to the instructor
+        if (targetProviderId) {
+            await addDoc(collection(db, "users", targetProviderId, "notifications"), {
+                title: "⚠️ Exam Grade Disputed",
+                body: `${targetUserName} has disputed their exam grade in "${targetCourseTitle}". Review candidate answers and marking scheme.`,
+                category: "system",
+                type: "exam_dispute_flagged",
+                link: `/bookings/grade-candidate?enrollmentId=${enrollmentId}`,
+                read: false,
+                createdAt: serverTimestamp(),
+            });
+        }
+    } catch (fsErr) {
+        console.error("Direct Firestore dispute notification error:", fsErr);
+    }
+
+    return { success: true, message: "Dispute submitted successfully" };
 };
 
 /**

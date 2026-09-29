@@ -1,17 +1,20 @@
-import { BrowserRouter as Router, Navigate, Outlet, Route, Routes, useNavigate } from "react-router-dom";
+import { BrowserRouter as Router, Outlet, Route, Routes, useNavigate } from "react-router-dom";
 import {
     Bell,
     ShieldCheck,
     ShieldAlert,
     LogOut,
     Settings as SettingsIcon,
-    BriefcaseBusiness
+    BriefcaseBusiness,
+    MessageSquare
 } from "lucide-react";
 import {SignInPage} from "@/pages/auth/sign-in.tsx";
 import SignUpPage from "@/pages/auth/sign-up.tsx";
 import ForgotPasswordPage from "@/pages/auth/forgot-password.tsx";
 import './App.css'
-import { Toaster, toast } from "sonner";
+import { Toaster, toast } from "@/components/ui/sonner.tsx";
+import { NetworkStatusBar } from "@/components/network/network-status-bar.tsx";
+import ProviderNotFoundPage from "@/pages/not-found/not-found.tsx";
 import { BrandLoader } from "@/components/auth/BrandLoader.tsx";
 import { SidebarProvider, useSidebar } from "@/components/ui/sidebar.tsx";
 import { AppSidebar } from "@/components/ui/app-sidebar.tsx";
@@ -68,7 +71,6 @@ import { EventCreationProvider } from "@/context/event-creation-context.tsx";
 import EditEventPage from "@/pages/events/edit-event1.tsx";
 import EditEventPage2 from "@/pages/events/edit-event2.tsx";
 import EditEventPage3 from "@/pages/events/edit-event3.tsx";
-import EditConsultation from "@/pages/field-expert/edit-consultation.tsx";
 import WalletPage from "@/pages/wallet/wallet.tsx";
 import MoveFundsPage from "@/pages/wallet/move-funds.tsx";
 import WithdrawFundsPage from "@/pages/wallet/withdraw-funds.tsx";
@@ -80,10 +82,11 @@ import ProtectedRoute from "@/components/protected-route.tsx";
 import PublicRoute from "@/components/public-route.tsx";
 import {requestNotificationPermission , listenToForegroundMessages} from "@/services/fcmServices.ts";
 import { useProviderBadges } from "@/hooks/use-provider-badges.tsx";
+import { NotificationDrawer } from "@/components/notifications/notification-drawer.tsx";
 import { CallProvider } from "@/context/call-context.tsx";
 function DashboardHeader() {
     const { user, signOut } = useAuth();
-    const { notificationsCount } = useProviderBadges();
+    const { messagesCount, notificationsCount } = useProviderBadges();
     const navigate = useNavigate();
 
     const [walletBalance, setWalletBalance] = useState<number | null>(null);
@@ -225,16 +228,20 @@ function DashboardHeader() {
                         My Bookings
                     </button>
 
-                    {/* Notification Bell */}
+                    {/* Notification Drawer with Bell Trigger */}
+                    <NotificationDrawer />
+
+                    {/* Messages Inbox Quick Action with Live Red Dot */}
                     <button
-                        onClick={() => navigate("/notifications")}
-                        className="relative flex items-center justify-center w-8 h-8 sm:w-9 sm:h-9 rounded-full hover:bg-slate-100 text-gray-700 transition-colors cursor-pointer shrink-0"
-                        aria-label="Notifications"
+                        onClick={() => navigate("/messages")}
+                        className="relative flex items-center justify-center w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-slate-50/90 hover:bg-slate-100 border border-slate-200/90 text-gray-700 transition-all cursor-pointer shadow-2xs hover:scale-105 active:scale-95 shrink-0"
+                        title="Messages"
+                        aria-label="Messages"
                     >
-                        <Bell className="w-4 h-4 sm:w-4.5 sm:h-4.5" />
-                        {notificationsCount > 0 && (
-                            <span className="absolute top-0 right-0 min-w-[16px] sm:min-w-[18px] h-[16px] sm:h-[18px] px-1 rounded-full bg-red-500 text-white text-[9px] sm:text-[10px] font-bold flex items-center justify-center shadow-xs animate-pulse">
-                                {notificationsCount > 9 ? "9+" : notificationsCount}
+                        <MessageSquare className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-gray-700" />
+                        {messagesCount > 0 && (
+                            <span className="absolute -top-1 -right-1 flex items-center justify-center min-w-[16px] sm:min-w-[18px] h-[16px] sm:h-[18px] px-1 text-[9px] sm:text-[10px] font-black rounded-full text-white bg-red-500 animate-pulse shadow-xs">
+                                {messagesCount > 9 ? "9+" : messagesCount}
                             </span>
                         )}
                     </button>
@@ -352,6 +359,7 @@ function App() {
     return (
         <>
             <Toaster />
+            <NetworkStatusBar />
             <Suspense fallback={
                 <div className="flex h-screen justify-center items-center bg-[#FAFAFA]">
                     <BrandLoader size="lg" message="Loading Provider Portal..." />
@@ -412,7 +420,6 @@ function App() {
                             <Route path={'/field-experts/courses'} element={<ServicesCourse />}/>
                             <Route path={'/field-experts/upload-course'} element={<UploadCoursePage />}/>
                             <Route path={'/field-experts/create-consultation'} element={<CreateConsultation />}/>
-                            <Route path={'/field-experts/edit-consultation'} element={<EditConsultation />}/>
                             <Route path={'/field-experts/grade-candidate'} element={<GradeCandidatePage />}/>
 
                         </Route>
@@ -495,8 +502,8 @@ function App() {
 
                         </Route>{/* ← end of protected routes */}
 
-                        {/* Unknown routes → back to sign-in */}
-                        <Route path={'*'} element={<Navigate to="/" replace />} />
+                        {/* 404 Route for unmatched provider workspace destinations */}
+                        <Route path={'*'} element={<ProviderNotFoundPage />} />
                     </Routes>
                 </CallProvider>
             </Router>

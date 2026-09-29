@@ -30,11 +30,9 @@ import {
     FileQuestion,
     ChevronDown,
     ChevronUp,
-    ChevronRight,
-    ShoppingCart
+    ChevronRight
 } from "lucide-react";
 import { toast } from "sonner";
-import { useCart } from "@/context/cart-context";
 import { BrandLoader } from "@/components/auth/BrandLoader";
 import { MiniSpinner } from "@/components/ui/mini-spinner";
 
@@ -47,11 +45,7 @@ function CourseDetailsPage() {
     const [enrollment, setEnrollment] = useState<CourseEnrollment | null>(null);
     const [loading, setLoading] = useState(true);
     const [isCheckingOut, setIsCheckingOut] = useState(false);
-    const [isAddingToCart, setIsAddingToCart] = useState(false);
     const [openModules, setOpenModules] = useState<Record<number, boolean>>({ 0: true });
-
-    const { addToCart, isItemInCart, openCart } = useCart();
-    const isInCart = course ? isItemInCart({ courseId: course.id }) : false;
 
     useEffect(() => {
         if (!id) return;
@@ -101,34 +95,6 @@ function CourseDetailsPage() {
             toast.error(error?.message || "Failed to initialize payment");
         } finally {
             setIsCheckingOut(false);
-        }
-    };
-
-    const handleAddToCart = async () => {
-        if (!user?.uid) {
-            toast.error("Please log in to add courses to your cart");
-            navigate("/sign-in");
-            return;
-        }
-        if (!course) return;
-
-        if (isInCart) {
-            openCart();
-            return;
-        }
-
-        try {
-            setIsAddingToCart(true);
-            await addToCart({
-                type: "course",
-                courseId: course.id,
-                courseTitle: course.title,
-                price: Number(course.price || 0),
-                thumbnailUrl: course.thumbnailUrl || "",
-                instructorName: (course as any).instructorName || (course as any).providerName || "Projob Academy",
-            });
-        } finally {
-            setIsAddingToCart(false);
         }
     };
 
@@ -461,16 +427,6 @@ function CourseDetailsPage() {
                                                 Enroll Now • ₦{Number(course.price || 0).toLocaleString()}
                                             </>
                                         )}
-                                    </Button>
-
-                                    <Button
-                                        variant="outline"
-                                        className="w-full border-amber-300 text-gray-800 hover:bg-amber-50 font-bold py-5 text-sm rounded-xl cursor-pointer"
-                                        onClick={handleAddToCart}
-                                        disabled={isAddingToCart}
-                                    >
-                                        <ShoppingCart className="w-4 h-4 mr-2 text-amber-600" />
-                                        {isInCart ? "In Your Cart • View Desk" : "Add to Cart"}
                                     </Button>
 
                                     <p className="text-center text-[11px] text-gray-500">

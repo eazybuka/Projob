@@ -350,10 +350,21 @@ export function CartDrawer() {
 
                         {courseCartItems.length > 0 && serviceCartItems.length === 0 && (
                             <Button
-                                onClick={handleViewFullCart}
+                                onClick={() => {
+                                    if (courseCartItems.length === 1 && courseCartItems[0].courseId) {
+                                        setIsCartOpen(false);
+                                        navigate(`/courses/${courseCartItems[0].courseId}`);
+                                    } else {
+                                        handleViewFullCart();
+                                    }
+                                }}
                                 className="w-full bg-[#FFDB58] hover:bg-[#ffd13d] text-gray-950 font-black py-2.5 text-xs rounded-xl shadow-xs cursor-pointer flex items-center justify-center gap-2"
                             >
-                                <span>Checkout Courses ({courseCartItems.length})</span>
+                                <span>
+                                    {courseCartItems.length === 1
+                                        ? "Go to Course to Enroll"
+                                        : `Enroll in ${courseCartItems.length} Courses Individually`}
+                                </span>
                                 <ArrowRight className="w-4 h-4" />
                             </Button>
                         )}

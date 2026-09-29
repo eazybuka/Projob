@@ -484,6 +484,11 @@ export function SignInPage() {
         setPendingUser(null);
     };
 
+    const handleSkipPermissions = () => {
+        toast.info("You can enable location and notifications anytime from Settings.");
+        navigate("/bookings", { replace: true });
+    };
+
     return (
         <div className="min-h-screen w-full flex bg-[#FAFAFA]">
             {/* Left Column: Form & Interaction Area */}
@@ -512,6 +517,7 @@ export function SignInPage() {
                             onEnablePermissions={handleEnablePermissions}
                             onContinue={handleContinueAfterPermissions}
                             onCancel={handleCancelPermissions}
+                            onSkip={handleSkipPermissions}
                         />
                     ) : isOtpStep ? (
                         <OtpVerificationScreen

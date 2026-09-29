@@ -1,8 +1,10 @@
-import { Home, LogOut, BriefcaseBusiness, GraduationCap, CalendarDays, Wallet, Book, ReceiptText, Settings, Sparkles, ShoppingCart } from "lucide-react";
+import { Home, LogOut, BriefcaseBusiness, GraduationCap, CalendarDays, Wallet, Book, ReceiptText, Settings, Sparkles, ShoppingCart, MessageSquare, Bell } from "lucide-react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { useState } from "react";
 import { toast } from "sonner";
 import { useCart } from "@/context/cart-context.tsx";
+import { useNotifications } from "@/hooks/use-notifications";
+import { useUserConversations } from "@/hooks/use-user-conversations";
 import {
     Sidebar,
     SidebarContent,
@@ -52,6 +54,16 @@ const items = [
         icon: ReceiptText,
     },
     {
+        title: "Messages",
+        url: "/messages",
+        icon: MessageSquare,
+    },
+    {
+        title: "Notifications",
+        url: "/notifications",
+        icon: Bell,
+    },
+    {
         title: "Cart",
         url: "/cart",
         icon: ShoppingCart,
@@ -73,6 +85,8 @@ export function AppSidebar() {
     const navigate = useNavigate();
     const { user, signOut } = useAuth();
     const { totalActiveCount, hasAcceptedUnpaid } = useCart();
+    const { unreadCount: unreadNotificationsCount } = useNotifications();
+    const { unreadCount: unreadMessagesCount } = useUserConversations();
     const { isMobile, state } = useSidebar();
     const [signingOut, setSigningOut] = useState(false);
 
@@ -140,6 +154,16 @@ export function AppSidebar() {
                                                 {item.title === "Cart" && totalActiveCount > 0 && (
                                                     <span className={`px-1.5 py-0.2 rounded-full text-[10px] font-black text-white group-data-[collapsible=icon]:absolute group-data-[collapsible=icon]:top-1 group-data-[collapsible=icon]:right-1 group-data-[collapsible=icon]:w-2 group-data-[collapsible=icon]:h-2 group-data-[collapsible=icon]:p-0 ${hasAcceptedUnpaid ? "bg-red-500 animate-pulse" : "bg-amber-600"}`}>
                                                         <span className="group-data-[collapsible=icon]:hidden">{totalActiveCount}</span>
+                                                    </span>
+                                                )}
+                                                {item.title === "Notifications" && unreadNotificationsCount > 0 && (
+                                                    <span className="px-1.5 py-0.2 rounded-full text-[10px] font-black text-white bg-red-500 group-data-[collapsible=icon]:absolute group-data-[collapsible=icon]:top-1 group-data-[collapsible=icon]:right-1 group-data-[collapsible=icon]:w-2 group-data-[collapsible=icon]:h-2 group-data-[collapsible=icon]:p-0">
+                                                        <span className="group-data-[collapsible=icon]:hidden">{unreadNotificationsCount > 9 ? "9+" : unreadNotificationsCount}</span>
+                                                    </span>
+                                                )}
+                                                {item.title === "Messages" && unreadMessagesCount > 0 && (
+                                                    <span className="px-1.5 py-0.2 rounded-full text-[10px] font-black text-white bg-red-500 animate-pulse group-data-[collapsible=icon]:absolute group-data-[collapsible=icon]:top-1 group-data-[collapsible=icon]:right-1 group-data-[collapsible=icon]:w-2 group-data-[collapsible=icon]:h-2 group-data-[collapsible=icon]:p-0">
+                                                        <span className="group-data-[collapsible=icon]:hidden">{unreadMessagesCount > 9 ? "9+" : unreadMessagesCount}</span>
                                                     </span>
                                                 )}
                                             </Link>

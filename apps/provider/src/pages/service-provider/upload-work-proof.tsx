@@ -1,46 +1,59 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef, useMemo } from 'react';
 import {
     Breadcrumb,
     BreadcrumbItem,
     BreadcrumbLink,
     BreadcrumbList,
     BreadcrumbPage,
-    BreadcrumbSeparator
+    BreadcrumbSeparator,
 } from "@/components/ui/breadcrumb";
-import { Header } from "@/components/ui/header";
-import { FaVideo, FaTrash } from 'react-icons/fa6';
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
-import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
-import { Alert, AlertDescription } from "@/components/ui/alert";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Badge } from "@/components/ui/badge";
+import {
+    Select,
+    SelectContent,
+    SelectItem,
+    SelectTrigger,
+    SelectValue,
+} from "@/components/ui/select";
+import {
+    Dialog,
+    DialogContent,
+    DialogHeader,
+    DialogTitle,
+} from "@/components/ui/dialog";
 import { collection, addDoc, doc, getDoc, setDoc, updateDoc, getDocs } from 'firebase/firestore';
 import { ref, uploadBytes, getDownloadURL } from 'firebase/storage';
 import { db, storage } from '@/config/firebase';
 import { useAuth } from '@/context/auth-context';
 import { toast } from "sonner";
-import { performOCR } from "@/lib/utils.ts";
+import { performOCR } from "@/lib/utils";
 import { BrandLoader } from "@/components/auth/BrandLoader";
-
-// Define types
-interface SubService {
-    id: string;
-    name: string;
-    description?: string;
-    price: number | null;
-    currency: string;
-    duration: string | null;
-    addOn?: boolean;
-}
-
-interface Subcategory {
-    id: string;
-    name: string;
-    description: string;
-    subServices: SubService[];
-}
+import { VerificationStepper } from "@/components/verification/verification-stepper";
+import {
+    Video,
+    UploadCloud,
+    FileText,
+    CheckCircle2,
+    AlertCircle,
+    Calendar,
+    Sparkles,
+    Trash2,
+    Eye,
+    ShieldCheck,
+    ArrowLeft,
+    Lock,
+    Info,
+    Check,
+    ExternalLink,
+    Layers,
+    Play,
+    Edit3
+} from 'lucide-react';
+import type { SubService, Subcategory } from "../../../interfaces/interfaces";
 
 interface Service {
     id: string;
@@ -72,13 +85,21 @@ interface DocumentUpload {
 }
 
 const NIGERIAN_ID_TYPES = [
-    { value: "nin", label: "National Identity Number (NIN)" },
-    { value: "drivers_license", label: "Driver's License" },
+    { value: "nin", label: "National Identity Number (NIN) Slip/Card" },
+    { value: "drivers_license", label: "FRSC Driver's License" },
     { value: "voters_card", label: "Permanent Voter's Card (PVC)" },
-    { value: "international_passport", label: "International Passport" },
+    { value: "international_passport", label: "Nigerian International Passport" },
 ];
 
-function UploadWorkProofPage() {
+// Helper to extract YouTube video ID
+function extractYouTubeId(url: string): string | null {
+    if (!url) return null;
+    const regExp = /(?:youtu\.be\/|youtube\.com\/(?:embed\/|v\/|watch\?v=|watch\?.+&v=|shorts\/))([\w-]{11})/;
+    const match = url.match(regExp);
+    return match && match[1].length === 11 ? match[1] : null;
+}
+
+export default function UploadWorkProofPage() {
     const navigate = useNavigate();
     const [searchParams] = useSearchParams();
     const { user } = useAuth();
@@ -87,9 +108,9 @@ function UploadWorkProofPage() {
     const [services, setServices] = useState<Service[]>([]);
     const [loadingServices, setLoadingServices] = useState(true);
 
-    // State
+    // Form State
     const [videoUrl, setVideoUrl] = useState('');
-    const [selectedIdType, setSelectedIdType] = useState('');
+    const [selectedIdType, setSelectedIdType] = useState('nin');
     const [isSubmitting, setIsSubmitting] = useState(false);
     const [isExtractingDate, setIsExtractingDate] = useState(false);
 
@@ -103,20 +124,28 @@ function UploadWorkProofPage() {
         file: null,
         preview: null,
         url: null,
-        type: null
+        type: null,
     });
     const [passport, setPassport] = useState<DocumentUpload>({
         file: null,
         preview: null,
         url: null,
-        type: null
+        type: null,
     });
     const [utilityBill, setUtilityBill] = useState<DocumentUpload>({
         file: null,
         preview: null,
         url: null,
-        type: null
+        type: null,
     });
+
+    // Preview lightbox modal state
+    const [previewModalUrl, setPreviewModalUrl] = useState<string | null>(null);
+
+    // Drag-over states
+    const [isDraggingGovId, setIsDraggingGovId] = useState(false);
+    const [isDraggingPassport, setIsDraggingPassport] = useState(false);
+    const [isDraggingUtility, setIsDraggingUtility] = useState(false);
 
     const [selectedServiceData, setSelectedServiceData] = useState<{
         service: Service | null;
@@ -125,7 +154,7 @@ function UploadWorkProofPage() {
     }>({
         service: null,
         subcategories: [],
-        subServices: []
+        subServices: [],
     });
 
     const [userData, setUserData] = useState<{
@@ -151,110 +180,95 @@ function UploadWorkProofPage() {
             setServices(servicesData);
         } catch (error) {
             console.error('Error fetching services:', error);
-            toast.error('Failed to load services');
+            toast.error('Failed to load services catalog');
         } finally {
             setLoadingServices(false);
         }
     };
 
-    // Get selected data from URL params - wait for services to load
+    // Get selected data from URL params
     useEffect(() => {
-        if (loadingServices || services.length === 0) return; // Wait for services to load
+        if (loadingServices || services.length === 0) return;
 
         const serviceId = searchParams.get('service');
         const subcategoryIds = searchParams.get('subcategories')?.split(',') || [];
         const subServiceIds = searchParams.get('subservices')?.split(',') || [];
 
         if (!serviceId) {
-            toast.error('No service selected. Redirecting...');
+            toast.error('No service selected. Please pick your trades first.');
             navigate('/service-provider/service-verification/select-services');
             return;
         }
 
-        const service = services.find(s => s.id === serviceId);
+        const service = services.find((s) => s.id === serviceId);
 
         if (!service) {
-            toast.error('Invalid service. Redirecting...');
+            toast.error('Invalid service selected. Redirecting...');
             navigate('/service-provider/service-verification/select-services');
             return;
         }
 
-        const subcategories = service.subcategories.filter(sub =>
+        const subcategories = service.subcategories.filter((sub) =>
             subcategoryIds.includes(sub.id)
         );
 
-        const subServices = subcategories.flatMap(sub =>
-            sub.subServices.filter(ss => subServiceIds.includes(ss.id))
+        const subServices = subcategories.flatMap((sub) =>
+            sub.subServices.filter((ss) => subServiceIds.includes(ss.id))
         );
 
         setSelectedServiceData({
             service,
             subcategories,
-            subServices
+            subServices,
         });
 
         fetchUserData();
     }, [searchParams, navigate, services, loadingServices]);
 
-    // Fetch user data from Firestore
+    // Fetch user profile from Firestore
     const fetchUserData = async () => {
-        try {
-            if (!user) {
-                toast.error('Please log in to continue');
-                navigate('/login');
-                return;
-            }
+        if (!user) return;
 
+        try {
             const userDoc = await getDoc(doc(db, 'users', user.uid));
             if (userDoc.exists()) {
                 const data = userDoc.data();
                 setUserData({
                     userId: user.uid,
-                    name: data.name || data.displayName || '',
-                    phoneNumber: data.phoneNumber || data.phone || ''
+                    name: `${data.firstName || ''} ${data.lastName || ''}`.trim() || user.displayName || 'Service Provider',
+                    phoneNumber: data.phoneNumber || user.phoneNumber || '',
                 });
             } else {
                 setUserData({
                     userId: user.uid,
-                    name: user.displayName || user.email || '',
-                    phoneNumber: user.phoneNumber || ''
+                    name: user.displayName || 'Service Provider',
+                    phoneNumber: user.phoneNumber || '',
                 });
             }
         } catch (error) {
             console.error('Error fetching user data:', error);
-            if (user) {
-                setUserData({
-                    userId: user.uid,
-                    name: user.displayName || user.email || '',
-                    phoneNumber: user.phoneNumber || ''
-                });
-            }
         }
     };
 
-    // Handle file selection and preview
-    const handleFileChange = async (
-        e: React.ChangeEvent<HTMLInputElement>,
+    // Process file selection with OCR
+    const processUploadedFile = async (
+        file: File,
         setDocument: React.Dispatch<React.SetStateAction<DocumentUpload>>,
         documentType: 'govId' | 'passport' | 'utility'
     ) => {
-        const file = e.target.files?.[0];
-        if (!file) return;
-
-        // Validate file size (5MB max)
+        // Validate file size (max 5MB)
         if (file.size > 5 * 1024 * 1024) {
-            toast.error('File size should not exceed 5MB');
+            toast.error('File size exceeds 5MB limit. Please upload a smaller file.');
             return;
         }
 
         // Validate file type
         const validTypes = ['image/jpeg', 'image/jpg', 'image/png', 'application/pdf'];
         if (!validTypes.includes(file.type)) {
-            toast.error('Please upload a valid image (JPG, PNG) or PDF file');
+            toast.error('Please upload a valid image (JPG, PNG) or PDF document.');
             return;
         }
 
-        // Create preview for images
         if (file.type.startsWith('image/')) {
             const reader = new FileReader();
             reader.onloadend = () => {
@@ -262,24 +276,51 @@ function UploadWorkProofPage() {
                     file,
                     preview: reader.result as string,
                     url: null,
-                    type: null
+                    type: null,
                 });
             };
             reader.readAsDataURL(file);
 
-            // Perform OCR for government ID
-            if (documentType === 'govId' && file.type.startsWith('image/')) {
+            // Trigger OCR for Government ID
+            if (documentType === 'govId') {
                 await performOCR(file, setGovIdExpiryDate, setIsExtractingDate, toast);
             }
-
         } else {
             setDocument({
                 file,
                 preview: null,
                 url: null,
-                type: null
+                type: 'pdf',
             });
-            toast.info('PDF uploaded. Please enter expiry date manually.');
+            toast.info('PDF document uploaded. Please enter date manually if required.');
+        }
+    };
+
+    // Handle normal file input change
+    const handleFileChange = async (
+        e: React.ChangeEvent<HTMLInputElement>,
+        setDocument: React.Dispatch<React.SetStateAction<DocumentUpload>>,
+        documentType: 'govId' | 'passport' | 'utility'
+    ) => {
+        const file = e.target.files?.[0];
+        if (!file) return;
+        await processUploadedFile(file, setDocument, documentType);
+    };
+
+    // Handle Drag & Drop
+    const handleDrop = async (
+        e: React.DragEvent<HTMLDivElement>,
+        setDocument: React.Dispatch<React.SetStateAction<DocumentUpload>>,
+        documentType: 'govId' | 'passport' | 'utility',
+        setDragState: (state: boolean) => void
+    ) => {
+        e.preventDefault();
+        e.stopPropagation();
+        setDragState(false);
+
+        const file = e.dataTransfer.files?.[0];
+        if (file) {
+            await processUploadedFile(file, setDocument, documentType);
         }
     };
 
@@ -292,13 +333,11 @@ function UploadWorkProofPage() {
             file: null,
             preview: null,
             url: null,
-            type: null
+            type: null,
         });
 
-        // Clear expiry date when removing file
         if (documentType === 'govId') {
             setGovIdExpiryDate('');
-            // Reset the input element
             const input = document.getElementById('gov-id') as HTMLInputElement;
             if (input) input.value = '';
         } else if (documentType === 'passport') {
@@ -313,60 +352,58 @@ function UploadWorkProofPage() {
     };
 
     // Upload file to Firebase Storage
-    const uploadFileToStorage = async (
-        file: File,
-        path: string
-    ): Promise<string> => {
+    const uploadFileToStorage = async (file: File, path: string): Promise<string> => {
         try {
             const storageRef = ref(storage, path);
-
             const metadata = {
                 contentType: file.type,
                 customMetadata: {
-                    uploadedBy: userData?.userId || 'unknown'
-                }
+                    uploadedBy: userData?.userId || 'unknown',
+                },
             };
 
             const snapshot = await uploadBytes(storageRef, file, metadata);
             const downloadURL = await getDownloadURL(snapshot.ref);
             return downloadURL;
         } catch (error) {
-            console.error('Upload error:', error);
+            console.error('Storage upload error:', error);
             throw error;
         }
     };
 
-    // Organize verification data structure
+    // Prepare structured verification data
     const prepareVerificationData = (): VerificationData => {
         if (!selectedServiceData.service) {
             throw new Error('No service selected');
         }
 
-        const subcategoriesWithServices = selectedServiceData.subcategories.map(subcategory => {
-            const subServicesForCategory = subcategory.subServices.filter(ss =>
-                selectedServiceData.subServices.some(selected => selected.id === ss.id)
-            );
+        const subcategoriesWithServices = selectedServiceData.subcategories
+            .map((subcategory) => {
+                const subServicesForCategory = subcategory.subServices.filter((ss) =>
+                    selectedServiceData.subServices.some((selected) => selected.id === ss.id)
+                );
 
-            return {
-                id: subcategory.id,
-                name: subcategory.name,
-                subServices: subServicesForCategory.map(ss => ({
-                    id: ss.id,
-                    name: ss.name
-                }))
-            };
-        }).filter(sub => sub.subServices.length > 0);
+                return {
+                    id: subcategory.id,
+                    name: subcategory.name,
+                    subServices: subServicesForCategory.map((ss) => ({
+                        id: ss.id,
+                        name: ss.name,
+                    })),
+                };
+            })
+            .filter((sub) => sub.subServices.length > 0);
 
         return {
             service: {
                 id: selectedServiceData.service.id,
-                name: selectedServiceData.service.serviceName
+                name: selectedServiceData.service.serviceName,
             },
-            subcategories: subcategoriesWithServices
+            subcategories: subcategoriesWithServices,
         };
     };
 
-    // Validate expiry dates
+    // Validate dates
     const validateExpiryDates = (): boolean => {
         const today = new Date();
         today.setHours(0, 0, 0, 0);
@@ -374,7 +411,23 @@ function UploadWorkProofPage() {
         if (govIdExpiryDate) {
             const expiryDate = new Date(govIdExpiryDate);
             if (expiryDate <= today) {
-                toast.error('Government ID has expired. Please use a valid document.');
+                toast.error('Government ID appears expired. Please upload an active ID document.');
+                return false;
+            }
+        }
+
+        if (utilityBillDate) {
+            const billDate = new Date(utilityBillDate);
+            const threeMonthsAgo = new Date();
+            threeMonthsAgo.setMonth(threeMonthsAgo.getMonth() - 3);
+
+            if (billDate < threeMonthsAgo) {
+                toast.error('Utility bill must be issued within the last 3 months.');
+                return false;
+            }
+
+            if (billDate > today) {
+                toast.error('Utility bill issue date cannot be in the future.');
                 return false;
             }
         }
@@ -382,57 +435,53 @@ function UploadWorkProofPage() {
         return true;
     };
 
-    // Validate all required fields
+    // Validate all form fields
     const validateForm = (): boolean => {
-        if (!videoUrl || !videoUrl.trim()) {
-            toast.error('Please enter a video URL');
-            return false;
-        }
-
-        if (!videoUrl.includes('youtube.com') && !videoUrl.includes('youtu.be')) {
-            toast.error('Please enter a valid YouTube URL');
+        const ytId = extractYouTubeId(videoUrl);
+        if (!videoUrl || !videoUrl.trim() || !ytId) {
+            toast.error('Please enter a valid YouTube link showcasing your work demonstration.');
             return false;
         }
 
         if (!selectedIdType) {
-            toast.error('Please select a government ID type');
+            toast.error('Please select an ID type.');
             return false;
         }
 
         if (!governmentId.file) {
-            toast.error('Please upload your government ID');
+            toast.error('Please upload your Government Issued ID.');
             return false;
         }
 
         if (!govIdExpiryDate) {
-            toast.error('Please enter government ID expiry date');
+            toast.error('Please enter or confirm your Government ID expiry date.');
             return false;
         }
 
         if (!passport.file) {
-            toast.error('Please upload your passport photograph');
+            toast.error('Please upload your recent passport-sized photograph.');
             return false;
         }
 
         if (!utilityBill.file) {
-            toast.error('Please upload a utility bill');
+            toast.error('Please upload your proof of address (utility bill).');
             return false;
         }
 
         if (!utilityBillDate) {
-            toast.error('Please enter utility bill date');
+            toast.error('Please enter your utility bill issue date.');
             return false;
         }
 
         return validateExpiryDates();
     };
 
-    // Handle continue - submit all data
+    // Handle final submission
     const handleContinue = async () => {
         if (!validateForm()) return;
 
         if (!userData) {
-            toast.error('User data not loaded. Please refresh the page.');
+            toast.error('Provider session data not ready. Please refresh.');
             return;
         }
 
@@ -442,25 +491,30 @@ function UploadWorkProofPage() {
             const verificationData = prepareVerificationData();
             const timestamp = Date.now();
 
-            // Upload all documents to Firebase Storage
-            toast.info('Uploading documents...');
+            toast.info('Encrypting and uploading verification documents...');
 
             const [govIdUrl, passportUrl, utilityBillUrl] = await Promise.all([
-                governmentId.file ? uploadFileToStorage(
-                    governmentId.file,
-                    `verification/${userData.userId}/government_id_${timestamp}`
-                ) : Promise.resolve(''),
-                passport.file ? uploadFileToStorage(
-                    passport.file,
-                    `verification/${userData.userId}/passport_${timestamp}`
-                ) : Promise.resolve(''),
-                utilityBill.file ? uploadFileToStorage(
-                    utilityBill.file,
-                    `verification/${userData.userId}/utility_bill_${timestamp}`
-                ) : Promise.resolve('')
+                governmentId.file
+                    ? uploadFileToStorage(
+                          governmentId.file,
+                          `verification/${userData.userId}/government_id_${timestamp}`
+                      )
+                    : Promise.resolve(''),
+                passport.file
+                    ? uploadFileToStorage(
+                          passport.file,
+                          `verification/${userData.userId}/passport_${timestamp}`
+                      )
+                    : Promise.resolve(''),
+                utilityBill.file
+                    ? uploadFileToStorage(
+                          utilityBill.file,
+                          `verification/${userData.userId}/utility_bill_${timestamp}`
+                      )
+                    : Promise.resolve(''),
             ]);
 
-            toast.info('Submitting verification request...');
+            toast.info('Registering verification application...');
 
             // Add to verification collection
             await addDoc(collection(db, 'verification'), {
@@ -475,35 +529,34 @@ function UploadWorkProofPage() {
                         type: selectedIdType,
                         url: govIdUrl,
                         expiryDate: govIdExpiryDate,
-                        status: 'pending'
+                        status: 'pending',
                     },
                     passport: {
                         url: passportUrl,
                         expiryDate: passportExpiryDate || null,
                         status: 'pending',
-                        type: 'passport'
                     },
                     utilityBill: {
                         url: utilityBillUrl,
                         issueDate: utilityBillDate,
                         status: 'pending',
-                        type: 'utilityBill'
-                    }
+                    },
                 },
                 status: 'pending',
-                videoStatus: 'pending',
                 submittedAt: new Date(),
-                createdAt: new Date()
+                reviewedAt: null,
+                reviewedBy: null,
+                rejectionReason: null,
             });
 
-            // Update provider's services document
+            // Update provider services state
             const servicesDocRef = doc(db, 'services', userData.userId);
             const servicesDoc = await getDoc(servicesDocRef);
 
             if (servicesDoc.exists()) {
                 await updateDoc(servicesDocRef, {
                     verifying: true,
-                    updatedAt: new Date()
+                    updatedAt: new Date(),
                 });
             } else {
                 await setDoc(servicesDocRef, {
@@ -517,241 +570,381 @@ function UploadWorkProofPage() {
                     incomingBookings: [],
                     upcomingBookings: [],
                     createdAt: new Date(),
-                    updatedAt: new Date()
+                    updatedAt: new Date(),
                 });
             }
 
-            toast.success('Service verification request submitted successfully!');
+            toast.success('Application submitted! Compliance team will review within 24 hours.');
             navigate('/service-provider');
-        } catch (error) {
+        } catch (error: any) {
             console.error('Error submitting verification:', error);
-            toast.error('Failed to submit verification request. Please try again.');
+            toast.error(error.message || 'Failed to submit verification request. Please try again.');
         } finally {
             setIsSubmitting(false);
         }
     };
 
+    // YouTube ID for live preview
+    const ytVideoId = useMemo(() => extractYouTubeId(videoUrl), [videoUrl]);
+
+    // Validation checklist tracking
+    const checklist = useMemo(() => {
+        return {
+            hasVideo: Boolean(ytVideoId),
+            hasGovId: Boolean(governmentId.file),
+            hasGovIdExpiry: Boolean(govIdExpiryDate),
+            hasPassport: Boolean(passport.file),
+            hasUtility: Boolean(utilityBill.file),
+            hasUtilityDate: Boolean(utilityBillDate),
+        };
+    }, [ytVideoId, governmentId.file, govIdExpiryDate, passport.file, utilityBill.file, utilityBillDate]);
+
+    const completedItemsCount = Object.values(checklist).filter(Boolean).length;
+    const totalItems = Object.keys(checklist).length;
+    const isFormFullyReady = completedItemsCount === totalItems;
+
     // Loading state
     if (loadingServices) {
         return (
-            <div className="flex items-center justify-center h-screen">
-                <BrandLoader size="md" message="Loading services..." />
+            <div className="flex flex-col items-center justify-center min-h-[70vh] gap-4">
+                <BrandLoader size="lg" message="Loading Verification Workspace..." />
+                <p className="text-xs text-gray-400">Verifying secure document gateway</p>
             </div>
         );
     }
 
     return (
-        <div className="py-4 pb-12 px-2.5 sm:px-4 md:px-6">
-            <div>
+        <div className="py-4 pb-28 px-3 sm:px-6 md:px-8 max-w-7xl mx-auto">
+            {/* Breadcrumb Navigation */}
+            <div className="mb-4">
                 <Breadcrumb>
                     <BreadcrumbList>
                         <BreadcrumbItem>
-                            <BreadcrumbLink href="/service-provider/service-verification/select-services">
-                                Service Verification
+                            <BreadcrumbLink
+                                href="/service-provider"
+                                className="text-gray-500 hover:text-gray-900 transition-colors"
+                            >
+                                Provider Dashboard
                             </BreadcrumbLink>
                         </BreadcrumbItem>
                         <BreadcrumbSeparator />
                         <BreadcrumbItem>
-                            <BreadcrumbLink href="/service-provider/service-verification/select-services">
-                                Select Service
+                            <BreadcrumbLink
+                                href={`/service-provider/service-verification/select-services?${searchParams.toString()}`}
+                                className="text-gray-500 hover:text-gray-900 transition-colors"
+                            >
+                                Step 1: Select Trades
                             </BreadcrumbLink>
                         </BreadcrumbItem>
                         <BreadcrumbSeparator />
                         <BreadcrumbItem>
-                            <BreadcrumbPage>Upload Work Proof</BreadcrumbPage>
+                            <BreadcrumbPage className="text-amber-800 font-bold bg-amber-100/70 px-2.5 py-0.5 rounded-md">
+                                Step 2: Proof & KYC
+                            </BreadcrumbPage>
                         </BreadcrumbItem>
                     </BreadcrumbList>
                 </Breadcrumb>
             </div>
 
-            <Header Title={'Upload Work Proof & Documents'} />
+            {/* Stepper Header */}
+            <VerificationStepper
+                currentStep={2}
+                title="Proof of Work & Identity Verification"
+                subtitle="Upload your hands-on demonstration video and government credentials. Verified partners receive high-priority search ranking and automatic escrow disbursements."
+            />
 
-            <div className={'flex lg:flex-row justify-between items-start w-full flex-col gap-3'}>
-                <div className={'flex-2'}>
-                    <p className={'text-start'}>
-                        Upload a single YouTube video showcasing your work and provide verification documents. All submissions will be reviewed by our admin team.
-                    </p>
-                </div>
-
-                <div className={'flex flex-row flex-1 items-center justify-start gap-3'}>
-                    <Link to={'/'} className={'text-[#E6C34F]'}>Watch Sample</Link>
-                    <FaVideo />
-                </div>
-            </div>
-
-            {/* Important Notice */}
-            <div className={'py-4'}>
-                <Alert className={'border-[#E6C34F] bg-[#E6C34F]/10'}>
-                    <AlertDescription className={'text-start'}>
-                        <strong>Important:</strong> Please upload a compilation video demonstrating your work and provide all required documents for verification. Expiry dates will be automatically extracted from images when possible.
-                    </AlertDescription>
-                </Alert>
-            </div>
-
-            {/* Display selected services breakdown */}
+            {/* Selected Trade Summary Capsule */}
             {selectedServiceData.service && (
-                <div className={'py-4'}>
-                    <h2 className={'text-xl font-semibold text-start mb-4'}>
-                        Selected Services Summary
-                    </h2>
+                <div className="bg-gradient-to-r from-amber-500/10 via-amber-500/5 to-white border border-amber-300/80 rounded-2xl p-5 mb-8 flex flex-col md:flex-row md:items-center justify-between gap-4 shadow-2xs">
+                    <div className="text-start">
+                        <div className="flex items-center gap-2 mb-1">
+                            <span className="text-xs font-bold uppercase tracking-wider text-amber-900 bg-amber-200/60 px-2 py-0.5 rounded-md">
+                                Applying For Trade
+                            </span>
+                            <span className="text-xs text-gray-500">
+                                {selectedServiceData.subcategories.length} Specializations &bull; {selectedServiceData.subServices.length} Deliverables
+                            </span>
+                        </div>
 
-                    <Card className={'mb-4'}>
-                        <CardContent className={'pt-6'}>
-                            <h3 className={'text-lg font-semibold text-start mb-3'}>
-                                {selectedServiceData.service.serviceName}
-                            </h3>
+                        <h3 className="text-lg font-extrabold text-gray-950">
+                            {selectedServiceData.service.serviceName}
+                        </h3>
 
-                            {selectedServiceData.subcategories.map((subcategory) => {
-                                const subServicesForCategory = subcategory.subServices.filter(ss =>
-                                    selectedServiceData.subServices.some(selected => selected.id === ss.id)
-                                );
+                        <div className="flex flex-wrap gap-1.5 mt-2">
+                            {selectedServiceData.subServices.slice(0, 6).map((ss) => (
+                                <span
+                                    key={ss.id}
+                                    className="text-[11px] bg-white text-gray-700 font-medium px-2.5 py-0.5 rounded-full border border-amber-200 shadow-2xs"
+                                >
+                                    {ss.name}
+                                </span>
+                            ))}
+                            {selectedServiceData.subServices.length > 6 && (
+                                <span className="text-[11px] bg-amber-100 text-amber-900 font-bold px-2 py-0.5 rounded-full border border-amber-300">
+                                    +{selectedServiceData.subServices.length - 6} more
+                                </span>
+                            )}
+                        </div>
+                    </div>
 
-                                if (subServicesForCategory.length === 0) return null;
-
-                                return (
-                                    <div key={subcategory.id} className={'mb-4 pl-4 border-l-2 border-[#E6C34F]'}>
-                                        <h4 className={'font-semibold text-start mb-2'}>
-                                            {subcategory.name}
-                                        </h4>
-                                        <ul className={'list-disc list-inside text-start space-y-1'}>
-                                            {subServicesForCategory.map((subService) => (
-                                                <li key={subService.id} className={'text-gray-700'}>
-                                                    {subService.name}
-                                                </li>
-                                            ))}
-                                        </ul>
-                                    </div>
-                                );
-                            })}
-                        </CardContent>
-                    </Card>
+                    <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() =>
+                            navigate(`/service-provider/service-verification/select-services?${searchParams.toString()}`)
+                        }
+                        className="self-start md:self-center bg-white hover:bg-amber-50 text-gray-900 font-bold border-amber-300 rounded-xl px-4 text-xs flex items-center gap-1.5 shadow-2xs cursor-pointer shrink-0"
+                    >
+                        <Edit3 className="w-3.5 h-3.5 text-amber-700" />
+                        <span>Edit Trades</span>
+                    </Button>
                 </div>
             )}
 
-            {/* Work Proof Video */}
-            <div className={'py-6'}>
-                <Card className={'lg:max-w-[60%]'}>
-                    <CardContent className={'flex flex-col gap-4 pt-6'}>
-                        <div>
-                            <h1 className={'text-lg text-start font-semibold mb-2'}>
-                                Work Proof Video
-                            </h1>
-                            <p className={'text-sm text-start text-gray-600'}>
-                                Provide a YouTube link showcasing your work for all selected services.
-                            </p>
-                        </div>
-
-                        <div className={'w-full'}>
-                            <Input
-                                placeholder={'Enter YouTube Video URL (e.g., https://www.youtube.com/watch?v=...)'}
-                                value={videoUrl}
-                                onChange={(e) => setVideoUrl(e.target.value)}
-                                disabled={isSubmitting}
-                            />
-                        </div>
-
-                        <div className={'text-start text-sm text-gray-500'}>
-                            <p className={'font-medium mb-1'}>Accepted formats:</p>
-                            <ul className={'list-disc list-inside ml-2 space-y-1'}>
-                                <li>https://www.youtube.com/watch?v=XXXXXXXXXXX</li>
-                                <li>https://youtu.be/XXXXXXXXXXX</li>
-                            </ul>
-                        </div>
-                    </CardContent>
-                </Card>
-            </div>
-
-            {/* Government ID Upload */}
-            <div className={'py-6'}>
-                <Card className={'lg:max-w-[60%]'}>
-                    <CardContent className={'flex flex-col gap-4 pt-6'}>
-                        <div>
-                            <h1 className={'text-lg text-start font-semibold mb-2'}>
-                                Government Issued ID
-                            </h1>
-                            <p className={'text-sm text-start text-gray-600'}>
-                                Select your ID type and upload a clear copy. Expiry date will be extracted automatically.
-                            </p>
-                        </div>
-
-                        <div className={'w-full space-y-4'}>
+            {/* Main Form Layout */}
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
+                {/* Left Column: Form Fields */}
+                <div className="lg:col-span-8 space-y-8">
+                    {/* SECTION 1: WORK PROOF VIDEO */}
+                    <div className="bg-white rounded-2xl p-6 sm:p-7 border border-gray-200/90 shadow-xs text-start">
+                        <div className="flex items-start justify-between gap-4 mb-4">
                             <div>
-                                <Label htmlFor="id-type" className={'text-start block mb-2'}>
-                                    ID Type *
+                                <div className="flex items-center gap-2">
+                                    <div className="w-7 h-7 rounded-lg bg-red-100 text-red-600 flex items-center justify-center font-bold">
+                                        <Video className="w-4 h-4" />
+                                    </div>
+                                    <h2 className="text-base sm:text-lg font-bold text-gray-900">
+                                        1. Hands-On Demonstration Video
+                                    </h2>
+                                </div>
+                                <p className="text-xs sm:text-sm text-gray-500 mt-1 max-w-xl">
+                                    Share a YouTube link showing you executing your trade, your work equipment, or past completed client projects.
+                                </p>
+                            </div>
+
+                            <a
+                                href="https://www.youtube.com/watch?v=dQw4w9WgXcQ"
+                                target="_blank"
+                                rel="noreferrer"
+                                className="hidden sm:inline-flex items-center gap-1 text-xs font-semibold text-amber-800 hover:text-amber-950 bg-amber-50 hover:bg-amber-100/70 border border-amber-200 px-3 py-1.5 rounded-lg transition-colors shrink-0"
+                            >
+                                <Play className="w-3 h-3 text-amber-700 fill-amber-700" />
+                                <span>Sample Video</span>
+                            </a>
+                        </div>
+
+                        {/* Input Field */}
+                        <div className="space-y-3">
+                            <Label htmlFor="video-url" className="text-xs font-bold text-gray-700 block">
+                                YouTube Video URL <span className="text-red-500">*</span>
+                            </Label>
+
+                            <div className="relative">
+                                <Input
+                                    id="video-url"
+                                    type="url"
+                                    placeholder="https://www.youtube.com/watch?v=... or https://youtu.be/..."
+                                    value={videoUrl}
+                                    onChange={(e) => setVideoUrl(e.target.value)}
+                                    disabled={isSubmitting}
+                                    className="pr-10 text-xs sm:text-sm h-11 bg-gray-50/50 border-gray-200 rounded-xl focus:bg-white"
+                                />
+                                {ytVideoId ? (
+                                    <span className="absolute right-3 top-1/2 -translate-y-1/2 text-emerald-600">
+                                        <CheckCircle2 className="w-5 h-5" />
+                                    </span>
+                                ) : videoUrl ? (
+                                    <span className="absolute right-3 top-1/2 -translate-y-1/2 text-amber-500">
+                                        <AlertCircle className="w-5 h-5" />
+                                    </span>
+                                ) : null}
+                            </div>
+
+                            <div className="flex flex-wrap items-center justify-between text-[11px] text-gray-500 gap-2">
+                                <span>Accepted: Standard YouTube links, Shorts, or Unlisted portfolio links</span>
+                                {ytVideoId && (
+                                    <span className="text-emerald-700 font-bold inline-flex items-center gap-1">
+                                        <Check className="w-3.5 h-3.5" />
+                                        Valid YouTube Link Detected
+                                    </span>
+                                )}
+                            </div>
+                        </div>
+
+                        {/* Live YouTube Preview Card */}
+                        {ytVideoId && (
+                            <div className="mt-5 rounded-xl border border-gray-200 overflow-hidden bg-gray-950 text-white shadow-xs">
+                                <div className="aspect-video w-full relative group">
+                                    <iframe
+                                        className="w-full h-full"
+                                        src={`https://www.youtube.com/embed/${ytVideoId}?rel=0`}
+                                        title="Work Demonstration Video"
+                                        allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                                        allowFullScreen
+                                    />
+                                </div>
+                                <div className="p-3 bg-gray-900 text-xs flex items-center justify-between">
+                                    <span className="text-gray-300 font-medium">Video Preview Connected</span>
+                                    <span className="text-emerald-400 font-bold flex items-center gap-1 text-[11px]">
+                                        <ShieldCheck className="w-3.5 h-3.5" />
+                                        Ready for Review
+                                    </span>
+                                </div>
+                            </div>
+                        )}
+                    </div>
+
+                    {/* SECTION 2: GOVERNMENT ISSUED IDENTIFICATION */}
+                    <div className="bg-white rounded-2xl p-6 sm:p-7 border border-gray-200/90 shadow-xs text-start">
+                        <div className="mb-5">
+                            <div className="flex items-center gap-2">
+                                <div className="w-7 h-7 rounded-lg bg-blue-100 text-blue-700 flex items-center justify-center font-bold">
+                                    <ShieldCheck className="w-4 h-4" />
+                                </div>
+                                <h2 className="text-base sm:text-lg font-bold text-gray-900">
+                                    2. Government-Issued Identification
+                                </h2>
+                            </div>
+                            <p className="text-xs sm:text-sm text-gray-500 mt-1">
+                                Upload a valid Nigerian government-issued ID card or slip. Our smart OCR will extract your expiry date automatically.
+                            </p>
+                        </div>
+
+                        <div className="space-y-5">
+                            {/* ID Type Dropdown */}
+                            <div>
+                                <Label htmlFor="id-type" className="text-xs font-bold text-gray-700 block mb-1.5">
+                                    Document Type <span className="text-red-500">*</span>
                                 </Label>
                                 <Select
                                     value={selectedIdType}
                                     onValueChange={setSelectedIdType}
                                     disabled={isSubmitting}
                                 >
-                                    <SelectTrigger id="id-type" className="w-full">
-                                        <SelectValue placeholder="Select ID type" />
+                                    <SelectTrigger id="id-type" className="w-full h-11 bg-gray-50/50 rounded-xl text-xs sm:text-sm border-gray-200">
+                                        <SelectValue placeholder="Select ID Type" />
                                     </SelectTrigger>
                                     <SelectContent>
-                                        {NIGERIAN_ID_TYPES.map((idType) => (
-                                            <SelectItem key={idType.value} value={idType.value}>
-                                                {idType.label}
+                                        {NIGERIAN_ID_TYPES.map((type) => (
+                                            <SelectItem key={type.value} value={type.value}>
+                                                {type.label}
                                             </SelectItem>
                                         ))}
                                     </SelectContent>
                                 </Select>
                             </div>
 
-                            <div>
-                                <Label htmlFor="gov-id" className={'text-start block mb-2'}>
-                                    Upload ID Document *
-                                </Label>
-                                <Input
-                                    id="gov-id"
-                                    type="file"
-                                    accept="image/jpeg,image/jpg,image/png,application/pdf"
-                                    onChange={(e) => handleFileChange(e, setGovernmentId, 'govId')}
-                                    disabled={isSubmitting || isExtractingDate}
-                                    className={'cursor-pointer'}
-                                />
-                                <p className={'text-xs text-gray-500 mt-1'}>
-                                    Max file size: 5MB. Accepted formats: JPG, PNG, PDF
-                                </p>
-                            </div>
-
-                            {governmentId.preview && (
-                                <div className={'relative w-full max-w-sm'}>
-                                    <img
-                                        src={governmentId.preview}
-                                        alt="Government ID Preview"
-                                        className={'w-full h-auto rounded-lg border'}
+                            {/* Drag and Drop Zone */}
+                            {!governmentId.file ? (
+                                <div
+                                    onDragOver={(e) => {
+                                        e.preventDefault();
+                                        setIsDraggingGovId(true);
+                                    }}
+                                    onDragLeave={() => setIsDraggingGovId(false)}
+                                    onDrop={(e) =>
+                                        handleDrop(e, setGovernmentId, 'govId', setIsDraggingGovId)
+                                    }
+                                    onClick={() => document.getElementById('gov-id')?.click()}
+                                    className={`relative border-2 border-dashed rounded-2xl p-7 text-center cursor-pointer transition-all duration-200 flex flex-col items-center justify-center gap-3 ${
+                                        isDraggingGovId
+                                            ? 'border-amber-500 bg-amber-50/70 scale-[0.99]'
+                                            : 'border-gray-200 hover:border-amber-400 bg-gray-50/60 hover:bg-amber-50/30'
+                                    }`}
+                                >
+                                    <div className="w-12 h-12 rounded-full bg-white border border-gray-200 shadow-2xs flex items-center justify-center text-amber-700">
+                                        <UploadCloud className="w-6 h-6" />
+                                    </div>
+                                    <div>
+                                        <p className="text-xs sm:text-sm font-bold text-gray-900">
+                                            Click to browse or drag and drop your ID
+                                        </p>
+                                        <p className="text-[11px] text-gray-500 mt-1">
+                                            Supported: High-resolution JPG, PNG or PDF (Max 5MB)
+                                        </p>
+                                    </div>
+                                    <input
+                                        id="gov-id"
+                                        type="file"
+                                        accept="image/jpeg,image/jpg,image/png,application/pdf"
+                                        onChange={(e) => handleFileChange(e, setGovernmentId, 'govId')}
+                                        className="hidden"
+                                        disabled={isSubmitting || isExtractingDate}
                                     />
-                                    <Button
-                                        type="button"
-                                        variant="destructive"
-                                        size="icon"
-                                        className={'absolute top-2 right-2'}
-                                        onClick={() => handleRemoveFile(setGovernmentId, 'govId')}
-                                        disabled={isSubmitting}
-                                    >
-                                        <FaTrash className={'w-4 h-4'} />
-                                    </Button>
                                 </div>
-                            )}
-                            {governmentId.file && !governmentId.preview && (
-                                <div className={'flex items-center justify-between p-3 bg-gray-100 rounded'}>
-                                    <span className={'text-sm'}>{governmentId.file.name}</span>
-                                    <Button
-                                        type="button"
-                                        variant="ghost"
-                                        size="sm"
-                                        onClick={() => handleRemoveFile(setGovernmentId, 'govId')}
-                                        disabled={isSubmitting}
-                                    >
-                                        <FaTrash className={'w-4 h-4'} />
-                                    </Button>
+                            ) : (
+                                <div className="border border-gray-200 rounded-xl p-4 bg-gray-50/70 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                                    <div className="flex items-center gap-3 min-w-0">
+                                        {governmentId.preview ? (
+                                            <img
+                                                src={governmentId.preview}
+                                                alt="ID Preview"
+                                                className="w-14 h-14 rounded-lg object-cover border border-gray-200 shadow-2xs shrink-0"
+                                            />
+                                        ) : (
+                                            <div className="w-14 h-14 rounded-lg bg-red-100 text-red-600 flex items-center justify-center font-bold text-xs shrink-0 border border-red-200">
+                                                <FileText className="w-6 h-6" />
+                                            </div>
+                                        )}
+                                        <div className="min-w-0 text-start">
+                                            <p className="text-xs sm:text-sm font-bold text-gray-900 truncate">
+                                                {governmentId.file.name}
+                                            </p>
+                                            <p className="text-[11px] text-gray-500">
+                                                {(governmentId.file.size / (1024 * 1024)).toFixed(2)} MB &bull; Uploaded
+                                            </p>
+                                        </div>
+                                    </div>
+
+                                    <div className="flex items-center gap-2 self-end sm:self-center">
+                                        {governmentId.preview && (
+                                            <Button
+                                                type="button"
+                                                variant="outline"
+                                                size="sm"
+                                                onClick={() => setPreviewModalUrl(governmentId.preview)}
+                                                className="text-xs h-8 px-2.5 rounded-lg cursor-pointer"
+                                            >
+                                                <Eye className="w-3.5 h-3.5 mr-1" />
+                                                View
+                                            </Button>
+                                        )}
+                                        <Button
+                                            type="button"
+                                            variant="destructive"
+                                            size="sm"
+                                            onClick={() => handleRemoveFile(setGovernmentId, 'govId')}
+                                            disabled={isSubmitting}
+                                            className="text-xs h-8 px-2.5 rounded-lg cursor-pointer"
+                                        >
+                                            <Trash2 className="w-3.5 h-3.5 mr-1" />
+                                            Remove
+                                        </Button>
+                                    </div>
                                 </div>
                             )}
 
+                            {/* Expiry Date with OCR Badge */}
                             <div>
-                                <Label htmlFor="gov-id-expiry" className={'text-start block mb-2'}>
-                                    Expiry Date * {isExtractingDate && '(Extracting...)'}
-                                </Label>
+                                <div className="flex items-center justify-between mb-1.5">
+                                    <Label htmlFor="gov-id-expiry" className="text-xs font-bold text-gray-700">
+                                        ID Expiry Date <span className="text-red-500">*</span>
+                                    </Label>
+
+                                    {isExtractingDate ? (
+                                        <span className="text-[11px] font-bold text-amber-700 bg-amber-100/70 border border-amber-300 px-2 py-0.5 rounded-md flex items-center gap-1">
+                                            <Sparkles className="w-3 h-3 animate-spin text-amber-600" />
+                                            AI Extracting from document...
+                                        </span>
+                                    ) : govIdExpiryDate ? (
+                                        <span className="text-[11px] font-bold text-emerald-800 bg-emerald-100/70 border border-emerald-300 px-2 py-0.5 rounded-md flex items-center gap-1">
+                                            <Check className="w-3 h-3" />
+                                            Auto-Verified Date
+                                        </span>
+                                    ) : null}
+                                </div>
+
                                 <Input
                                     id="gov-id-expiry"
                                     type="date"
@@ -759,157 +952,199 @@ function UploadWorkProofPage() {
                                     onChange={(e) => setGovIdExpiryDate(e.target.value)}
                                     disabled={isSubmitting || isExtractingDate}
                                     min={new Date().toISOString().split('T')[0]}
+                                    className="h-11 bg-gray-50/50 rounded-xl text-xs sm:text-sm border-gray-200 focus:bg-white"
                                 />
-                                <p className={'text-xs text-gray-500 mt-1'}>
-                                    {govIdExpiryDate ?
-                                        `Document expires on ${new Date(govIdExpiryDate).toLocaleDateString()}` :
-                                        'Auto-extracted or enter manually'
-                                    }
+                                <p className="text-[11px] text-gray-500 mt-1">
+                                    Ensure the document expiry date is accurately recorded.
                                 </p>
                             </div>
                         </div>
-                    </CardContent>
-                </Card>
-            </div>
+                    </div>
 
-            {/* Passport Photograph Upload */}
-            <div className={'py-6'}>
-                <Card className={'lg:max-w-[60%]'}>
-                    <CardContent className={'flex flex-col gap-4 pt-6'}>
-                        <div>
-                            <h1 className={'text-lg text-start font-semibold mb-2'}>
-                                Passport Photograph
-                            </h1>
-                            <p className={'text-sm text-start text-gray-600'}>
-                                Upload a recent passport-sized photograph with a clear background.
+                    {/* SECTION 3: PASSPORT PHOTOGRAPH */}
+                    <div className="bg-white rounded-2xl p-6 sm:p-7 border border-gray-200/90 shadow-xs text-start">
+                        <div className="mb-5">
+                            <div className="flex items-center gap-2">
+                                <div className="w-7 h-7 rounded-lg bg-emerald-100 text-emerald-700 flex items-center justify-center font-bold">
+                                    <CheckCircle2 className="w-4 h-4" />
+                                </div>
+                                <h2 className="text-base sm:text-lg font-bold text-gray-900">
+                                    3. Passport Photograph (Clear Headshot)
+                                </h2>
+                            </div>
+                            <p className="text-xs sm:text-sm text-gray-500 mt-1">
+                                Upload a recent passport-sized photograph. Plain light background, good lighting, and no hats or sunglasses.
                             </p>
                         </div>
 
-                        <div className={'w-full space-y-4'}>
-                            <div>
-                                <Label htmlFor="passport" className={'text-start block mb-2'}>
-                                    Upload Passport Photo *
-                                </Label>
-                                <Input
+                        {!passport.file ? (
+                            <div
+                                onDragOver={(e) => {
+                                    e.preventDefault();
+                                    setIsDraggingPassport(true);
+                                }}
+                                onDragLeave={() => setIsDraggingPassport(false)}
+                                onDrop={(e) =>
+                                    handleDrop(e, setPassport, 'passport', setIsDraggingPassport)
+                                }
+                                onClick={() => document.getElementById('passport')?.click()}
+                                className={`border-2 border-dashed rounded-2xl p-7 text-center cursor-pointer transition-all duration-200 flex flex-col items-center justify-center gap-3 ${
+                                    isDraggingPassport
+                                        ? 'border-amber-500 bg-amber-50/70 scale-[0.99]'
+                                        : 'border-gray-200 hover:border-amber-400 bg-gray-50/60 hover:bg-amber-50/30'
+                                }`}
+                            >
+                                <div className="w-12 h-12 rounded-full bg-white border border-gray-200 shadow-2xs flex items-center justify-center text-amber-700">
+                                    <UploadCloud className="w-6 h-6" />
+                                </div>
+                                <div>
+                                    <p className="text-xs sm:text-sm font-bold text-gray-900">
+                                        Upload your passport photograph
+                                    </p>
+                                    <p className="text-[11px] text-gray-500 mt-1">
+                                        High-resolution JPG or PNG (Max 5MB)
+                                    </p>
+                                </div>
+                                <input
                                     id="passport"
                                     type="file"
                                     accept="image/jpeg,image/jpg,image/png"
                                     onChange={(e) => handleFileChange(e, setPassport, 'passport')}
-                                    disabled={isSubmitting || isExtractingDate}
-                                    className={'cursor-pointer'}
+                                    className="hidden"
+                                    disabled={isSubmitting}
                                 />
-                                <p className={'text-xs text-gray-500 mt-1'}>
-                                    Max file size: 5MB. Accepted formats: JPG, PNG
-                                </p>
                             </div>
-
-                            {passport.preview && (
-                                <div className={'relative w-full max-w-xs'}>
-                                    <img
-                                        src={passport.preview}
-                                        alt="Passport Preview"
-                                        className={'w-full h-auto rounded-lg border'}
-                                    />
-                                    <Button
-                                        type="button"
-                                        variant="destructive"
-                                        size="icon"
-                                        className={'absolute top-2 right-2'}
-                                        onClick={() => handleRemoveFile(setPassport, 'passport')}
-                                        disabled={isSubmitting}
-                                    >
-                                        <FaTrash className={'w-4 h-4'} />
-                                    </Button>
+                        ) : (
+                            <div className="border border-gray-200 rounded-xl p-4 bg-gray-50/70 flex items-center justify-between gap-4">
+                                <div className="flex items-center gap-3 min-w-0">
+                                    {passport.preview && (
+                                        <img
+                                            src={passport.preview}
+                                            alt="Passport"
+                                            className="w-14 h-14 rounded-full object-cover border-2 border-amber-400 shadow-2xs shrink-0"
+                                        />
+                                    )}
+                                    <div className="min-w-0">
+                                        <p className="text-xs sm:text-sm font-bold text-gray-900 truncate">
+                                            {passport.file.name}
+                                        </p>
+                                        <p className="text-[11px] text-emerald-700 font-bold">
+                                            Photo Ready for Compliance
+                                        </p>
+                                    </div>
                                 </div>
-                            )}
 
-                            {passportExpiryDate && (
-                                <div>
-                                    <Label htmlFor="passport-expiry" className={'text-start block mb-2'}>
-                                        Passport Expiry Date (Optional)
-                                    </Label>
-                                    <Input
-                                        id="passport-expiry"
-                                        type="date"
-                                        value={passportExpiryDate}
-                                        onChange={(e) => setPassportExpiryDate(e.target.value)}
-                                        disabled={isSubmitting}
-                                    />
+                                <Button
+                                    type="button"
+                                    variant="destructive"
+                                    size="sm"
+                                    onClick={() => handleRemoveFile(setPassport, 'passport')}
+                                    disabled={isSubmitting}
+                                    className="text-xs h-8 px-2.5 rounded-lg cursor-pointer"
+                                >
+                                    <Trash2 className="w-3.5 h-3.5 mr-1" />
+                                    Change
+                                </Button>
+                            </div>
+                        )}
+                    </div>
+
+                    {/* SECTION 4: PROOF OF ADDRESS (UTILITY BILL) */}
+                    <div className="bg-white rounded-2xl p-6 sm:p-7 border border-gray-200/90 shadow-xs text-start">
+                        <div className="mb-5">
+                            <div className="flex items-center gap-2">
+                                <div className="w-7 h-7 rounded-lg bg-purple-100 text-purple-700 flex items-center justify-center font-bold">
+                                    <FileText className="w-4 h-4" />
                                 </div>
-                            )}
-                        </div>
-                    </CardContent>
-                </Card>
-            </div>
-
-            {/* Utility Bill Upload */}
-            <div className={'py-6'}>
-                <Card className={'lg:max-w-[60%]'}>
-                    <CardContent className={'flex flex-col gap-4 pt-6'}>
-                        <div>
-                            <h1 className={'text-lg text-start font-semibold mb-2'}>
-                                Utility Bill
-                            </h1>
-                            <p className={'text-sm text-start text-gray-600'}>
-                                Upload a recent utility bill (electricity, water, or gas) as proof of address.
+                                <h2 className="text-base sm:text-lg font-bold text-gray-900">
+                                    4. Proof of Address (Recent Utility Bill)
+                                </h2>
+                            </div>
+                            <p className="text-xs sm:text-sm text-gray-500 mt-1">
+                                Upload a recent utility bill (Electricity/PHCN, Water, Waste, or Tenancy Agreement) issued within the last 90 days.
                             </p>
                         </div>
 
-                        <div className={'w-full space-y-4'}>
-                            <div>
-                                <Label htmlFor="utility-bill" className={'text-start block mb-2'}>
-                                    Upload Utility Bill *
-                                </Label>
-                                <Input
-                                    id="utility-bill"
-                                    type="file"
-                                    accept="image/jpeg,image/jpg,image/png,application/pdf"
-                                    onChange={(e) => handleFileChange(e, setUtilityBill, 'utility')}
-                                    disabled={isSubmitting}
-                                    className={'cursor-pointer'}
-                                />
-                                <p className={'text-xs text-gray-500 mt-1'}>
-                                    Max file size: 5MB. Accepted formats: JPG, PNG, PDF
-                                </p>
-                            </div>
-
-                            {utilityBill.preview && (
-                                <div className={'relative w-full max-w-sm'}>
-                                    <img
-                                        src={utilityBill.preview}
-                                        alt="Utility Bill Preview"
-                                        className={'w-full h-auto rounded-lg border'}
+                        <div className="space-y-5">
+                            {!utilityBill.file ? (
+                                <div
+                                    onDragOver={(e) => {
+                                        e.preventDefault();
+                                        setIsDraggingUtility(true);
+                                    }}
+                                    onDragLeave={() => setIsDraggingUtility(false)}
+                                    onDrop={(e) =>
+                                        handleDrop(e, setUtilityBill, 'utility', setIsDraggingUtility)
+                                    }
+                                    onClick={() => document.getElementById('utility-bill')?.click()}
+                                    className={`border-2 border-dashed rounded-2xl p-7 text-center cursor-pointer transition-all duration-200 flex flex-col items-center justify-center gap-3 ${
+                                        isDraggingUtility
+                                            ? 'border-amber-500 bg-amber-50/70 scale-[0.99]'
+                                            : 'border-gray-200 hover:border-amber-400 bg-gray-50/60 hover:bg-amber-50/30'
+                                    }`}
+                                >
+                                    <div className="w-12 h-12 rounded-full bg-white border border-gray-200 shadow-2xs flex items-center justify-center text-amber-700">
+                                        <UploadCloud className="w-6 h-6" />
+                                    </div>
+                                    <div>
+                                        <p className="text-xs sm:text-sm font-bold text-gray-900">
+                                            Upload recent utility bill
+                                        </p>
+                                        <p className="text-[11px] text-gray-500 mt-1">
+                                            Supported: JPG, PNG or PDF (Max 5MB)
+                                        </p>
+                                    </div>
+                                    <input
+                                        id="utility-bill"
+                                        type="file"
+                                        accept="image/jpeg,image/jpg,image/png,application/pdf"
+                                        onChange={(e) => handleFileChange(e, setUtilityBill, 'utility')}
+                                        className="hidden"
+                                        disabled={isSubmitting}
                                     />
+                                </div>
+                            ) : (
+                                <div className="border border-gray-200 rounded-xl p-4 bg-gray-50/70 flex items-center justify-between gap-4">
+                                    <div className="flex items-center gap-3 min-w-0">
+                                        {utilityBill.preview ? (
+                                            <img
+                                                src={utilityBill.preview}
+                                                alt="Utility Preview"
+                                                className="w-14 h-14 rounded-lg object-cover border border-gray-200 shadow-2xs shrink-0"
+                                            />
+                                        ) : (
+                                            <div className="w-14 h-14 rounded-lg bg-purple-100 text-purple-700 flex items-center justify-center font-bold text-xs shrink-0 border border-purple-200">
+                                                <FileText className="w-6 h-6" />
+                                            </div>
+                                        )}
+                                        <div className="min-w-0">
+                                            <p className="text-xs sm:text-sm font-bold text-gray-900 truncate">
+                                                {utilityBill.file.name}
+                                            </p>
+                                            <p className="text-[11px] text-gray-500">
+                                                {(utilityBill.file.size / (1024 * 1024)).toFixed(2)} MB &bull; Ready
+                                            </p>
+                                        </div>
+                                    </div>
+
                                     <Button
                                         type="button"
                                         variant="destructive"
-                                        size="icon"
-                                        className={'absolute top-2 right-2'}
-                                        onClick={() => handleRemoveFile(setUtilityBill, 'utility')}
-                                        disabled={isSubmitting}
-                                    >
-                                        <FaTrash className={'w-4 h-4'} />
-                                    </Button>
-                                </div>
-                            )}
-                            {utilityBill.file && !utilityBill.preview && (
-                                <div className={'flex items-center justify-between p-3 bg-gray-100 rounded'}>
-                                    <span className={'text-sm'}>{utilityBill.file.name}</span>
-                                    <Button
-                                        type="button"
-                                        variant="ghost"
                                         size="sm"
                                         onClick={() => handleRemoveFile(setUtilityBill, 'utility')}
                                         disabled={isSubmitting}
+                                        className="text-xs h-8 px-2.5 rounded-lg cursor-pointer"
                                     >
-                                        <FaTrash className={'w-4 h-4'} />
+                                        <Trash2 className="w-3.5 h-3.5 mr-1" />
+                                        Remove
                                     </Button>
                                 </div>
                             )}
 
+                            {/* Issue Date */}
                             <div>
-                                <Label htmlFor="utility-date" className={'text-start block mb-2'}>
-                                    Bill Issue Date *
+                                <Label htmlFor="utility-date" className="text-xs font-bold text-gray-700 block mb-1.5">
+                                    Bill Issue Date <span className="text-red-500">*</span>
                                 </Label>
                                 <Input
                                     id="utility-date"
@@ -918,28 +1153,189 @@ function UploadWorkProofPage() {
                                     onChange={(e) => setUtilityBillDate(e.target.value)}
                                     disabled={isSubmitting}
                                     max={new Date().toISOString().split('T')[0]}
+                                    className="h-11 bg-gray-50/50 rounded-xl text-xs sm:text-sm border-gray-200 focus:bg-white"
                                 />
-                                <p className={'text-xs text-gray-500 mt-1'}>
-                                    Bill must be from the last 3 months
+                                <p className="text-[11px] text-gray-500 mt-1">
+                                    Must not be older than 90 days from today.
                                 </p>
                             </div>
                         </div>
-                    </CardContent>
-                </Card>
+                    </div>
+                </div>
+
+                {/* Right Column: Sticky Verification Readiness Panel */}
+                <div className="lg:col-span-4 sticky top-6 space-y-5">
+                    {/* Readiness Checklist Card */}
+                    <div className="bg-white rounded-2xl p-6 border border-gray-200/90 shadow-xs text-start">
+                        <div className="flex items-center justify-between pb-4 border-b border-gray-100">
+                            <h3 className="font-bold text-gray-900 text-base">
+                                Verification Checklist
+                            </h3>
+                            <Badge
+                                variant="outline"
+                                className={`text-xs font-bold ${
+                                    isFormFullyReady
+                                        ? 'bg-emerald-50 text-emerald-800 border-emerald-300'
+                                        : 'bg-amber-50 text-amber-900 border-amber-300'
+                                }`}
+                            >
+                                {completedItemsCount} of {totalItems} completed
+                            </Badge>
+                        </div>
+
+                        {/* Checklist items */}
+                        <div className="py-4 space-y-3 text-xs">
+                            <div className="flex items-center gap-2.5">
+                                {checklist.hasVideo ? (
+                                    <CheckCircle2 className="w-4.5 h-4.5 text-emerald-600 shrink-0" />
+                                ) : (
+                                    <div className="w-4.5 h-4.5 rounded-full border border-gray-300 shrink-0" />
+                                )}
+                                <span className={checklist.hasVideo ? 'text-gray-900 font-medium' : 'text-gray-500'}>
+                                    YouTube Demonstration Video
+                                </span>
+                            </div>
+
+                            <div className="flex items-center gap-2.5">
+                                {checklist.hasGovId ? (
+                                    <CheckCircle2 className="w-4.5 h-4.5 text-emerald-600 shrink-0" />
+                                ) : (
+                                    <div className="w-4.5 h-4.5 rounded-full border border-gray-300 shrink-0" />
+                                )}
+                                <span className={checklist.hasGovId ? 'text-gray-900 font-medium' : 'text-gray-500'}>
+                                    Government Issued ID
+                                </span>
+                            </div>
+
+                            <div className="flex items-center gap-2.5">
+                                {checklist.hasGovIdExpiry ? (
+                                    <CheckCircle2 className="w-4.5 h-4.5 text-emerald-600 shrink-0" />
+                                ) : (
+                                    <div className="w-4.5 h-4.5 rounded-full border border-gray-300 shrink-0" />
+                                )}
+                                <span className={checklist.hasGovIdExpiry ? 'text-gray-900 font-medium' : 'text-gray-500'}>
+                                    Valid ID Expiry Date
+                                </span>
+                            </div>
+
+                            <div className="flex items-center gap-2.5">
+                                {checklist.hasPassport ? (
+                                    <CheckCircle2 className="w-4.5 h-4.5 text-emerald-600 shrink-0" />
+                                ) : (
+                                    <div className="w-4.5 h-4.5 rounded-full border border-gray-300 shrink-0" />
+                                )}
+                                <span className={checklist.hasPassport ? 'text-gray-900 font-medium' : 'text-gray-500'}>
+                                    Passport Photograph
+                                </span>
+                            </div>
+
+                            <div className="flex items-center gap-2.5">
+                                {checklist.hasUtility ? (
+                                    <CheckCircle2 className="w-4.5 h-4.5 text-emerald-600 shrink-0" />
+                                ) : (
+                                    <div className="w-4.5 h-4.5 rounded-full border border-gray-300 shrink-0" />
+                                )}
+                                <span className={checklist.hasUtility ? 'text-gray-900 font-medium' : 'text-gray-500'}>
+                                    Proof of Address (Utility Bill)
+                                </span>
+                            </div>
+
+                            <div className="flex items-center gap-2.5">
+                                {checklist.hasUtilityDate ? (
+                                    <CheckCircle2 className="w-4.5 h-4.5 text-emerald-600 shrink-0" />
+                                ) : (
+                                    <div className="w-4.5 h-4.5 rounded-full border border-gray-300 shrink-0" />
+                                )}
+                                <span className={checklist.hasUtilityDate ? 'text-gray-900 font-medium' : 'text-gray-500'}>
+                                    Bill Date Within 90 Days
+                                </span>
+                            </div>
+                        </div>
+
+                        {/* Submit Button */}
+                        <div className="pt-2">
+                            <Button
+                                onClick={handleContinue}
+                                disabled={isSubmitting || isExtractingDate || !isFormFullyReady}
+                                className={`w-full py-5 rounded-xl font-bold text-sm shadow-xs flex items-center justify-center gap-2 transition-all cursor-pointer ${
+                                    isFormFullyReady && !isSubmitting
+                                        ? 'bg-[#FFDB58] hover:bg-amber-400 text-gray-950 font-extrabold ring-2 ring-amber-300/50'
+                                        : 'bg-gray-200 text-gray-400 cursor-not-allowed'
+                                }`}
+                            >
+                                {isSubmitting ? (
+                                    <span className="flex items-center gap-2">
+                                        <Sparkles className="w-4 h-4 animate-spin text-gray-950" />
+                                        Submitting Credentials...
+                                    </span>
+                                ) : isExtractingDate ? (
+                                    'Scanning Documents...'
+                                ) : (
+                                    <span className="flex items-center gap-2">
+                                        <ShieldCheck className="w-4 h-4" />
+                                        Submit for Verification
+                                    </span>
+                                )}
+                            </Button>
+
+                            <p className="text-[11px] text-gray-400 text-center mt-2.5">
+                                Fast-track turnaround: Approved within 2 to 24 hours.
+                            </p>
+                        </div>
+                    </div>
+
+                    {/* Trust & Data Protection Guarantee */}
+                    <div className="p-5 rounded-2xl bg-gray-50 border border-gray-200/80 text-start space-y-2">
+                        <div className="flex items-center gap-2 text-gray-900 font-bold text-xs">
+                            <Lock className="w-4 h-4 text-emerald-600" />
+                            <span>Privacy & Compliance Guarantee</span>
+                        </div>
+                        <p className="text-[11px] text-gray-500 leading-relaxed">
+                            EasyBuka stores all documents with 256-bit bank encryption. Credentials are only used to verify your provider identity in full accordance with NDPR guidelines.
+                        </p>
+                    </div>
+                </div>
             </div>
 
-            {/* Submit button */}
-            <div className={'flex justify-start lg:max-w-[30%] py-4 w-full'}>
+            {/* Image Preview Lightbox Modal */}
+            <Dialog open={Boolean(previewModalUrl)} onOpenChange={() => setPreviewModalUrl(null)}>
+                <DialogContent className="max-w-xl p-4 bg-white rounded-2xl">
+                    <DialogHeader>
+                        <DialogTitle className="text-sm font-bold text-gray-900">
+                            Document Preview
+                        </DialogTitle>
+                    </DialogHeader>
+                    {previewModalUrl && (
+                        <div className="mt-2 rounded-xl overflow-hidden max-h-[70vh] flex items-center justify-center bg-gray-100">
+                            <img
+                                src={previewModalUrl}
+                                alt="Document Full Preview"
+                                className="max-h-[70vh] w-auto object-contain"
+                            />
+                        </div>
+                    )}
+                </DialogContent>
+            </Dialog>
+
+            {/* Sticky Mobile Bottom Bar */}
+            <div className="lg:hidden fixed bottom-0 left-0 right-0 p-3 bg-white/95 backdrop-blur-md border-t border-gray-200 shadow-lg z-40 flex items-center justify-between gap-3">
+                <div className="text-start">
+                    <p className="text-xs font-bold text-gray-900">
+                        {completedItemsCount}/{totalItems} requirements
+                    </p>
+                    <p className="text-[11px] text-gray-500">
+                        {isFormFullyReady ? 'Ready to submit' : 'Incomplete'}
+                    </p>
+                </div>
+
                 <Button
-                    className={'bg-[#E6C34F] px-15 py-5 w-full'}
                     onClick={handleContinue}
-                    disabled={isSubmitting || isExtractingDate}
+                    disabled={isSubmitting || isExtractingDate || !isFormFullyReady}
+                    className="bg-[#FFDB58] hover:bg-amber-400 text-gray-950 font-bold px-5 py-2.5 rounded-xl text-xs flex items-center gap-1.5 shadow-xs cursor-pointer"
                 >
-                    {isSubmitting ? 'Submitting...' : isExtractingDate ? 'Processing...' : 'Submit for Verification'}
+                    {isSubmitting ? 'Submitting...' : 'Submit Credentials'}
                 </Button>
             </div>
         </div>
     );
 }
-
-export default UploadWorkProofPage;

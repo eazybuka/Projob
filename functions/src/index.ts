@@ -46,10 +46,22 @@ function generateStartOtp(): string {
   return crypto.randomInt(100000, 1000000).toString();
 }
 
-// Maximum straight-line distance (km) a provider may be from the user and still
-// be notified about a request. Providers farther than this are considered
-// "not nearby" and are skipped. Matches the 50km radius on the client.
-const MAX_DISTANCE_KM = 50;
+// Search radius progressive expansion logic:
+// Initial discovery radius is 10km. If not found or unaccepted, automatically extends to 15km.
+const INITIAL_SEARCH_RADIUS_KM = 10;
+const EXTENDED_SEARCH_RADIUS_KM = 15;
+
+// Service execution and late fee policies
+const CLIENT_FREE_GRACE_PERIOD_MS = 5 * 60 * 1000; // 5-minute free grace period for arriving clients
+const CLIENT_NO_SHOW_THRESHOLD_MS = 25 * 60 * 1000; // Services marked as no-show if clients fail to arrive within 25 min
+const CLIENT_LATE_FEE_PER_MIN_NGN = 100; // Late fees apply to clients arriving after 5-min grace (₦100/min)
+const CLIENT_MAX_BILLABLE_LATE_MINUTES = 20; // 25 min max - 5 min grace = 20 billable minutes (max ₦2,000)
+
+const PROVIDER_FREE_WAITING_TIME_MS = 2 * 60 * 1000; // Providers receive a 2-minute free waiting time before late fees apply
+const PROVIDER_LATE_WINDOW_MS = 25 * 60 * 1000; // 25-minute late window (incurs 10% fine)
+const PROVIDER_AUTO_CANCEL_MS = 30 * 60 * 1000; // Services automatically cancelled if providers fail to arrive within 30 min
+const PROVIDER_LATE_FINE_PERCENTAGE = 0.10; // Providers arriving within late window incur a 10% fine deducted from fee
+
 
 // Frontend origins Paystack is allowed to redirect back to after payment.
 // localhost (any port) is always accepted for local development; production
@@ -63,17 +75,17 @@ const PRODUCTION_ORIGINS = (process.env.ALLOWED_ORIGINS || process.env.APP_URL |
 /**
  * Build the Paystack callback_url from the client-supplied origin, validated
  * against an allowlist so it can't be turned into an open redirect.
- *  - Local dev (http://localhost:5173) → redirects back to localhost.
+ *  - Local dev (http://127.0.0.1:5173 or http://localhost:5173) → redirects back to local dev server.
  *  - Production (your Vercel origin, listed in APP_URL/ALLOWED_ORIGINS) → Vercel.
- *  - Missing / unrecognised origin → falls back to the first production origin.
+ *  - Missing / unrecognised origin → falls back to first production origin or http://127.0.0.1:5173.
  * @param {string} [requestedOrigin] The client-supplied origin to validate.
  * @return {string} The resolved Paystack callback URL.
  */
 function resolveCallbackUrl(requestedOrigin?: string): string {
   const origin = (requestedOrigin || "").trim().replace(/\/+$/, "");
-  const isLocalhost = /^https?:\/\/localhost(:\d+)?$/.test(origin);
+  const isLocalhost = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin);
   const isAllowed = isLocalhost || PRODUCTION_ORIGINS.includes(origin);
-  const chosen = isAllowed ? origin : (PRODUCTION_ORIGINS[0] || "http://localhost:5173");
+  const chosen = isAllowed ? origin : (PRODUCTION_ORIGINS[0] || "http://127.0.0.1:5173");
   logger.log(`💳 callback_url resolved to ${chosen}/payment/callback (from origin="${origin}", allowed=${isAllowed})`);
   return `${chosen}/payment/callback`;
 }
@@ -485,10 +497,69 @@ function checkServiceMatch(requestedService: any, providerVerifiedServices: any[
 }
 
 /**
+ * Persists an in-app notification document into `users/{userId}/notifications`.
+ * Safe to call even if the user does not have push tokens or is offline.
+ */
+async function persistInAppNotification(
+  userId: string,
+  title: string,
+  body: string,
+  data?: Record<string, string>,
+  explicitCategory?: string,
+  explicitLink?: string
+): Promise<void> {
+  if (!userId) return;
+  try {
+    const rawType = data?.type || "system";
+    let category = explicitCategory || "system";
+    if (!explicitCategory) {
+      if (rawType.includes("message") || data?.conversationId) {
+        category = "message";
+      } else if (rawType.includes("consultation") || data?.requestId || data?.consultationId) {
+        category = "consultation";
+      } else if (rawType.includes("order") || data?.orderId) {
+        category = "order";
+      } else if (rawType.includes("wallet") || rawType.includes("payout") || rawType.includes("refund")) {
+        category = "wallet";
+      }
+    }
+
+    let link = explicitLink || "";
+    if (!link && data) {
+      if (data.orderId) {
+        link = `/order/${data.orderId}`;
+      } else if (data.requestId || data.consultationId) {
+        link = `/order/consultation/${data.requestId || data.consultationId}`;
+      } else if (data.conversationId) {
+        link = `/messages?conversationId=${data.conversationId}`;
+      } else if (category === "wallet") {
+        link = "/wallet";
+      }
+    }
+
+    await firestore.collection("users").doc(userId).collection("notifications").add({
+      userId,
+      title,
+      body,
+      category,
+      type: rawType,
+      link,
+      data: data || {},
+      read: false,
+      createdAt: admin.firestore.FieldValue.serverTimestamp(),
+    });
+    logger.log(`🔔 In-app notification saved for user ${userId}: "${title}" [${category}]`);
+  } catch (err: any) {
+    logger.error(`❌ Failed to persist in-app notification for user ${userId}:`, err);
+  }
+}
+
+/**
  * Send an FCM push notification, deleting the user's stored token if FCM
- * reports it as invalid/unregistered.
+ * reports it as invalid/unregistered. Always guarantees an in-app notification
+ * is persisted in Firestore first.
  * @param {string} userId The recipient user's ID.
- * @param {string} fcmToken The recipient's FCM device token.
+ * @param {string} [fcmToken] The recipient's FCM device token.
  * @param {string} title The notification title.
  * @param {string} body The notification body text.
  * @param {Record<string, string>} data Extra data payload delivered with the notification.
@@ -497,12 +568,18 @@ function checkServiceMatch(requestedService: any, providerVerifiedServices: any[
  */
 async function sendPushNotification(
   userId: string,
-  fcmToken: string,
+  fcmToken: string | undefined | null,
   title: string,
   body: string,
   data: Record<string, string>,
   channelId = "booking_updates"
 ): Promise<void> {
+  // 1. Always persist in-app notification
+  await persistInAppNotification(userId, title, body, data);
+
+  // 2. If token present, deliver FCM push
+  if (!fcmToken) return;
+
   try {
     await admin.messaging().send({
       notification: {title, body},
@@ -522,7 +599,75 @@ async function sendPushNotification(
     logger.error(`❌ FCM failed for user ${userId}:`, error.message);
     if (
       error.code === "messaging/invalid-registration-token" ||
-            error.code === "messaging/registration-token-not-registered"
+      error.code === "messaging/registration-token-not-registered"
+    ) {
+      await firestore.collection("users").doc(userId).update({
+        fcmToken: admin.firestore.FieldValue.delete(),
+      });
+    }
+  }
+}
+
+/**
+ * Unified notification dispatcher for users and service providers:
+ * 1. Persists in-app notification in `users/{userId}/notifications`
+ * 2. Fetches user's `fcmToken` from Firestore and delivers FCM push if available
+ */
+async function sendInAppNotificationAndPush(
+  userId: string,
+  options: {
+    title: string;
+    body: string;
+    category?: "order" | "consultation" | "message" | "wallet" | "system";
+    type?: string;
+    link?: string;
+    data?: Record<string, string>;
+    channelId?: string;
+  }
+): Promise<void> {
+  if (!userId) return;
+
+  // 1. Persist to Firestore
+  await persistInAppNotification(
+    userId,
+    options.title,
+    options.body,
+    { ...(options.data || {}), type: options.type || "system" },
+    options.category,
+    options.link
+  );
+
+  // 2. Deliver FCM push
+  try {
+    const userDoc = await firestore.collection("users").doc(userId).get();
+    const fcmToken = userDoc.data()?.fcmToken;
+    if (fcmToken) {
+      const payloadData: Record<string, string> = {
+        ...(options.data || {}),
+        category: options.category || "system",
+        type: options.type || "system",
+        link: options.link || "",
+      };
+      await admin.messaging().send({
+        notification: {title: options.title, body: options.body},
+        data: payloadData,
+        token: fcmToken,
+        android: {
+          priority: "high",
+          notification: {sound: "default", priority: "high", channelId: options.channelId || "booking_updates"},
+        },
+        apns: {
+          payload: {aps: {sound: "default", badge: 1, contentAvailable: true}},
+          headers: {"apns-priority": "10"},
+        },
+      });
+      logger.log(`✅ FCM dispatched to user ${userId}`);
+    }
+  } catch (error: any) {
+    logger.error(`❌ FCM error in sendInAppNotificationAndPush for ${userId}:`, error.message);
+    if (
+      error.code === "messaging/invalid-registration-token" ||
+      error.code === "messaging/registration-token-not-registered"
     ) {
       await firestore.collection("users").doc(userId).update({
         fcmToken: admin.firestore.FieldValue.delete(),
@@ -726,10 +871,11 @@ export const notifyNearbyProviders = onDocumentCreated(
         return;
       }
 
-      let matchedCount = 0;
-      const notifications: Promise<any>[] = [];
-      const providerRequests: Promise<any>[] = [];
-      let notifiedCount = 0;
+      const matchedProvidersList: Array<{
+        providerId: string;
+        provider: any;
+        distance: number;
+      }> = [];
       const skipReasons: Record<string, number> = {};
       const skip = (providerId: string, reason: string) => {
         skipReasons[reason] = (skipReasons[reason] || 0) + 1;
@@ -759,9 +905,9 @@ export const notifyNearbyProviders = onDocumentCreated(
           provider.location.longitude
         );
 
-        // Proximity gate: only notify providers within MAX_DISTANCE_KM of the user.
-        if (distance > MAX_DISTANCE_KM) {
-          skip(providerId, `too far (${distance.toFixed(1)}km > ${MAX_DISTANCE_KM}km)`);
+        // Filter out any provider beyond extended 15km maximum limit
+        if (distance > EXTENDED_SEARCH_RADIUS_KM) {
+          skip(providerId, `too far (${distance.toFixed(1)}km > ${EXTENDED_SEARCH_RADIUS_KM}km)`);
           continue;
         }
 
@@ -772,10 +918,7 @@ export const notifyNearbyProviders = onDocumentCreated(
         }
 
         const providerServicesData = providerServicesDoc.data();
-        // `verified === true` is the source of truth that a provider's services are
-        // approved and bookable. We intentionally do NOT also require `verifying` to be
-        // falsy: the provider app leaves `verifying: true` set even after verification
-        // completes (a stale flag), which was excluding fully-verified providers.
+        // Verification is strict: provider must be verified
         if (!providerServicesData?.verified) {
           skip(
             providerId,
@@ -790,6 +933,7 @@ export const notifyNearbyProviders = onDocumentCreated(
           continue;
         }
 
+        // Must offer the ordered service
         const offersService = request.services.some((s: any) =>
           checkServiceMatch(s, verifiedServices)
         );
@@ -798,8 +942,45 @@ export const notifyNearbyProviders = onDocumentCreated(
           continue;
         }
 
-        logger.log(`✅ Provider ${providerId} matched (distance ${distance.toFixed(1)}km)`);
-        matchedCount++;
+        matchedProvidersList.push({
+          providerId,
+          provider,
+          distance: Math.round(distance * 10) / 10,
+        });
+      }
+
+      // Sort matching providers by proximity
+      matchedProvidersList.sort((a, b) => a.distance - b.distance);
+
+      // Progressive 10km -> 15km check:
+      // Try 10km first; if none found, automatically expand to 15km
+      const within10km = matchedProvidersList.filter((p) => p.distance <= INITIAL_SEARCH_RADIUS_KM);
+      const within15km = matchedProvidersList.filter((p) => p.distance <= EXTENDED_SEARCH_RADIUS_KM);
+
+      let selectedProviders = within10km;
+      let activeRadius = INITIAL_SEARCH_RADIUS_KM;
+      let isAutoExpanded = false;
+
+      if (within10km.length > 0) {
+        selectedProviders = within10km;
+        activeRadius = INITIAL_SEARCH_RADIUS_KM;
+        isAutoExpanded = false;
+        logger.log(`🎯 Found ${within10km.length} provider(s) within ${INITIAL_SEARCH_RADIUS_KM}km`);
+      } else if (within15km.length > 0) {
+        selectedProviders = within15km;
+        activeRadius = EXTENDED_SEARCH_RADIUS_KM;
+        isAutoExpanded = true;
+        logger.log(`📡 No provider within ${INITIAL_SEARCH_RADIUS_KM}km. Automatically extending to ${EXTENDED_SEARCH_RADIUS_KM}km (${within15km.length} found)`);
+      } else {
+        logger.warn(`⚠️ No verified matching providers found within ${EXTENDED_SEARCH_RADIUS_KM}km`);
+      }
+
+      const notifications: Promise<any>[] = [];
+      const providerRequests: Promise<any>[] = [];
+      let notifiedCount = 0;
+
+      for (const item of selectedProviders) {
+        const {providerId, provider, distance} = item;
 
         const incomingRequest = {
           requestId,
@@ -811,7 +992,7 @@ export const notifyNearbyProviders = onDocumentCreated(
           userProfileImage: request.userProfileImage || "",
           services: request.services,
           totalAmount: request.totalAmount,
-          distance: Math.round(distance * 10) / 10,
+          distance,
           userLocation: request.userLocation,
           userAddress: request.userAddress || "",
           preferredDate: request.preferredDate,
@@ -820,9 +1001,6 @@ export const notifyNearbyProviders = onDocumentCreated(
           status: "pending",
           paymentStatus: "unpaid",
           createdAt: admin.firestore.FieldValue.serverTimestamp(),
-          // 60 seconds: an unaccepted request should fail fast for a live
-          // dispatch feel. autoExpireRequests sweeps these once a minute and
-          // the provider client also drops any card past its expiresAt.
           expiresAt: admin.firestore.Timestamp.fromDate(new Date(Date.now() + 60 * 1000)),
         };
 
@@ -835,25 +1013,29 @@ export const notifyNearbyProviders = onDocumentCreated(
             .set(incomingRequest)
         );
 
-        if (provider.fcmToken && provider.notificationsEnabled !== false) {
+        if (provider.notificationsEnabled !== false) {
           const serviceName = request.services[0]?.subServiceName || "a service";
           notifications.push(
-            sendPushNotification(
+            sendInAppNotificationAndPush(
               providerId,
-              provider.fcmToken,
-              "🔔 New Service Request!",
-              `${request.userName} needs ${serviceName} - ₦${request.totalAmount.toLocaleString()}`,
               {
-                requestId,
+                title: "🔔 New Service Request!",
+                body: `${request.userName} needs ${serviceName} - ₦${request.totalAmount.toLocaleString()} (${distance}km away)`,
+                category: "order",
                 type: "service_request",
-                userId: request.userId,
-                userName: request.userName,
-                totalAmount: request.totalAmount.toString(),
-                distance: distance.toFixed(1),
-                serviceName,
-                click_action: "OPEN_REQUEST_DETAILS",
-              },
-              "service_requests"
+                link: "/dashboard",
+                data: {
+                  requestId,
+                  type: "service_request",
+                  userId: request.userId,
+                  userName: request.userName,
+                  totalAmount: request.totalAmount.toString(),
+                  distance: distance.toFixed(1),
+                  serviceName,
+                  click_action: "OPEN_REQUEST_DETAILS",
+                },
+                channelId: "service_requests",
+              }
             ).then(() => notifiedCount++)
           );
         }
@@ -862,15 +1044,18 @@ export const notifyNearbyProviders = onDocumentCreated(
       await Promise.all([...notifications, ...providerRequests]);
 
       logger.log(
-        `📊 Request ${requestId} summary: ${providersSnapshot.size} providers scanned, ` +
-                `${matchedCount} matched, ${notifiedCount} push-notified. ` +
+        `📊 Request ${requestId} summary: ${providersSnapshot.size} scanned, ` +
+                `${selectedProviders.length} selected (${activeRadius}km radius), ${notifiedCount} push-notified. ` +
                 `Skips: ${JSON.stringify(skipReasons)}`
       );
 
       await firestore.collection("serviceRequests").doc(requestId).update({
-        notifiedProvidersCount: matchedCount,
+        searchRadius: activeRadius,
+        searchExpanded: isAutoExpanded,
+        ...(isAutoExpanded ? {expandedAt: admin.firestore.FieldValue.serverTimestamp()} : {}),
+        notifiedProvidersCount: selectedProviders.length,
         notificationSentAt: admin.firestore.FieldValue.serverTimestamp(),
-        status: matchedCount > 0 ? "pending" : "no_providers_available",
+        status: selectedProviders.length > 0 ? "pending" : "no_providers_available",
         paymentStatus: "unpaid",
       });
     } catch (error) {
@@ -932,15 +1117,14 @@ export const notifyUserOnAcceptance = onDocumentUpdated(
         paymentReminderSentAt: null,
       });
 
-      if (userData.fcmToken) {
-        await sendPushNotification(
-          afterData.userId,
-          userData.fcmToken,
-          "✅ Service Accepted!",
-          `${providerName} accepted your request! Please complete payment to confirm your booking.`,
-          {requestId, providerId, providerName, type: "request_accepted", click_action: "OPEN_BOOKING_DETAILS"}
-        );
-      }
+      await sendInAppNotificationAndPush(afterData.userId, {
+        title: "✅ Service Accepted!",
+        body: `${providerName} accepted your request! Please complete payment to confirm your booking.`,
+        category: "order",
+        type: "request_accepted",
+        link: `/services/payment-summary/${requestId}`,
+        data: {requestId, providerId, providerName, type: "request_accepted", click_action: "OPEN_BOOKING_DETAILS"},
+      }).catch((e) => logger.warn("User acceptance notification error:", e));
 
       // Also dispatch transactional email to customer (best-effort, won't abort if email not configured)
       if (userData.email) {
@@ -1082,15 +1266,14 @@ export const acceptServiceBooking = onCall(
         const userData = userDoc.data();
         const providerName = `${providerData.firstName || ""} ${providerData.lastName || ""}`.trim() || "A provider";
 
-        if (userData?.fcmToken) {
-          await sendPushNotification(
-            reqData.userId,
-            userData.fcmToken,
-            "✅ Service Accepted!",
-            `${providerName} accepted your request! Please complete payment to confirm your booking.`,
-            {requestId, providerId, type: "request_accepted", click_action: "OPEN_BOOKING_DETAILS"}
-          );
-        }
+        await sendInAppNotificationAndPush(reqData.userId, {
+          title: "✅ Service Accepted!",
+          body: `${providerName} accepted your request! Please complete payment to confirm your booking.`,
+          category: "order",
+          type: "request_accepted",
+          link: `/services/payment-summary/${requestId}`,
+          data: {requestId, providerId, type: "request_accepted", click_action: "OPEN_BOOKING_DETAILS"},
+        }).catch((e) => logger.warn("acceptServiceBooking notification error:", e));
 
         if (userData?.email) {
           try {
@@ -1122,8 +1305,128 @@ export const acceptServiceBooking = onCall(
   }
 );
 
+/**
+ * Helper to expand a service request search to 15km if no provider accepted within 10km.
+ */
+async function expandServiceRequestSearch(requestId: string, reqData: any): Promise<number> {
+  const usersRef = firestore.collection("users");
+  const providersSnapshot = await usersRef.where("role", "==", "provider").get();
+  const notifications: Promise<any>[] = [];
+  const providerRequests: Promise<any>[] = [];
+  let notifiedCount = 0;
+
+  for (const providerDoc of providersSnapshot.docs) {
+    const provider = providerDoc.data();
+    const providerId = providerDoc.id;
+
+    if (provider.locationEnabled === false) continue;
+    if (!provider.location?.latitude || !provider.location?.longitude) continue;
+
+    const distance = calculateDistance(
+      reqData.userLocation.latitude,
+      reqData.userLocation.longitude,
+      provider.location.latitude,
+      provider.location.longitude
+    );
+
+    // Only search up to 15km
+    if (distance > EXTENDED_SEARCH_RADIUS_KM) continue;
+
+    // Check if provider was already sent this booking
+    const existing = await firestore
+      .collection("users")
+      .doc(providerId)
+      .collection("incomingBookings")
+      .doc(requestId)
+      .get();
+    if (existing.exists) continue;
+
+    const providerServicesDoc = await firestore.collection("services").doc(providerId).get();
+    if (!providerServicesDoc.exists) continue;
+    const providerServicesData = providerServicesDoc.data();
+    if (!providerServicesData?.verified) continue;
+    const verifiedServices = providerServicesData.verifiedServices || [];
+    if (!verifiedServices.length) continue;
+
+    const offersService = (reqData.services || []).some((s: any) =>
+      checkServiceMatch(s, verifiedServices)
+    );
+    if (!offersService) continue;
+
+    const incomingRequest = {
+      requestId,
+      providerId,
+      userId: reqData.userId,
+      userName: reqData.userName,
+      userPhone: reqData.userPhone,
+      userEmail: reqData.userEmail || "",
+      userProfileImage: reqData.userProfileImage || "",
+      services: reqData.services,
+      totalAmount: reqData.totalAmount,
+      distance: Math.round(distance * 10) / 10,
+      userLocation: reqData.userLocation,
+      userAddress: reqData.userAddress || "",
+      preferredDate: reqData.preferredDate,
+      preferredTime: reqData.preferredTime,
+      additionalNotes: reqData.additionalNotes || "",
+      status: "pending",
+      paymentStatus: "unpaid",
+      createdAt: admin.firestore.FieldValue.serverTimestamp(),
+      expiresAt: admin.firestore.Timestamp.fromDate(new Date(Date.now() + 60 * 1000)),
+    };
+
+    providerRequests.push(
+      firestore
+        .collection("users")
+        .doc(providerId)
+        .collection("incomingBookings")
+        .doc(requestId)
+        .set(incomingRequest)
+    );
+
+    if (provider.notificationsEnabled !== false) {
+      const serviceName = reqData.services?.[0]?.subServiceName || "a service";
+      notifications.push(
+        sendInAppNotificationAndPush(
+          providerId,
+          {
+            title: "🔔 New Service Request (Extended 15km Area)!",
+            body: `${reqData.userName} needs ${serviceName} - ₦${reqData.totalAmount?.toLocaleString()} (${Math.round(distance * 10) / 10}km away)`,
+            category: "order",
+            type: "service_request",
+            link: "/dashboard",
+            data: {
+              requestId,
+              type: "service_request",
+              userId: reqData.userId,
+              userName: reqData.userName,
+              totalAmount: String(reqData.totalAmount || 0),
+              distance: distance.toFixed(1),
+              serviceName,
+              click_action: "OPEN_REQUEST_DETAILS",
+            },
+            channelId: "service_requests",
+          }
+        ).then(() => notifiedCount++)
+      );
+    }
+  }
+
+  await Promise.all([...notifications, ...providerRequests]);
+
+  await firestore.collection("serviceRequests").doc(requestId).update({
+    searchRadius: EXTENDED_SEARCH_RADIUS_KM,
+    searchExpanded: true,
+    expandedAt: admin.firestore.FieldValue.serverTimestamp(),
+    notifiedProvidersCount: admin.firestore.FieldValue.increment(notifiedCount),
+    updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+  });
+
+  return notifiedCount;
+}
+
 // =============================================================================
-// FUNCTION 3: Auto-expire old incoming booking requests
+// FUNCTION 3: Auto-expire old incoming booking requests with progressive search
 // =============================================================================
 export const autoExpireRequests = onSchedule(
   {schedule: "every 1 minutes", region: "us-central1", timeZone: "Africa/Lagos"},
@@ -1148,12 +1451,10 @@ export const autoExpireRequests = onSchedule(
       );
       await Promise.all(updates);
 
-      // 2) Sweep parent serviceRequests still "pending" ~60s+ after creation.
-      //    createdAt is stamped synchronously in createServiceRequest, so it is
-      //    always present; notificationSentAt is written later and may be absent,
-      //    so it is not the source of truth here. This absorbs the old
-      //    notifyUserNoProviders trigger, which never fired reliably.
-      const staleThreshold = admin.firestore.Timestamp.fromMillis(Date.now() - 60 * 1000);
+      // 2) Sweep parent serviceRequests still "pending".
+      // Progressive expansion: if pending at 10km without acceptance, extend to 15km!
+      // If pending at 15km and unaccepted past window, mark "no_providers_available".
+      const staleThreshold = admin.firestore.Timestamp.fromMillis(Date.now() - 45 * 1000);
       const stalePendingSnapshot = await firestore
         .collection("serviceRequests")
         .where("status", "==", "pending")
@@ -1164,12 +1465,10 @@ export const autoExpireRequests = onSchedule(
         const requestId = reqDoc.id;
         const data = reqDoc.data();
 
-        // Already handled (also guards two overlapping sweep runs).
+        // Already handled
         if (data.noProvidersNotificationSent === true) continue;
 
-        // Load-bearing re-check: a provider may have accepted in the last
-        // second while their notifyUserOnAcceptance trigger is still
-        // propagating. Never cancel a request any copy has accepted/confirmed.
+        // Check if any provider has accepted or confirmed
         const acceptedSnapshot = await firestore
           .collectionGroup("incomingBookings")
           .where("requestId", "==", requestId)
@@ -1178,7 +1477,19 @@ export const autoExpireRequests = onSchedule(
           .get();
         if (!acceptedSnapshot.empty) continue;
 
-        // Move any still-pending provider copies to expired.
+        // Progressive 10km -> 15km radius expansion
+        const currentRadius = data.searchRadius || INITIAL_SEARCH_RADIUS_KM;
+        if (currentRadius <= INITIAL_SEARCH_RADIUS_KM && data.searchExpanded !== true) {
+          logger.log(`📡 Request ${requestId} unaccepted at 10km. Expanding search to 15km...`);
+          const newNotified = await expandServiceRequestSearch(requestId, data);
+          if (newNotified > 0) {
+            logger.log(`✅ Request ${requestId}: notified ${newNotified} additional provider(s) within 15km.`);
+            continue; // Give newly notified providers in 15km radius time to accept
+          }
+          logger.log(`ℹ️ Request ${requestId}: no additional providers found within 15km.`);
+        }
+
+        // If at 15km (or no providers found in 15km) and still pending, expire request
         const pendingCopies = await firestore
           .collectionGroup("incomingBookings")
           .where("requestId", "==", requestId)
@@ -1188,26 +1499,26 @@ export const autoExpireRequests = onSchedule(
           pendingCopies.docs.map((d) =>
             d.ref.update({
               status: "expired",
-              expiredReason: "No provider accepted in time",
+              expiredReason: "No provider accepted within 15km in time",
               expiredAt: admin.firestore.FieldValue.serverTimestamp(),
               updatedAt: admin.firestore.FieldValue.serverTimestamp(),
             })
           )
         );
 
-        // Notify the user once.
-        const userDoc = await firestore.collection("users").doc(data.userId).get();
-        const userData = userDoc.data();
-        if (userData?.fcmToken) {
-          await sendPushNotification(
-            data.userId, userData.fcmToken,
-            "⏰ No Provider Available",
-            "No providers are currently available for your request. Please try again later.",
-            {requestId, type: "no_providers_available", click_action: "OPEN_SERVICE_REQUEST"}
-          );
-        }
+        // Notify user with clear "No provider found" messaging
+        await sendInAppNotificationAndPush(data.userId, {
+          title: "⏰ No Provider Found",
+          body: "No providers were found or accepted within 15 km of your location. Please try again shortly.",
+          category: "order",
+          type: "no_providers_available",
+          link: "/services",
+          data: {requestId, type: "no_providers_available", click_action: "OPEN_SERVICE_REQUEST"},
+        }).catch((e) => logger.warn("autoExpireRequests notification error:", e));
 
         await reqDoc.ref.update({
+          searchRadius: EXTENDED_SEARCH_RADIUS_KM,
+          searchExpanded: true,
           status: "no_providers_available",
           noProvidersNotificationSent: true,
           updatedAt: admin.firestore.FieldValue.serverTimestamp(),
@@ -1291,24 +1602,24 @@ export const enforcePaymentTimeout = onSchedule(
             });
         }
 
-        const userDoc = await firestore.collection("users").doc(data.userId).get();
-        const userData = userDoc.data();
-        if (userData?.fcmToken) {
-          await sendPushNotification(data.userId, userData.fcmToken, "❌ Booking Cancelled",
-            "Your booking has been cancelled because payment was not completed in time.",
-            {requestId, type: "booking_cancelled_no_payment", click_action: "OPEN_HOME"}
-          );
-        }
+        await sendInAppNotificationAndPush(data.userId, {
+          title: "❌ Booking Cancelled",
+          body: "Your booking has been cancelled because payment was not completed in time.",
+          category: "order",
+          type: "booking_cancelled_no_payment",
+          link: "/order",
+          data: {requestId, type: "booking_cancelled_no_payment", click_action: "OPEN_HOME"},
+        }).catch((e) => logger.warn("Cancellation user notification error:", e));
 
         if (data.acceptedBy) {
-          const providerDoc = await firestore.collection("users").doc(data.acceptedBy).get();
-          const providerData = providerDoc.data();
-          if (providerData?.fcmToken) {
-            await sendPushNotification(data.acceptedBy, providerData.fcmToken, "❌ Booking Cancelled",
-              "A booking has been cancelled because the customer did not complete payment.",
-              {requestId, type: "booking_cancelled_no_payment", click_action: "OPEN_HOME"}
-            );
-          }
+          await sendInAppNotificationAndPush(data.acceptedBy, {
+            title: "❌ Booking Cancelled",
+            body: "A booking has been cancelled because the customer did not complete payment.",
+            category: "order",
+            type: "booking_cancelled_no_payment",
+            link: "/dashboard",
+            data: {requestId, type: "booking_cancelled_no_payment", click_action: "OPEN_HOME"},
+          }).catch((e) => logger.warn("Cancellation provider notification error:", e));
         }
         continue;
       }
@@ -1506,12 +1817,26 @@ export const createServiceRequest = onCall(
         scheduledEndTime: minutesToTimeStr(startMin + durationMin),
         additionalNotes: additionalNotes || "",
         promoCode: promoCode || "",
+        searchRadius: INITIAL_SEARCH_RADIUS_KM,
+        searchExpanded: false,
         status: "pending",
         paymentStatus: "unpaid",
         noProvidersNotificationSent: false,
         createdAt: admin.firestore.FieldValue.serverTimestamp(),
         updatedAt: admin.firestore.FieldValue.serverTimestamp(),
       });
+
+      await sendInAppNotificationAndPush(userId, {
+        title: "🛎️ Service Request Submitted",
+        body: `Your request for ${services[0]?.subServiceName || services[0]?.serviceName || "service"} has been submitted and is finding nearby providers.`,
+        category: "order",
+        type: "service_request_created",
+        link: `/services/match-result/${requestId}`,
+        data: {
+          requestId,
+          type: "service_request_created",
+        },
+      }).catch((e) => logger.warn("User service request notification error:", e));
 
       logger.log(`✅ Service request created: ${requestId} by user ${userId}`);
       return {success: true, requestId};
@@ -1824,23 +2149,50 @@ export const verifyPayment = onCall(
           userId: requestData.userId,
         });
 
+        // Seed shared conversation thread so it appears in Inbox immediately
+        if (requestData.acceptedBy) {
+          await firestore.collection("conversations").doc(orderId).set({
+            orderId,
+            participants: [requestData.userId, requestData.acceptedBy],
+            userId: requestData.userId,
+            userName: requestData.userName || "Client",
+            userProfileImage: requestData.userProfileImage || "",
+            expertId: requestData.acceptedBy,
+            expertName: requestData.acceptedByName || "Service Specialist",
+            expertProfileImage: requestData.acceptedByProfileImage || "",
+            title: firstService.serviceName || "Service Booking",
+            lastMessage: "",
+            lastMessageAt: null,
+            lastSenderId: "",
+            readBy: [],
+            createdAt: admin.firestore.FieldValue.serverTimestamp(),
+            updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+          }, {merge: true});
+        }
+
         logger.log(`✅ Order created: ${orderId} for request ${requestId}`);
         // Store orderId on payment doc so idempotency guard can find it on duplicate calls.
         await firestore.collection("payments").doc(reference).update({orderId});
 
-        // 8. Notify provider
+        // 8. In-app & push notification to provider and client
         if (requestData.acceptedBy) {
-          const providerDoc = await firestore.collection("users").doc(requestData.acceptedBy).get();
-          const providerData = providerDoc.data();
-          if (providerData?.fcmToken) {
-            await sendPushNotification(
-              requestData.acceptedBy, providerData.fcmToken,
-              "💰 Payment Received!",
-              `${requestData.userName} has completed payment. Your order is confirmed!`,
-              {requestId, orderId, type: "payment_confirmed", click_action: "OPEN_ORDER_DETAILS"}
-            );
-          }
+          await sendInAppNotificationAndPush(requestData.acceptedBy, {
+            title: "💰 New Confirmed Order!",
+            body: `${requestData.userName} has completed payment. Your order is confirmed!`,
+            category: "order",
+            type: "payment_confirmed",
+            link: `/order/${orderId}`,
+            data: {requestId, orderId, type: "payment_confirmed", click_action: "OPEN_ORDER_DETAILS"},
+          });
         }
+        await sendInAppNotificationAndPush(requestData.userId, {
+          title: "🎉 Payment Successful!",
+          body: "Your booking payment has been confirmed. You can now track your order live.",
+          category: "order",
+          type: "order_confirmed",
+          link: `/order/${orderId}`,
+          data: {requestId, orderId, type: "order_confirmed", click_action: "OPEN_ORDER_DETAILS"},
+        });
 
         // 9. Delete cart items
         const cartIdsArray: string[] = Array.isArray(cartIds) ? cartIds : cartIds.split(",");
@@ -1911,7 +2263,14 @@ async function settleOrderEscrow(
       payoutAmount = Math.round(totalAmount * 0.95);
     }
   }
-  const platformFee = Math.max(0, totalAmount - payoutAmount);
+
+  // Incorporate service execution late fee policies:
+  // If provider was late (arrived in 2-25 min window), 10% fine was deducted
+  // If client arrived after 5-min grace, late waiting fee was accumulated
+  const providerLateFine = Number(orderData.providerLateFineAmount) || 0;
+  const clientLateFee = Number(orderData.clientLateFee) || 0;
+  const finalPayoutAmount = Math.max(0, payoutAmount - providerLateFine + clientLateFee);
+  const platformFee = Math.max(0, totalAmount - finalPayoutAmount - providerLateFine);
 
   const walletRef = firestore.collection("wallets").doc(providerId);
   const orderRef = firestore.collection("orders").doc(orderId);
@@ -1933,17 +2292,17 @@ async function settleOrderEscrow(
       if (!walletSnap.exists) {
         t.set(walletRef, {
           userId: providerId,
-          balance: payoutAmount,
+          balance: finalPayoutAmount,
           currency: "NGN",
-          totalEarnings: payoutAmount,
+          totalEarnings: finalPayoutAmount,
           totalSpending: 0,
           createdAt: admin.firestore.FieldValue.serverTimestamp(),
           updatedAt: admin.firestore.FieldValue.serverTimestamp(),
         });
       } else {
         t.update(walletRef, {
-          balance: currentBalance + payoutAmount,
-          totalEarnings: currentEarnings + payoutAmount,
+          balance: currentBalance + finalPayoutAmount,
+          totalEarnings: currentEarnings + finalPayoutAmount,
           updatedAt: admin.firestore.FieldValue.serverTimestamp(),
         });
       }
@@ -1952,42 +2311,283 @@ async function settleOrderEscrow(
         id: txRef.id,
         orderId,
         type: "service_payout",
-        title: `Payout for ${orderData.service?.subServiceName || orderData.service?.serviceName || "Service"}`,
-        amount: payoutAmount,
+        title: `Payout for ${orderData.service?.subServiceName || orderData.service?.serviceName || orderData.consultationName || "Order"}`,
+        amount: finalPayoutAmount,
         grossAmount: totalAmount,
         platformFee,
         currency: "NGN",
         status: "completed",
         reason,
+        description: providerLateFine > 0 ?
+          `Base payout adjusted: 10% late arrival fine (-₦${providerLateFine.toLocaleString("en-NG")}) deducted.` :
+          "Standard service payout.",
         createdAt: admin.firestore.FieldValue.serverTimestamp(),
       });
+
+      // If provider incurred 10% late fine, credit it to customer's wallet as compensation refund
+      if (providerLateFine > 0 && orderData.userId) {
+        const clientWalletRef = firestore.collection("wallets").doc(orderData.userId);
+        const clientWalletSnap = await t.get(clientWalletRef);
+        const curClientBal = Number(clientWalletSnap.data()?.balance) || 0;
+
+        if (!clientWalletSnap.exists) {
+          t.set(clientWalletRef, {
+            userId: orderData.userId,
+            balance: providerLateFine,
+            currency: "NGN",
+            totalEarnings: 0,
+            totalSpending: 0,
+            createdAt: admin.firestore.FieldValue.serverTimestamp(),
+            updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+          });
+        } else {
+          t.update(clientWalletRef, {
+            balance: curClientBal + providerLateFine,
+            updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+          });
+        }
+
+        const clientTxRef = clientWalletRef.collection("transactions").doc();
+        t.set(clientTxRef, {
+          id: clientTxRef.id,
+          orderId,
+          type: "provider_lateness_refund",
+          title: "Provider Lateness Compensation",
+          description: `10% fine (₦${providerLateFine.toLocaleString("en-NG")}) refunded to you because the provider arrived late.`,
+          amount: providerLateFine,
+          grossAmount: totalAmount,
+          currency: "NGN",
+          status: "completed",
+          createdAt: admin.firestore.FieldValue.serverTimestamp(),
+        });
+      }
 
       t.update(orderRef, {
         escrowSettled: true,
         escrowSettledAt: admin.firestore.FieldValue.serverTimestamp(),
-        payoutAmount,
+        payoutAmount: finalPayoutAmount,
+        providerLateFineRefunded: providerLateFine > 0,
         platformFee,
         updatedAt: admin.firestore.FieldValue.serverTimestamp(),
       });
     });
 
-    logger.log(`💰 Escrow settled for order ${orderId}: ₦${payoutAmount} credited to provider ${providerId}`);
-    return {success: true, payoutAmount};
+    logger.log(`💰 Escrow settled for order ${orderId}: ₦${finalPayoutAmount} credited to provider ${providerId}`);
+    await sendInAppNotificationAndPush(providerId, {
+      title: "💰 Payout Credited!",
+      body: `₦${finalPayoutAmount.toLocaleString("en-NG")} has been credited to your wallet for order #${orderId.slice(-6)}.`,
+      category: "wallet",
+      type: "wallet_payout",
+      link: "/wallet",
+      data: {orderId, amount: String(finalPayoutAmount), type: "wallet_payout", click_action: "OPEN_WALLET"},
+    }).catch((e) => logger.warn("Escrow notification error:", e));
+
+    if (providerLateFine > 0 && orderData.userId) {
+      await sendInAppNotificationAndPush(orderData.userId, {
+        title: "💰 Lateness Compensation Refund",
+        body: `₦${providerLateFine.toLocaleString("en-NG")} (10% fine) has been credited to your wallet because the provider arrived late.`,
+        category: "wallet",
+        type: "order_refund",
+        link: "/wallet",
+        data: {orderId, amount: String(providerLateFine), type: "order_refund", click_action: "OPEN_WALLET"},
+      }).catch(() => {});
+    }
+
+    return {success: true, payoutAmount: finalPayoutAmount};
   } catch (err: any) {
     logger.error(`❌ settleOrderEscrow failed for order ${orderId}:`, err);
     return {success: false, payoutAmount: 0};
   }
 }
 
+/**
+ * Resolves a service order cancellation under late fee and cancellation policies:
+ * 1. Provider no-show (> 30 min): 100% full refund to client, ₦0 to provider, strike on provider.
+ * 2. Client no-show (> 25 min): client forfeits transport fee + late waiting fees (paid to provider); rest refunded to client.
+ * 3. Client cancellation: if provider en route/arrived, client forfeits transport fee to provider.
+ */
+async function resolveServiceOrderCancellation(
+  orderId: string,
+  orderData: any,
+  cancellationType: "cancelled_provider_no_show" | "cancelled_client_no_show" | "cancelled_by_client",
+  reason: string
+): Promise<{ success: boolean; clientRefund: number; providerPayout: number }> {
+  const totalAmount = Number(orderData.totalAmount) || 0;
+  const pricing = orderData.pricing || {};
+  const transportFee = Number(pricing.transportFee) || Number(orderData.transportFee) || 0;
+
+  let clientRefund = 0;
+  let providerPayout = 0;
+
+  if (cancellationType === "cancelled_provider_no_show") {
+    // Services automatically cancelled if provider fails to arrive within 30 min of start time
+    clientRefund = totalAmount;
+    providerPayout = 0;
+  } else if (cancellationType === "cancelled_client_no_show") {
+    // Services marked as no-show if clients fail to arrive within 25 minutes.
+    // Client forfeits transport and late fees to provider.
+    const maxLateFee = CLIENT_MAX_BILLABLE_LATE_MINUTES * CLIENT_LATE_FEE_PER_MIN_NGN; // ₦2,000
+    providerPayout = transportFee + maxLateFee;
+    if (providerPayout > totalAmount) providerPayout = totalAmount;
+    clientRefund = Math.max(0, totalAmount - providerPayout);
+  } else if (cancellationType === "cancelled_by_client") {
+    // If provider is already en route or arrived, client forfeits transport fee to provider
+    const isEnRouteOrArrived = ["provider_en_route", "provider_arrived"].includes(orderData.orderStatus);
+    if (isEnRouteOrArrived) {
+      providerPayout = transportFee;
+      clientRefund = Math.max(0, totalAmount - transportFee);
+    } else {
+      clientRefund = totalAmount;
+      providerPayout = 0;
+    }
+  }
+
+  const nowTs = admin.firestore.FieldValue.serverTimestamp();
+  const orderRef = firestore.collection("orders").doc(orderId);
+  const clientWalletRef = firestore.collection("wallets").doc(orderData.userId);
+  const providerWalletRef = orderData.providerId ? firestore.collection("wallets").doc(orderData.providerId) : null;
+
+  await firestore.runTransaction(async (tx) => {
+    const freshOrder = await tx.get(orderRef);
+    if (!freshOrder.exists) throw new Error("Order not found");
+    if (freshOrder.data()?.escrowSettled || freshOrder.data()?.escrowRefunded) {
+      logger.log(`ℹ️ Order ${orderId} escrow already settled/refunded.`);
+      return;
+    }
+
+    // 1. Client refund
+    if (clientRefund > 0) {
+      const cSnap = await tx.get(clientWalletRef);
+      const curBal = Number(cSnap.data()?.balance) || 0;
+      if (!cSnap.exists) {
+        tx.set(clientWalletRef, {
+          userId: orderData.userId,
+          balance: clientRefund,
+          currency: "NGN",
+          totalEarnings: 0,
+          totalSpending: 0,
+          createdAt: nowTs,
+          updatedAt: nowTs,
+        });
+      } else {
+        tx.update(clientWalletRef, {
+          balance: curBal + clientRefund,
+          updatedAt: nowTs,
+        });
+      }
+
+      const cTxRef = clientWalletRef.collection("transactions").doc();
+      tx.set(cTxRef, {
+        id: cTxRef.id,
+        userId: orderData.userId,
+        orderId,
+        type: "service_refund",
+        direction: "credit",
+        amount: clientRefund,
+        grossAmount: totalAmount,
+        currency: "NGN",
+        status: "completed",
+        reason,
+        title: `Refund: ${orderData.service?.subServiceName || orderData.service?.serviceName || "Service"}`,
+        description: reason,
+        createdAt: nowTs,
+      });
+    }
+
+    // 2. Provider payout
+    if (providerPayout > 0 && providerWalletRef) {
+      const pSnap = await tx.get(providerWalletRef);
+      const curBal = Number(pSnap.data()?.balance) || 0;
+      const curEarnings = Number(pSnap.data()?.totalEarnings) || 0;
+
+      if (!pSnap.exists) {
+        tx.set(providerWalletRef, {
+          userId: orderData.providerId,
+          balance: providerPayout,
+          currency: "NGN",
+          totalEarnings: providerPayout,
+          totalSpending: 0,
+          createdAt: nowTs,
+          updatedAt: nowTs,
+        });
+      } else {
+        tx.update(providerWalletRef, {
+          balance: curBal + providerPayout,
+          totalEarnings: curEarnings + providerPayout,
+          updatedAt: nowTs,
+        });
+      }
+
+      const pTxRef = providerWalletRef.collection("transactions").doc();
+      tx.set(pTxRef, {
+        id: pTxRef.id,
+        userId: orderData.providerId,
+        orderId,
+        type: "service_payout",
+        direction: "credit",
+        amount: providerPayout,
+        grossAmount: totalAmount,
+        currency: "NGN",
+        status: "completed",
+        reason,
+        title: `Payout: Transport & Waiting Fee`,
+        description: reason,
+        createdAt: nowTs,
+      });
+    }
+
+    // 3. Update order document
+    tx.update(orderRef, {
+      orderStatus: cancellationType,
+      status: cancellationType,
+      cancellationReason: reason,
+      cancelledAt: nowTs,
+      payoutAmount: providerPayout,
+      refundAmount: clientRefund,
+      escrowSettled: providerPayout > 0,
+      escrowRefunded: clientRefund > 0,
+      escrowSettledAt: providerPayout > 0 ? nowTs : null,
+      escrowRefundedAt: clientRefund > 0 ? nowTs : null,
+      updatedAt: nowTs,
+      [`statusHistory.${cancellationType}`]: nowTs,
+    });
+  });
+
+  // 4. Strike provider if provider no-show
+  if (cancellationType === "cancelled_provider_no_show" && orderData.providerId) {
+    await firestore.collection("users").doc(orderData.providerId).update({
+      noShowCount: admin.firestore.FieldValue.increment(1),
+      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+    }).catch((e) => logger.warn("Provider strike update error:", e));
+  }
+
+  // 5. Notifications
+  if (clientRefund > 0) {
+    await sendInAppNotificationAndPush(orderData.userId, {
+      title: "💰 Refund Credited",
+      body: `₦${clientRefund.toLocaleString("en-NG")} has been refunded to your wallet for order #${orderId.slice(-6)}: ${reason}`,
+      category: "wallet",
+      type: "order_refund",
+      link: "/wallet",
+      data: {orderId, type: "order_refund", click_action: "OPEN_WALLET"},
+    }).catch(() => {});
+  }
+  if (providerPayout > 0 && orderData.providerId) {
+    await sendInAppNotificationAndPush(orderData.providerId, {
+      title: "💰 Compensation Credited",
+      body: `₦${providerPayout.toLocaleString("en-NG")} credited to your wallet for order #${orderId.slice(-6)}: ${reason}`,
+      category: "wallet",
+      type: "wallet_payout",
+      link: "/wallet",
+      data: {orderId, type: "wallet_payout", click_action: "OPEN_WALLET"},
+    }).catch(() => {});
+  }
+
+  return {success: true, clientRefund, providerPayout};
+}
+
 // The only writer of orders.orderStatus. Orders are backend-write-only (see
-// firestore.rules), so every gate below is the single enforced path — the
-// provider and client apps must call this callable, they cannot write orders.
-//
-// State machine (see spec 0003 shared contract):
-//   confirmed → provider_en_route → service_started → completed → approved
-//                                                      completed → disputed
-// Ownership: provider drives en_route/started/completed; client drives
-// approved/disputed, and only from completed.
+// firestore.rules), so every gate below is the single enforced path.
 export const updateOrderStatus = onCall(
   {region: "us-central1"},
   async (request) => {
@@ -1999,8 +2599,19 @@ export const updateOrderStatus = onCall(
 
       if (!orderId || !newStatus) throw new HttpsError("invalid-argument", "orderId and newStatus are required");
 
-      const PROVIDER_STATUSES = ["provider_en_route", "service_started", "completed"];
-      const CLIENT_STATUSES = ["approved", "disputed"];
+      const PROVIDER_STATUSES = [
+        "provider_en_route",
+        "provider_arrived",
+        "service_started",
+        "completed",
+        "cancelled_client_no_show",
+      ];
+      const CLIENT_STATUSES = [
+        "approved",
+        "disputed",
+        "cancelled_provider_no_show",
+        "cancelled_by_client",
+      ];
       const ALL_VALID = [...PROVIDER_STATUSES, ...CLIENT_STATUSES];
 
       if (!ALL_VALID.includes(newStatus)) {
@@ -2013,18 +2624,19 @@ export const updateOrderStatus = onCall(
       const orderData = orderDoc.data()!;
       const currentStatus = orderData.orderStatus;
 
-      // Authorization by acting party.
+      // Authorization by acting party
       if (PROVIDER_STATUSES.includes(newStatus) && orderData.providerId !== callerId) {
         throw new HttpsError("permission-denied", "Unauthorized: only the assigned provider can update this order");
       }
       if (CLIENT_STATUSES.includes(newStatus) && orderData.userId !== callerId) {
-        throw new HttpsError("permission-denied", "Unauthorized: only the client can approve or dispute the order");
+        throw new HttpsError("permission-denied", "Unauthorized: only the client can approve, dispute, or cancel this order");
       }
 
-      // Status may only advance along the state machine; reject any other jump.
+      // Status transitions state machine
       const VALID_TRANSITIONS: Record<string, string[]> = {
-        confirmed: ["provider_en_route"],
-        provider_en_route: ["service_started"],
+        confirmed: ["provider_en_route", "cancelled_by_client", "cancelled_provider_no_show"],
+        provider_en_route: ["provider_arrived", "service_started", "cancelled_by_client", "cancelled_provider_no_show"],
+        provider_arrived: ["service_started", "cancelled_client_no_show", "cancelled_provider_no_show", "cancelled_by_client"],
         service_started: ["completed"],
         completed: ["approved", "disputed"],
       };
@@ -2036,24 +2648,89 @@ export const updateOrderStatus = onCall(
         );
       }
 
-      // Due-time gate on service_started: a provider may not mark a job started
-      // before its scheduled dueDate (minus a fixed grace). Fails open with a
-      // warning when dueDate is null (a parse failure upstream) rather than
-      // blocking a real job over a missing timestamp.
+      // Handle cancellation paths directly
+      if (newStatus === "cancelled_provider_no_show") {
+        const reason = typeof disputeReason === "string" && disputeReason.trim() ?
+          disputeReason.trim() :
+          "Provider failed to arrive within 30 minutes of scheduled start time.";
+        await resolveServiceOrderCancellation(orderId, orderData, "cancelled_provider_no_show", reason);
+        return {success: true, orderId, newStatus};
+      }
+
+      if (newStatus === "cancelled_client_no_show") {
+        const reason = typeof disputeReason === "string" && disputeReason.trim() ?
+          disputeReason.trim() :
+          "Client failed to arrive within 25 minutes of provider arrival.";
+        await resolveServiceOrderCancellation(orderId, orderData, "cancelled_client_no_show", reason);
+        return {success: true, orderId, newStatus};
+      }
+
+      if (newStatus === "cancelled_by_client") {
+        const reason = typeof disputeReason === "string" && disputeReason.trim() ?
+          disputeReason.trim() :
+          "Booking cancelled by customer before service start.";
+        await resolveServiceOrderCancellation(orderId, orderData, "cancelled_by_client", reason);
+        return {success: true, orderId, newStatus};
+      }
+
+      const updatePayload: Record<string, any> = {
+        orderStatus: newStatus,
+        [`statusHistory.${newStatus}`]: admin.firestore.FieldValue.serverTimestamp(),
+        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+      };
+
+      const dueMs = orderData.dueDate?.toMillis?.();
+      const servicesSubtotal = Number(orderData.pricing?.servicesSubtotal) || Number(orderData.totalAmount) || 0;
+
+      // 1. PROVIDER ARRIVED:
+      // Providers receive a 2-minute free waiting time before late fees apply.
+      // Providers arriving within the 25-minute late window incur a 10% fine deducted from their fee.
+      // Services are automatically cancelled if providers fail to arrive within 30 minutes of start time.
+      if (newStatus === "provider_arrived") {
+        let providerIsLate = false;
+        let providerLateMinutes = 0;
+        let providerLateFineAmount = 0;
+
+        if (typeof dueMs === "number") {
+          const latencyMs = Date.now() - dueMs;
+          if (latencyMs > PROVIDER_AUTO_CANCEL_MS) {
+            // Over 30 minutes late: automatically cancelled
+            await resolveServiceOrderCancellation(
+              orderId,
+              orderData,
+              "cancelled_provider_no_show",
+              "Provider failed to arrive within 30 minutes of scheduled start time."
+            );
+            return {success: true, orderId, newStatus: "cancelled_provider_no_show"};
+          } else if (latencyMs > PROVIDER_FREE_WAITING_TIME_MS) {
+            // Arriving after 2-minute free waiting time (up to 25/30 min window): 10% fine deducted from fee
+            providerIsLate = true;
+            providerLateMinutes = Math.floor(latencyMs / 60000);
+            if (latencyMs <= PROVIDER_LATE_WINDOW_MS || latencyMs < PROVIDER_AUTO_CANCEL_MS) {
+              providerLateFineAmount = Math.round(servicesSubtotal * PROVIDER_LATE_FINE_PERCENTAGE);
+            }
+          }
+        }
+
+        updatePayload.providerArrivedAt = admin.firestore.FieldValue.serverTimestamp();
+        updatePayload.providerLate = providerIsLate;
+        updatePayload.providerLateMinutes = providerLateMinutes;
+        updatePayload.providerLateFineApplied = providerLateFineAmount > 0;
+        updatePayload.providerLateFineAmount = providerLateFineAmount;
+      }
+
+      // 2. SERVICE STARTED:
+      // Verify Doorstep OTP & evaluate client arrival lateness
+      // Clients receive a 5-minute free grace period.
+      // Late fees apply after 5 minutes up to 25 minutes.
+      // Over 25 min late without communication: forfeit transport and late fees.
       let startOtpWasVerified = false;
       if (newStatus === "service_started") {
-        const dueMs = orderData.dueDate?.toMillis?.();
-        if (typeof dueMs !== "number") {
-          logger.warn(`⚠️ Order ${orderId} has no dueDate; allowing service_started (gate fails open).`);
-        } else if (Date.now() < dueMs - SERVICE_START_GRACE_MS) {
+        if (typeof dueMs === "number" && Date.now() < dueMs - SERVICE_START_GRACE_MS) {
           throw new HttpsError("failed-precondition", "Too early: this service cannot be started before its scheduled time.");
         }
 
-        // Physical presence gate (Security): verify the Doorstep Start-OTP.
-        // Stored separately in orderSecrets (never on the order doc) so the
-        // assigned provider — who can read the order doc — cannot read the
-        // code meant to gate their own claim of being on-site. Also rate
-        // limited and expiring, unlike the original implementation.
+        // Verify Doorstep Start-OTP
         const secretRef = firestore.collection("orderSecrets").doc(orderId);
         const secretDoc = await secretRef.get();
         if (secretDoc.exists) {
@@ -2074,23 +2751,53 @@ export const updateOrderStatus = onCall(
             throw new HttpsError("invalid-argument", "Invalid Start Code: Please ask the customer for the 6-digit start code displayed on their screen.");
           }
 
-          // Verified — delete it so it can't be reused or guessed further.
           await secretRef.delete();
           startOtpWasVerified = true;
         }
+
+        // Calculate client lateness relative to provider arrival
+        const arrivalMs = orderData.providerArrivedAt?.toMillis?.();
+        if (typeof arrivalMs === "number") {
+          const clientWaitMs = Date.now() - arrivalMs;
+          if (clientWaitMs <= CLIENT_FREE_GRACE_PERIOD_MS) {
+            // Within 5-minute free grace period
+            updatePayload.clientLate = false;
+            updatePayload.clientLateMinutes = 0;
+            updatePayload.clientLateFee = 0;
+          } else if (clientWaitMs <= CLIENT_NO_SHOW_THRESHOLD_MS) {
+            // Arrived after 5-min grace: late fees apply
+            const billableMinutes = Math.min(
+              CLIENT_MAX_BILLABLE_LATE_MINUTES,
+              Math.floor((clientWaitMs - CLIENT_FREE_GRACE_PERIOD_MS) / 60000)
+            );
+            updatePayload.clientLate = true;
+            updatePayload.clientLateMinutes = billableMinutes;
+            updatePayload.clientLateFee = billableMinutes * CLIENT_LATE_FEE_PER_MIN_NGN;
+          } else {
+            // Arriving over 25 min late without communication forfeits transport and late fees
+            updatePayload.clientLate = true;
+            updatePayload.clientLateMinutes = CLIENT_MAX_BILLABLE_LATE_MINUTES;
+            updatePayload.clientLateFee = CLIENT_MAX_BILLABLE_LATE_MINUTES * CLIENT_LATE_FEE_PER_MIN_NGN;
+          }
+        }
+
+        // If provider arrived directly without calling provider_arrived first, check provider lateness
+        if (!orderData.providerArrivedAt && typeof dueMs === "number") {
+          const latencyMs = Date.now() - dueMs;
+          if (latencyMs > PROVIDER_FREE_WAITING_TIME_MS) {
+            updatePayload.providerLate = true;
+            updatePayload.providerLateMinutes = Math.floor(latencyMs / 60000);
+            updatePayload.providerLateFineApplied = true;
+            updatePayload.providerLateFineAmount = Math.round(servicesSubtotal * PROVIDER_LATE_FINE_PERCENTAGE);
+          }
+        }
       }
 
-      // Build the update. Dispute carries a reason and stamps disputedAt so the
-      // auto-approve scheduler leaves it alone.
-      const updatePayload: Record<string, any> = {
-        orderStatus: newStatus,
-        [`statusHistory.${newStatus}`]: admin.firestore.FieldValue.serverTimestamp(),
-        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
-      };
       if (newStatus === "service_started" && startOtpWasVerified) {
         updatePayload.startOtpVerified = true;
         updatePayload.startOtpVerifiedAt = admin.firestore.FieldValue.serverTimestamp();
       }
+
       if (newStatus === "disputed") {
         updatePayload.disputeReason = (typeof disputeReason === "string" && disputeReason.trim()) ?
           disputeReason.trim() :
@@ -2100,28 +2807,43 @@ export const updateOrderStatus = onCall(
 
       await firestore.collection("orders").doc(orderId).update(updatePayload);
 
-      // If order was approved, settle escrow funds into the provider's wallet
-      if (newStatus === "approved") {
-        await settleOrderEscrow(orderId, orderData, "user_approved");
+      // Denormalized per-client dispute-rate counters
+      if (newStatus === "completed" || newStatus === "disputed") {
+        const statKey = newStatus === "completed" ? "completedOrders" : "disputesFiled";
+        await firestore.collection("users").doc(orderData.userId).set(
+          {disputeStats: {[statKey]: admin.firestore.FieldValue.increment(1)}},
+          {merge: true}
+        );
       }
 
-      // Notify the party who needs to know (see the notification matrix in 0003a).
+      // If approved, settle escrow
+      if (newStatus === "approved") {
+        // Read fresh orderData with lateness adjustments
+        const freshSnap = await firestore.collection("orders").doc(orderId).get();
+        await settleOrderEscrow(orderId, freshSnap.data() || orderData, "user_approved");
+      }
+
+      // Status notification matrix
       const statusMessages: Record<string, { title: string; body: string }> = {
         provider_en_route: {
           title: "🚗 Provider On The Way!",
           body: `${orderData.providerName} is heading to your location.`,
         },
+        provider_arrived: {
+          title: "📍 Provider Has Arrived!",
+          body: `${orderData.providerName} is at your doorstep. Please share your 6-digit start code (5-min free grace period).`,
+        },
         service_started: {
           title: "🔨 Service Started",
-          body: `${orderData.providerName} has started your ${orderData.service?.subServiceName || "service"}.`,
+          body: `${orderData.providerName} has verified your start code and begun working.`,
         },
         completed: {
           title: "✅ Service Completed",
-          body: `${orderData.providerName} has marked the service complete. Please approve when satisfied.`,
+          body: `${orderData.providerName} has marked the service complete. Please inspect and approve.`,
         },
         approved: {
           title: "🎉 Order Approved!",
-          body: `${orderData.userName} approved the service. Great work!`,
+          body: `${orderData.userName} approved the service. Payment released!`,
         },
         disputed: {
           title: "⚠️ Problem Reported",
@@ -2129,43 +2851,33 @@ export const updateOrderStatus = onCall(
         },
       };
 
-      // Provider statuses notify the client; approved/disputed notify the provider.
       const notifyUserId = PROVIDER_STATUSES.includes(newStatus) ?
         orderData.userId :
         orderData.providerId;
 
-      const notifyUserDoc = await firestore.collection("users").doc(notifyUserId).get();
-      const notifyUserData = notifyUserDoc.data();
-
-      if (notifyUserData?.fcmToken && statusMessages[newStatus]) {
-        await sendPushNotification(
-          notifyUserId,
-          notifyUserData.fcmToken,
-          statusMessages[newStatus].title,
-          statusMessages[newStatus].body,
-          {orderId, type: "order_status_update", newStatus, click_action: "OPEN_ORDER_DETAILS"}
-        );
+      if (statusMessages[newStatus]) {
+        await sendInAppNotificationAndPush(notifyUserId, {
+          title: statusMessages[newStatus].title,
+          body: statusMessages[newStatus].body,
+          category: "order",
+          type: "order_status_update",
+          link: `/order/${orderId}`,
+          data: {orderId, type: "order_status_update", newStatus, click_action: "OPEN_ORDER_DETAILS"},
+        });
       }
 
-      // A dispute also alerts the admin, so it never sits unseen.
       if (newStatus === "disputed") {
-        const adminDoc = await firestore.collection("users").doc(ADMIN_UID).get();
-        const adminToken = adminDoc.data()?.fcmToken;
-        if (adminToken) {
-          await sendPushNotification(
-            ADMIN_UID,
-            adminToken,
-            "⚠️ Order Disputed",
-            `Order ${orderId} was disputed by ${orderData.userName}.`,
-            {orderId, type: "order_disputed", click_action: "OPEN_ORDER_DETAILS"}
-          );
-        } else {
-          logger.warn(`⚠️ Dispute on order ${orderId}: admin has no fcmToken, alert skipped.`);
-        }
+        await sendInAppNotificationAndPush(ADMIN_UID, {
+          title: "⚠️ Order Disputed",
+          body: `Order ${orderId} was disputed by ${orderData.userName}.`,
+          category: "order",
+          type: "order_disputed",
+          link: `/admin/orders/${orderId}`,
+          data: {orderId, type: "order_disputed", click_action: "OPEN_ORDER_DETAILS"},
+        });
       }
 
       logger.log(`✅ Order ${orderId} → ${newStatus} by ${callerId}`);
-
       return {success: true, orderId, newStatus};
     } catch (error: any) {
       logger.error("❌ updateOrderStatus error:", error);
@@ -2178,6 +2890,451 @@ export const updateOrderStatus = onCall(
 );
 
 
+/**
+ * Automatically resolves a consultation order's escrow settlement, refund, or penalty
+ * based on forensic attendance facts recorded in consultationSessions/{orderId}.
+ */
+async function processConsultationAutoResolution(
+  orderRef: admin.firestore.DocumentReference,
+  orderData: any,
+  options: {
+    orderStatus: string;
+    subStatus: string;
+    clientRefund: number;
+    providerPayout: number;
+    platformFee: number;
+    reason: string;
+    note: string;
+    strikeProvider?: boolean;
+  }
+): Promise<void> {
+  const orderId = orderRef.id;
+  const nowTs = admin.firestore.FieldValue.serverTimestamp();
+
+  const providerId = orderData.expertId || orderData.providerId;
+  const userId = orderData.userId;
+
+  const clientWalletRef = firestore.collection("wallets").doc(userId);
+  const providerWalletRef = providerId ? firestore.collection("wallets").doc(providerId) : null;
+  const sessionRef = firestore.collection("consultationSessions").doc(orderId);
+
+  await firestore.runTransaction(async (tx) => {
+    const freshOrderSnap = await tx.get(orderRef);
+    if (!freshOrderSnap.exists) throw new Error("Order not found");
+    const freshOrder = freshOrderSnap.data()!;
+    if (freshOrder.escrowSettled || freshOrder.escrowRefunded || freshOrder.orderStatus === "refunded") {
+      logger.log(`ℹ️ Consultation order ${orderId} already settled/refunded.`);
+      return;
+    }
+
+    // 1. Process client refund if > 0
+    if (options.clientRefund > 0) {
+      const clientWalletSnap = await tx.get(clientWalletRef);
+      const curBal = Number(clientWalletSnap.data()?.balance) || 0;
+      const newBal = curBal + options.clientRefund;
+      if (!clientWalletSnap.exists) {
+        tx.set(clientWalletRef, {
+          userId,
+          balance: options.clientRefund,
+          currency: "NGN",
+          totalEarnings: 0,
+          totalSpending: 0,
+          createdAt: nowTs,
+          updatedAt: nowTs,
+        });
+      } else {
+        tx.update(clientWalletRef, {
+          balance: newBal,
+          updatedAt: nowTs,
+        });
+      }
+
+      const clientTxRef = clientWalletRef.collection("transactions").doc();
+      tx.set(clientTxRef, {
+        id: clientTxRef.id,
+        userId,
+        orderId,
+        type: "consultation_refund",
+        direction: "credit",
+        amount: options.clientRefund,
+        grossAmount: Number(orderData.totalAmount) || options.clientRefund,
+        balanceBefore: curBal,
+        balanceAfter: newBal,
+        currency: "NGN",
+        status: "completed",
+        reason: options.reason,
+        title: `Refund: ${orderData.consultationName || "Consultation"}`,
+        description: options.note,
+        createdAt: nowTs,
+      });
+    }
+
+    // 2. Process provider payout if > 0
+    if (options.providerPayout > 0 && providerWalletRef) {
+      const providerWalletSnap = await tx.get(providerWalletRef);
+      const curBal = Number(providerWalletSnap.data()?.balance) || 0;
+      const curEarnings = Number(providerWalletSnap.data()?.totalEarnings) || 0;
+      const newBal = curBal + options.providerPayout;
+      const newEarnings = curEarnings + options.providerPayout;
+
+      if (!providerWalletSnap.exists) {
+        tx.set(providerWalletRef, {
+          userId: providerId,
+          balance: options.providerPayout,
+          currency: "NGN",
+          totalEarnings: options.providerPayout,
+          totalSpending: 0,
+          createdAt: nowTs,
+          updatedAt: nowTs,
+        });
+      } else {
+        tx.update(providerWalletRef, {
+          balance: newBal,
+          totalEarnings: newEarnings,
+          updatedAt: nowTs,
+        });
+      }
+
+      const providerTxRef = providerWalletRef.collection("transactions").doc();
+      tx.set(providerTxRef, {
+        id: providerTxRef.id,
+        userId: providerId,
+        orderId,
+        type: "service_payout",
+        direction: "credit",
+        amount: options.providerPayout,
+        grossAmount: Number(orderData.totalAmount) || options.providerPayout,
+        platformFee: options.platformFee,
+        currency: "NGN",
+        status: "completed",
+        reason: options.reason,
+        title: `Payout: ${orderData.consultationName || "Consultation"}`,
+        description: options.note,
+        createdAt: nowTs,
+      });
+    }
+
+    // 3. Update order document
+    const orderUpdates: any = {
+      orderStatus: options.orderStatus,
+      status: options.orderStatus,
+      subStatus: options.subStatus,
+      escrowSettled: options.providerPayout > 0,
+      escrowRefunded: options.clientRefund > 0,
+      payoutAmount: options.providerPayout,
+      refundAmount: options.clientRefund,
+      platformFee: options.platformFee,
+      resolutionNote: options.note,
+      updatedAt: nowTs,
+      [`statusHistory.${options.orderStatus}`]: nowTs,
+    };
+    if (options.clientRefund > 0) {
+      orderUpdates.refundMethod = "wallet_credit";
+      orderUpdates.escrowRefundedAt = nowTs;
+    }
+    if (options.providerPayout > 0) {
+      orderUpdates.escrowSettledAt = nowTs;
+    }
+
+    tx.update(orderRef, orderUpdates);
+
+    // 4. Update session log
+    tx.set(
+      sessionRef,
+      {
+        sessionState: options.orderStatus === "refunded" ? "cancelled" : "completed",
+        subStatus: options.subStatus,
+        resolvedAt: nowTs,
+        settlementReason: options.reason,
+        settlementNote: options.note,
+        clientRefund: options.clientRefund,
+        providerPayout: options.providerPayout,
+        updatedAt: nowTs,
+      },
+      {merge: true}
+    );
+  });
+
+  // 5. Strike provider if needed
+  if (options.strikeProvider && providerId) {
+    firestore.collection("users").doc(providerId).update({
+      noShowCount: admin.firestore.FieldValue.increment(1),
+      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+    }).catch((e) => logger.warn("Provider strike update error:", e));
+  }
+
+  // 6. In-app and push notifications
+  if (options.clientRefund > 0 && userId) {
+    const userDoc = await firestore.collection("users").doc(userId).get();
+    const userToken = userDoc.data()?.fcmToken;
+    if (userToken) {
+      await sendPushNotificationFieldExpert(
+        firestore, userId, userToken,
+        "💰 Refund Credited",
+        `₦${options.clientRefund.toLocaleString("en-NG")} has been refunded to your wallet: ${options.note}`,
+        {orderId, type: "consultation_refund", click_action: "OPEN_WALLET"}
+      ).catch(() => {});
+    }
+    await firestore.collection("users").doc(userId).collection("notifications").add({
+      title: "💰 Consultation Refund",
+      message: `₦${options.clientRefund.toLocaleString("en-NG")} was refunded to your wallet: ${options.note}`,
+      read: false,
+      createdAt: nowTs,
+      type: "wallet",
+    }).catch(() => {});
+  }
+
+  if (options.providerPayout > 0 && providerId) {
+    const pDoc = await firestore.collection("users").doc(providerId).get();
+    const pToken = pDoc.data()?.fcmToken;
+    if (pToken) {
+      await sendPushNotificationFieldExpert(
+        firestore, providerId, pToken,
+        "💰 Consultation Payout Released",
+        `₦${options.providerPayout.toLocaleString("en-NG")} credited to your wallet for consultation #${orderId.slice(-6)}.`,
+        {orderId, type: "consultation_payout", click_action: "OPEN_WALLET"}
+      ).catch(() => {});
+    }
+    await firestore.collection("users").doc(providerId).collection("notifications").add({
+      title: "💰 Consultation Payout",
+      message: `₦${options.providerPayout.toLocaleString("en-NG")} credited to your wallet for consultation #${orderId.slice(-6)}.`,
+      read: false,
+      createdAt: nowTs,
+      type: "wallet",
+    }).catch(() => {});
+  }
+}
+
+/**
+ * Intelligent consultation attendance and settlement sweeper.
+ * Inspects ended online consultations against real-time session audit logs:
+ * - Mutual No-Show (neither joined) -> 100% refund to client, ₦0 to provider
+ * - Provider No-Show (client waited, provider never joined) -> 100% refund to client, provider strike
+ * - Client No-Show (provider waited 10+ min, client never joined) -> provider receives full net payout
+ * - Hybrid late joiner (provider joined late, extension declined) -> pro-rata split
+ * - Both attended -> marked completed for review/auto-approval
+ */
+async function autoCompleteEndedOnlineConsultations(): Promise<void> {
+  const now = Date.now();
+  const GRACE_PERIOD_MS = 10 * 60 * 1000; // 10 minutes past session end
+
+  const statuses = ["confirmed", "service_started"];
+  const ordersToProcess: admin.firestore.QueryDocumentSnapshot[] = [];
+
+  for (const status of statuses) {
+    const snap = await firestore
+      .collection("orders")
+      .where("orderStatus", "==", status)
+      .get();
+    ordersToProcess.push(...snap.docs);
+  }
+
+  for (const docSnap of ordersToProcess) {
+    const data = docSnap.data();
+    if (data.orderType !== "consultation" || data.sessionType !== "online") continue;
+    if (data.escrowSettled || data.escrowRefunded) continue;
+
+    const endsAtMs = data.sessionEndsAt?.toMillis?.();
+    if (typeof endsAtMs !== "number" || now < endsAtMs + GRACE_PERIOD_MS) continue;
+
+    const orderId = docSnap.id;
+    const sessionSnap = await firestore.collection("consultationSessions").doc(orderId).get();
+    const session = sessionSnap.data() || {};
+    const totalAmount = Number(data.totalAmount) || 0;
+    const pricing = data.pricing || {};
+    let fullProviderPayout = Number(pricing.providerTotalPayout);
+    if (isNaN(fullProviderPayout) || fullProviderPayout <= 0) {
+      fullProviderPayout = Math.round(totalAmount * 0.95);
+    }
+    const fullPlatformFee = Math.max(0, totalAmount - fullProviderPayout);
+
+    const clientAttended = Boolean(session.clientJoinedAt);
+    const providerAttended = Boolean(session.providerJoinedAt);
+
+    // CASE 1: Mutual No-Show (Neither party ever joined)
+    if (!clientAttended && !providerAttended) {
+      await processConsultationAutoResolution(docSnap.ref, data, {
+        orderStatus: "refunded",
+        subStatus: "unattended_mutual_no_show",
+        clientRefund: totalAmount,
+        providerPayout: 0,
+        platformFee: 0,
+        reason: "unattended_mutual_no_show",
+        note: "Consultation ended with neither party joining. Full refund to client.",
+      });
+      continue;
+    }
+
+    // CASE 2: Provider No-Show (Client waited, Provider never joined)
+    if (clientAttended && !providerAttended) {
+      await processConsultationAutoResolution(docSnap.ref, data, {
+        orderStatus: "refunded",
+        subStatus: "provider_no_show",
+        clientRefund: totalAmount,
+        providerPayout: 0,
+        platformFee: 0,
+        reason: "provider_no_show",
+        note: "Provider did not join the consultation. Full refund issued to client.",
+        strikeProvider: true,
+      });
+      continue;
+    }
+
+    // CASE 3: Client No-Show (Provider waited, Client never joined)
+    if (providerAttended && !clientAttended) {
+      await processConsultationAutoResolution(docSnap.ref, data, {
+        orderStatus: "completed",
+        subStatus: "client_no_show",
+        clientRefund: 0,
+        providerPayout: fullProviderPayout,
+        platformFee: fullPlatformFee,
+        reason: "client_no_show_compensation",
+        note: "Client did not attend consultation. Full earnings released to provider.",
+      });
+      continue;
+    }
+
+    // CASE 4: Both Attended
+    // If provider was late (>= 15m) and extension was not accepted -> 25% refund to client, platform retains percentage fee, remaining 100% to provider
+    if (session.providerJoinedLate && session.extensionAccepted === false) {
+      const lateMin = Math.max(Number(session.providerLateMinutes) || 15, 15);
+      const clientRefund = Math.round(totalAmount * 0.25);
+      const remainingForSettlement = Math.max(0, totalAmount - clientRefund);
+
+      const commRate = typeof pricing.platformCommissionRate === "number" && pricing.platformCommissionRate > 0
+        ? pricing.platformCommissionRate
+        : 0.10;
+      const platformFee = Math.round(remainingForSettlement * commRate);
+      const providerPayout = Math.max(0, remainingForSettlement - platformFee);
+
+      await processConsultationAutoResolution(docSnap.ref, data, {
+        orderStatus: "completed",
+        subStatus: "provider_late_25_refund",
+        clientRefund,
+        providerPayout,
+        platformFee,
+        reason: "provider_late_25_refund",
+        note: `Provider joined ${lateMin}m late (extension declined). 25% (₦${clientRefund.toLocaleString("en-NG")}) refunded to client; remaining net balance (₦${providerPayout.toLocaleString("en-NG")}) released to provider.`,
+      });
+      continue;
+    }
+
+    // Normal successful session completion
+    await docSnap.ref.update({
+      orderStatus: "completed",
+      status: "completed",
+      "statusHistory.completed": admin.firestore.FieldValue.serverTimestamp(),
+      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+      autoCompleted: true,
+    });
+    logger.log(`✅ Online consultation ${orderId} marked completed after session.`);
+  }
+}
+
+/**
+ * Automatically resolves physical consultations abandoned by both parties.
+ * If 2 hours have passed since the scheduled start time and neither party has
+ * started the session or checked in, refund 100% of escrow back to client.
+ */
+async function autoResolveAbandonedPhysicalConsultations(): Promise<void> {
+  const now = Date.now();
+  const TWO_HOURS_MS = 2 * 60 * 60 * 1000;
+
+  const statuses = ["confirmed", "provider_en_route"];
+  for (const status of statuses) {
+    const snap = await firestore
+      .collection("orders")
+      .where("orderStatus", "==", status)
+      .where("orderType", "==", "consultation")
+      .where("sessionType", "==", "physical")
+      .get();
+
+    for (const docSnap of snap.docs) {
+      const data = docSnap.data();
+      if (data.escrowSettled || data.escrowRefunded || data.startOtpVerified) continue;
+      const startInstant = toWatInstant(data.preferredDate || "", data.preferredTime || "");
+      if (!startInstant) continue;
+      if (now < startInstant.getTime() + TWO_HOURS_MS) continue;
+
+      const totalAmount = Number(data.totalAmount) || 0;
+      await processConsultationAutoResolution(docSnap.ref, data, {
+        orderStatus: "refunded",
+        subStatus: "mutual_abandonment",
+        clientRefund: totalAmount,
+        providerPayout: 0,
+        platformFee: 0,
+        reason: "mutual_abandonment",
+        note: "Physical consultation was not started within 2 hours of scheduled time. Escrow fully refunded to client.",
+      });
+      logger.log(`✅ Abandoned physical consultation ${docSnap.id} auto-refunded to client.`);
+    }
+  }
+}
+
+async function enforceServiceExecutionPolicies(): Promise<void> {
+  const now = Date.now();
+
+  // 1. Auto-cancel if provider fails to arrive within 30 minutes of start time
+  try {
+    const unarrivedOrdersSnap = await firestore
+      .collection("orders")
+      .where("orderStatus", "in", ["confirmed", "provider_en_route"])
+      .get();
+
+    for (const docSnap of unarrivedOrdersSnap.docs) {
+      const data = docSnap.data();
+      if (data.serviceType === "consultation" || data.type === "consultation") continue;
+
+      const dueMs = data.dueDate?.toMillis?.() || (data.scheduledDate ? new Date(data.scheduledDate).getTime() : null);
+      if (typeof dueMs === "number" && now > dueMs + PROVIDER_AUTO_CANCEL_MS) {
+        try {
+          await resolveServiceOrderCancellation(
+            docSnap.id,
+            data,
+            "cancelled_provider_no_show",
+            "Provider failed to arrive within 30 minutes of scheduled start time."
+          );
+          logger.log(`✅ Order ${docSnap.id} auto-cancelled due to provider no-show (>30m).`);
+        } catch (e: any) {
+          logger.error(`❌ Failed to auto-cancel order ${docSnap.id} for provider no-show:`, e.message);
+        }
+      }
+    }
+  } catch (err: any) {
+    logger.warn("⚠️ enforceServiceExecutionPolicies (unarrived) error:", err.message);
+  }
+
+  // 2. Auto-mark as client no-show if client fails to arrive/start within 25 minutes of provider arrival
+  try {
+    const waitingOrdersSnap = await firestore
+      .collection("orders")
+      .where("orderStatus", "==", "provider_arrived")
+      .get();
+
+    for (const docSnap of waitingOrdersSnap.docs) {
+      const data = docSnap.data();
+      if (data.serviceType === "consultation" || data.type === "consultation") continue;
+
+      const arrivedMs = data.providerArrivedAt?.toMillis?.();
+      if (typeof arrivedMs === "number" && now > arrivedMs + CLIENT_NO_SHOW_THRESHOLD_MS) {
+        try {
+          await resolveServiceOrderCancellation(
+            docSnap.id,
+            data,
+            "cancelled_client_no_show",
+            "Client failed to arrive within 25 minutes of provider arrival."
+          );
+          logger.log(`✅ Order ${docSnap.id} auto-marked as client no-show (>25m).`);
+        } catch (e: any) {
+          logger.error(`❌ Failed to auto-cancel order ${docSnap.id} for client no-show:`, e.message);
+        }
+      }
+    }
+  } catch (err: any) {
+    logger.warn("⚠️ enforceServiceExecutionPolicies (waiting) error:", err.message);
+  }
+}
+
 // Auto-approve safety net: a completed order the user never acts on must not hang
 // the provider's payout forever. Approves orders that sat in `completed` past
 // AUTO_APPROVE_AFTER_MS with no user action, setting autoApproved: true. Each order
@@ -2186,6 +3343,10 @@ export const updateOrderStatus = onCall(
 export const autoApproveCompletedOrders = onSchedule(
   {schedule: TIMING.SCHEDULER_AUTO_APPROVE, region: "us-central1", timeZone: "Africa/Lagos"},
   async () => {
+    await autoCompleteEndedOnlineConsultations();
+    await autoResolveAbandonedPhysicalConsultations();
+    await enforceServiceExecutionPolicies();
+
     const now = Date.now();
     const threshold = now - TIMING.AUTO_APPROVE_AFTER_MS;
 
@@ -2247,6 +3408,41 @@ export const autoApproveCompletedOrders = onSchedule(
         }
       }
     }
+  }
+);
+
+// =============================================================================
+// Sweep activeCalls signalling docs a crashed/force-closed tab never cleaned
+// up (the client-side pagehide handler only catches a graceful tab close).
+// "Ringing" (never answered) can't legitimately last more than a few minutes;
+// "connected" is bounded by the longest possible booked consultation
+// (MAX_HOURS) plus a grace margin, so this never touches a call actually in
+// progress.
+// =============================================================================
+export const cleanupStaleActiveCalls = onSchedule(
+  {schedule: "every 15 minutes", region: "us-central1", timeZone: "Africa/Lagos"},
+  async () => {
+    const now = Date.now();
+    const RINGING_STALE_AFTER_MS = 5 * 60 * 1000;
+    const CONNECTED_STALE_AFTER_MS = (MAX_HOURS + 2) * 60 * 60 * 1000;
+
+    const [staleRinging, staleConnected] = await Promise.all([
+      firestore.collection("activeCalls").where("status", "==", "ringing").get(),
+      firestore.collection("activeCalls").where("status", "==", "connected").get(),
+    ]);
+
+    let deleted = 0;
+    for (const docSnap of [...staleRinging.docs, ...staleConnected.docs]) {
+      const data = docSnap.data();
+      const createdMs = data.createdAt?.toMillis?.();
+      if (typeof createdMs !== "number") continue;
+      const threshold = data.status === "ringing" ? RINGING_STALE_AFTER_MS : CONNECTED_STALE_AFTER_MS;
+      if (now - createdMs > threshold) {
+        await docSnap.ref.delete().catch(() => undefined);
+        deleted++;
+      }
+    }
+    if (deleted > 0) logger.log(`🧹 Cleaned up ${deleted} stale activeCalls doc(s).`);
   }
 );
 
@@ -2330,6 +3526,7 @@ export const resolveOrderDispute = onCall(
             );
           }
         }
+      } else if (resolution === "refund_customer") {
         // Refund customer -> Execute real wallet refund into customer's wallet
         const refundAmount = Number(orderData.totalAmount) || 0;
         const customerWalletRef = firestore.collection("wallets").doc(orderData.userId);
@@ -2374,7 +3571,7 @@ export const resolveOrderDispute = onCall(
             balanceAfter: newBalance,
             currency: "NGN",
             status: "completed",
-            title: `Dispute Refund: ${orderData.service?.subServiceName || orderData.service?.serviceName || "Service"}`,
+            title: `Dispute Refund: ${orderData.service?.subServiceName || orderData.service?.serviceName || orderData.consultationName || "Order"}`,
             description: `Admin resolved dispute in your favor: ${adminNotes?.trim() || "Order refunded"}`,
             reference: `ref_${orderId}`,
             createdAt: timestamp,
@@ -2428,6 +3625,76 @@ export const resolveOrderDispute = onCall(
     } catch (error: any) {
       logger.error("❌ resolveOrderDispute error:", error);
       throw new Error(error.message || "Failed to resolve order dispute");
+    }
+  }
+);
+
+const DISPUTE_REBUTTAL_WINDOW_MS = 48 * 60 * 60 * 1000;
+
+// Lets the assigned provider respond to a dispute filed against their order —
+// one written response plus optional evidence photo URLs — so the admin sees
+// both sides before resolving, not just the client's disputeReason. Soft
+// window: submission is only accepted within 48h of disputedAt, but admin's
+// resolveOrderDispute is never blocked by this (see plan discussion).
+export const submitDisputeRebuttal = onCall(
+  {region: "us-central1"},
+  async (request) => {
+    try {
+      if (!request.auth) throw new HttpsError("unauthenticated", "User must be authenticated");
+      const callerId = request.auth.uid;
+      const {orderId, rebuttalText, evidenceUrls} = request.data;
+
+      if (!orderId) throw new HttpsError("invalid-argument", "orderId is required");
+      if (typeof rebuttalText !== "string" || !rebuttalText.trim()) {
+        throw new HttpsError("invalid-argument", "rebuttalText is required");
+      }
+
+      const orderRef = firestore.collection("orders").doc(orderId);
+      const orderSnap = await orderRef.get();
+      if (!orderSnap.exists) throw new HttpsError("not-found", "Order not found");
+      const orderData = orderSnap.data()!;
+
+      if (orderData.providerId !== callerId) {
+        throw new HttpsError("permission-denied", "Unauthorized: only the assigned provider can respond to this dispute");
+      }
+      if (orderData.orderStatus !== "disputed") {
+        throw new HttpsError("failed-precondition", `Cannot respond to an order in status '${orderData.orderStatus}'. Only 'disputed' orders accept a rebuttal.`);
+      }
+      if (orderData.disputeRebuttal) {
+        throw new HttpsError("failed-precondition", "A response has already been submitted for this dispute.");
+      }
+      const disputedAtMs = orderData.disputedAt?.toMillis?.();
+      if (typeof disputedAtMs === "number" && Date.now() - disputedAtMs > DISPUTE_REBUTTAL_WINDOW_MS) {
+        throw new HttpsError("failed-precondition", "The 48-hour response window for this dispute has closed.");
+      }
+
+      const cleanEvidenceUrls = Array.isArray(evidenceUrls) ?
+        evidenceUrls.filter((u: unknown) => typeof u === "string" && u.trim()).slice(0, 6) :
+        [];
+
+      await orderRef.update({
+        disputeRebuttal: {
+          text: rebuttalText.trim(),
+          evidenceUrls: cleanEvidenceUrls,
+          submittedAt: admin.firestore.FieldValue.serverTimestamp(),
+        },
+      });
+
+      await sendInAppNotificationAndPush(ADMIN_UID, {
+        title: "📝 Provider Responded to Dispute",
+        body: `${orderData.providerName || "The provider"} submitted a response for order ${orderId}.`,
+        category: "order",
+        type: "dispute_rebuttal_submitted",
+        link: `/admin/orders/${orderId}`,
+        data: {orderId, type: "dispute_rebuttal_submitted", click_action: "OPEN_ORDER_DETAILS"},
+      });
+
+      logger.log(`✅ Dispute rebuttal submitted for order ${orderId} by ${callerId}`);
+      return {success: true, orderId};
+    } catch (error: any) {
+      logger.error("❌ submitDisputeRebuttal error:", error);
+      if (error instanceof HttpsError) throw error;
+      throw new HttpsError("internal", error.message || "Failed to submit dispute response");
     }
   }
 );
@@ -2601,6 +3868,52 @@ export const initializeConsultationPayment = onCall(
         if (violation) throw new Error(violation);
       }
 
+      // Double-booking guard: block payment if the requested window overlaps a
+      // consultation the same expert has already booked. This is the earliest
+      // point preferredDate/preferredTime are known (chosen on this same booking
+      // page, after acceptance) and the last checkpoint before money moves.
+      const newStart = toWatInstant(metadata?.preferredDate || "", metadata?.preferredTime || "");
+      const newHours = Number(requestData.preferences?.hours) || 1;
+      if (newStart) {
+        const newEnd = newStart.getTime() + newHours * 3600 * 1000;
+        const expertDoc = await firestore.collection("field-experts").doc(requestData.acceptedBy).get();
+        const upcoming: any[] = expertDoc.data()?.upcomingConsultations || [];
+        const overlaps = upcoming.some((c) => {
+          if (c.status === "cancelled") return false;
+          const existingStart = toWatInstant(c.preferredDate || "", c.preferredTime || "");
+          if (!existingStart) return false;
+          const existingEnd = existingStart.getTime() + (Number(c.hours) || 1) * 3600 * 1000;
+          return newStart.getTime() < existingEnd && existingStart.getTime() < newEnd;
+        });
+        if (overlaps) {
+          throw new Error("This expert already has a booking that overlaps your selected time. Please choose a different time.");
+        }
+      }
+
+      // Reuse an existing unconsumed payment attempt instead of minting a new
+      // Paystack transaction on every call — a double-click or retry would
+      // otherwise create a second real charge with no refund path. Paystack
+      // authorization URLs stay valid for ~20 min, so only reuse one that's
+      // still fresh; otherwise fall through and initialize a new one.
+      const PAYMENT_REUSE_WINDOW_MS = 15 * 60 * 1000;
+      const existingPending = await firestore.collection("payments")
+        .where("requestId", "==", requestId)
+        .where("status", "==", "pending")
+        .where("paymentType", "==", "consultation")
+        .get();
+      for (const doc of existingPending.docs) {
+        const p = doc.data();
+        const createdMs = p.createdAt?.toMillis?.();
+        if (typeof createdMs === "number" && Date.now() - createdMs < PAYMENT_REUSE_WINDOW_MS && p.authorization_url) {
+          return {
+            success: true,
+            authorization_url: p.authorization_url,
+            access_code: p.access_code,
+            reference: p.reference,
+          };
+        }
+      }
+
       const expertId = requestData.acceptedBy;
       const paystackSecretKey = process.env.PAYSTACK_SECRET_KEY || "";
       const reference = `consultation_${requestId}_${userId}_${Date.now()}`;
@@ -2646,6 +3959,7 @@ export const initializeConsultationPayment = onCall(
           amount: quotedAmount,
           reference,
           access_code: response.data.data.access_code,
+          authorization_url: response.data.data.authorization_url,
           status: "pending",
           paymentType: "consultation",
           createdAt: admin.firestore.FieldValue.serverTimestamp(),
@@ -2774,6 +4088,7 @@ export const verifyConsultationPayment = onCall(
 
       const bookingRef = firestore.collection("orders").doc();
       const bookingId = bookingRef.id;
+      const startOtp = generateStartOtp();
 
       // 7. Create the consultation order the user tracks under Orders.
       await bookingRef.set({
@@ -2781,8 +4096,11 @@ export const verifyConsultationPayment = onCall(
         requestId,
         trackOrderId: bookingId,
         orderType: "consultation",
-        orderStatus: "upcoming",
+        orderStatus: "confirmed",
         paymentStatus: "paid",
+        status: "confirmed",
+        startOtp,
+        startOtpVerified: false,
 
         // Display fields the Orders → Consultations table reads.
         consultationName: preData.expertiseType || "Consultation",
@@ -2831,16 +4149,25 @@ export const verifyConsultationPayment = onCall(
         providerProfileImage: expertData.profileImage || "",
         providerBio: expertData.bio || "",
         providerRating: expertData.rating || 0,
-        // Some provider-side order lists filter on `status` rather than
-        // `orderStatus`; mirror it so neither shape misses the booking.
-        status: "upcoming",
+        providerLocation: expertData.location || null,
 
         paymentReference: reference,
         rating: null,
         review: null,
         ratedAt: null,
+        statusHistory: {
+          confirmed: admin.firestore.FieldValue.serverTimestamp(),
+        },
         createdAt: admin.firestore.FieldValue.serverTimestamp(),
         updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+      });
+
+      // Write doorstep code into orderSecrets collection
+      await firestore.collection("orderSecrets").doc(bookingId).set({
+        startOtp,
+        startOtpExpiresAt: admin.firestore.Timestamp.fromMillis(Date.now() + START_OTP_TTL_MS),
+        startOtpAttempts: 0,
+        userId,
       });
 
       // 8. Confirm the request and stamp the bookingId (request-level guard).
@@ -2878,33 +4205,65 @@ export const verifyConsultationPayment = onCall(
       // 10. Store bookingId on payment doc for reference-level idempotency.
       await firestore.collection("payments").doc(reference).update({bookingId});
 
-      // 11. Send FCM push to the expert.
-      const expertUserDoc = await firestore.collection("users").doc(expertId).get();
-      const expertUserData = expertUserDoc.data();
+      // 10b. Seed shared conversation thread so it appears in Inbox immediately
+      await firestore.collection("conversations").doc(requestId).set({
+        requestId,
+        orderId: bookingId,
+        participants: [userId, expertId],
+        userId,
+        userName: clientName,
+        userProfileImage: userData.profileImage || "",
+        expertId,
+        expertName,
+        expertProfileImage: expertData.profileImage || "",
+        title: preData.expertiseType || "Consultation",
+        lastMessage: "",
+        lastMessageAt: null,
+        lastSenderId: "",
+        readBy: [],
+        createdAt: admin.firestore.FieldValue.serverTimestamp(),
+        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+      }, {merge: true});
 
-      if (expertUserData?.fcmToken) {
-        await sendPushNotification(
+      // 11. Send in-app notification & FCM push to expert and client
+      await sendInAppNotificationAndPush(expertId, {
+        title: "📅 New Consultation Booked!",
+        body: `${clientName || "A client"} booked a ${hours}-hour ${sessionType} consultation with you.`,
+        category: "consultation",
+        type: "consultation_booked",
+        link: "/field-experts/consultations",
+        data: {
+          bookingId,
+          requestId,
+          userId,
+          type: "consultation_booked",
+          click_action: "OPEN_CONSULTATION_DETAILS",
+        },
+      }).catch((e) => logger.warn("Expert notification error:", e));
+
+      await sendInAppNotificationAndPush(userId, {
+        title: "📅 Consultation Confirmed!",
+        body: `Your ${hours}-hour ${sessionType} consultation with ${expertName} is confirmed.`,
+        category: "consultation",
+        type: "consultation_confirmed",
+        link: `/order/consultation/${requestId}`,
+        data: {
+          bookingId,
+          requestId,
           expertId,
-          expertUserData.fcmToken,
-          "📅 New Consultation Booked!",
-          `${clientName || "A client"} booked a ${hours}-hour ${sessionType} consultation with you.`,
-          {
-            bookingId,
-            requestId,
-            userId,
-            type: "consultation_booked",
-            click_action: "OPEN_CONSULTATION_DETAILS",
-          },
-          "booking_updates"
-        );
-      }
+          type: "consultation_confirmed",
+          click_action: "OPEN_CONSULTATION_DETAILS",
+        },
+      }).catch((e) => logger.warn("Client notification error:", e));
 
       logger.log(`✅ Consultation booking created: ${bookingId} for expert ${expertId}`);
 
       return {
         success: true,
         message: "Consultation payment verified successfully",
+        orderId: bookingId,
         bookingId,
+        trackOrderId: bookingId,
       };
     } catch (error: any) {
       logger.error("❌ verifyConsultationPayment error:", error);
@@ -3174,6 +4533,16 @@ export const submitCourseExam = onCall(
       const examConfig = courseData.examConfig || {};
       const questions = examConfig.questions || [];
 
+      // The answer key lives in the provider/admin-only courseAnswerKeys
+      // collection, not on the public course doc, so a client can never read
+      // it off the courses collection. Look it up here (Admin SDK, bypasses
+      // rules) to grade objective questions.
+      const answerKeyDoc = await firestore.collection("courseAnswerKeys").doc(courseId).get();
+      const answerKeyMap: Record<string, number> = {};
+      (answerKeyDoc.data()?.questions || []).forEach((entry: any) => {
+        answerKeyMap[entry.id] = entry.correctOptionIndex;
+      });
+
       let totalPoints = 0;
       let earnedPoints = 0;
       let hasSubjectiveQuestions = false;
@@ -3183,7 +4552,7 @@ export const submitCourseExam = onCall(
         totalPoints += pts;
         if (q.type === "multiple_choice" || q.type === "single_choice" || !q.type) {
           const studentAns = answers[q.id];
-          if (studentAns !== undefined && Number(studentAns) === Number(q.correctOptionIndex)) {
+          if (studentAns !== undefined && Number(studentAns) === Number(answerKeyMap[q.id])) {
             earnedPoints += pts;
           }
         } else if (q.type === "open_ended") {
@@ -3208,7 +4577,9 @@ export const submitCourseExam = onCall(
       }
 
       const attempts = enrollmentData.examAttempts || [];
-      const maxAttempts = examConfig.maxAttempts || 3;
+      const baseMaxAttempts = examConfig.maxAttempts || 3;
+      const additionalAttempts = Number(enrollmentData.additionalMaxAttempts || 0);
+      const maxAttempts = baseMaxAttempts + additionalAttempts;
       if (attempts.length >= maxAttempts) {
         throw new HttpsError("failed-precondition", `You have reached the maximum allowed attempts (${maxAttempts}) for this exam.`);
       }
@@ -3324,11 +4695,33 @@ export const gradeStudentCourseExam = onCall(
       }
 
       const enrollmentData = enrollmentSnap.data()!;
-      if (enrollmentData.providerId !== providerId) {
-        const userSnap = await firestore.collection("users").doc(providerId).get();
-        if (userSnap.data()?.role !== "admin") {
-          throw new HttpsError("permission-denied", "Unauthorized to grade this exam");
+      let isAuthorized =
+        enrollmentData.providerId === providerId ||
+        enrollmentData.instructorId === providerId ||
+        enrollmentData.expertId === providerId ||
+        (await verifyAdminAuth(request));
+
+      if (!isAuthorized && enrollmentData.courseId) {
+        try {
+          const cSnap = await firestore.collection("courses").doc(enrollmentData.courseId).get();
+          if (cSnap.exists) {
+            const cData = cSnap.data()!;
+            if (
+              cData.providerId === providerId ||
+              cData.instructorId === providerId ||
+              cData.expertId === providerId ||
+              cData.userId === providerId
+            ) {
+              isAuthorized = true;
+            }
+          }
+        } catch (cErr) {
+          logger.warn("Could not check parent course doc for grading authorization:", cErr);
         }
+      }
+
+      if (!isAuthorized) {
+        throw new HttpsError("permission-denied", "Unauthorized to grade this exam");
       }
 
       const courseDoc = await firestore.collection("courses").doc(enrollmentData.courseId).get();
@@ -3358,11 +4751,28 @@ export const gradeStudentCourseExam = onCall(
         });
       }
 
+      // Record every grading action (including re-grades) so no score is ever
+      // silently overwritten without a trace of who changed it and what the
+      // prior value was. FieldValue.serverTimestamp() can't be used inside an
+      // array element, so a plain Date is used here (matches submitCourseExam).
+      const gradeHistoryEntry: Record<string, any> = {
+        finalScorePercentage,
+        passed,
+        feedback: feedback || "",
+        gradedBy: providerId,
+        gradedAt: new Date(),
+      };
+      if (enrollmentData.finalGradePercentage !== undefined) {
+        gradeHistoryEntry.previousScore = enrollmentData.finalGradePercentage;
+        gradeHistoryEntry.previousPassed = Boolean(enrollmentData.passed);
+      }
+
       const updatePayload: Record<string, any> = {
         "examSchedule.status": "graded",
         "finalGradePercentage": finalScorePercentage,
         passed,
         "instructorFeedback": feedback || "",
+        "gradeHistory": admin.firestore.FieldValue.arrayUnion(gradeHistoryEntry),
         "updatedAt": admin.firestore.FieldValue.serverTimestamp(),
       };
       if (certificateId) {
@@ -3387,6 +4797,566 @@ export const gradeStudentCourseExam = onCall(
         throw error;
       }
       throw new HttpsError("internal", error.message || "Failed to grade student exam");
+    }
+  }
+);
+
+/**
+ * Admin action: approve a course pending moderation review, making it live
+ * in the public catalog.
+ */
+export const approveCourse = onCall(
+  {region: "us-central1", cors: true},
+  async (request) => {
+    const isAdminCaller = await verifyAdminAuth(request);
+    if (!isAdminCaller) throw new HttpsError("permission-denied", "Unauthorized: Admin privileges required");
+
+    const {courseId} = request.data || {};
+    if (!courseId) throw new HttpsError("invalid-argument", "courseId is required");
+
+    const courseRef = firestore.collection("courses").doc(courseId);
+
+    try {
+      let providerId = "";
+      let courseTitle = "";
+      await firestore.runTransaction(async (t) => {
+        const snap = await t.get(courseRef);
+        if (!snap.exists) throw new Error("Course not found");
+
+        const data = snap.data()!;
+        if (data.status !== "pendingReview") {
+          throw new Error(`Cannot approve course in status '${data.status}'. Must be 'pendingReview'.`);
+        }
+        providerId = data.providerId;
+        courseTitle = data.title || "Your course";
+
+        t.update(courseRef, {
+          status: "published",
+          approvedBy: request.auth?.uid,
+          approvedAt: admin.firestore.FieldValue.serverTimestamp(),
+          updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+        });
+      });
+
+      if (providerId) {
+        await sendInAppNotificationAndPush(providerId, {
+          title: "Course Approved",
+          body: `"${courseTitle}" passed review and is now live in the catalog.`,
+          category: "system",
+          type: "course_approved",
+          link: `/field-experts/course-details/${courseId}`,
+        });
+      }
+
+      logger.log(`✅ Course ${courseId} approved by admin`);
+      return {success: true, message: "Course approved successfully"};
+    } catch (error: any) {
+      logger.error("❌ approveCourse error:", error);
+      throw new HttpsError("invalid-argument", error.message || "Failed to approve course");
+    }
+  }
+);
+
+/**
+ * Admin action: reject a course pending moderation review.
+ */
+export const rejectCourse = onCall(
+  {region: "us-central1", cors: true},
+  async (request) => {
+    const isAdminCaller = await verifyAdminAuth(request);
+    if (!isAdminCaller) throw new HttpsError("permission-denied", "Unauthorized: Admin privileges required");
+
+    const {courseId, reason} = request.data || {};
+    if (!courseId) throw new HttpsError("invalid-argument", "courseId is required");
+
+    const courseRef = firestore.collection("courses").doc(courseId);
+
+    try {
+      let providerId = "";
+      let courseTitle = "";
+      await firestore.runTransaction(async (t) => {
+        const snap = await t.get(courseRef);
+        if (!snap.exists) throw new Error("Course not found");
+
+        const data = snap.data()!;
+        if (data.status !== "pendingReview") {
+          throw new Error(`Cannot reject course in status '${data.status}'. Must be 'pendingReview'.`);
+        }
+        providerId = data.providerId;
+        courseTitle = data.title || "Your course";
+
+        t.update(courseRef, {
+          status: "rejected",
+          rejectionReason: reason || "Did not meet review guidelines",
+          rejectedBy: request.auth?.uid,
+          rejectedAt: admin.firestore.FieldValue.serverTimestamp(),
+          updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+        });
+      });
+
+      if (providerId) {
+        await sendInAppNotificationAndPush(providerId, {
+          title: "Course Rejected",
+          body: `"${courseTitle}" was not approved: ${reason || "Did not meet review guidelines"}`,
+          category: "system",
+          type: "course_rejected",
+          link: `/field-experts/course-details/${courseId}`,
+        });
+      }
+
+      logger.log(`✅ Course ${courseId} rejected by admin`);
+      return {success: true, message: "Course rejected"};
+    } catch (error: any) {
+      logger.error("❌ rejectCourse error:", error);
+      throw new HttpsError("invalid-argument", error.message || "Failed to reject course");
+    }
+  }
+);
+
+/**
+ * Admin action: pull a live course from the public catalog (e.g. a policy
+ * issue found after publishing). Existing enrollments/certificates are left
+ * untouched — this only blocks new enrollments via the catalog.
+ */
+export const unpublishCourse = onCall(
+  {region: "us-central1", cors: true},
+  async (request) => {
+    const isAdminCaller = await verifyAdminAuth(request);
+    if (!isAdminCaller) throw new HttpsError("permission-denied", "Unauthorized: Admin privileges required");
+
+    const {courseId, reason} = request.data || {};
+    if (!courseId) throw new HttpsError("invalid-argument", "courseId is required");
+
+    const courseRef = firestore.collection("courses").doc(courseId);
+
+    try {
+      let providerId = "";
+      let courseTitle = "";
+      await firestore.runTransaction(async (t) => {
+        const snap = await t.get(courseRef);
+        if (!snap.exists) throw new Error("Course not found");
+
+        const data = snap.data()!;
+        if (data.status !== "published") {
+          throw new Error(`Cannot unpublish course in status '${data.status}'. Must be 'published'.`);
+        }
+        providerId = data.providerId;
+        courseTitle = data.title || "Your course";
+
+        t.update(courseRef, {
+          status: "unpublished",
+          unpublishReason: reason || "Removed by administrator",
+          unpublishedBy: request.auth?.uid,
+          unpublishedAt: admin.firestore.FieldValue.serverTimestamp(),
+          updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+        });
+      });
+
+      if (providerId) {
+        await sendInAppNotificationAndPush(providerId, {
+          title: "Course Unpublished",
+          body: `"${courseTitle}" was removed from the catalog: ${reason || "Removed by administrator"}`,
+          category: "system",
+          type: "course_unpublished",
+          link: `/field-experts/course-details/${courseId}`,
+        });
+      }
+
+      logger.log(`✅ Course ${courseId} unpublished by admin`);
+      return {success: true, message: "Course unpublished"};
+    } catch (error: any) {
+      logger.error("❌ unpublishCourse error:", error);
+      throw new HttpsError("invalid-argument", error.message || "Failed to unpublish course");
+    }
+  }
+);
+
+/**
+ * Admin action: revoke a fraudulently-issued or erroneous certificate.
+ */
+export const revokeCertificate = onCall(
+  {region: "us-central1", cors: true},
+  async (request) => {
+    const isAdminCaller = await verifyAdminAuth(request);
+    if (!isAdminCaller) throw new HttpsError("permission-denied", "Unauthorized: Admin privileges required");
+
+    const {certificateId, reason} = request.data || {};
+    if (!certificateId) throw new HttpsError("invalid-argument", "certificateId is required");
+
+    const certRef = firestore.collection("certificates").doc(certificateId);
+
+    try {
+      let userId = "";
+      let courseTitle = "";
+      await firestore.runTransaction(async (t) => {
+        const snap = await t.get(certRef);
+        if (!snap.exists) throw new Error("Certificate not found");
+
+        const data = snap.data()!;
+        if (data.isValid === false) throw new Error("Certificate is already revoked");
+        userId = data.userId;
+        courseTitle = data.courseTitle || "your course";
+
+        t.update(certRef, {
+          isValid: false,
+          revokedBy: request.auth?.uid,
+          revokedAt: admin.firestore.FieldValue.serverTimestamp(),
+          revokeReason: reason || "Revoked by administrator",
+        });
+      });
+
+      if (userId) {
+        await sendInAppNotificationAndPush(userId, {
+          title: "Certificate Revoked",
+          body: `Your certificate for "${courseTitle}" has been revoked: ${reason || "Revoked by administrator"}`,
+          category: "system",
+          type: "certificate_revoked",
+          link: `/courses/${certificateId}`,
+        });
+      }
+
+      logger.log(`✅ Certificate ${certificateId} revoked by admin`);
+      return {success: true, message: "Certificate revoked"};
+    } catch (error: any) {
+      logger.error("❌ revokeCertificate error:", error);
+      throw new HttpsError("invalid-argument", error.message || "Failed to revoke certificate");
+    }
+  }
+);
+
+/**
+ * Student action: flag a hand-graded exam result as disputed. Only allowed
+ * once the exam has actually been graded by an instructor, and only one
+ * open dispute at a time. Supports category and specific disputed question IDs.
+ */
+export const flagExamGradeDispute = onCall(
+  {region: "us-central1", cors: true},
+  async (request) => {
+    if (!request.auth) throw new HttpsError("unauthenticated", "User must be authenticated");
+
+    const {enrollmentId, reason, category, disputedQuestionIds} = request.data || {};
+    if (!enrollmentId || !reason) {
+      throw new HttpsError("invalid-argument", "enrollmentId and reason are required");
+    }
+
+    const enrollmentRef = firestore.collection("courseEnrollments").doc(enrollmentId);
+
+    try {
+      let enrollmentSnapshotData: any = null;
+      await firestore.runTransaction(async (t) => {
+        const snap = await t.get(enrollmentRef);
+        if (!snap.exists) throw new Error("Enrollment not found");
+
+        const data = snap.data()!;
+        enrollmentSnapshotData = data;
+        if (data.userId !== request.auth!.uid) {
+          throw new Error("You can only dispute your own exam result");
+        }
+        if (data.examSchedule?.status !== "graded") {
+          throw new Error("Only a graded exam result can be disputed");
+        }
+        if (data.disputeStatus === "open") {
+          throw new Error("This exam result already has an open dispute");
+        }
+
+        t.update(enrollmentRef, {
+          disputeStatus: "open",
+          disputeCategory: category || "other",
+          disputeReason: reason.trim(),
+          disputedQuestionIds: Array.isArray(disputedQuestionIds) ? disputedQuestionIds : [],
+          disputedAt: admin.firestore.FieldValue.serverTimestamp(),
+          updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+        });
+      });
+
+      // Notify the course provider about the dispute
+      let targetProviderId = enrollmentSnapshotData?.providerId;
+      let targetCourseTitle = enrollmentSnapshotData?.courseTitle || "your course";
+      if (!targetProviderId && enrollmentSnapshotData?.courseId) {
+        try {
+          const cDoc = await firestore.collection("courses").doc(enrollmentSnapshotData.courseId).get();
+          if (cDoc.exists) {
+            targetProviderId = cDoc.data()?.providerId;
+            targetCourseTitle = cDoc.data()?.title || targetCourseTitle;
+          }
+        } catch (cErr) {
+          logger.warn("Could not retrieve course for provider notification:", cErr);
+        }
+      }
+
+      if (targetProviderId) {
+        try {
+          await sendInAppNotificationAndPush(targetProviderId, {
+            title: "⚠️ Exam Grade Disputed",
+            body: `${enrollmentSnapshotData?.userName || "A student"} has disputed their exam grade in "${targetCourseTitle}".`,
+            category: "system",
+            type: "exam_dispute_flagged",
+            link: `/bookings/grade-candidate?enrollmentId=${enrollmentId}`,
+          });
+        } catch (notifErr) {
+          logger.error("Failed to notify provider of exam dispute:", notifErr);
+        }
+      }
+
+      logger.log(`✅ Exam grade dispute opened for enrollment ${enrollmentId}`);
+      return {success: true, message: "Dispute submitted"};
+    } catch (error: any) {
+      logger.error("❌ flagExamGradeDispute error:", error);
+      throw new HttpsError("invalid-argument", error.message || "Failed to submit dispute");
+    }
+  }
+);
+
+/**
+ * Provider action: submit a rebuttal or clarification to an open course exam dispute.
+ */
+export const submitCourseDisputeRebuttal = onCall(
+  {region: "us-central1", cors: true},
+  async (request) => {
+    if (!request.auth) throw new HttpsError("unauthenticated", "User must be authenticated");
+
+    const {enrollmentId, rebuttal} = request.data || {};
+    if (!enrollmentId || !rebuttal || !rebuttal.trim()) {
+      throw new HttpsError("invalid-argument", "enrollmentId and rebuttal are required");
+    }
+
+    const enrollmentRef = firestore.collection("courseEnrollments").doc(enrollmentId);
+
+    try {
+      const snap = await enrollmentRef.get();
+      if (!snap.exists) throw new HttpsError("not-found", "Enrollment not found");
+
+      const data = snap.data()!;
+      let isProvider =
+        data.providerId === request.auth.uid ||
+        data.instructorId === request.auth.uid ||
+        data.expertId === request.auth.uid;
+      const isAdminCaller = await verifyAdminAuth(request);
+
+      if (!isProvider && !isAdminCaller && data.courseId) {
+        try {
+          const courseSnap = await firestore.collection("courses").doc(data.courseId).get();
+          if (courseSnap.exists) {
+            const cData = courseSnap.data()!;
+            if (
+              cData.providerId === request.auth.uid ||
+              cData.instructorId === request.auth.uid ||
+              cData.expertId === request.auth.uid ||
+              cData.userId === request.auth.uid
+            ) {
+              isProvider = true;
+            }
+          }
+        } catch (cErr) {
+          logger.warn("Could not check parent course doc for instructor:", cErr);
+        }
+      }
+
+      if (!isProvider && !isAdminCaller) {
+        throw new HttpsError("permission-denied", "Only the course instructor or an admin can submit a rebuttal");
+      }
+
+      if (data.disputeStatus && !["open", "disputed", "pending"].includes(data.disputeStatus)) {
+        throw new HttpsError("failed-precondition", "Dispute is not currently open for rebuttal");
+      }
+
+      await enrollmentRef.update({
+        providerRebuttal: rebuttal.trim(),
+        providerRebuttalAt: admin.firestore.FieldValue.serverTimestamp(),
+        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+      });
+
+      logger.log(`✅ Exam dispute rebuttal recorded for enrollment ${enrollmentId}`);
+      return {success: true, message: "Rebuttal submitted successfully"};
+    } catch (error: any) {
+      logger.error("❌ submitCourseDisputeRebuttal error:", error);
+      if (error instanceof HttpsError) throw error;
+      throw new HttpsError("internal", error.message || "Failed to submit rebuttal");
+    }
+  }
+);
+
+/**
+ * Admin action: resolve an open exam-grade dispute, either upholding the
+ * existing grade, overriding it with a new score %, or granting a free retake.
+ */
+export const resolveExamGradeDispute = onCall(
+  {region: "us-central1", cors: true},
+  async (request) => {
+    const isAdminCaller = await verifyAdminAuth(request);
+    if (!isAdminCaller) throw new HttpsError("permission-denied", "Unauthorized: Admin privileges required");
+
+    const {enrollmentId, resolution, overrideScorePercentage, adminNotes} = request.data || {};
+    if (!enrollmentId || !resolution) {
+      throw new HttpsError("invalid-argument", "enrollmentId and resolution are required");
+    }
+    if (resolution !== "uphold" && resolution !== "override" && resolution !== "grant_retake") {
+      throw new HttpsError("invalid-argument", "resolution must be 'uphold', 'override', or 'grant_retake'");
+    }
+    if (resolution === "override" && overrideScorePercentage === undefined) {
+      throw new HttpsError("invalid-argument", "overrideScorePercentage is required when overriding");
+    }
+
+    const enrollmentRef = firestore.collection("courseEnrollments").doc(enrollmentId);
+
+    try {
+      const enrollmentSnap = await enrollmentRef.get();
+      if (!enrollmentSnap.exists) throw new HttpsError("not-found", "Enrollment not found");
+
+      const enrollmentData = enrollmentSnap.data()!;
+      if (enrollmentData.disputeStatus !== "open") {
+        throw new HttpsError("failed-precondition", "This enrollment has no open dispute");
+      }
+
+      const adminUid = request.auth!.uid;
+      let certificateId = enrollmentData.certificateId;
+
+      const updatePayload: Record<string, any> = {
+        disputeStatus: "resolved",
+        disputeResolution: {
+          resolvedBy: adminUid,
+          resolvedAt: admin.firestore.FieldValue.serverTimestamp(),
+          adminNotes: adminNotes || "",
+          resolution,
+          overrode: resolution === "override",
+          grantedRetake: resolution === "grant_retake",
+          overrideScore: resolution === "override" ? Number(overrideScorePercentage) : undefined,
+        },
+        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+      };
+
+      if (resolution === "override") {
+        const courseDoc = await firestore.collection("courses").doc(enrollmentData.courseId).get();
+        const courseData = courseDoc.data() || {};
+        const passingScore = courseData.examConfig?.passingScorePercentage || 70;
+        const passed = Number(overrideScorePercentage) >= passingScore;
+
+        if (passed && !certificateId) {
+          const certRandom = Math.floor(1000 + Math.random() * 9000);
+          certificateId = `EB-CERT-${new Date().getFullYear()}-${certRandom}`;
+          await firestore.collection("certificates").doc(certificateId).set({
+            id: certificateId,
+            userId: enrollmentData.userId,
+            studentName: enrollmentData.userName || "Learner",
+            courseId: enrollmentData.courseId,
+            courseTitle: enrollmentData.courseTitle || courseData.title || "Course",
+            providerId: enrollmentData.providerId || "",
+            providerName: courseData.providerName || "Course Instructor",
+            instructorSignatureUrl: courseData.instructorSignatureUrl || "",
+            issueDate: admin.firestore.FieldValue.serverTimestamp(),
+            finalGrade: overrideScorePercentage,
+            enrollmentId,
+            verificationUrl: `/verify-certificate/${certificateId}`,
+            isValid: true,
+            createdAt: admin.firestore.FieldValue.serverTimestamp(),
+          });
+        }
+
+        const gradeHistoryEntry: Record<string, any> = {
+          finalScorePercentage: overrideScorePercentage,
+          passed,
+          feedback: adminNotes || "Dispute resolution override by admin",
+          gradedBy: adminUid,
+          gradedAt: new Date(),
+          previousScore: enrollmentData.finalGradePercentage,
+          previousPassed: Boolean(enrollmentData.passed),
+        };
+
+        updatePayload.finalGradePercentage = overrideScorePercentage;
+        updatePayload.passed = passed;
+        updatePayload.gradeHistory = admin.firestore.FieldValue.arrayUnion(gradeHistoryEntry);
+        if (certificateId) updatePayload.certificateId = certificateId;
+        if (passed && !enrollmentData.certificateIssuedAt) {
+          updatePayload.certificateIssuedAt = admin.firestore.FieldValue.serverTimestamp();
+        }
+      } else if (resolution === "grant_retake") {
+        // Unlock exam schedule and grant +1 allowed attempt
+        updatePayload["examSchedule.status"] = "scheduled";
+        updatePayload.additionalMaxAttempts = admin.firestore.FieldValue.increment(1);
+
+        const gradeHistoryEntry: Record<string, any> = {
+          finalScorePercentage: enrollmentData.finalGradePercentage || 0,
+          passed: Boolean(enrollmentData.passed),
+          feedback: adminNotes || "Free exam retake granted by admin following dispute review",
+          gradedBy: adminUid,
+          gradedAt: new Date(),
+          action: "grant_retake",
+        };
+        updatePayload.gradeHistory = admin.firestore.FieldValue.arrayUnion(gradeHistoryEntry);
+      }
+
+      await enrollmentRef.update(updatePayload);
+
+      // Notify student
+      const studentNotifBody =
+        resolution === "override"
+          ? `Your disputed exam grade was updated to ${overrideScorePercentage}%.`
+          : resolution === "grant_retake"
+          ? "Your exam dispute was reviewed and an extra exam attempt has been granted. You can retake the exam now!"
+          : "Your exam grade dispute was reviewed and the original grade was upheld.";
+
+      await sendInAppNotificationAndPush(enrollmentData.userId, {
+        title: resolution === "grant_retake" ? "🎉 Exam Retake Granted" : "Exam Dispute Resolved",
+        body: studentNotifBody,
+        category: "system",
+        type: "exam_dispute_resolved",
+        link: `/courses/${enrollmentData.courseId}/learn`,
+      });
+
+      // Notify provider
+      if (enrollmentData.providerId) {
+        try {
+          await sendInAppNotificationAndPush(enrollmentData.providerId, {
+            title: "Course Exam Dispute Resolved",
+            body: `Admin resolved exam dispute for ${enrollmentData.userName || "a student"} in "${enrollmentData.courseTitle || "course"}" (${resolution.replace("_", " ")}).`,
+            category: "system",
+            type: "exam_dispute_resolved",
+            link: `/bookings/grade-candidate?enrollmentId=${enrollmentId}`,
+          });
+        } catch (pErr) {
+          logger.error("Failed to notify provider of resolved dispute:", pErr);
+        }
+      }
+
+      logger.log(`✅ Exam dispute resolved for enrollment ${enrollmentId} (${resolution})`);
+      return {success: true, message: "Dispute resolved", certificateId};
+    } catch (error: any) {
+      logger.error("❌ resolveExamGradeDispute error:", error);
+      if (error instanceof HttpsError) throw error;
+      throw new HttpsError("internal", error.message || "Failed to resolve dispute");
+    }
+  }
+);
+
+/**
+ * Check whether a student's answer to an in-video checkpoint quiz question
+ * is correct, without ever shipping the answer key to the client. Safe to
+ * reveal correctOptionIndex in the response since this only runs after the
+ * student has already committed their answer (used to render post-answer
+ * feedback), never before.
+ */
+export const checkInVideoAnswer = onCall(
+  {region: "us-central1", cors: true},
+  async (request) => {
+    if (!request.auth) throw new HttpsError("unauthenticated", "User must be authenticated");
+
+    const {courseId, questionId, selectedOptionIndex} = request.data || {};
+    if (!courseId || !questionId || selectedOptionIndex === undefined) {
+      throw new HttpsError("invalid-argument", "courseId, questionId and selectedOptionIndex are required");
+    }
+
+    try {
+      const answerKeyDoc = await firestore.collection("courseAnswerKeys").doc(courseId).get();
+      const inVideoQuestions = answerKeyDoc.data()?.inVideoQuestions || [];
+      const entry = inVideoQuestions.find((q: any) => q.id === questionId);
+      if (!entry) throw new HttpsError("not-found", "Checkpoint question not found");
+
+      const isCorrect = Number(selectedOptionIndex) === Number(entry.correctOptionIndex);
+      return {isCorrect, correctOptionIndex: entry.correctOptionIndex};
+    } catch (error: any) {
+      logger.error("❌ checkInVideoAnswer error:", error);
+      if (error instanceof HttpsError) throw error;
+      throw new HttpsError("internal", error.message || "Failed to check answer");
     }
   }
 );
@@ -3445,12 +5415,18 @@ function checkExpertiseMatch(
 async function sendPushNotificationFieldExpert(
   firestore: admin.firestore.Firestore,
   userId: string,
-  fcmToken: string,
+  fcmToken: string | undefined | null,
   title: string,
   body: string,
   data: Record<string, string>,
   channelId = "booking_updates"
 ): Promise<void> {
+  // 1. Always persist in-app notification first
+  await persistInAppNotification(userId, title, body, data);
+
+  // 2. If token present, deliver FCM push
+  if (!fcmToken) return;
+
   try {
     await admin.messaging().send({
       notification: {title, body},
@@ -3470,7 +5446,7 @@ async function sendPushNotificationFieldExpert(
     logger.error(`❌ FCM failed for user ${userId}:`, error.message);
     if (
       error.code === "messaging/invalid-registration-token" ||
-            error.code === "messaging/registration-token-not-registered"
+      error.code === "messaging/registration-token-not-registered"
     ) {
       await firestore.collection("users").doc(userId).update({
         fcmToken: admin.firestore.FieldValue.delete(),
@@ -3533,24 +5509,84 @@ export const notifyNearbyFieldExperts = onDocumentCreated(
         return;
       }
 
-      let matchedCount = 0;
-      const notifications: Promise<any>[] = [];
-      const expertRequests: Promise<any>[] = [];
+      const matchedExpertsList: Array<{
+        expert: any;
+        expertId: string;
+        distance: number | null;
+      }> = [];
 
       for (const expertDoc of expertsSnapshot.docs) {
         const expert = expertDoc.data();
         const expertId = expertDoc.id;
 
-
-        // Match on expertise + offersConsultation only (the same source of
-        // truth the Top Experts list uses). The old fixed-price
-        // consultations[].category gate is gone with hours-based pricing —
-        // an expert no longer needs a predefined offering to be matched.
         const expertise: any[] = expert.expertise || [];
         const offersExpertise = checkExpertiseMatch(request.expertiseType, expertise);
         if (!offersExpertise) continue;
 
-        matchedCount++;
+        if (expert.isAvailableForConsultations === false) continue;
+
+        let distance: number | null = null;
+        if (request.userLocation?.latitude && request.userLocation?.longitude) {
+          const expertUserDoc = await firestore.collection("users").doc(expertId).get();
+          const expertUserData = expertUserDoc.data();
+          const expertLoc = expertUserData?.location || expert.location;
+          if (expertLoc?.latitude && expertLoc?.longitude) {
+            distance = calculateDistance(
+              request.userLocation.latitude,
+              request.userLocation.longitude,
+              expertLoc.latitude,
+              expertLoc.longitude
+            );
+            // Proximity gate: skip experts beyond extended 15km
+            if (distance > EXTENDED_SEARCH_RADIUS_KM) continue;
+          }
+        }
+
+        matchedExpertsList.push({
+          expert,
+          expertId,
+          distance: distance != null ? Math.round(distance * 10) / 10 : null,
+        });
+      }
+
+      // Sort by proximity when coordinates are available
+      matchedExpertsList.sort((a, b) => {
+        if (a.distance != null && b.distance != null) return a.distance - b.distance;
+        return 0;
+      });
+
+      const hasLocation = Boolean(request.userLocation?.latitude && request.userLocation?.longitude);
+      let selectedExperts = matchedExpertsList;
+      let activeRadius = INITIAL_SEARCH_RADIUS_KM;
+      let isAutoExpanded = false;
+
+      if (hasLocation) {
+        const within10km = matchedExpertsList.filter((e) => e.distance != null && e.distance <= INITIAL_SEARCH_RADIUS_KM);
+        const within15km = matchedExpertsList.filter((e) => e.distance != null && e.distance <= EXTENDED_SEARCH_RADIUS_KM);
+
+        if (within10km.length > 0) {
+          selectedExperts = within10km;
+          activeRadius = INITIAL_SEARCH_RADIUS_KM;
+          isAutoExpanded = false;
+          logger.log(`🎯 Found ${within10km.length} field expert(s) within ${INITIAL_SEARCH_RADIUS_KM}km`);
+        } else if (within15km.length > 0) {
+          selectedExperts = within15km;
+          activeRadius = EXTENDED_SEARCH_RADIUS_KM;
+          isAutoExpanded = true;
+          logger.log(`📡 No field expert within ${INITIAL_SEARCH_RADIUS_KM}km. Automatically extending to ${EXTENDED_SEARCH_RADIUS_KM}km (${within15km.length} found)`);
+        } else {
+          selectedExperts = [];
+          activeRadius = EXTENDED_SEARCH_RADIUS_KM;
+          isAutoExpanded = true;
+          logger.warn(`⚠️ No field experts found within ${EXTENDED_SEARCH_RADIUS_KM}km for request ${requestId}`);
+        }
+      }
+
+      const notifications: Promise<any>[] = [];
+      const expertRequests: Promise<any>[] = [];
+
+      for (const item of selectedExperts) {
+        const {expertId, distance} = item;
 
         // Build incoming consultation entry for expert's sub-collection
         const incomingConsultation = {
@@ -3562,13 +5598,15 @@ export const notifyNearbyFieldExperts = onDocumentCreated(
           userProfileImage: request.userProfileImage || "",
           expertiseType: request.expertiseType,
           category: request.category || request.expertiseType,
+          distance: distance ?? null,
+          userLocation: request.userLocation || null,
           preferences: request.preferences || {},
           additionalNotes: request.additionalNotes || "",
           status: "pending",
           paymentStatus: "unpaid",
           createdAt: admin.firestore.FieldValue.serverTimestamp(),
           expiresAt: admin.firestore.Timestamp.fromDate(
-            new Date(Date.now() + MATCH_WINDOW_MS) // shared accept window
+            new Date(Date.now() + MATCH_WINDOW_MS)
           ),
         };
 
@@ -3581,7 +5619,6 @@ export const notifyNearbyFieldExperts = onDocumentCreated(
             .set(incomingConsultation)
         );
 
-        // Also push into the field-expert doc's array for quick dashboard reads
         expertRequests.push(
           firestore.collection("field-experts").doc(expertId).update({
             pendingConsultationRequests: admin.firestore.FieldValue.arrayUnion({
@@ -3595,27 +5632,29 @@ export const notifyNearbyFieldExperts = onDocumentCreated(
           })
         );
 
-        // FCM notification to expert (via their users doc where fcmToken lives)
         const expertUserDoc = await firestore.collection("users").doc(expertId).get();
         const expertUserData = expertUserDoc.data();
 
-        if (expertUserData?.fcmToken && expertUserData?.notificationsEnabled !== false) {
+        if (expertUserData?.notificationsEnabled !== false) {
           notifications.push(
-            sendPushNotificationFieldExpert(
-              firestore,
+            sendInAppNotificationAndPush(
               expertId,
-              expertUserData.fcmToken,
-              "🔔 New Consultation Request!",
-              `${request.userName || "Someone"} is looking for a ${request.expertiseType} expert.`,
               {
-                requestId,
+                title: "🔔 New Consultation Request!",
+                body: `${request.userName || "Someone"} is looking for a ${request.expertiseType} expert${distance ? ` (${distance}km away)` : ""}.`,
+                category: "consultation",
                 type: "consultation_request",
-                userId: request.userId,
-                userName: request.userName || "",
-                expertiseType: request.expertiseType,
-                click_action: "OPEN_CONSULTATION_REQUEST",
-              },
-              "consultation_requests"
+                link: "/field-experts/consultations?tab=incoming",
+                data: {
+                  requestId,
+                  type: "consultation_request",
+                  userId: request.userId,
+                  userName: request.userName || "",
+                  expertiseType: request.expertiseType,
+                  click_action: "OPEN_CONSULTATION_REQUEST",
+                },
+                channelId: "consultation_requests",
+              }
             )
           );
         }
@@ -3624,14 +5663,17 @@ export const notifyNearbyFieldExperts = onDocumentCreated(
       await Promise.all([...notifications, ...expertRequests]);
 
       await firestore.collection("consultationRequests").doc(requestId).update({
-        notifiedExpertsCount: matchedCount,
+        searchRadius: activeRadius,
+        searchExpanded: isAutoExpanded,
+        ...(isAutoExpanded ? {expandedAt: admin.firestore.FieldValue.serverTimestamp()} : {}),
+        notifiedExpertsCount: selectedExperts.length,
         notificationSentAt: admin.firestore.FieldValue.serverTimestamp(),
-        status: matchedCount > 0 ? "pending" : "no_experts_available",
+        status: selectedExperts.length > 0 ? "pending" : "no_experts_available",
         paymentStatus: "unpaid",
       });
 
       logger.log(
-        `✅ notifyNearbyFieldExperts: notified ${matchedCount} experts for request ${requestId}`
+        `✅ notifyNearbyFieldExperts: notified ${selectedExperts.length} experts for request ${requestId}`
       );
     } catch (error) {
       logger.error("❌ notifyNearbyFieldExperts error:", error);
@@ -3735,22 +5777,20 @@ export const notifyUserOnExpertAcceptance = onDocumentUpdated(
       }
 
       // Notify the user
-      if (userData.fcmToken) {
-        await sendPushNotificationFieldExpert(
-          firestore,
-          afterData.userId,
-          userData.fcmToken,
-          "✅ Expert Found!",
-          `${expertName} accepted your consultation request! View their profile and book.`,
-          {
-            requestId,
-            expertId,
-            expertName,
-            type: "consultation_accepted",
-            click_action: "OPEN_EXPERT_PROFILE",
-          }
-        );
-      }
+      await sendInAppNotificationAndPush(afterData.userId, {
+        title: "✅ Expert Found!",
+        body: `${expertName} accepted your consultation request! View their profile and book.`,
+        category: "consultation",
+        type: "consultation_accepted",
+        link: `/field-experts/match-result/${requestId}`,
+        data: {
+          requestId,
+          expertId,
+          expertName,
+          type: "consultation_accepted",
+          click_action: "OPEN_EXPERT_PROFILE",
+        },
+      }).catch((e) => logger.warn("Consultation acceptance notification error:", e));
 
       // Expire all other pending expert requests for this same requestId
       const otherPendingSnapshot = await firestore
@@ -3837,6 +5877,20 @@ export const createConsultationRequest = onCall(
       const requestRef = firestore.collection("consultationRequests").doc();
       const requestId = requestRef.id;
 
+      // Resolve user location (from client payload or user profile)
+      let resolvedLocation = request.data.userLocation || null;
+      if (!resolvedLocation) {
+        const userDoc = await firestore.collection("users").doc(userId).get();
+        const uLoc = userDoc.data()?.location;
+        if (uLoc && typeof uLoc.latitude === "number" && typeof uLoc.longitude === "number") {
+          resolvedLocation = {
+            latitude: uLoc.latitude,
+            longitude: uLoc.longitude,
+            address: userDoc.data()?.address || "",
+          };
+        }
+      }
+
       await requestRef.set({
         requestId,
         userId,
@@ -3846,6 +5900,9 @@ export const createConsultationRequest = onCall(
         userProfileImage: userProfileImage || "",
         expertiseType,
         category: expertiseType,
+        userLocation: resolvedLocation,
+        searchRadius: INITIAL_SEARCH_RADIUS_KM,
+        searchExpanded: false,
         preferences: {
           reason: preferences?.reason || "",
           experience: preferences?.experience || "",
@@ -3922,6 +5979,10 @@ export const getConsultationMatchStatus = onCall(
 
       const data = requestDoc.data()!;
 
+      if (data.userId !== request.auth.uid) {
+        throw new Error("You are not authorized to view this consultation request.");
+      }
+
       if (data.status === "pending" || data.status === "no_experts_available" || data.status === "error") {
         return {status: data.status, requestId};
       }
@@ -3952,6 +6013,63 @@ export const getConsultationMatchStatus = onCall(
   }
 );
 
+// =============================================================================
+// Cancel a consultation request on demand (callable). Only the requesting user
+// may cancel, and only before payment — once paid it becomes an order and this
+// endpoint no longer applies (contact support / dispute flow instead). Mirrors
+// the release-the-expert step from enforceConsultationPaymentTimeout's cancel
+// branch so a stale "accepted" card doesn't linger in the expert's queue.
+// =============================================================================
+export const cancelConsultationRequest = onCall(
+  {region: "us-central1"},
+  async (request) => {
+    try {
+      if (!request.auth) throw new HttpsError("unauthenticated", "User must be authenticated");
+      const {requestId} = request.data || {};
+      if (!requestId) throw new HttpsError("invalid-argument", "requestId is required");
+
+      const requestRef = firestore.collection("consultationRequests").doc(requestId);
+      const snap = await requestRef.get();
+      if (!snap.exists) throw new HttpsError("not-found", "Consultation request not found");
+      const data = snap.data()!;
+
+      if (data.userId !== request.auth.uid) {
+        throw new HttpsError("permission-denied", "You can only cancel your own consultation request.");
+      }
+      if (data.paymentStatus === "paid") {
+        throw new HttpsError("failed-precondition", "This consultation has already been paid for — contact support to cancel.");
+      }
+      if (!["pending", "accepted"].includes(data.status)) {
+        throw new HttpsError("failed-precondition", `This request can no longer be cancelled (status: ${data.status}).`);
+      }
+
+      await requestRef.update({
+        "status": "cancelled",
+        "cancelledReason": "Cancelled by user",
+        "cancelledAt": admin.firestore.FieldValue.serverTimestamp(),
+        "updatedAt": admin.firestore.FieldValue.serverTimestamp(),
+      });
+
+      // Release the expert's queue entry, mirroring the payment-timeout path.
+      if (data.acceptedBy) {
+        const expertIncomingRef = firestore.collection("users").doc(data.acceptedBy)
+          .collection("incomingConsultations").doc(requestId);
+        await expertIncomingRef.update({
+          "status": "cancelled",
+          "cancelledReason": "User cancelled the request",
+          "updatedAt": admin.firestore.FieldValue.serverTimestamp(),
+        }).catch(() => undefined);
+      }
+
+      logger.log(`✅ Consultation request ${requestId} cancelled by user ${request.auth.uid}`);
+      return {success: true};
+    } catch (error: any) {
+      logger.error("❌ cancelConsultationRequest error:", error);
+      if (error instanceof HttpsError) throw error;
+      throw new HttpsError("internal", error.message || "Failed to cancel consultation request");
+    }
+  }
+);
 
 export const notifyUserNoFieldExperts = onSchedule(
   {schedule: "every 1 minutes", region: "us-central1", timeZone: "Africa/Lagos"},
@@ -3993,26 +6111,18 @@ export const notifyUserNoFieldExperts = onSchedule(
         if (!acceptedSnapshot.empty) return;
 
         // No one accepted — notify the user
-        const userDoc = await firestore
-          .collection("users")
-          .doc(data.userId)
-          .get();
-        const userData = userDoc.data();
-
-        if (userData?.fcmToken) {
-          await sendPushNotificationFieldExpert(
-            firestore,
-            data.userId,
-            userData.fcmToken,
-            "⏰ No Expert Available",
-            "No field experts are currently available for your consultation request. Please try again later.",
-            {
-              requestId,
-              type: "no_experts_available",
-              click_action: "OPEN_CONSULTATION_REQUEST",
-            }
-          );
-        }
+        await sendInAppNotificationAndPush(data.userId, {
+          title: "⏰ No Expert Available",
+          body: "No field experts are currently available for your consultation request. Please try again later.",
+          category: "consultation",
+          type: "no_experts_available",
+          link: "/field-experts",
+          data: {
+            requestId,
+            type: "no_experts_available",
+            click_action: "OPEN_CONSULTATION_REQUEST",
+          },
+        }).catch((e) => logger.warn("No experts available notification error:", e));
 
         await doc.ref.update({
           noExpertsNotificationSent: true,
@@ -4179,7 +6289,7 @@ export const updateConsultationSessionStatus = onCall(
       if (!request.auth) throw new HttpsError("unauthenticated", "User must be authenticated");
       const callerId = request.auth.uid;
 
-      const {orderId, newStatus} = request.data || {};
+      const {orderId, newStatus, startOtp} = request.data || {};
       if (!orderId || !newStatus) throw new HttpsError("invalid-argument", "orderId and newStatus are required");
 
       const VALID_STATUSES = ["provider_en_route", "service_started", "completed"];
@@ -4195,8 +6305,9 @@ export const updateConsultationSessionStatus = onCall(
       if (order.orderType !== "consultation") {
         throw new HttpsError("failed-precondition", "This order is not a consultation");
       }
-      if (order.sessionType !== "physical") {
-        throw new HttpsError("failed-precondition", "Session status tracking only applies to physical consultations");
+      const isPhysical = order.sessionType === "physical";
+      if (!isPhysical && newStatus === "provider_en_route") {
+        throw new HttpsError("failed-precondition", "En-route status only applies to physical consultations");
       }
 
       const providerId = order.expertId || order.providerId;
@@ -4207,6 +6318,7 @@ export const updateConsultationSessionStatus = onCall(
       const currentStatus = order.orderStatus;
       const VALID_TRANSITIONS: Record<string, string[]> = {
         upcoming: ["provider_en_route", "service_started"],
+        confirmed: ["provider_en_route", "service_started"],
         provider_en_route: ["service_started"],
         service_started: ["completed"],
       };
@@ -4215,10 +6327,11 @@ export const updateConsultationSessionStatus = onCall(
         throw new HttpsError("failed-precondition", `Invalid transition: ${currentStatus} → ${newStatus}`);
       }
 
-      // Start-time gate: a provider may not start the session more than the
-      // usual join-early grace before its booked time. Fails open (allows)
-      // when the date can't be parsed, same philosophy as the call-window
-      // gate and the service flow's service_started due-time gate.
+      let startOtpWasVerified = false;
+      let providerArrivedLate = false;
+      let lateMinutes = 0;
+
+      // Start-time gate & Doorstep Code verification
       if (newStatus === "service_started") {
         const startInstant = toWatInstant(order.preferredDate || "", order.preferredTime || "");
         if (startInstant) {
@@ -4226,15 +6339,143 @@ export const updateConsultationSessionStatus = onCall(
           if (Date.now() < earliestMs) {
             throw new HttpsError("failed-precondition", "Too early: this session cannot be started before its scheduled time.");
           }
+
+          // Check if provider arrived 15+ minutes late
+          const scheduledStartMs = startInstant.getTime();
+          const nowMs = Date.now();
+          if (nowMs >= scheduledStartMs + 15 * 60 * 1000) {
+            providerArrivedLate = true;
+            lateMinutes = Math.round((nowMs - scheduledStartMs) / (60 * 1000));
+          }
+        }
+
+        // Verify Doorstep Start Code from orderSecrets or order (physical consultations only)
+        if (isPhysical) {
+          const secretRef = firestore.collection("orderSecrets").doc(orderId);
+          const secretSnap = await secretRef.get();
+          if (secretSnap.exists) {
+            const secretData = secretSnap.data()!;
+            const attempts = Number(secretData.startOtpAttempts) || 0;
+            if (attempts >= START_OTP_MAX_ATTEMPTS) {
+              throw new HttpsError("resource-exhausted", "Too many incorrect doorstep code attempts. Please contact support.");
+            }
+            const cleanProvided = String(startOtp || "").trim();
+            if (!cleanProvided || cleanProvided !== String(secretData.startOtp).trim()) {
+              await secretRef.update({startOtpAttempts: admin.firestore.FieldValue.increment(1)});
+              throw new HttpsError("invalid-argument", "Invalid Doorstep Code: Please ask the client for the 4-digit code displayed on their screen.");
+            }
+            await secretRef.delete();
+            startOtpWasVerified = true;
+          } else if (order.startOtp) {
+            const cleanProvided = String(startOtp || "").trim();
+            if (!cleanProvided || cleanProvided !== String(order.startOtp).trim()) {
+              throw new HttpsError("invalid-argument", "Invalid Doorstep Code: Please ask the client for the 4-digit code displayed on their screen.");
+            }
+            startOtpWasVerified = true;
+          }
         }
       }
 
-      await orderRef.update({
+      const orderUpdates: Record<string, any> = {
         orderStatus: newStatus,
         status: newStatus,
         [`statusHistory.${newStatus}`]: admin.firestore.FieldValue.serverTimestamp(),
         updatedAt: admin.firestore.FieldValue.serverTimestamp(),
-      });
+      };
+
+      if (newStatus === "service_started") {
+        if (startOtpWasVerified) {
+          orderUpdates.startOtpVerified = true;
+          orderUpdates.startOtpVerifiedAt = admin.firestore.FieldValue.serverTimestamp();
+        }
+        if (providerArrivedLate) {
+          orderUpdates.providerArrivedLate = true;
+          orderUpdates.lateMinutes = lateMinutes;
+          orderUpdates.extensionChoicePending = true;
+          orderUpdates.extensionAccepted = null;
+        } else {
+          orderUpdates.providerArrivedLate = false;
+          orderUpdates.lateMinutes = 0;
+          orderUpdates.extensionChoicePending = false;
+        }
+
+        // Mirror onto consultationSessions
+        await firestore.collection("consultationSessions").doc(orderId).set({
+          orderId,
+          sessionType: order.sessionType || (isPhysical ? "physical" : "online"),
+          sessionState: "in_progress",
+          startedAt: admin.firestore.FieldValue.serverTimestamp(),
+          providerArrivedLate,
+          providerLateMinutes: lateMinutes,
+          extensionChoicePending: providerArrivedLate,
+          extensionAccepted: providerArrivedLate ? null : true,
+          userId: order.userId,
+          expertId: providerId,
+          providerId,
+          updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+        }, {merge: true});
+      }
+
+      await orderRef.update(orderUpdates);
+
+      // If completing, resolve escrow funds immediately based on late policy
+      if (newStatus === "completed") {
+        try {
+          const freshOrderSnap = await orderRef.get();
+          const freshOrder = freshOrderSnap.data()!;
+          const freshSessionSnap = await firestore.collection("consultationSessions").doc(orderId).get();
+          const freshSession = freshSessionSnap.data() || {};
+
+          if (!freshOrder.escrowSettled && !freshOrder.escrowRefunded) {
+            const wasLate = Boolean(freshOrder.providerArrivedLate || freshSession.providerArrivedLate);
+            const extDeclined = freshOrder.extensionAccepted === false || freshSession.extensionAccepted === false;
+
+            if (wasLate && extDeclined) {
+              const totalAmount = Number(freshOrder.totalAmount) || 0;
+              const pricing = freshOrder.pricing || {};
+              const lateMin = Math.max(Number(freshOrder.lateMinutes || freshSession.providerLateMinutes) || 15, 15);
+              const clientRefund = Math.round(totalAmount * 0.25);
+              const remainingForSettlement = Math.max(0, totalAmount - clientRefund);
+
+              const commRate = typeof pricing.platformCommissionRate === "number" && pricing.platformCommissionRate > 0
+                ? pricing.platformCommissionRate
+                : 0.10;
+              const platformFee = Math.round(remainingForSettlement * commRate);
+              const providerPayout = Math.max(0, remainingForSettlement - platformFee);
+
+              await processConsultationAutoResolution(orderRef, freshOrder, {
+                orderStatus: "completed",
+                subStatus: "provider_late_25_refund",
+                clientRefund,
+                providerPayout,
+                platformFee,
+                reason: "provider_late_25_refund",
+                note: `Expert arrived ${lateMin}m late (extension declined). 25% (₦${clientRefund.toLocaleString("en-NG")}) refunded to client; remaining net balance (₦${providerPayout.toLocaleString("en-NG")}) released to provider.`,
+              });
+            } else {
+              const totalAmount = Number(freshOrder.totalAmount) || 0;
+              const pricing = freshOrder.pricing || {};
+              let providerPayout = Number(pricing.providerTotalPayout);
+              if (isNaN(providerPayout) || providerPayout <= 0) {
+                providerPayout = Math.round(totalAmount * 0.95);
+              }
+              const platformFee = Math.max(0, totalAmount - providerPayout);
+
+              await processConsultationAutoResolution(orderRef, freshOrder, {
+                orderStatus: "completed",
+                subStatus: "consultation_completed",
+                clientRefund: 0,
+                providerPayout,
+                platformFee,
+                reason: "consultation_completed",
+                note: "Physical consultation marked complete by expert. Payout safely released to provider.",
+              });
+            }
+          }
+        } catch (settleErr) {
+          logger.error("⚠️ Failed to settle physical consultation upon completion:", settleErr);
+        }
+      }
 
       const statusMessages: Record<string, { title: string; body: string }> = {
         provider_en_route: {
@@ -4242,8 +6483,10 @@ export const updateConsultationSessionStatus = onCall(
           body: `${order.expertName || order.providerName || "Your expert"} is on the way to your meetup location.`,
         },
         service_started: {
-          title: "📍 Session Started",
-          body: `${order.expertName || order.providerName || "Your expert"} has started your consultation.`,
+          title: providerArrivedLate ? "⚠️ Expert Arrived (Late Arrival)" : "📍 Session Started",
+          body: providerArrivedLate
+            ? `${order.expertName || order.providerName || "Your expert"} arrived ${lateMinutes} minutes late. You can extend your session or claim a 25% refund.`
+            : `${order.expertName || order.providerName || "Your expert"} has arrived and started your consultation.`,
         },
         completed: {
           title: "✅ Session Completed",
@@ -4262,8 +6505,8 @@ export const updateConsultationSessionStatus = onCall(
         );
       }
 
-      logger.log(`✅ Consultation order ${orderId} → ${newStatus} by ${callerId}`);
-      return {success: true, orderId, newStatus};
+      logger.log(`✅ Consultation order ${orderId} → ${newStatus} by ${callerId} (late: ${providerArrivedLate})`);
+      return {success: true, orderId, newStatus, providerArrivedLate, lateMinutes};
     } catch (error: any) {
       logger.error("❌ updateConsultationSessionStatus error:", error);
       if (error instanceof HttpsError) {
@@ -4426,33 +6669,62 @@ export const onConsultationMessageCreated = onDocumentCreated(
       if (!convSnap.exists) return;
       const conv = convSnap.data()!;
 
-      // 1. Maintain the last-message summary the client cannot write itself.
+      // 1. Identify recipient with fallback to conv.userId / conv.expertId / conv.providerId
+      const participants: string[] = Array.isArray(conv.participants) ? conv.participants : [];
+
+      // Ensure participants array exists for future queries (fixes legacy conversations)
+      if (!Array.isArray(conv.participants) && (conv.userId || conv.expertId || conv.providerId)) {
+        const newParticipants = [conv.userId, conv.expertId || conv.providerId].filter(Boolean);
+        if (newParticipants.length > 0 && newParticipants.length !== participants.length) {
+          convRef.update({participants: newParticipants}).catch(() => {});
+        }
+      }
+
+      let recipientId = participants.find((p) => p && p !== senderId && !["expert", "customer", "provider", "unknown_provider"].includes(p));
+      if (!recipientId) {
+        if (conv.userId && conv.userId !== senderId) {
+          recipientId = conv.userId;
+        } else if (conv.expertId && conv.expertId !== senderId) {
+          recipientId = conv.expertId;
+        } else if (conv.providerId && conv.providerId !== senderId) {
+          recipientId = conv.providerId;
+        }
+      }
+
+      const allParticipants = Array.from(new Set([
+        ...participants,
+        conv.userId,
+        conv.expertId,
+        conv.providerId,
+        recipientId,
+        senderId,
+      ].filter((p): p is string => Boolean(p && typeof p === "string" && !["expert", "customer", "provider", "unknown_provider"].includes(p)))));
+
+      // 2. Maintain the last-message summary, participants, and readBy status
       await convRef.update({
         lastMessage: text.slice(0, 120),
         lastMessageAt: admin.firestore.FieldValue.serverTimestamp(),
         lastSenderId: senderId,
+        participants: allParticipants,
+        readBy: [senderId],
         updatedAt: admin.firestore.FieldValue.serverTimestamp(),
       });
 
-      // 2. Notify the OTHER participant.
-      const participants: string[] = Array.isArray(conv.participants) ? conv.participants : [];
-      const recipientId = participants.find((p) => p !== senderId);
+      // 3. Notify the recipient
       if (!recipientId) return;
 
       const senderName = senderId === conv.expertId ?
         (conv.expertName || "Your expert") :
         (conv.userName || "Your client");
 
-      const recipientDoc = await firestore.collection("users").doc(recipientId).get();
-      const recipientToken = recipientDoc.data()?.fcmToken;
-      if (recipientToken) {
-        await sendPushNotificationFieldExpert(
-          firestore, recipientId, recipientToken,
-          senderName,
-          text.slice(0, 120) || "Sent you a message",
-          {conversationId, type: "consultation_message", click_action: "OPEN_CONVERSATION"}
-        );
-      }
+      await sendInAppNotificationAndPush(recipientId, {
+        title: senderName,
+        body: text.slice(0, 120) || "Sent you a message",
+        category: "message",
+        type: "consultation_message",
+        link: `/messages?conversationId=${conversationId}`,
+        data: {conversationId, type: "consultation_message", click_action: "OPEN_CONVERSATION"},
+      }).catch((e) => logger.warn("Message notification error:", e));
 
       logger.log(`✅ onConsultationMessageCreated: ${conversationId} ${senderId}→${recipientId}`);
     } catch (error: any) {
@@ -4675,13 +6947,101 @@ export const getStreamVideoToken = onCall(
       // every later mint (rejoin, the other party joining late, a reconnect)
       // reads back the SAME instant, so the booked window is a fixed deadline
       // from the true first join, immune to Stream's per-session resets.
+      const sessionRef = firestore.collection("consultationSessions").doc(orderId);
+      const nowTs = admin.firestore.Timestamp.now();
+      const nowMs = Date.now();
+
       const callStartedAtMs = await firestore.runTransaction(async (tx) => {
         const freshSnap = await tx.get(orderRef);
-        const existing = freshSnap.data()?.callStartedAt;
-        if (existing?.toMillis) return existing.toMillis();
-        const now = admin.firestore.Timestamp.now();
-        tx.update(orderRef, {callStartedAt: now});
-        return now.toMillis();
+        const freshOrder = freshSnap.data() || order;
+        const existing = freshOrder.callStartedAt;
+        let startedMs = existing?.toMillis?.();
+        if (!startedMs) {
+          tx.update(orderRef, {callStartedAt: nowTs});
+          startedMs = nowTs.toMillis();
+        }
+
+        const freshSessionSnap = await tx.get(sessionRef);
+        const sessionData = freshSessionSnap.data() || {};
+        const startMs = startInstant?.getTime?.() || nowMs;
+        const bookedEndMs = freshOrder.sessionEndsAt?.toMillis?.() ?? (startMs + hours * 60 * 60 * 1000);
+
+        const sessionUpdates: any = {
+          orderId,
+          userId: freshOrder.userId,
+          expertId: freshOrder.expertId || freshOrder.providerId,
+          providerId: freshOrder.providerId || freshOrder.expertId,
+          consultationName: freshOrder.consultationName || "Consultation",
+          sessionType: "online",
+          bookedStartAt: startInstant ? admin.firestore.Timestamp.fromDate(startInstant) : nowTs,
+          bookedEndAt: admin.firestore.Timestamp.fromMillis(bookedEndMs),
+          bookedHours: hours,
+          updatedAt: nowTs,
+        };
+
+        if (!freshSessionSnap.exists) {
+          sessionUpdates.createdAt = nowTs;
+          sessionUpdates.sessionState = "waiting";
+          sessionUpdates.totalOverlapSeconds = 0;
+        }
+
+        if (isClient) {
+          if (!sessionData.clientJoinedAt) {
+            sessionUpdates.clientJoinedAt = nowTs;
+            const diffMin = Math.round((nowMs - startMs) / 60000);
+            sessionUpdates.clientMinutesFromStart = diffMin;
+          }
+          sessionUpdates.lastClientActiveAt = nowTs;
+        } else {
+          if (!sessionData.providerJoinedAt) {
+            sessionUpdates.providerJoinedAt = nowTs;
+            const diffMin = Math.round((nowMs - startMs) / 60000);
+            sessionUpdates.providerMinutesFromStart = diffMin;
+            if (diffMin >= 15) {
+              sessionUpdates.providerJoinedLate = true;
+              sessionUpdates.providerLateMinutes = diffMin;
+              sessionUpdates.latePenaltyPercent = 25;
+            }
+          }
+          sessionUpdates.lastProviderActiveAt = nowTs;
+        }
+
+        const clientJoined = isClient ? (sessionData.clientJoinedAt || nowTs) : sessionData.clientJoinedAt;
+        const providerJoined = !isClient ? (sessionData.providerJoinedAt || nowTs) : sessionData.providerJoinedAt;
+
+        sessionUpdates.sessionState = "in_progress";
+        if (clientJoined && providerJoined && !sessionData.bothConnectedAt) {
+          sessionUpdates.bothConnectedAt = nowTs;
+        }
+
+        const isOrderStarting = freshOrder.orderStatus === "confirmed" || freshOrder.orderStatus === "upcoming";
+        const orderUpdates: Record<string, any> = {
+          callStartedAt: startedMs ? admin.firestore.Timestamp.fromMillis(startedMs) : nowTs,
+          updatedAt: nowTs,
+        };
+
+        if (isOrderStarting) {
+          orderUpdates.orderStatus = "service_started";
+          orderUpdates.status = "service_started";
+          orderUpdates["statusHistory.service_started"] = nowTs;
+        }
+
+        if (!isClient && sessionUpdates.providerJoinedLate && freshOrder.providerArrivedLate !== true) {
+          orderUpdates.providerArrivedLate = true;
+          orderUpdates.lateMinutes = sessionUpdates.providerLateMinutes;
+          orderUpdates.extensionChoicePending = true;
+          orderUpdates.extensionAccepted = null;
+        }
+
+        tx.update(orderRef, orderUpdates);
+
+        if (!freshSessionSnap.exists) {
+          tx.set(sessionRef, sessionUpdates);
+        } else {
+          tx.update(sessionRef, sessionUpdates);
+        }
+
+        return startedMs;
       });
 
       // .trim(): a secret set on Windows via `echo key | firebase ... secrets:set`
@@ -4713,9 +7073,16 @@ export const getStreamVideoToken = onCall(
         logger.error("⚠️ getStreamVideoToken upsertUser failed (non-fatal):", e);
       }
 
-      const validity = Math.min(Math.max(hours * 3600 + 1800, 3600), 86400);
-      const token = client.generateUserToken({user_id: userId, validity_in_seconds: validity});
+      let token: string;
+      try {
+        const validity = Math.min(Math.max(hours * 3600 + 1800, 3600), 86400);
+        token = client.generateUserToken({user_id: userId, validity_in_seconds: validity});
+      } catch (e: any) {
+        logger.error("❌ getStreamVideoToken: generateUserToken failed:", e);
+        throw new Error("Could not generate video call credentials: " + (e?.message || "unknown error"));
+      }
 
+      logger.log(`✅ getStreamVideoToken: token minted for user ${userId} in order ${orderId}`);
       return {success: true, apiKey, token, userId, callStartedAt: callStartedAtMs};
     } catch (error: any) {
       logger.error("❌ getStreamVideoToken error:", error);
@@ -4796,6 +7163,639 @@ export const notifyConsultationCallPeer = onCall(
     }
   }
 );
+
+/**
+ * Real-time event synchronization for consultation video/audio calls.
+ * Reports peer connections, periodic in-call heartbeats (computing cumulative overlap seconds),
+ * and participant leaves.
+ */
+export const syncConsultationCallEvent = onCall(
+  {region: "us-central1"},
+  async (request: any) => {
+    try {
+      if (!request.auth) throw new HttpsError("unauthenticated", "User must be authenticated");
+      const callerId = request.auth.uid;
+      const {orderId, event, elapsedSeconds} = request.data || {};
+      if (!orderId || !event) throw new HttpsError("invalid-argument", "Missing orderId or event");
+
+      const orderRef = firestore.collection("orders").doc(orderId);
+      const sessionRef = firestore.collection("consultationSessions").doc(orderId);
+      const nowTs = admin.firestore.Timestamp.now();
+
+      await firestore.runTransaction(async (tx) => {
+        const orderSnap = await tx.get(orderRef);
+        if (!orderSnap.exists) throw new HttpsError("not-found", "Order not found");
+        const order = orderSnap.data()!;
+        const isParticipant = callerId === order.userId || callerId === order.expertId || callerId === order.providerId;
+        if (!isParticipant) throw new HttpsError("permission-denied", "Not a participant in this consultation");
+
+        const isClient = callerId === order.userId;
+        const sessionSnap = await tx.get(sessionRef);
+        const session = sessionSnap.data() || {};
+        const sessionUpdates: any = {updatedAt: nowTs};
+
+        if (event === "joined") {
+          sessionUpdates.sessionState = "in_progress";
+          if (isClient) {
+            if (!session.clientJoinedAt) sessionUpdates.clientJoinedAt = nowTs;
+            sessionUpdates.lastClientActiveAt = nowTs;
+          } else {
+            if (!session.providerJoinedAt) sessionUpdates.providerJoinedAt = nowTs;
+            sessionUpdates.lastProviderActiveAt = nowTs;
+          }
+          if (order.orderStatus === "confirmed" || order.orderStatus === "upcoming") {
+            tx.update(orderRef, {
+              orderStatus: "service_started",
+              status: "service_started",
+              "statusHistory.service_started": nowTs,
+              updatedAt: nowTs,
+            });
+          }
+        } else if (event === "connected") {
+          sessionUpdates.sessionState = "in_progress";
+          if (!session.bothConnectedAt) sessionUpdates.bothConnectedAt = nowTs;
+          if (order.orderStatus === "confirmed" || order.orderStatus === "upcoming") {
+            tx.update(orderRef, {
+              orderStatus: "service_started",
+              status: "service_started",
+              "statusHistory.service_started": nowTs,
+              updatedAt: nowTs,
+            });
+          }
+        } else if (event === "heartbeat") {
+          if (isClient) sessionUpdates.lastClientActiveAt = nowTs;
+          else sessionUpdates.lastProviderActiveAt = nowTs;
+          if (typeof elapsedSeconds === "number" && elapsedSeconds > 0) {
+            sessionUpdates.totalOverlapSeconds = admin.firestore.FieldValue.increment(elapsedSeconds);
+          }
+        } else if (event === "leave") {
+          if (isClient) sessionUpdates.clientLeftAt = nowTs;
+          else sessionUpdates.providerLeftAt = nowTs;
+        } else if (event === "completed") {
+          sessionUpdates.sessionState = "completed";
+          sessionUpdates.completedAt = nowTs;
+          if (order.orderStatus === "service_started" || order.orderStatus === "confirmed" || order.orderStatus === "upcoming") {
+            tx.update(orderRef, {
+              orderStatus: "completed",
+              status: "completed",
+              "statusHistory.completed": nowTs,
+              updatedAt: nowTs,
+            });
+          }
+        }
+
+        if (sessionSnap.exists) {
+          tx.update(sessionRef, sessionUpdates);
+        } else {
+          tx.set(sessionRef, {
+            orderId,
+            userId: order.userId,
+            expertId: order.expertId || order.providerId,
+            providerId: order.providerId || order.expertId,
+            ...sessionUpdates,
+            createdAt: nowTs,
+          });
+        }
+      });
+
+      if (event === "completed") {
+        try {
+          const freshOrderSnap = await orderRef.get();
+          const freshOrder = freshOrderSnap.data();
+          const freshSessionSnap = await firestore.collection("consultationSessions").doc(orderId).get();
+          const freshSession = freshSessionSnap.data();
+          if (freshOrder && freshSession && !freshOrder.escrowSettled && !freshOrder.escrowRefunded) {
+            if (freshSession.providerJoinedLate && freshSession.extensionAccepted === false) {
+              const totalAmount = Number(freshOrder.totalAmount) || 0;
+              const pricing = freshOrder.pricing || {};
+              const lateMin = Math.max(Number(freshSession.providerLateMinutes) || 15, 15);
+              const clientRefund = Math.round(totalAmount * 0.25);
+              const remainingForSettlement = Math.max(0, totalAmount - clientRefund);
+
+              const commRate = typeof pricing.platformCommissionRate === "number" && pricing.platformCommissionRate > 0
+                ? pricing.platformCommissionRate
+                : 0.10;
+              const platformFee = Math.round(remainingForSettlement * commRate);
+              const providerPayout = Math.max(0, remainingForSettlement - platformFee);
+
+              await processConsultationAutoResolution(orderRef, freshOrder, {
+                orderStatus: "completed",
+                subStatus: "provider_late_25_refund",
+                clientRefund,
+                providerPayout,
+                platformFee,
+                reason: "provider_late_25_refund",
+                note: `Provider joined ${lateMin}m late (extension declined). 25% (₦${clientRefund.toLocaleString("en-NG")}) refunded to client; remaining net balance (₦${providerPayout.toLocaleString("en-NG")}) released to provider.`,
+              });
+            }
+          }
+        } catch (resErr) {
+          logger.error("⚠️ syncConsultationCallEvent post-completion settlement error:", resErr);
+        }
+      }
+
+      return {success: true};
+    } catch (error: any) {
+      logger.error("❌ syncConsultationCallEvent error:", error);
+      if (error instanceof HttpsError) throw error;
+      throw new HttpsError("internal", error?.message || "Failed to sync consultation call event");
+    }
+  }
+);
+
+/**
+ * Client response to a provider's late join.
+ * Implements the hybrid policy: client can choose to accept the extension (delivering full time),
+ * or decline (stick to original end time with pro-rata refund for missed minutes).
+ */
+export const respondToProviderLateExtension = onCall(
+  {region: "us-central1"},
+  async (request: any) => {
+    try {
+      if (!request.auth) throw new HttpsError("unauthenticated", "User must be authenticated");
+      const callerId = request.auth.uid;
+      const {orderId, acceptExtension} = request.data || {};
+      if (!orderId || typeof acceptExtension !== "boolean") {
+        throw new HttpsError("invalid-argument", "orderId and acceptExtension (boolean) are required");
+      }
+
+      const orderRef = firestore.collection("orders").doc(orderId);
+      const sessionRef = firestore.collection("consultationSessions").doc(orderId);
+      const nowTs = admin.firestore.Timestamp.now();
+      let newSessionEndsAtMs: number | null = null;
+
+      await firestore.runTransaction(async (tx) => {
+        const orderSnap = await tx.get(orderRef);
+        if (!orderSnap.exists) throw new HttpsError("not-found", "Order not found");
+        const order = orderSnap.data()!;
+        const isClient =
+          callerId === order.userId ||
+          callerId === order.clientId ||
+          callerId === order.customerId ||
+          (await verifyAdminAuth(request));
+        if (!isClient) {
+          throw new HttpsError("permission-denied", "Only the client can respond to session extensions");
+        }
+
+        const sessionSnap = await tx.get(sessionRef);
+        const session = sessionSnap.data() || {};
+        const lateMinutes = Math.max(Number(session.providerLateMinutes) || 15, 15);
+
+        if (acceptExtension) {
+          const currentEndMs = order.sessionEndsAt?.toMillis?.() || (Date.now() + 3600000);
+          const computedEndMs = currentEndMs + lateMinutes * 60 * 1000;
+          newSessionEndsAtMs = computedEndMs;
+          const newEndTs = admin.firestore.Timestamp.fromMillis(computedEndMs);
+
+          tx.update(orderRef, {
+            sessionEndsAt: newEndTs,
+            extensionGrantedMinutes: lateMinutes,
+            updatedAt: nowTs,
+          });
+          tx.update(sessionRef, {
+            extensionAccepted: true,
+            extensionMinutes: lateMinutes,
+            bookedEndAt: newEndTs,
+            updatedAt: nowTs,
+          });
+        } else {
+          tx.update(sessionRef, {
+            extensionAccepted: false,
+            latePenaltyPercent: 25,
+            updatedAt: nowTs,
+          });
+        }
+      });
+
+      return {success: true, extensionAccepted: acceptExtension, newSessionEndsAtMs};
+    } catch (error: any) {
+      logger.error("❌ respondToProviderLateExtension error:", error);
+      if (error instanceof HttpsError) throw error;
+      throw new HttpsError("internal", error?.message || "Failed to respond to extension");
+    }
+  }
+);
+
+/**
+ * Resolves a consultation booking when one party does not show up.
+ * Requires that 10 minutes have elapsed past the scheduled start time.
+ * - Client claims provider no-show -> 100% refund to client, provider strike.
+ * - Provider claims client no-show -> platform takes fee percentage, provider receives full net earnings.
+ */
+export const resolveConsultationNoShow = onCall(
+  {region: "us-central1"},
+  async (request: any) => {
+    try {
+      if (!request.auth) throw new HttpsError("unauthenticated", "User must be authenticated");
+      const callerId = request.auth.uid;
+      const {orderId} = request.data || {};
+      if (!orderId) throw new HttpsError("invalid-argument", "Missing orderId");
+
+      const orderRef = firestore.collection("orders").doc(orderId);
+      const orderSnap = await orderRef.get();
+      if (!orderSnap.exists) throw new HttpsError("not-found", "Order not found");
+      const order = orderSnap.data()!;
+
+      if (order.orderType !== "consultation") {
+        throw new HttpsError("failed-precondition", "Order is not a consultation");
+      }
+      if (order.escrowSettled || order.escrowRefunded || order.orderStatus === "refunded") {
+        throw new HttpsError("failed-precondition", "This consultation has already been settled or refunded");
+      }
+
+      const isClient =
+        callerId === order.userId ||
+        callerId === order.clientId ||
+        callerId === order.customerId;
+      const isProvider =
+        callerId === order.expertId ||
+        callerId === order.providerId ||
+        callerId === order.specialistId;
+      const isAdminCaller = await verifyAdminAuth(request);
+      if (!isClient && !isProvider && !isAdminCaller) {
+        throw new HttpsError("permission-denied", "Unauthorized: only consultation participants or an admin can resolve a no-show");
+      }
+
+      const sessionSnap = await firestore.collection("consultationSessions").doc(orderId).get();
+      const session = sessionSnap.data() || {};
+
+      let waitSatisfied = false;
+      const startInstant = toWatInstant(order.preferredDate || order.date || "", order.preferredTime || order.time || "");
+      if (startInstant) {
+        const earliestClaimMs = startInstant.getTime() + 10 * 60 * 1000;
+        if (Date.now() >= earliestClaimMs) {
+          waitSatisfied = true;
+        }
+      }
+
+      if (!waitSatisfied) {
+        if (isClient && session.clientJoinedAt) {
+          const clientJoinedMs = session.clientJoinedAt.toMillis ? session.clientJoinedAt.toMillis() : (session.clientJoinedAt.seconds ? session.clientJoinedAt.seconds * 1000 : null);
+          if (clientJoinedMs && Date.now() - clientJoinedMs >= 10 * 60 * 1000) {
+            waitSatisfied = true;
+          }
+        } else if (isProvider && session.providerJoinedAt) {
+          const providerJoinedMs = session.providerJoinedAt.toMillis ? session.providerJoinedAt.toMillis() : (session.providerJoinedAt.seconds ? session.providerJoinedAt.seconds * 1000 : null);
+          if (providerJoinedMs && Date.now() - providerJoinedMs >= 10 * 60 * 1000) {
+            waitSatisfied = true;
+          }
+        }
+      }
+
+      if (!waitSatisfied && Number(request.data?.elapsedWaitSeconds) >= 600) {
+        waitSatisfied = true;
+      }
+
+      if (isAdminCaller) {
+        waitSatisfied = true;
+      }
+
+      if (!waitSatisfied) {
+        throw new HttpsError("failed-precondition", "You must wait at least 10 minutes past the scheduled start time or 10 minutes in the call room before claiming a no-show.");
+      }
+      const totalAmount = Number(order.totalAmount) || 0;
+      const pricing = order.pricing || {};
+      let fullProviderPayout = Number(pricing.providerTotalPayout);
+      if (isNaN(fullProviderPayout) || fullProviderPayout <= 0) {
+        fullProviderPayout = Math.round(totalAmount * 0.95);
+      }
+      const fullPlatformFee = Math.max(0, totalAmount - fullProviderPayout);
+
+      if (isClient) {
+        // Client claiming Provider No-Show
+        if (session.providerJoinedAt) {
+          throw new HttpsError("failed-precondition", "The expert has already joined this session.");
+        }
+
+        await processConsultationAutoResolution(orderRef, order, {
+          orderStatus: "refunded",
+          subStatus: "provider_no_show",
+          clientRefund: totalAmount,
+          providerPayout: 0,
+          platformFee: 0,
+          reason: "provider_no_show",
+          note: "Expert did not show up within 10 minutes. 100% refund credited to client.",
+          strikeProvider: true,
+        });
+
+        logger.log(`✅ Provider no-show resolved for order ${orderId}: ₦${totalAmount} refunded to client.`);
+        return {success: true, resolution: "provider_no_show", refundedAmount: totalAmount};
+      } else {
+        // Provider claiming Client No-Show
+        if (!session.providerJoinedAt) {
+          throw new HttpsError("failed-precondition", "You must join the consultation call room before you can claim a client no-show.");
+        }
+        if (session.clientJoinedAt) {
+          throw new HttpsError("failed-precondition", "The client has already joined this session.");
+        }
+
+        await processConsultationAutoResolution(orderRef, order, {
+          orderStatus: "completed",
+          subStatus: "client_no_show",
+          clientRefund: 0,
+          providerPayout: fullProviderPayout,
+          platformFee: fullPlatformFee,
+          reason: "client_no_show_compensation",
+          note: "Client did not show up within 10 minutes. Full net earnings released to provider.",
+        });
+
+        logger.log(`✅ Client no-show resolved for order ${orderId}: ₦${fullProviderPayout} released to provider.`);
+        return {success: true, resolution: "client_no_show", payoutAmount: fullProviderPayout};
+      }
+    } catch (error: any) {
+      logger.error("❌ resolveConsultationNoShow error:", error);
+      if (error instanceof HttpsError) throw error;
+      throw new HttpsError("internal", error?.message || "Failed to resolve no-show");
+    }
+  }
+);
+
+/**
+ * Resolves physical consultation no-show:
+ * - Client claims provider no-show (15 min after scheduled start, expert never arrived/started):
+ *   100% refund credited to client, ₦0 to provider, provider reliability strike recorded.
+ * - Provider claims client no-show (15 min after scheduled start / arrival, provider on-site <1km):
+ *   Provider receives full net payout + transport allowance; client forfeits escrow (₦0 refund).
+ */
+export const resolvePhysicalConsultationNoShow = onCall(
+  {region: "us-central1"},
+  async (request: any) => {
+    try {
+      if (!request.auth) throw new HttpsError("unauthenticated", "User must be authenticated");
+      const callerId = request.auth.uid;
+      const {orderId, providerLocation} = request.data || {};
+      if (!orderId) throw new HttpsError("invalid-argument", "Missing orderId");
+
+      const orderRef = firestore.collection("orders").doc(orderId);
+      const orderSnap = await orderRef.get();
+      if (!orderSnap.exists) throw new HttpsError("not-found", "Order not found");
+      const order = orderSnap.data()!;
+
+      if (order.orderType !== "consultation" || (order.sessionType !== "physical" && order.mode !== "physical")) {
+        throw new HttpsError("failed-precondition", "Order is not a physical consultation");
+      }
+      if (order.escrowSettled || order.escrowRefunded || order.orderStatus === "refunded") {
+        throw new HttpsError("failed-precondition", "This consultation has already been settled or refunded");
+      }
+
+      const isClient =
+        callerId === order.userId ||
+        callerId === order.clientId ||
+        callerId === order.customerId;
+      const isProvider =
+        callerId === order.expertId ||
+        callerId === order.providerId ||
+        callerId === order.specialistId;
+      const isAdminCaller = await verifyAdminAuth(request);
+      if (!isClient && !isProvider && !isAdminCaller) {
+        throw new HttpsError("permission-denied", "Unauthorized: only consultation participants or an admin can resolve a no-show");
+      }
+
+      // Check 15-minute wait requirement past scheduled start time
+      const startInstant = toWatInstant(order.preferredDate || order.date || "", order.preferredTime || order.time || "");
+      if (startInstant && !isAdminCaller) {
+        const earliestClaimMs = startInstant.getTime() + 15 * 60 * 1000;
+        if (Date.now() < earliestClaimMs) {
+          throw new HttpsError("failed-precondition", "You must wait at least 15 minutes past the scheduled start time before claiming a no-show.");
+        }
+      }
+
+      const totalAmount = Number(order.totalAmount) || 0;
+      const pricing = order.pricing || {};
+
+      if (isClient) {
+        // Client claiming Provider No-Show
+        if (order.orderStatus === "service_started" || order.orderStatus === "completed" || order.startOtpVerified) {
+          throw new HttpsError("failed-precondition", "The expert has already arrived and started this consultation.");
+        }
+
+        await processConsultationAutoResolution(orderRef, order, {
+          orderStatus: "refunded",
+          subStatus: "provider_no_show",
+          clientRefund: totalAmount,
+          providerPayout: 0,
+          platformFee: 0,
+          reason: "provider_no_show",
+          note: "Expert did not arrive or start the consultation within 15 minutes of scheduled time. 100% refund credited to client wallet.",
+          strikeProvider: true,
+        });
+
+        logger.log(`✅ Physical provider no-show resolved for order ${orderId}: ₦${totalAmount} refunded to client.`);
+        return {success: true, resolution: "provider_no_show", refundedAmount: totalAmount};
+      } else {
+        // Provider claiming Client No-Show at meetup location
+        if (order.orderStatus === "service_started" || order.orderStatus === "completed") {
+          throw new HttpsError("failed-precondition", "This consultation is already marked started or completed.");
+        }
+
+        // Verify provider GPS location against client destination
+        const userLoc = order.userLocation;
+        const uLat = userLoc?.lat ?? userLoc?.latitude;
+        const uLng = userLoc?.lng ?? userLoc?.longitude;
+
+        const pLoc = providerLocation || order.providerLocation;
+        const pLat = pLoc?.lat ?? pLoc?.latitude;
+        const pLng = pLoc?.lng ?? pLoc?.longitude;
+
+        if (typeof uLat === "number" && typeof uLng === "number") {
+          if (typeof pLat !== "number" || typeof pLng !== "number") {
+            throw new HttpsError("invalid-argument", "Current GPS location is required to verify you are at the meetup destination.");
+          }
+          const distKm = calculateDistance(pLat, pLng, uLat, uLng);
+          if (distKm > 1.0) {
+            throw new HttpsError(
+              "failed-precondition",
+              `GPS verification failed: You are ${distKm.toFixed(1)} km away from the client's destination. You must be within 1.0 km to report a client no-show.`
+            );
+          }
+        }
+
+        let fullProviderPayout = Number(pricing.providerTotalPayout);
+        if (isNaN(fullProviderPayout) || fullProviderPayout <= 0) {
+          fullProviderPayout = Math.round(totalAmount * 0.95);
+        }
+        const fullPlatformFee = Math.max(0, totalAmount - fullProviderPayout);
+
+        await processConsultationAutoResolution(orderRef, order, {
+          orderStatus: "completed",
+          subStatus: "client_no_show",
+          clientRefund: 0,
+          providerPayout: fullProviderPayout,
+          platformFee: fullPlatformFee,
+          reason: "client_no_show_compensation",
+          note: "Client was not available at meetup location after expert waited 15+ minutes. Full net earnings released to provider.",
+        });
+
+        logger.log(`✅ Physical client no-show resolved for order ${orderId}: ₦${fullProviderPayout} released to provider.`);
+        return {success: true, resolution: "client_no_show", payoutAmount: fullProviderPayout};
+      }
+    } catch (error: any) {
+      logger.error("❌ resolvePhysicalConsultationNoShow error:", error);
+      if (error instanceof HttpsError) throw error;
+      throw new HttpsError("internal", error?.message || "Failed to resolve physical consultation no-show");
+    }
+  }
+);
+
+/**
+ * Client response to physical consultation late arrival:
+ * - Accept extension (+X minutes): Expert delivers full duration, provider receives 100% payout upon completion.
+ * - Decline extension (25% refund): Keep original end time; 25% of total amount refunded to client, net remainder to provider.
+ */
+export const respondToPhysicalLateExtension = onCall(
+  {region: "us-central1"},
+  async (request: any) => {
+    try {
+      if (!request.auth) throw new HttpsError("unauthenticated", "User must be authenticated");
+      const callerId = request.auth.uid;
+      const {orderId, acceptExtension} = request.data || {};
+      if (!orderId || typeof acceptExtension !== "boolean") {
+        throw new HttpsError("invalid-argument", "orderId and acceptExtension (boolean) are required");
+      }
+
+      const orderRef = firestore.collection("orders").doc(orderId);
+      const sessionRef = firestore.collection("consultationSessions").doc(orderId);
+      const nowTs = admin.firestore.Timestamp.now();
+      let newSessionEndsAtMs: number | null = null;
+
+      await firestore.runTransaction(async (tx) => {
+        const orderSnap = await tx.get(orderRef);
+        if (!orderSnap.exists) throw new HttpsError("not-found", "Order not found");
+        const isClient =
+          callerId === order.userId ||
+          callerId === order.clientId ||
+          callerId === order.customerId ||
+          (await verifyAdminAuth(request));
+        if (!isClient) {
+          throw new HttpsError("permission-denied", "Only the client can respond to session extensions");
+        }
+
+        const lateMinutes = Math.max(Number(order.lateMinutes) || 15, 15);
+
+        if (acceptExtension) {
+          const currentEndMs = order.sessionEndsAt?.toMillis?.() || (Date.now() + 3600000);
+          const computedEndMs = currentEndMs + lateMinutes * 60 * 1000;
+          newSessionEndsAtMs = computedEndMs;
+          const newEndTs = admin.firestore.Timestamp.fromMillis(computedEndMs);
+
+          tx.update(orderRef, {
+            sessionEndsAt: newEndTs,
+            extensionGrantedMinutes: lateMinutes,
+            extensionAccepted: true,
+            extensionChoicePending: false,
+            updatedAt: nowTs,
+          });
+          tx.set(sessionRef, {
+            extensionAccepted: true,
+            extensionMinutes: lateMinutes,
+            extensionChoicePending: false,
+            bookedEndAt: newEndTs,
+            updatedAt: nowTs,
+          }, {merge: true});
+        } else {
+          tx.update(orderRef, {
+            extensionAccepted: false,
+            extensionChoicePending: false,
+            latePenaltyPercent: 25,
+            updatedAt: nowTs,
+          });
+          tx.set(sessionRef, {
+            extensionAccepted: false,
+            extensionChoicePending: false,
+            latePenaltyPercent: 25,
+            updatedAt: nowTs,
+          }, {merge: true});
+        }
+      });
+
+      // Send push notification to the expert
+      const freshSnap = await orderRef.get();
+      const order = freshSnap.data()!;
+      const expertId = order.expertId || order.providerId;
+      if (expertId) {
+        const expertDoc = await firestore.collection("users").doc(expertId).get();
+        const expertToken = expertDoc.data()?.fcmToken;
+        if (expertToken) {
+          const notifTitle = acceptExtension ? "⏱️ Session Extension Accepted" : "📋 Session End Time Kept";
+          const notifBody = acceptExtension
+            ? `Client accepted a ${order.lateMinutes || 15}-minute extension. Please deliver the full extended session.`
+            : "Client opted to keep scheduled end time. A 25% refund will be granted upon completion.";
+          await sendPushNotificationFieldExpert(
+            firestore, expertId, expertToken,
+            notifTitle, notifBody,
+            {orderId, type: "consultation_extension_response", click_action: "OPEN_CONSULTATION_DETAILS"}
+          ).catch(() => {});
+        }
+      }
+
+      return {success: true, extensionAccepted: acceptExtension, newSessionEndsAtMs};
+    } catch (error: any) {
+      logger.error("❌ respondToPhysicalLateExtension error:", error);
+      if (error instanceof HttpsError) throw error;
+      throw new HttpsError("internal", error?.message || "Failed to respond to extension");
+    }
+  }
+);
+
+/**
+ * Client cancels physical consultation while provider is already en route:
+ * - Provider's travel transport allowance is guaranteed and paid to provider's wallet.
+ * - Remaining balance is refunded to client's wallet.
+ */
+export const cancelPhysicalConsultationEnRoute = onCall(
+  {region: "us-central1"},
+  async (request: any) => {
+    try {
+      if (!request.auth) throw new HttpsError("unauthenticated", "User must be authenticated");
+      const callerId = request.auth.uid;
+      const {orderId, reason} = request.data || {};
+      if (!orderId) throw new HttpsError("invalid-argument", "orderId is required");
+
+      const orderRef = firestore.collection("orders").doc(orderId);
+      const orderSnap = await orderRef.get();
+      if (!orderSnap.exists) throw new HttpsError("not-found", "Order not found");
+      const order = orderSnap.data()!;
+      const isClient =
+        callerId === order.userId ||
+        callerId === order.clientId ||
+        callerId === order.customerId ||
+        (await verifyAdminAuth(request));
+      if (!isClient) {
+        throw new HttpsError("permission-denied", "Only the client can cancel this consultation");
+      }
+      if (order.orderStatus !== "provider_en_route") {
+        throw new HttpsError("failed-precondition", "This cancellation flow only applies while the expert is en route.");
+      }
+      if (order.escrowSettled || order.escrowRefunded || order.orderStatus === "refunded") {
+        throw new HttpsError("failed-precondition", "Order is already settled or refunded.");
+      }
+
+      const totalAmount = Number(order.totalAmount) || 0;
+      const pricing = order.pricing || {};
+      const transportCompensation = Number(pricing.transportFee) || Number(pricing.providerTransportEarnings) || Math.min(2000, Math.round(totalAmount * 0.20));
+      const providerPayout = Math.min(transportCompensation, totalAmount);
+      const clientRefund = Math.max(0, totalAmount - providerPayout);
+
+      await processConsultationAutoResolution(orderRef, order, {
+        orderStatus: "refunded",
+        subStatus: "cancelled_en_route_transport_paid",
+        clientRefund,
+        providerPayout,
+        platformFee: 0,
+        reason: "cancelled_en_route_transport_paid",
+        note: `Cancelled by client while expert was en route. ₦${providerPayout.toLocaleString("en-NG")} transport allowance released to expert; remaining ₦${clientRefund.toLocaleString("en-NG")} refunded to client. Reason: ${reason || "Client cancelled trip"}.`,
+      });
+
+      logger.log(`✅ Consultation ${orderId} cancelled en-route: ₦${providerPayout} to provider, ₦${clientRefund} to client.`);
+      return {success: true, clientRefund, providerPayout};
+    } catch (error: any) {
+      logger.error("❌ cancelPhysicalConsultationEnRoute error:", error);
+      if (error instanceof HttpsError) throw error;
+      throw new HttpsError("internal", error?.message || "Failed to cancel consultation en route");
+    }
+  }
+);
+
 
 // ==========================================================================
 // PROVIDER-SIDE FUNCTIONS (merged from the provider repo during monorepo
@@ -5600,13 +8600,13 @@ interface CreateUserCollectionsData {
     phoneNumber: string;
     gender?: string;
     referralCode?: string;
-    location: {
+    location?: {
         latitude: number;
         longitude: number;
         accuracy: number;
-    };
-    locationEnabled: boolean;
-    notificationsEnabled: boolean;
+    } | null;
+    locationEnabled?: boolean;
+    notificationsEnabled?: boolean;
     role: string;
 }
 
@@ -5630,40 +8630,41 @@ export const createUserCollections = onCall<CreateUserCollectionsData>(
       gender,
       referralCode,
       location,
-      locationEnabled,
-      notificationsEnabled,
+      locationEnabled = false,
+      notificationsEnabled = false,
       role,
     } = request.data;
 
-    // Validate required permissions
-    if (!locationEnabled || !notificationsEnabled) {
-      throw new HttpsError(
-        "failed-precondition",
-        "Location and notifications must be enabled to continue"
-      );
-    }
+    // Validate location data if provided
+    let geoPoint: admin.firestore.GeoPoint | null = null;
+    let hasValidLocation = false;
+    if (location && typeof location.latitude === "number" && typeof location.longitude === "number") {
+      if (isNaN(location.latitude) || isNaN(location.longitude)) {
+        throw new HttpsError(
+          "invalid-argument",
+          "Valid location coordinates are required"
+        );
+      }
 
-    // Validate location data
-    if (!location || isNaN(location.latitude) ||
-            isNaN(location.longitude)) {
-      throw new HttpsError(
-        "invalid-argument",
-        "Valid location coordinates are required"
-      );
-    }
+      if (location.latitude < -90 || location.latitude > 90) {
+        throw new HttpsError(
+          "invalid-argument",
+          "Invalid latitude value"
+        );
+      }
 
-    if (location.latitude < -90 || location.latitude > 90) {
-      throw new HttpsError(
-        "invalid-argument",
-        "Invalid latitude value"
-      );
-    }
+      if (location.longitude < -180 || location.longitude > 180) {
+        throw new HttpsError(
+          "invalid-argument",
+          "Invalid longitude value"
+        );
+      }
 
-    if (location.longitude < -180 || location.longitude > 180) {
-      throw new HttpsError(
-        "invalid-argument",
-        "Invalid longitude value"
+      geoPoint = new admin.firestore.GeoPoint(
+        location.latitude,
+        location.longitude
       );
+      hasValidLocation = true;
     }
 
     const userId = request.auth.uid;
@@ -5686,11 +8687,6 @@ export const createUserCollections = onCall<CreateUserCollectionsData>(
     const batch = firestore.batch();
 
     try {
-      const geoPoint = new admin.firestore.GeoPoint(
-        location.latitude,
-        location.longitude
-      );
-
       const userRef = firestore.collection("users").doc(userId);
       batch.set(userRef, {
         userId,
@@ -5702,14 +8698,14 @@ export const createUserCollections = onCall<CreateUserCollectionsData>(
         gender: gender || null,
         referralCode: referralCode || null,
 
-        // Location data
+        // Location data (can be updated when permissions are granted)
         location: geoPoint,
-        locationAccuracy: location.accuracy,
-        locationUpdatedAt: admin.firestore.FieldValue.serverTimestamp(),
+        locationAccuracy: hasValidLocation && location ? location.accuracy : null,
+        locationUpdatedAt: hasValidLocation ? admin.firestore.FieldValue.serverTimestamp() : null,
 
         verified: false,
-        locationEnabled,
-        notificationsEnabled,
+        locationEnabled: !!locationEnabled,
+        notificationsEnabled: !!notificationsEnabled,
         createdAt: admin.firestore.FieldValue.serverTimestamp(),
         updatedAt: admin.firestore.FieldValue.serverTimestamp(),
         isActive: true,
@@ -5786,7 +8782,7 @@ export const createUserCollections = onCall<CreateUserCollectionsData>(
         userId,
         notifications: {
           email: true,
-          push: notificationsEnabled,
+          push: !!notificationsEnabled,
           sms: false,
         },
         privacy: {
@@ -5796,7 +8792,7 @@ export const createUserCollections = onCall<CreateUserCollectionsData>(
         },
         language: "en",
         theme: "light",
-        locationServices: locationEnabled,
+        locationServices: !!locationEnabled,
         createdAt: admin.firestore.FieldValue.serverTimestamp(),
         updatedAt: admin.firestore.FieldValue.serverTimestamp(),
       });
@@ -5808,15 +8804,15 @@ export const createUserCollections = onCall<CreateUserCollectionsData>(
           userId,
           location: geoPoint,
           isAvailable: true,
-          isOnline: false,
-          locationUpdatedAt: admin.firestore.FieldValue.serverTimestamp(),
+          isOnline: hasValidLocation && !!locationEnabled,
+          locationUpdatedAt: hasValidLocation ? admin.firestore.FieldValue.serverTimestamp() : null,
           createdAt: admin.firestore.FieldValue.serverTimestamp(),
         });
       }
 
       await batch.commit();
 
-      logger.log(`User collections created for ${userId} with location: ${location.latitude}, ${location.longitude}`);
+      logger.log(`User collections created for ${userId} (location: ${hasValidLocation && location ? `${location.latitude}, ${location.longitude}` : "pending"})`);
 
       return {
         success: true,
@@ -5830,6 +8826,83 @@ export const createUserCollections = onCall<CreateUserCollectionsData>(
         "Failed to create user collections"
       );
     }
+  }
+);
+
+interface UpdateUserLocationAndPermissionsData {
+    location?: {
+        latitude: number;
+        longitude: number;
+        accuracy: number;
+    } | null;
+    locationEnabled?: boolean;
+    notificationsEnabled?: boolean;
+    cameraEnabled?: boolean;
+}
+
+export const updateUserLocationAndPermissions = onCall<UpdateUserLocationAndPermissionsData>(
+  { region: "us-central1" },
+  async (request) => {
+    if (!request.auth) {
+      throw new HttpsError("unauthenticated", "User must be authenticated");
+    }
+    const userId = request.auth.uid;
+    const { location, locationEnabled, notificationsEnabled, cameraEnabled } = request.data;
+
+    const updates: Record<string, any> = {
+      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+    };
+
+    if (locationEnabled !== undefined) updates.locationEnabled = locationEnabled;
+    if (notificationsEnabled !== undefined) updates.notificationsEnabled = notificationsEnabled;
+    if (cameraEnabled !== undefined) updates.cameraEnabled = cameraEnabled;
+
+    let geoPoint: admin.firestore.GeoPoint | null = null;
+    let hasValidLocation = false;
+    if (location && typeof location.latitude === "number" && typeof location.longitude === "number") {
+      if (
+        !isNaN(location.latitude) &&
+        !isNaN(location.longitude) &&
+        location.latitude >= -90 &&
+        location.latitude <= 90 &&
+        location.longitude >= -180 &&
+        location.longitude <= 180
+      ) {
+        geoPoint = new admin.firestore.GeoPoint(location.latitude, location.longitude);
+        updates.location = geoPoint;
+        updates.locationAccuracy = location.accuracy;
+        updates.locationUpdatedAt = admin.firestore.FieldValue.serverTimestamp();
+        hasValidLocation = true;
+      }
+    }
+
+    const batch = firestore.batch();
+    const userRef = firestore.collection("users").doc(userId);
+    batch.update(userRef, updates);
+
+    // Also update settings doc if location/notifications flags changed
+    const settingsRef = firestore.collection("settings").doc(userId);
+    const settingsUpdates: Record<string, any> = {
+      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+    };
+    if (locationEnabled !== undefined) settingsUpdates.locationServices = locationEnabled;
+    if (notificationsEnabled !== undefined) settingsUpdates["notifications.push"] = notificationsEnabled;
+    batch.set(settingsRef, settingsUpdates, { merge: true });
+
+    // Also update activeProviders if user is a provider
+    const userDoc = await userRef.get();
+    if (userDoc.exists && userDoc.data()?.role === "provider") {
+      const activeProviderRef = firestore.collection("activeProviders").doc(userId);
+      const activeUpdates: Record<string, any> = {
+        locationUpdatedAt: admin.firestore.FieldValue.serverTimestamp(),
+      };
+      if (hasValidLocation && geoPoint) activeUpdates.location = geoPoint;
+      if (locationEnabled !== undefined) activeUpdates.isOnline = locationEnabled;
+      batch.set(activeProviderRef, activeUpdates, { merge: true });
+    }
+
+    await batch.commit();
+    return { success: true };
   }
 );
 
@@ -6942,6 +10015,19 @@ export const verifyWalletTopUp = onCall(
 
       logger.log(`💰 Wallet Top-Up verified for user ${userId}: +₦${amountInNaira} (new balance: ₦${newBalance})`);
 
+      await sendInAppNotificationAndPush(userId, {
+        title: "💳 Wallet Credited!",
+        body: `Your wallet has been credited with ₦${amountInNaira.toLocaleString("en-NG")}. New balance: ₦${newBalance.toLocaleString("en-NG")}.`,
+        category: "wallet",
+        type: "wallet_topup",
+        link: "/wallet",
+        data: {
+          type: "wallet_topup",
+          reference,
+          amount: String(amountInNaira),
+        },
+      }).catch((e) => logger.warn("Wallet topup notification error:", e));
+
       return {
         success: true,
         message: "Wallet topped up successfully",
@@ -7384,6 +10470,47 @@ export const payWithWallet = onCall(
       });
 
       logger.log(`✅ Paid service ${requestId} with wallet. Created order: ${orderId}`);
+
+      if (requestData.acceptedBy) {
+        await sendInAppNotificationAndPush(requestData.acceptedBy, {
+          title: "💰 New Confirmed Order!",
+          body: `${requestData.userName || "A client"} has completed payment with wallet. Your order is confirmed!`,
+          category: "order",
+          type: "payment_confirmed",
+          link: `/order/${orderId}`,
+          data: {requestId, orderId, type: "payment_confirmed", click_action: "OPEN_ORDER_DETAILS"},
+        }).catch((e) => logger.warn("Provider order notification error:", e));
+      }
+
+      await sendInAppNotificationAndPush(userId, {
+        title: "🎉 Payment Successful!",
+        body: "Your booking payment has been confirmed via your Projob Wallet.",
+        category: "order",
+        type: "order_confirmed",
+        link: `/order/${orderId}`,
+        data: {requestId, orderId, type: "order_confirmed", click_action: "OPEN_ORDER_DETAILS"},
+      }).catch((e) => logger.warn("Client order notification error:", e));
+
+      if (requestData.acceptedBy) {
+        await firestore.collection("conversations").doc(orderId).set({
+          orderId,
+          participants: [userId, requestData.acceptedBy],
+          userId,
+          userName: requestData.userName || "Client",
+          userProfileImage: requestData.userProfileImage || "",
+          expertId: requestData.acceptedBy,
+          expertName: requestData.acceptedByName || "Service Specialist",
+          expertProfileImage: requestData.acceptedByProfileImage || "",
+          title: firstService.serviceName || "Service Booking",
+          lastMessage: "",
+          lastMessageAt: null,
+          lastSenderId: "",
+          readBy: [],
+          createdAt: admin.firestore.FieldValue.serverTimestamp(),
+          updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+        }, {merge: true}).catch((e) => logger.warn("Conversation seeding error:", e));
+      }
+
       return {success: true, orderId, trackOrderId: orderId};
     }
 
@@ -7533,6 +10660,228 @@ export const payWithWallet = onCall(
       });
 
       return {success: true, enrollmentId, courseId};
+    }
+
+    if (paymentType === "consultation") {
+      const requestId = targetId;
+      const requestRef = firestore.collection("consultationRequests").doc(requestId);
+      const requestDoc = await requestRef.get();
+      if (!requestDoc.exists) throw new HttpsError("not-found", "Consultation request not found");
+
+      const requestData = requestDoc.data()!;
+      if (requestData.userId !== userId) {
+        throw new HttpsError("permission-denied", "Unauthorized: you do not own this consultation request");
+      }
+      if (requestData.status !== "accepted") {
+        throw new HttpsError("failed-precondition", `Cannot pay for consultation in status '${requestData.status}'`);
+      }
+
+      const meta = request.data?.metadata || {};
+      const expertId = requestData.acceptedBy;
+      if (!expertId) throw new HttpsError("failed-precondition", "Consultation has no accepted expert");
+
+      const expertDoc = await firestore.collection("users").doc(expertId).get();
+      const expertData = expertDoc.data() || {};
+      const userDoc = await firestore.collection("users").doc(userId).get();
+      const userData = userDoc.data() || {};
+
+      const hours: number = requestData.preferences?.hours || 1;
+      const ratePerHour: number = requestData.ratePerHour || 0;
+      const subtotal: number = requestData.quotedSubtotal || (ratePerHour * hours);
+      const vat: number = requestData.quotedVat || Math.round(subtotal * 0.075);
+      const totalAmount: number = requestData.quotedAmount || (subtotal + vat);
+
+      const sessionType: "online" | "physical" =
+        (meta.sessionType || requestData.preferences?.sessionType) === "online" ? "online" : "physical";
+      const preferredDate = meta.preferredDate || "";
+      const preferredTime = meta.preferredTime || "";
+
+      const startInstant = toWatInstant(preferredDate, preferredTime);
+      const sessionEndsAt = startInstant ?
+        admin.firestore.Timestamp.fromMillis(startInstant.getTime() + hours * 60 * 60 * 1000) :
+        null;
+
+      const clientName = userData.firstName ?
+        `${userData.firstName} ${userData.lastName || ""}`.trim() :
+        meta.userName || requestData.userName || "";
+      const expertName = expertData.userName || requestData.acceptedByName || "Your expert";
+
+      const startOtp = generateStartOtp();
+      const bookingRef = firestore.collection("orders").doc();
+      const bookingId = bookingRef.id;
+
+      await firestore.runTransaction(async (t) => {
+        const wSnap = await t.get(walletRef);
+        const currentBal = Number(wSnap.data()?.balance) || 0;
+        const totalSpending = Number(wSnap.data()?.totalSpending) || 0;
+
+        if (currentBal < totalAmount) {
+          throw new Error(`Insufficient wallet balance. Required: ₦${totalAmount.toLocaleString()}, Available: ₦${currentBal.toLocaleString()}`);
+        }
+
+        const newBal = currentBal - totalAmount;
+        t.update(walletRef, {
+          balance: newBal,
+          totalSpending: totalSpending + totalAmount,
+          updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+        });
+
+        const txRef = walletRef.collection("transactions").doc();
+        t.set(txRef, {
+          id: txRef.id,
+          userId,
+          orderId: bookingId,
+          type: "consultation_payment",
+          direction: "debit",
+          amount: totalAmount,
+          balanceBefore: currentBal,
+          balanceAfter: newBal,
+          currency: "NGN",
+          status: "completed",
+          title: `Consultation Payment: ${requestData.expertiseType || "Specialist Advisory"}`,
+          description: `Paid with Projob Wallet for consultation ${requestId}`,
+          reference: `wal_cns_${bookingId}`,
+          createdAt: admin.firestore.FieldValue.serverTimestamp(),
+        });
+
+        t.set(bookingRef, {
+          bookingId: requestId,
+          requestId,
+          trackOrderId: bookingId,
+          orderType: "consultation",
+          orderStatus: "confirmed",
+          paymentStatus: "paid",
+          paymentMethod: "wallet",
+          status: "confirmed",
+          startOtp,
+          startOtpVerified: false,
+
+          consultationName: requestData.expertiseType || "Consultation",
+          mode: sessionType,
+          duration: `${hours} ${hours === 1 ? "hour" : "hours"}`,
+          date: preferredDate,
+          time: preferredTime,
+
+          hours,
+          ratePerHour,
+          subtotal,
+          vat,
+          totalAmount,
+          amount: totalAmount,
+
+          sessionType,
+          sessionEndsAt,
+          preferredDate,
+          preferredTime,
+          address: meta.address || "",
+          userLocation: meta.userLocation || userData.location || null,
+          contactNumber: meta.contactNumber || userData.phoneNumber || "",
+
+          userId,
+          userName: clientName,
+          userEmail: userData.email || meta.email || "",
+          userPhone: userData.phoneNumber || meta.contactNumber || "",
+          userProfileImage: userData.profileImage || "",
+
+          expertId,
+          expertName,
+          expertPhone: expertData.phoneNumber || "",
+          expertProfileImage: expertData.profileImage || "",
+          expertBio: expertData.bio || "",
+          expertiseType: requestData.expertiseType || "",
+
+          providerId: expertId,
+          providerName: expertName,
+          providerPhone: expertData.phoneNumber || "",
+          providerProfileImage: expertData.profileImage || "",
+          providerBio: expertData.bio || "",
+          providerRating: expertData.rating || 0,
+          providerLocation: expertData.location || null,
+
+          paymentReference: `wal_cns_${bookingId}`,
+          rating: null,
+          review: null,
+          ratedAt: null,
+          statusHistory: {
+            confirmed: admin.firestore.FieldValue.serverTimestamp(),
+          },
+          createdAt: admin.firestore.FieldValue.serverTimestamp(),
+          updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+        });
+
+        const orderSecretRef = firestore.collection("orderSecrets").doc(bookingId);
+        t.set(orderSecretRef, {
+          startOtp,
+          startOtpExpiresAt: admin.firestore.Timestamp.fromMillis(Date.now() + START_OTP_TTL_MS),
+          startOtpAttempts: 0,
+          userId,
+        });
+
+        t.update(requestRef, {
+          status: "confirmed",
+          paymentStatus: "paid",
+          paymentMethod: "wallet",
+          bookingId,
+          paymentReference: `wal_cns_${bookingId}`,
+          paymentCompletedAt: admin.firestore.FieldValue.serverTimestamp(),
+          updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+        });
+      });
+
+      // Update expert queue and send push notification
+      await firestore.collection("field-experts").doc(expertId).update({
+        upcomingConsultations: admin.firestore.FieldValue.arrayUnion({
+          bookingId,
+          requestId,
+          userId,
+          userName: clientName,
+          expertiseType: requestData.expertiseType || "",
+          hours,
+          sessionType,
+          totalAmount,
+          preferredDate,
+          preferredTime,
+          address: meta.address || "",
+          contactNumber: meta.contactNumber || "",
+          paymentReference: `wal_cns_${bookingId}`,
+          status: "confirmed",
+          createdAt: new Date().toISOString(),
+        }),
+        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+      }).catch((e) => logger.warn("Failed to update field-experts doc:", e));
+
+      await sendInAppNotificationAndPush(expertId, {
+        title: "📅 New Consultation Booked!",
+        body: `${clientName || "A client"} booked a ${hours}-hour ${sessionType} consultation with you (Paid via Wallet).`,
+        category: "consultation",
+        type: "consultation_booked",
+        link: "/field-experts/consultations",
+        data: {
+          bookingId,
+          requestId,
+          userId,
+          type: "consultation_booked",
+          click_action: "OPEN_CONSULTATION_DETAILS",
+        },
+      }).catch((e) => logger.warn("Expert notification error:", e));
+
+      await sendInAppNotificationAndPush(userId, {
+        title: "📅 Consultation Confirmed!",
+        body: `Your ${hours}-hour ${sessionType} consultation with ${expertName} is confirmed (Paid via Wallet).`,
+        category: "consultation",
+        type: "consultation_confirmed",
+        link: `/order/consultation/${requestId}`,
+        data: {
+          bookingId,
+          requestId,
+          expertId,
+          type: "consultation_confirmed",
+          click_action: "OPEN_CONSULTATION_DETAILS",
+        },
+      }).catch((e) => logger.warn("Client notification error:", e));
+
+      logger.log(`✅ Paid consultation ${requestId} with wallet. Created order: ${bookingId}`);
+      return {success: true, orderId: bookingId, trackOrderId: bookingId, bookingId};
     }
 
     throw new HttpsError("invalid-argument", `Unsupported wallet payment type '${paymentType}'`);

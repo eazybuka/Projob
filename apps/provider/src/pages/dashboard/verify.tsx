@@ -1,226 +1,862 @@
+import React, { useState, useRef, useMemo } from 'react';
 import {
     Select,
     SelectContent,
     SelectItem,
     SelectTrigger,
     SelectValue,
-} from "@/components/ui/select"
-import { Label } from "@/components/ui/label.tsx";
-import { Input } from "@/components/ui/input.tsx";
-import React, { useState, useRef } from 'react';
-import { Upload, File as FileIcon } from 'lucide-react';
-import { Button } from "@/components/ui/button.tsx";
+} from "@/components/ui/select";
+import { Label } from "@/components/ui/label";
+import { Input } from "@/components/ui/input";
+import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
+import {
+    Breadcrumb,
+    BreadcrumbItem,
+    BreadcrumbLink,
+    BreadcrumbList,
+    BreadcrumbPage,
+    BreadcrumbSeparator,
+} from "@/components/ui/breadcrumb";
+import {
+    ShieldCheck,
+    UploadCloud,
+    FileText,
+    CheckCircle2,
+    Lock,
+    Sparkles,
+    Trash2,
+    Eye,
+    Briefcase,
+    ArrowRight,
+    Award,
+    Check,
+    AlertCircle
+} from 'lucide-react';
+import { useNavigate } from "react-router-dom";
+import { useAuth } from '@/context/auth-context';
+import { db, storage } from '@/config/firebase';
+import { collection, addDoc, doc, updateDoc, getDoc } from 'firebase/firestore';
+import { ref, uploadBytes, getDownloadURL } from 'firebase/storage';
+import { toast } from "sonner";
+import { performOCR } from "@/lib/utils";
+import {
+    Dialog,
+    DialogContent,
+    DialogHeader,
+    DialogTitle,
+} from "@/components/ui/dialog";
 
-function VerifyPage() {
-    const [govIdFile, setGovIdFile] = useState<File | null>(null);
-    const [proofOfAddressFile, setProofOfAddressFile] = useState<File | null>(null);
-    const [passportPhotoFile, setPassportPhotoFile] = useState<File | null>(null);
+const GOV_ID_TYPES = [
+    { value: "nin", label: "National Identity Number (NIN)" },
+    { value: "drivers_license", label: "Driver's License (FRSC)" },
+    { value: "voters_card", label: "Permanent Voter's Card (PVC)" },
+    { value: "passport", label: "International Passport" },
+];
 
+const ADDRESS_DOC_TYPES = [
+    { value: "utility_bill", label: "Electricity / Utility Bill" },
+    { value: "bank_statement", label: "Bank Account Statement" },
+    { value: "rental_agreement", label: "Tenancy / Rental Agreement" },
+    { value: "tax_receipt", label: "Local Council / Tax Receipt" },
+];
+
+interface UploadedDoc {
+    file: File | null;
+    preview: string | null;
+}
+
+export default function VerifyPage() {
+    const navigate = useNavigate();
+    const { user } = useAuth();
+
+    // Form State
+    const [govIdType, setGovIdType] = useState<string>("nin");
+    const [idNumber, setIdNumber] = useState<string>("");
+    const [govIdExpiryDate, setGovIdExpiryDate] = useState<string>("");
+    const [addressDocType, setAddressDocType] = useState<string>("utility_bill");
+    const [utilityBillDate, setUtilityBillDate] = useState<string>("");
+
+    // Documents
+    const [govId, setGovId] = useState<UploadedDoc>({ file: null, preview: null });
+    const [proofOfAddress, setProofOfAddress] = useState<UploadedDoc>({ file: null, preview: null });
+    const [passportPhoto, setPassportPhoto] = useState<UploadedDoc>({ file: null, preview: null });
+
+    // Status
+    const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
+    const [isExtractingDate, setIsExtractingDate] = useState<boolean>(false);
+    const [previewModalUrl, setPreviewModalUrl] = useState<string | null>(null);
+
+    // Drag-over states
+    const [isDraggingGovId, setIsDraggingGovId] = useState<boolean>(false);
+    const [isDraggingAddress, setIsDraggingAddress] = useState<boolean>(false);
+    const [isDraggingPassport, setIsDraggingPassport] = useState<boolean>(false);
+
+    // Refs
     const govIdInputRef = useRef<HTMLInputElement>(null);
     const proofOfAddressInputRef = useRef<HTMLInputElement>(null);
     const passportPhotoInputRef = useRef<HTMLInputElement>(null);
 
-    const handleGovIdClick = () => {
-        govIdInputRef.current?.click();
-    };
+    // Handle File Process
+    const handleFileProcess = async (
+        file: File,
+        setter: React.Dispatch<React.SetStateAction<UploadedDoc>>,
+        type: 'govId' | 'address' | 'passport'
+    ) => {
+        if (file.size > 5 * 1024 * 1024) {
+            toast.error("File exceeds 5MB size limit. Please upload a smaller file.");
+            return;
+        }
 
-    const handleProofOfAddressClick = () => {
-        proofOfAddressInputRef.current?.click();
-    };
+        const validTypes = ['image/jpeg', 'image/jpg', 'image/png', 'application/pdf'];
+        if (!validTypes.includes(file.type)) {
+            toast.error("Please upload a valid image (JPG, PNG) or PDF document.");
+            return;
+        }
 
-    const handlePassportPhotoClick = () => {
-        passportPhotoInputRef.current?.click();
-    };
+        if (file.type.startsWith('image/')) {
+            const reader = new FileReader();
+            reader.onloadend = () => {
+                setter({ file, preview: reader.result as string });
+            };
+            reader.readAsDataURL(file);
 
-    const handleGovIdChange = (event: React.ChangeEvent<HTMLInputElement>) => {
-        const file = event.target.files?.[0];
-        if (file) {
-            setGovIdFile(file);
+            if (type === 'govId') {
+                await performOCR(file, setGovIdExpiryDate, setIsExtractingDate, toast);
+            }
+        } else {
+            setter({ file, preview: null });
+            toast.info("PDF document uploaded.");
         }
     };
 
-    const handleProofOfAddressChange = (event: React.ChangeEvent<HTMLInputElement>) => {
-        const file = event.target.files?.[0];
-        if (file) {
-            setProofOfAddressFile(file);
+    // Remove File
+    const handleRemoveFile = (
+        setter: React.Dispatch<React.SetStateAction<UploadedDoc>>,
+        type: 'govId' | 'address' | 'passport'
+    ) => {
+        setter({ file: null, preview: null });
+        if (type === 'govId') {
+            setGovIdExpiryDate("");
+            if (govIdInputRef.current) govIdInputRef.current.value = "";
+        } else if (type === 'address') {
+            setUtilityBillDate("");
+            if (proofOfAddressInputRef.current) proofOfAddressInputRef.current.value = "";
+        } else {
+            if (passportPhotoInputRef.current) passportPhotoInputRef.current.value = "";
         }
     };
 
-    const handlePassportPhotoChange = (event: React.ChangeEvent<HTMLInputElement>) => {
-        const file = event.target.files?.[0];
-        if (file) {
-            setPassportPhotoFile(file);
+    // Upload to Firebase Storage
+    const uploadFile = async (file: File, path: string): Promise<string> => {
+        const storageRef = ref(storage, path);
+        const metadata = {
+            contentType: file.type,
+            customMetadata: { uploadedBy: user?.uid || 'unknown' },
+        };
+        const snapshot = await uploadBytes(storageRef, file, metadata);
+        return getDownloadURL(snapshot.ref);
+    };
+
+    // Submit handler
+    const handleSubmit = async () => {
+        if (!user) {
+            toast.error("Please sign in to submit verification documents.");
+            return;
+        }
+
+        if (!idNumber.trim()) {
+            toast.error("Please provide your ID Number.");
+            return;
+        }
+
+        if (!govId.file) {
+            toast.error("Please upload your Government Identity document.");
+            return;
+        }
+
+        if (!proofOfAddress.file) {
+            toast.error("Please upload your Proof of Address.");
+            return;
+        }
+
+        if (!passportPhoto.file) {
+            toast.error("Please upload your Passport Photograph.");
+            return;
+        }
+
+        setIsSubmitting(true);
+
+        try {
+            const timestamp = Date.now();
+            toast.info("Uploading and encrypting identity credentials...");
+
+            const [govIdUrl, addressUrl, passportUrl] = await Promise.all([
+                uploadFile(govId.file, `kyc/${user.uid}/gov_id_${timestamp}`),
+                uploadFile(proofOfAddress.file, `kyc/${user.uid}/proof_of_address_${timestamp}`),
+                uploadFile(passportPhoto.file, `kyc/${user.uid}/passport_${timestamp}`),
+            ]);
+
+            // Save to verification submissions
+            await addDoc(collection(db, "verification"), {
+                userId: user.uid,
+                userName: user.displayName || "Provider",
+                phoneNumber: user.phoneNumber || "",
+                type: "identity_kyc",
+                idNumber: idNumber.trim(),
+                govIdType,
+                govIdExpiryDate: govIdExpiryDate || null,
+                addressDocType,
+                utilityBillDate: utilityBillDate || null,
+                documents: {
+                    governmentId: { url: govIdUrl, type: govIdType, status: "pending" },
+                    proofOfAddress: { url: addressUrl, type: addressDocType, status: "pending" },
+                    passport: { url: passportUrl, status: "pending" },
+                },
+                status: "pending",
+                submittedAt: new Date(),
+            });
+
+            // Update user kyc status
+            const userRef = doc(db, "users", user.uid);
+            await updateDoc(userRef, {
+                kycSubmitted: true,
+                kycStatus: "pending",
+                updatedAt: new Date(),
+            });
+
+            toast.success("Identity documents submitted successfully! Admin review takes 2-24 hours.");
+            navigate("/dashboard");
+        } catch (error: any) {
+            console.error("KYC submission error:", error);
+            toast.error(error.message || "Failed to submit identity documents. Please try again.");
+        } finally {
+            setIsSubmitting(false);
         }
     };
+
+    // Checklist status
+    const checklist = useMemo(() => {
+        return {
+            hasIdNumber: Boolean(idNumber.trim()),
+            hasGovId: Boolean(govId.file),
+            hasAddress: Boolean(proofOfAddress.file),
+            hasPassport: Boolean(passportPhoto.file),
+        };
+    }, [idNumber, govId.file, proofOfAddress.file, passportPhoto.file]);
+
+    const completedCount = Object.values(checklist).filter(Boolean).length;
+    const isFormReady = completedCount === 4;
 
     return (
-        <div>
-            <h1 className={'text-2xl text-start py-4'}>Identity Verification</h1>
-
-            {/* Government Identity Section */}
-            <div>
-                <p className={'text-start py-4'}>Government Identity</p>
-
-                <Label className={'mb-3'}>Document type</Label>
-                <Select>
-                    <SelectTrigger className="lg:w-[280px] w-full">
-                        <SelectValue placeholder="---Select document type---"  />
-                    </SelectTrigger>
-                    <SelectContent>
-                        <SelectItem value="passport">Passport</SelectItem>
-                        <SelectItem value="drivers_license">Driver's License</SelectItem>
-                        <SelectItem value="national_id">National ID</SelectItem>
-                        <SelectItem value="voter_card">Voter's Card</SelectItem>
-                    </SelectContent>
-                </Select>
-
-                <div className={'lg:w-[280px] '}>
-                    <Label className={'py-3 mt-3'}>ID Number</Label>
-                    <Input placeholder={'Input ID Number'} />
-                </div>
-
-                {/* Government ID File Upload */}
-                <div className="w-full flex flex-col mt-5 lg:w-[280px]">
-                    <Label className="block text-sm mb-3 text-start">
-                        Upload Document
-                    </Label>
-
-                    <div
-                        onClick={handleGovIdClick}
-                        className="w-full h-32 border-2 border-dashed border-gray-300 rounded-lg cursor-pointer hover:border-gray-400 transition-colors flex flex-col items-center justify-center gap-2 bg-gray-50 hover:bg-gray-100"
-                    >
-                        {govIdFile ? (
-                            <div className="flex items-center gap-2 text-gray-700">
-                                <FileIcon className="w-5 h-5" />
-                                <span className="text-sm truncate max-w-48">
-                                    {govIdFile.name}
-                                </span>
-                            </div>
-                        ) : (
-                            <>
-                                <Upload className="w-8 h-8 text-gray-400" />
-                                <p className="text-sm text-gray-500 text-center">
-                                    Click to upload a file
-                                </p>
-                                <p className="text-xs text-gray-400">
-                                    PNG, JPG, PDF up to 10MB
-                                </p>
-                            </>
-                        )}
-                    </div>
-
-                    <input
-                        ref={govIdInputRef}
-                        type="file"
-                        onChange={handleGovIdChange}
-                        className="hidden"
-                        accept="image/*,.pdf"
-                    />
-                </div>
+        <div className="py-4 pb-28 px-3 sm:px-6 md:px-8 max-w-7xl mx-auto">
+            {/* Breadcrumb Navigation */}
+            <div className="mb-4">
+                <Breadcrumb>
+                    <BreadcrumbList>
+                        <BreadcrumbItem>
+                            <BreadcrumbLink
+                                href="/dashboard"
+                                className="text-gray-500 hover:text-gray-900 transition-colors"
+                            >
+                                Dashboard
+                            </BreadcrumbLink>
+                        </BreadcrumbItem>
+                        <BreadcrumbSeparator />
+                        <BreadcrumbItem>
+                            <BreadcrumbPage className="text-amber-800 font-bold bg-amber-100/70 px-2.5 py-0.5 rounded-md">
+                                Identity & KYC Verification
+                            </BreadcrumbPage>
+                        </BreadcrumbItem>
+                    </BreadcrumbList>
+                </Breadcrumb>
             </div>
 
-            {/* Proof Of Address Section */}
-            <div>
-                <p className={'text-start py-4'}>Proof Of Address</p>
-
-                <Label className={'mb-3'}>Document type</Label>
-                <Select>
-                    <SelectTrigger className="lg:w-[280px]  w-full">
-                        <SelectValue placeholder="---Select document type---" />
-                    </SelectTrigger>
-                    <SelectContent>
-                        <SelectItem value="utility_bill">Utility Bill</SelectItem>
-                        <SelectItem value="bank_statement">Bank Statement</SelectItem>
-                        <SelectItem value="rental_agreement">Rental Agreement</SelectItem>
-                        <SelectItem value="council_tax">Council Tax Bill</SelectItem>
-                    </SelectContent>
-                </Select>
-
-                {/* Proof of Address File Upload */}
-                <div className="w-full flex flex-col mt-5 lg:w-[280px]">
-                    <Label className="block text-sm mb-3 text-start">
-                        Upload Document
-                    </Label>
-
-                    <div
-                        onClick={handleProofOfAddressClick}
-                        className="w-full h-32 border-2 border-dashed border-gray-300 rounded-lg cursor-pointer hover:border-gray-400 transition-colors flex flex-col items-center justify-center gap-2 bg-gray-50 hover:bg-gray-100"
-                    >
-                        {proofOfAddressFile ? (
-                            <div className="flex items-center gap-2 text-gray-700">
-                                <FileIcon className="w-5 h-5" />
-                                <span className="text-sm truncate max-w-48">
-                                    {proofOfAddressFile.name}
-                                </span>
-                            </div>
-                        ) : (
-                            <>
-                                <Upload className="w-8 h-8 text-gray-400" />
-                                <p className="text-sm text-gray-500 text-center">
-                                    Click to upload a file
-                                </p>
-                                <p className="text-xs text-gray-400">
-                                    PNG, JPG, PDF up to 10MB
-                                </p>
-                            </>
-                        )}
-                    </div>
-
-                    <input
-                        ref={proofOfAddressInputRef}
-                        type="file"
-                        onChange={handleProofOfAddressChange}
-                        className="hidden"
-                        accept="image/*,.pdf"
-                    />
-                </div>
-            </div>
-
-            {/* Passport Photograph Section */}
-            <div className="w-full flex flex-col mt-5 lg:w-[280px]">
-                <Label className="block text-sm mb-3 text-start">
-                    Upload Passport Photograph
-                </Label>
-
-                <div
-                    onClick={handlePassportPhotoClick}
-                    className="w-full h-32 border-2 border-dashed border-gray-300 rounded-lg cursor-pointer hover:border-gray-400 transition-colors flex flex-col items-center justify-center gap-2 bg-gray-50 hover:bg-gray-100"
-                >
-                    {passportPhotoFile ? (
-                        <div className="flex items-center gap-2 text-gray-700">
-                            <FileIcon className="w-5 h-5" />
-                            <span className="text-sm truncate max-w-48">
-                                {passportPhotoFile.name}
+            {/* Stepper Header banner */}
+            <div className="w-full bg-white border border-gray-200/80 rounded-2xl p-6 sm:p-7 mb-8 shadow-xs text-start">
+                <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-5 border-b border-gray-100">
+                    <div>
+                        <div className="flex items-center gap-2 mb-1.5">
+                            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-amber-100 text-amber-900 border border-amber-300">
+                                <Award className="w-3.5 h-3.5 text-amber-700" />
+                                Official KYC Verification
+                            </span>
+                            <span className="text-xs text-emerald-700 font-medium bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 rounded-full">
+                                Turnaround: ~2-24 Hours
                             </span>
                         </div>
-                    ) : (
-                        <>
-                            <Upload className="w-8 h-8 text-gray-400" />
-                            <p className="text-sm text-gray-500 text-center">
-                                Upload Passport Photograph
-                            </p>
-                            <p className="text-xs text-gray-400">
-                                PNG, JPG up to 10MB
-                            </p>
-                        </>
-                    )}
+                        <h1 className="text-2xl sm:text-3xl font-extrabold text-gray-950 tracking-tight">
+                            Identity & Compliance Verification
+                        </h1>
+                        <p className="text-xs sm:text-sm text-gray-500 mt-1 max-w-2xl">
+                            Verify your personal legal identity to unlock verified provider status, customer search discovery, and automated instant wallet withdrawals.
+                        </p>
+                    </div>
+
+                    <div className="flex items-center gap-2 self-start md:self-center">
+                        <div className="flex items-center gap-1.5 px-3 py-1.5 bg-gray-50 rounded-xl border border-gray-200 text-xs font-semibold text-gray-700">
+                            <Lock className="w-3.5 h-3.5 text-emerald-600" />
+                            <span>256-Bit SSL Encrypted</span>
+                        </div>
+                    </div>
                 </div>
 
-                <input
-                    ref={passportPhotoInputRef}
-                    type="file"
-                    onChange={handlePassportPhotoChange}
-                    className="hidden"
-                    accept="image/*"
-                />
+                {/* Banner link to Service Provider Verification */}
+                <div className="mt-5 p-4 rounded-xl bg-gradient-to-r from-amber-500/10 via-yellow-500/5 to-white border border-amber-300/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div className="flex items-center gap-3">
+                        <div className="w-8 h-8 rounded-lg bg-amber-100 text-amber-900 flex items-center justify-center shrink-0">
+                            <Briefcase className="w-4.5 h-4.5" />
+                        </div>
+                        <div>
+                            <h4 className="text-xs sm:text-sm font-bold text-gray-950">
+                                Want to verify your service trade categories as well?
+                            </h4>
+                            <p className="text-[11px] text-gray-600">
+                                Set up your skills catalog, demonstration video, and start taking booking requests.
+                            </p>
+                        </div>
+                    </div>
+
+                    <Button
+                        type="button"
+                        size="sm"
+                        onClick={() => navigate('/service-provider/service-verification/select-services')}
+                        className="bg-[#FFDB58] hover:bg-amber-400 text-gray-950 font-bold text-xs rounded-xl px-4 py-2 shrink-0 shadow-2xs cursor-pointer flex items-center gap-1.5"
+                    >
+                        <span>Verify Trade Services</span>
+                        <ArrowRight className="w-3.5 h-3.5" />
+                    </Button>
+                </div>
             </div>
 
-            {/* Submit Button */}
-            <Button className={'bg-[#FFDB58]  py-4 mt-4 lg:w-[280px] flex  '}>
-                Submit Documents
-            </Button>
-        </div>
-    )
-}
+            {/* Main Form Layout */}
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
+                {/* Left Column: Form Fields */}
+                <div className="lg:col-span-8 space-y-8">
+                    {/* SECTION 1: GOVERNMENT IDENTITY */}
+                    <div className="bg-white rounded-2xl p-6 sm:p-7 border border-gray-200/90 shadow-xs text-start">
+                        <div className="mb-5">
+                            <div className="flex items-center gap-2">
+                                <div className="w-7 h-7 rounded-lg bg-blue-100 text-blue-700 flex items-center justify-center font-bold">
+                                    <ShieldCheck className="w-4 h-4" />
+                                </div>
+                                <h2 className="text-base sm:text-lg font-bold text-gray-900">
+                                    1. Government-Issued Identity Document
+                                </h2>
+                            </div>
+                            <p className="text-xs sm:text-sm text-gray-500 mt-1">
+                                Choose your official ID type, enter your ID number, and upload a clear document image or PDF.
+                            </p>
+                        </div>
 
-export default VerifyPage;
+                        <div className="space-y-5">
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                                <div>
+                                    <Label className="text-xs font-bold text-gray-700 block mb-1.5">
+                                        Document Type <span className="text-red-500">*</span>
+                                    </Label>
+                                    <Select value={govIdType} onValueChange={setGovIdType} disabled={isSubmitting}>
+                                        <SelectTrigger className="w-full h-11 bg-gray-50/50 rounded-xl text-xs sm:text-sm border-gray-200">
+                                            <SelectValue placeholder="Select Document Type" />
+                                        </SelectTrigger>
+                                        <SelectContent>
+                                            {GOV_ID_TYPES.map((type) => (
+                                                <SelectItem key={type.value} value={type.value}>
+                                                    {type.label}
+                                                </SelectItem>
+                                            ))}
+                                        </SelectContent>
+                                    </Select>
+                                </div>
+
+                                <div>
+                                    <Label className="text-xs font-bold text-gray-700 block mb-1.5">
+                                        ID Number <span className="text-red-500">*</span>
+                                    </Label>
+                                    <Input
+                                        placeholder="e.g. 11-digit NIN or License Number"
+                                        value={idNumber}
+                                        onChange={(e) => setIdNumber(e.target.value)}
+                                        disabled={isSubmitting}
+                                        className="h-11 bg-gray-50/50 rounded-xl text-xs sm:text-sm border-gray-200"
+                                    />
+                                </div>
+                            </div>
+
+                            {/* Drag & Drop Zone */}
+                            {!govId.file ? (
+                                <div
+                                    onDragOver={(e) => {
+                                        e.preventDefault();
+                                        setIsDraggingGovId(true);
+                                    }}
+                                    onDragLeave={() => setIsDraggingGovId(false)}
+                                    onDrop={(e) => {
+                                        e.preventDefault();
+                                        setIsDraggingGovId(false);
+                                        const file = e.dataTransfer.files?.[0];
+                                        if (file) handleFileProcess(file, setGovId, 'govId');
+                                    }}
+                                    onClick={() => govIdInputRef.current?.click()}
+                                    className={`border-2 border-dashed rounded-2xl p-7 text-center cursor-pointer transition-all duration-200 flex flex-col items-center justify-center gap-3 ${
+                                        isDraggingGovId
+                                            ? 'border-amber-500 bg-amber-50/70 scale-[0.99]'
+                                            : 'border-gray-200 hover:border-amber-400 bg-gray-50/60 hover:bg-amber-50/30'
+                                    }`}
+                                >
+                                    <div className="w-12 h-12 rounded-full bg-white border border-gray-200 shadow-2xs flex items-center justify-center text-amber-700">
+                                        <UploadCloud className="w-6 h-6" />
+                                    </div>
+                                    <div>
+                                        <p className="text-xs sm:text-sm font-bold text-gray-900">
+                                            Click to upload or drag & drop Government ID
+                                        </p>
+                                        <p className="text-[11px] text-gray-500 mt-1">
+                                            Supported: High-resolution JPG, PNG or PDF (Max 5MB)
+                                        </p>
+                                    </div>
+                                    <input
+                                        ref={govIdInputRef}
+                                        type="file"
+                                        accept="image/jpeg,image/jpg,image/png,application/pdf"
+                                        onChange={(e) => {
+                                            const file = e.target.files?.[0];
+                                            if (file) handleFileProcess(file, setGovId, 'govId');
+                                        }}
+                                        className="hidden"
+                                        disabled={isSubmitting || isExtractingDate}
+                                    />
+                                </div>
+                            ) : (
+                                <div className="border border-gray-200 rounded-xl p-4 bg-gray-50/70 flex items-center justify-between gap-4">
+                                    <div className="flex items-center gap-3 min-w-0">
+                                        {govId.preview ? (
+                                            <img
+                                                src={govId.preview}
+                                                alt="ID Preview"
+                                                className="w-14 h-14 rounded-lg object-cover border border-gray-200 shadow-2xs shrink-0"
+                                            />
+                                        ) : (
+                                            <div className="w-14 h-14 rounded-lg bg-blue-100 text-blue-600 flex items-center justify-center font-bold text-xs shrink-0 border border-blue-200">
+                                                <FileText className="w-6 h-6" />
+                                            </div>
+                                        )}
+                                        <div className="min-w-0">
+                                            <p className="text-xs sm:text-sm font-bold text-gray-900 truncate">
+                                                {govId.file.name}
+                                            </p>
+                                            <p className="text-[11px] text-gray-500">
+                                                {(govId.file.size / (1024 * 1024)).toFixed(2)} MB &bull; Uploaded
+                                            </p>
+                                        </div>
+                                    </div>
+
+                                    <div className="flex items-center gap-2">
+                                        {govId.preview && (
+                                            <Button
+                                                type="button"
+                                                variant="outline"
+                                                size="sm"
+                                                onClick={() => setPreviewModalUrl(govId.preview)}
+                                                className="text-xs h-8 px-2.5 rounded-lg cursor-pointer"
+                                            >
+                                                <Eye className="w-3.5 h-3.5 mr-1" />
+                                                View
+                                            </Button>
+                                        )}
+                                        <Button
+                                            type="button"
+                                            variant="destructive"
+                                            size="sm"
+                                            onClick={() => handleRemoveFile(setGovId, 'govId')}
+                                            disabled={isSubmitting}
+                                            className="text-xs h-8 px-2.5 rounded-lg cursor-pointer"
+                                        >
+                                            <Trash2 className="w-3.5 h-3.5 mr-1" />
+                                            Remove
+                                        </Button>
+                                    </div>
+                                </div>
+                            )}
+
+                            {/* Expiry Date */}
+                            <div>
+                                <div className="flex items-center justify-between mb-1.5">
+                                    <Label className="text-xs font-bold text-gray-700">
+                                        Document Expiry Date (Optional)
+                                    </Label>
+                                    {isExtractingDate && (
+                                        <span className="text-[11px] font-bold text-amber-700 bg-amber-100/70 border border-amber-300 px-2 py-0.5 rounded-md flex items-center gap-1">
+                                            <Sparkles className="w-3 h-3 animate-spin text-amber-600" />
+                                            AI Extracting Date...
+                                        </span>
+                                    )}
+                                </div>
+                                <Input
+                                    type="date"
+                                    value={govIdExpiryDate}
+                                    onChange={(e) => setGovIdExpiryDate(e.target.value)}
+                                    disabled={isSubmitting || isExtractingDate}
+                                    className="h-11 bg-gray-50/50 rounded-xl text-xs sm:text-sm border-gray-200"
+                                />
+                            </div>
+                        </div>
+                    </div>
+
+                    {/* SECTION 2: PROOF OF ADDRESS */}
+                    <div className="bg-white rounded-2xl p-6 sm:p-7 border border-gray-200/90 shadow-xs text-start">
+                        <div className="mb-5">
+                            <div className="flex items-center gap-2">
+                                <div className="w-7 h-7 rounded-lg bg-purple-100 text-purple-700 flex items-center justify-center font-bold">
+                                    <FileText className="w-4 h-4" />
+                                </div>
+                                <h2 className="text-base sm:text-lg font-bold text-gray-900">
+                                    2. Proof of Address
+                                </h2>
+                            </div>
+                            <p className="text-xs sm:text-sm text-gray-500 mt-1">
+                                Upload a recent utility bill or bank statement (issued within the last 90 days).
+                            </p>
+                        </div>
+
+                        <div className="space-y-5">
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                                <div>
+                                    <Label className="text-xs font-bold text-gray-700 block mb-1.5">
+                                        Address Proof Type <span className="text-red-500">*</span>
+                                    </Label>
+                                    <Select value={addressDocType} onValueChange={setAddressDocType} disabled={isSubmitting}>
+                                        <SelectTrigger className="w-full h-11 bg-gray-50/50 rounded-xl text-xs sm:text-sm border-gray-200">
+                                            <SelectValue placeholder="Select Document Type" />
+                                        </SelectTrigger>
+                                        <SelectContent>
+                                            {ADDRESS_DOC_TYPES.map((type) => (
+                                                <SelectItem key={type.value} value={type.value}>
+                                                    {type.label}
+                                                </SelectItem>
+                                            ))}
+                                        </SelectContent>
+                                    </Select>
+                                </div>
+
+                                <div>
+                                    <Label className="text-xs font-bold text-gray-700 block mb-1.5">
+                                        Document Issue Date
+                                    </Label>
+                                    <Input
+                                        type="date"
+                                        value={utilityBillDate}
+                                        onChange={(e) => setUtilityBillDate(e.target.value)}
+                                        disabled={isSubmitting}
+                                        max={new Date().toISOString().split('T')[0]}
+                                        className="h-11 bg-gray-50/50 rounded-xl text-xs sm:text-sm border-gray-200"
+                                    />
+                                </div>
+                            </div>
+
+                            {!proofOfAddress.file ? (
+                                <div
+                                    onDragOver={(e) => {
+                                        e.preventDefault();
+                                        setIsDraggingAddress(true);
+                                    }}
+                                    onDragLeave={() => setIsDraggingAddress(false)}
+                                    onDrop={(e) => {
+                                        e.preventDefault();
+                                        setIsDraggingAddress(false);
+                                        const file = e.dataTransfer.files?.[0];
+                                        if (file) handleFileProcess(file, setProofOfAddress, 'address');
+                                    }}
+                                    onClick={() => proofOfAddressInputRef.current?.click()}
+                                    className={`border-2 border-dashed rounded-2xl p-7 text-center cursor-pointer transition-all duration-200 flex flex-col items-center justify-center gap-3 ${
+                                        isDraggingAddress
+                                            ? 'border-amber-500 bg-amber-50/70 scale-[0.99]'
+                                            : 'border-gray-200 hover:border-amber-400 bg-gray-50/60 hover:bg-amber-50/30'
+                                    }`}
+                                >
+                                    <div className="w-12 h-12 rounded-full bg-white border border-gray-200 shadow-2xs flex items-center justify-center text-amber-700">
+                                        <UploadCloud className="w-6 h-6" />
+                                    </div>
+                                    <div>
+                                        <p className="text-xs sm:text-sm font-bold text-gray-900">
+                                            Upload Proof of Address Document
+                                        </p>
+                                        <p className="text-[11px] text-gray-500 mt-1">
+                                            Supported: High-resolution JPG, PNG or PDF (Max 5MB)
+                                        </p>
+                                    </div>
+                                    <input
+                                        ref={proofOfAddressInputRef}
+                                        type="file"
+                                        accept="image/jpeg,image/jpg,image/png,application/pdf"
+                                        onChange={(e) => {
+                                            const file = e.target.files?.[0];
+                                            if (file) handleFileProcess(file, setProofOfAddress, 'address');
+                                        }}
+                                        className="hidden"
+                                        disabled={isSubmitting}
+                                    />
+                                </div>
+                            ) : (
+                                <div className="border border-gray-200 rounded-xl p-4 bg-gray-50/70 flex items-center justify-between gap-4">
+                                    <div className="flex items-center gap-3 min-w-0">
+                                        {proofOfAddress.preview ? (
+                                            <img
+                                                src={proofOfAddress.preview}
+                                                alt="Address Proof Preview"
+                                                className="w-14 h-14 rounded-lg object-cover border border-gray-200 shadow-2xs shrink-0"
+                                            />
+                                        ) : (
+                                            <div className="w-14 h-14 rounded-lg bg-purple-100 text-purple-600 flex items-center justify-center font-bold text-xs shrink-0 border border-purple-200">
+                                                <FileText className="w-6 h-6" />
+                                            </div>
+                                        )}
+                                        <div className="min-w-0">
+                                            <p className="text-xs sm:text-sm font-bold text-gray-900 truncate">
+                                                {proofOfAddress.file.name}
+                                            </p>
+                                            <p className="text-[11px] text-gray-500">
+                                                {(proofOfAddress.file.size / (1024 * 1024)).toFixed(2)} MB &bull; Uploaded
+                                            </p>
+                                        </div>
+                                    </div>
+
+                                    <Button
+                                        type="button"
+                                        variant="destructive"
+                                        size="sm"
+                                        onClick={() => handleRemoveFile(setProofOfAddress, 'address')}
+                                        disabled={isSubmitting}
+                                        className="text-xs h-8 px-2.5 rounded-lg cursor-pointer"
+                                    >
+                                        <Trash2 className="w-3.5 h-3.5 mr-1" />
+                                        Remove
+                                    </Button>
+                                </div>
+                            )}
+                        </div>
+                    </div>
+
+                    {/* SECTION 3: PASSPORT PHOTOGRAPH */}
+                    <div className="bg-white rounded-2xl p-6 sm:p-7 border border-gray-200/90 shadow-xs text-start">
+                        <div className="mb-5">
+                            <div className="flex items-center gap-2">
+                                <div className="w-7 h-7 rounded-lg bg-emerald-100 text-emerald-700 flex items-center justify-center font-bold">
+                                    <CheckCircle2 className="w-4 h-4" />
+                                </div>
+                                <h2 className="text-base sm:text-lg font-bold text-gray-900">
+                                    3. Passport Photograph
+                                </h2>
+                            </div>
+                            <p className="text-xs sm:text-sm text-gray-500 mt-1">
+                                Clear, recent face photograph with plain white or light background.
+                            </p>
+                        </div>
+
+                        {!passportPhoto.file ? (
+                            <div
+                                onDragOver={(e) => {
+                                    e.preventDefault();
+                                    setIsDraggingPassport(true);
+                                }}
+                                onDragLeave={() => setIsDraggingPassport(false)}
+                                onDrop={(e) => {
+                                    e.preventDefault();
+                                    setIsDraggingPassport(false);
+                                    const file = e.dataTransfer.files?.[0];
+                                    if (file) handleFileProcess(file, setPassportPhoto, 'passport');
+                                }}
+                                onClick={() => passportPhotoInputRef.current?.click()}
+                                className={`border-2 border-dashed rounded-2xl p-7 text-center cursor-pointer transition-all duration-200 flex flex-col items-center justify-center gap-3 ${
+                                    isDraggingPassport
+                                        ? 'border-amber-500 bg-amber-50/70 scale-[0.99]'
+                                        : 'border-gray-200 hover:border-amber-400 bg-gray-50/60 hover:bg-amber-50/30'
+                                }`}
+                            >
+                                <div className="w-12 h-12 rounded-full bg-white border border-gray-200 shadow-2xs flex items-center justify-center text-amber-700">
+                                    <UploadCloud className="w-6 h-6" />
+                                </div>
+                                <div>
+                                    <p className="text-xs sm:text-sm font-bold text-gray-900">
+                                        Upload Passport Photograph
+                                    </p>
+                                    <p className="text-[11px] text-gray-500 mt-1">
+                                        JPG or PNG format (Max 5MB)
+                                    </p>
+                                </div>
+                                <input
+                                    ref={passportPhotoInputRef}
+                                    type="file"
+                                    accept="image/jpeg,image/jpg,image/png"
+                                    onChange={(e) => {
+                                        const file = e.target.files?.[0];
+                                        if (file) handleFileProcess(file, setPassportPhoto, 'passport');
+                                    }}
+                                    className="hidden"
+                                    disabled={isSubmitting}
+                                />
+                            </div>
+                        ) : (
+                            <div className="border border-gray-200 rounded-xl p-4 bg-gray-50/70 flex items-center justify-between gap-4">
+                                <div className="flex items-center gap-3 min-w-0">
+                                    {passportPhoto.preview && (
+                                        <img
+                                            src={passportPhoto.preview}
+                                            alt="Passport"
+                                            className="w-14 h-14 rounded-full object-cover border-2 border-amber-400 shadow-2xs shrink-0"
+                                        />
+                                    )}
+                                    <div className="min-w-0">
+                                        <p className="text-xs sm:text-sm font-bold text-gray-900 truncate">
+                                            {passportPhoto.file.name}
+                                        </p>
+                                        <p className="text-[11px] text-emerald-700 font-bold">
+                                            Photo Loaded
+                                        </p>
+                                    </div>
+                                </div>
+
+                                <Button
+                                    type="button"
+                                    variant="destructive"
+                                    size="sm"
+                                    onClick={() => handleRemoveFile(setPassportPhoto, 'passport')}
+                                    disabled={isSubmitting}
+                                    className="text-xs h-8 px-2.5 rounded-lg cursor-pointer"
+                                >
+                                    <Trash2 className="w-3.5 h-3.5 mr-1" />
+                                    Change
+                                </Button>
+                            </div>
+                        )}
+                    </div>
+                </div>
+
+                {/* Right Column: Submission & Checklist Dock */}
+                <div className="lg:col-span-4 sticky top-6 space-y-5">
+                    <div className="bg-white rounded-2xl p-6 border border-gray-200/90 shadow-xs text-start">
+                        <div className="flex items-center justify-between pb-4 border-b border-gray-100">
+                            <h3 className="font-bold text-gray-900 text-base">
+                                Application Checklist
+                            </h3>
+                            <Badge
+                                variant="outline"
+                                className={`text-xs font-bold ${
+                                    isFormReady
+                                        ? 'bg-emerald-50 text-emerald-800 border-emerald-300'
+                                        : 'bg-amber-50 text-amber-900 border-amber-300'
+                                }`}
+                            >
+                                {completedCount} of 4 ready
+                            </Badge>
+                        </div>
+
+                        <div className="py-4 space-y-3 text-xs">
+                            <div className="flex items-center gap-2.5">
+                                {checklist.hasIdNumber ? (
+                                    <CheckCircle2 className="w-4.5 h-4.5 text-emerald-600 shrink-0" />
+                                ) : (
+                                    <div className="w-4.5 h-4.5 rounded-full border border-gray-300 shrink-0" />
+                                )}
+                                <span className={checklist.hasIdNumber ? 'text-gray-900 font-medium' : 'text-gray-500'}>
+                                    ID Number Entered
+                                </span>
+                            </div>
+
+                            <div className="flex items-center gap-2.5">
+                                {checklist.hasGovId ? (
+                                    <CheckCircle2 className="w-4.5 h-4.5 text-emerald-600 shrink-0" />
+                                ) : (
+                                    <div className="w-4.5 h-4.5 rounded-full border border-gray-300 shrink-0" />
+                                )}
+                                <span className={checklist.hasGovId ? 'text-gray-900 font-medium' : 'text-gray-500'}>
+                                    Government Document Uploaded
+                                </span>
+                            </div>
+
+                            <div className="flex items-center gap-2.5">
+                                {checklist.hasAddress ? (
+                                    <CheckCircle2 className="w-4.5 h-4.5 text-emerald-600 shrink-0" />
+                                ) : (
+                                    <div className="w-4.5 h-4.5 rounded-full border border-gray-300 shrink-0" />
+                                )}
+                                <span className={checklist.hasAddress ? 'text-gray-900 font-medium' : 'text-gray-500'}>
+                                    Proof of Address Attached
+                                </span>
+                            </div>
+
+                            <div className="flex items-center gap-2.5">
+                                {checklist.hasPassport ? (
+                                    <CheckCircle2 className="w-4.5 h-4.5 text-emerald-600 shrink-0" />
+                                ) : (
+                                    <div className="w-4.5 h-4.5 rounded-full border border-gray-300 shrink-0" />
+                                )}
+                                <span className={checklist.hasPassport ? 'text-gray-900 font-medium' : 'text-gray-500'}>
+                                    Passport Photograph Attached
+                                </span>
+                            </div>
+                        </div>
+
+                        <div className="pt-2">
+                            <Button
+                                onClick={handleSubmit}
+                                disabled={isSubmitting || isExtractingDate || !isFormReady}
+                                className={`w-full py-5 rounded-xl font-bold text-sm shadow-xs flex items-center justify-center gap-2 transition-all cursor-pointer ${
+                                    isFormReady && !isSubmitting
+                                        ? 'bg-[#FFDB58] hover:bg-amber-400 text-gray-950 font-extrabold ring-2 ring-amber-300/50'
+                                        : 'bg-gray-200 text-gray-400 cursor-not-allowed'
+                                }`}
+                            >
+                                {isSubmitting ? (
+                                    <span className="flex items-center gap-2">
+                                        <Sparkles className="w-4 h-4 animate-spin text-gray-950" />
+                                        Submitting Documents...
+                                    </span>
+                                ) : (
+                                    <span className="flex items-center gap-2">
+                                        <ShieldCheck className="w-4 h-4" />
+                                        Submit Identity Credentials
+                                    </span>
+                                )}
+                            </Button>
+
+                            <p className="text-[11px] text-gray-400 text-center mt-2.5">
+                                Secured by EasyBuka Partner Compliance Engine.
+                            </p>
+                        </div>
+                    </div>
+
+                    <div className="p-5 rounded-2xl bg-gray-50 border border-gray-200/80 text-start space-y-2">
+                        <div className="flex items-center gap-2 text-gray-900 font-bold text-xs">
+                            <Lock className="w-4 h-4 text-emerald-600" />
+                            <span>Privacy & Security Guarantee</span>
+                        </div>
+                        <p className="text-[11px] text-gray-500 leading-relaxed">
+                            Your credentials are kept encrypted and never exposed to customers. Only verified compliance administrators can view your legal documents.
+                        </p>
+                    </div>
+                </div>
+            </div>
+
+            {/* Lightbox Modal */}
+            <Dialog open={Boolean(previewModalUrl)} onOpenChange={() => setPreviewModalUrl(null)}>
+                <DialogContent className="max-w-xl p-4 bg-white rounded-2xl">
+                    <DialogHeader>
+                        <DialogTitle className="text-sm font-bold text-gray-900">
+                            Document Lightbox Preview
+                        </DialogTitle>
+                    </DialogHeader>
+                    {previewModalUrl && (
+                        <div className="mt-2 rounded-xl overflow-hidden max-h-[70vh] flex items-center justify-center bg-gray-100">
+                            <img
+                                src={previewModalUrl}
+                                alt="Document Full Preview"
+                                className="max-h-[70vh] w-auto object-contain"
+                            />
+                        </div>
+                    )}
+                </DialogContent>
+            </Dialog>
+        </div>
+    );
+}

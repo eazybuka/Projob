@@ -7,6 +7,8 @@ import Login from "../pages/client/auth/Login";
 import Register from "../pages/client/auth/Register";
 import EventDetails from "../pages/client/EventDetails";
 import { Events } from "../pages/client/Events";
+import { Courses } from "../pages/client/Courses";
+import CourseDetails from "../pages/client/CourseDetails";
 import HomePage from "../pages/client/HomePage";
 import { Orders } from "../pages/client/Orders";
 import UserDetails from "../pages/client/UserDetails";
@@ -18,10 +20,14 @@ import ServicePage from "../pages/client/services/service.jsx";
 import AdminAddServicePage from "@/pages/client/services/addService.jsx";
 import AdminServiceDetailsPage from "@/pages/client/services/servicesDetails.jsx";
 import AdminEditServicePage from "@/pages/client/services/editSevice.jsx";
+import FieldExpertsPage from "../pages/client/FieldExperts.jsx";
+import ConsultationTrackingDetails from "../components/consultations/ConsultationTrackingDetails.jsx";
+import RouteErrorBoundary from "../components/common/RouteErrorBoundary.jsx";
 export const adminRoutes = [
     {
         path: "/",
         element: <Sidebar />,
+        errorElement: <RouteErrorBoundary />,
         children: [
             {
                 path: "",
@@ -135,11 +141,43 @@ export const adminRoutes = [
                         <OrderDetails />
                     </ProtectedRoute>
             },
+            {
+                path: "courses",
+                element:
+                    <ProtectedRoute>
+                        <Courses />
+                    </ProtectedRoute>
+                ,
+            },
+            {
+                path: "courses/:courseId",
+                element:
+                    <ProtectedRoute>
+                        <CourseDetails />
+                    </ProtectedRoute>
+            },
+            {
+                path: "field-experts",
+                element: (
+                    <ProtectedRoute>
+                        <FieldExpertsPage />
+                    </ProtectedRoute>
+                ),
+            },
+            {
+                path: "field-experts/consultation/:orderId",
+                element: (
+                    <ProtectedRoute>
+                        <ConsultationTrackingDetails />
+                    </ProtectedRoute>
+                ),
+            },
         ],
     },
     {
         path: "/auth",
         element: <AuthLayout />,
+        errorElement: <RouteErrorBoundary />,
         children: [
             { path: "register", element: <Register /> },
             { path: "login", element: <Login /> },

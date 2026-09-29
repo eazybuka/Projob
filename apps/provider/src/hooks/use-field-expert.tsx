@@ -9,6 +9,8 @@ import {
     subscribeToIncomingConsultations,
     subscribeToUpcomingConsultations,
     updateConsultationStatus as updateConsultationStatusService,
+    acceptConsultationAndConfirm as acceptConsultationAndConfirmService,
+    setConsultationAvailability as setConsultationAvailabilityService,
 } from '@/services/services.tsx';
 export const useFieldExpert = (providerId: string) => {
     const [fieldExpert, setFieldExpert] = useState<FieldExpert | null>(null);
@@ -80,4 +82,6 @@ export const useFieldExpert = (providerId: string) => {
 };
 
 export { updateConsultationStatusService as updateConsultationStatus };
+export { acceptConsultationAndConfirmService as acceptConsultationAndConfirm };
+export { setConsultationAvailabilityService as setConsultationAvailability };
 

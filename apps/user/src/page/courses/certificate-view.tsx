@@ -1,6 +1,6 @@
 import { useState, useEffect } from "react";
 import { useParams, useNavigate } from "react-router-dom";
-import { getCertificateById, getUserCourseEnrollment, getCourseById } from "@/services/courseService";
+import { getCertificateById, getUserCourseEnrollment } from "@/services/courseService";
 import { useAuth } from "@/context/auth-context";
 import type { CertificateDocument } from "@easybuka/shared";
 import { Button } from "@/components/ui/button";
@@ -22,6 +22,7 @@ function CertificateViewPage() {
 
     const [certificate, setCertificate] = useState<CertificateDocument | null>(null);
     const [loading, setLoading] = useState(true);
+    const [pendingIssuance, setPendingIssuance] = useState(false);
 
     useEffect(() => {
         if (!id) return;
@@ -43,22 +44,12 @@ function CertificateViewPage() {
                     const cert = await getCertificateById(enrollment.certificateId);
                     setCertificate(cert);
                 } else if (enrollment?.passed) {
-                    // Fallback preview
-                    const course = await getCourseById(paramId);
-                    setCertificate({
-                        id: `EB-CERT-${new Date().getFullYear()}-7891`,
-                        userId: user.uid,
-                        studentName: enrollment.userName || "Learner",
-                        courseId: paramId,
-                        courseTitle: course?.title || "Professional Course",
-                        providerId: course?.providerId || "",
-                        providerName: course?.providerName || "Certified Instructor",
-                        issueDate: new Date(),
-                        finalGrade: enrollment.finalGradePercentage || 90,
-                        enrollmentId: enrollment.id,
-                        verificationUrl: window.location.href,
-                        isValid: true
-                    });
+                    // Passed but the backend hasn't attached a certificateId yet
+                    // (shouldn't normally happen since submitCourseExam/
+                    // gradeStudentCourseExam mint the certificate synchronously
+                    // on a pass). Never fabricate a certificate client-side —
+                    // show an honest pending state instead.
+                    setPendingIssuance(true);
                 }
             }
         } catch (error) {
@@ -83,6 +74,22 @@ function CertificateViewPage() {
         return (
             <div className="flex flex-col items-center justify-center min-h-[70vh]">
                 <BrandLoader size="md" message="Verifying and rendering certificate..." />
+            </div>
+        );
+    }
+
+    if (pendingIssuance) {
+        return (
+            <div className="text-center py-24 max-w-md mx-auto px-4">
+                <Award className="w-12 h-12 text-amber-400 mx-auto mb-3" />
+                <h3 className="text-lg font-bold text-gray-800">Certificate Is Being Issued</h3>
+                <p className="text-gray-500 text-sm mt-1">
+                    You passed the exam and your official credential is being generated. This usually only takes a
+                    moment — please check back shortly, or contact support if it doesn't appear.
+                </p>
+                <Button className="mt-6 bg-[#FFDB58] text-gray-950 font-bold" onClick={() => navigate(-1)}>
+                    Go Back
+                </Button>
             </div>
         );
     }

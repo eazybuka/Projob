@@ -95,6 +95,22 @@ function CourseExamPage() {
                 return;
             }
 
+            // Enforce the instructor's exam schedule: for "specific_days" /
+            // "date_range" courses, the exam can only be entered on the day the
+            // student scheduled it (this is what actually gates access — the
+            // course-player UI only hides/shows buttons, so this URL is the real
+            // enforcement point against direct navigation).
+            const scheduleType = courseData?.examConfig?.scheduleType || "anytime";
+            if (scheduleType !== "anytime") {
+                const todayStr = new Date().toISOString().split("T")[0];
+                const schedule = enrollData.examSchedule;
+                if (schedule?.status !== "scheduled" || schedule.scheduledDate !== todayStr) {
+                    toast.error("This exam requires a scheduled date. Please schedule your exam from the course page.");
+                    navigate(`/courses/${courseId}/learn`);
+                    return;
+                }
+            }
+
             // Set duration from config
             const durationMins = courseData?.examConfig?.durationMinutes || 60;
             const totalSecs = Math.max(60, durationMins * 60);

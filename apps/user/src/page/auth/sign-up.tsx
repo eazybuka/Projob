@@ -312,6 +312,7 @@ export function SignUpPage() {
     }
 
     // Step 2: Verify Phone OTP
+    // Step 2: Verify Phone OTP & Save User Credentials to Database IMMEDIATELY
     async function handleVerifyOtp(otpCode: string) {
         console.log("[OTP][signup] status: verify requested", { length: otpCode?.length });
         if (!otpCode || otpCode.length !== 6) {
@@ -333,10 +334,69 @@ export function SignUpPage() {
                 displayName: `${formData.first_name} ${formData.last_name}`,
             });
 
-            setVerifiedUser(user);
-            toast.success("Phone number verified successfully! 🎉");
+            // Link email + password to the phone-auth account so the user's
+            // credentials are confirmed and merged before anything else.
+            setLoadingMessage("Linking your email and password...");
+            const credential = EmailAuthProvider.credential(formData.email, formData.password);
+            try {
+                await linkWithCredential(user, credential);
+            } catch (linkErr: any) {
+                if (linkErr.code === "auth/provider-already-linked") {
+                    // Already linked — fine, carry on
+                } else if (linkErr.code === "auth/email-already-in-use") {
+                    try {
+                        await signInWithEmailAndPassword(auth, formData.email, formData.password);
+                    } catch (signInErr: any) {
+                        toast.error(
+                            "This email is already registered with a different password. Please sign in with that password instead."
+                        );
+                        setLoading(false);
+                        setLoadingMessage("");
+                        return;
+                    }
+                } else {
+                    console.error("linkWithCredential failed:", linkErr);
+                    toast.error(linkErr.message || "Failed to link credentials to your account.");
+                    setLoading(false);
+                    setLoadingMessage("");
+                    return;
+                }
+            }
 
-            // Advance to Step 3: Permissions
+            // Create client collections in Firestore BEFORE asking for permissions.
+            // This guarantees data persistence even if the browser session is interrupted.
+            setLoadingMessage("Saving your account to database...");
+            const createCollections = httpsCallable(functions, "createUserCollections");
+            await createCollections({
+                firstName: formData.first_name,
+                lastName: formData.last_name,
+                email: formData.email,
+                phoneNumber: formData.phone_number,
+                gender: formData.gender || null,
+                referralCode: formData.referral_code || null,
+                location: null,
+                locationEnabled: false,
+                notificationsEnabled: false,
+                role: "client",
+            });
+
+            // Send confirmation email (best-effort, non-blocking)
+            console.log("[email][signup] status: sending phone-verified confirmation email");
+            try {
+                const sendPhoneVerified = httpsCallable<{ phoneNumber: string; fingerprintId?: string }, { success: boolean }>(
+                    functions,
+                    "sendPhoneVerifiedEmail"
+                );
+                const fingerprintId = await getVisitorId();
+                await sendPhoneVerified({ phoneNumber: formData.phone_number, fingerprintId });
+            } catch (emailErr: any) {
+                console.error("[email][signup] status: phone-verified email FAILED (non-blocking)", emailErr);
+            }
+
+            setVerifiedUser(user);
+            toast.success("Account saved successfully! 🎉");
+
+            // Advance to Step 3: Permissions & Home Screen Setup
             setStep(3);
         } catch (e: any) {
             console.error("[OTP][signup] status: FAILED at verify step", { code: e.code, message: e.message, raw: e });
@@ -344,6 +404,8 @@ export function SignUpPage() {
                 toast.error("Invalid code. Please double check and try again.");
             } else if (e.code === "auth/code-expired") {
                 toast.error("Verification code expired. Please request a new one.");
+            } else if (e.code === "functions/already-exists") {
+                toast.error("An account already exists for this phone number. Please sign in instead.");
             } else {
                 toast.error(e.message || "Failed to verify phone number.");
             }
@@ -447,7 +509,7 @@ export function SignUpPage() {
         }
     };
 
-    // Step 3: Complete Signup & Create Firestore Collections
+    // Step 3: Complete Setup & Update Accurate Geolocation + Permissions
     const handleCompleteRegistration = async () => {
         if (!locationGranted || !notificationGranted) {
             toast.error("Please grant location and notification permissions to continue.");
@@ -456,110 +518,60 @@ export function SignUpPage() {
 
         try {
             setLoading(true);
-            setLoadingMessage("Setting up your client profile...");
+            setLoadingMessage("Capturing accurate location...");
 
-            const position = await getAccuratePosition();
-            const locationData: LocationData = {
-                latitude: position.latitude,
-                longitude: position.longitude,
-                accuracy: position.accuracy,
-            };
-
-            const user = verifiedUser || auth.currentUser;
-            if (!user) {
-                throw new Error("No verified user found. Please restart signup.");
-            }
-
-            // Link email + password to the phone-auth account so the user can
-            // sign in with either method. Three outcomes:
-            //
-            //  1. Success            → account now has email+password linked ✅
-            //  2. provider-already-linked → email already attached, continue ✅
-            //  3. email-already-in-use → a previous partial signup created an
-            //     email-only account. Sign into it, then re-link to the current
-            //     phone session so both providers are merged onto one UID. ✅
-            const credential = EmailAuthProvider.credential(formData.email, formData.password);
+            let locationData: LocationData | null = null;
             try {
-                await linkWithCredential(user, credential);
-            } catch (linkErr: any) {
-                if (linkErr.code === "auth/provider-already-linked") {
-                    // Already linked — fine, carry on
-                } else if (linkErr.code === "auth/email-already-in-use") {
-                    // Another Firebase account owns this email. Re-link by signing
-                    // into that account with the same credential, which merges it.
+                const position = await getAccuratePosition({ desiredAccuracyM: 50, timeoutMs: 10000 });
+                locationData = {
+                    latitude: position.latitude,
+                    longitude: position.longitude,
+                    accuracy: position.accuracy,
+                };
+            } catch (posErr) {
+                console.warn("Could not achieve desired GPS accuracy, checking standard fix:", posErr);
+                // Fallback attempt
+                if (navigator.geolocation) {
                     try {
-                        await signInWithEmailAndPassword(auth, formData.email, formData.password);
-                    } catch (signInErr: any) {
-                        // Password mismatch — the pre-existing account has a different password.
-                        // Surface a clear message so the user knows what to do.
-                        toast.error(
-                            "This email is already registered with a different password. Please sign in with that password instead, or use 'Forgot password' to reset it."
+                        const standardPos = await new Promise<GeolocationPosition>((res, rej) =>
+                            navigator.geolocation.getCurrentPosition(res, rej, { enableHighAccuracy: true, timeout: 5000 })
                         );
-                        setLoading(false);
-                        setLoadingMessage("");
-                        return;
+                        locationData = {
+                            latitude: standardPos.coords.latitude,
+                            longitude: standardPos.coords.longitude,
+                            accuracy: standardPos.coords.accuracy,
+                        };
+                    } catch (stdErr) {
+                        console.error("Standard position fallback failed:", stdErr);
                     }
-                } else {
-                    // Any other real error (e.g. network failure) — surface it
-                    console.error("linkWithCredential failed:", linkErr);
-                    toast.error(linkErr.message || "Failed to link email to your account.");
-                    setLoading(false);
-                    setLoadingMessage("");
-                    return;
                 }
             }
 
-            // Create client collections in Firestore
-            setLoadingMessage("Creating your secure account...");
-            const createCollections = httpsCallable(functions, "createUserCollections");
-            await createCollections({
-                firstName: formData.first_name,
-                lastName: formData.last_name,
-                email: formData.email,
-                phoneNumber: formData.phone_number,
-                gender: formData.gender || null,
-                referralCode: formData.referral_code || null,
+            setLoadingMessage("Finalizing your account settings...");
+            const updateLocationFn = httpsCallable(functions, "updateUserLocationAndPermissions");
+            await updateLocationFn({
                 location: locationData,
                 locationEnabled: locationGranted,
-                cameraEnabled: cameraGranted,
                 notificationsEnabled: notificationGranted,
-                role: "client",
+                cameraEnabled: cameraGranted,
             });
 
-            // Best-effort — a failed confirmation email must never block signup.
-            console.log("[email][signup] status: sending phone-verified confirmation email");
-            try {
-                const sendPhoneVerified = httpsCallable<{ phoneNumber: string; fingerprintId?: string }, { success: boolean }>(
-                    functions,
-                    "sendPhoneVerifiedEmail"
-                );
-                const fingerprintId = await getVisitorId();
-                const res = await sendPhoneVerified({ phoneNumber: formData.phone_number, fingerprintId });
-                console.log("[email][signup] status: phone-verified email result", res.data);
-            } catch (emailErr: any) {
-                console.error("[email][signup] status: phone-verified email FAILED (non-blocking)", {
-                    code: emailErr.code,
-                    message: emailErr.message,
-                });
-            }
-
-            toast.success("Account created successfully! Welcome to Projob 🎉");
+            toast.success("Setup complete! Welcome to Projob 🎉");
             setTimeout(() => {
                 navigate("/dashboard", { replace: true });
-            }, 800);
+            }, 600);
         } catch (e: any) {
-            console.error("Error completing signup:", e);
-            if (e.code === "auth/email-already-in-use") {
-                toast.error("This email is already in use. Please sign in instead.");
-            } else if (e.code === "functions/already-exists") {
-                toast.error("An account already exists for this phone number. Please sign in instead.");
-            } else {
-                toast.error(e.message || "Failed to complete account registration.");
-            }
+            console.error("Error finalizing permissions:", e);
+            toast.error(e.message || "Failed to update permissions.");
         } finally {
             setLoading(false);
             setLoadingMessage("");
         }
+    };
+
+    const handleSkipPermissions = () => {
+        toast.info("You can enable location and notifications anytime in Settings.");
+        navigate("/dashboard", { replace: true });
     };
 
     return (
@@ -657,6 +669,7 @@ export function SignUpPage() {
                             isMobile={isMobile}
                             onEnablePermissions={handleEnablePermissions}
                             onContinue={handleCompleteRegistration}
+                            onSkip={handleSkipPermissions}
                         />
                     ) : (
                         /* Step 1: Account Information Details */

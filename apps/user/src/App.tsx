@@ -2,7 +2,7 @@ import './App.css'
 import { useEffect, useState } from "react";
 import { doc, onSnapshot } from "firebase/firestore";
 import { db } from "@/config/firebase";
-import { BrowserRouter as Router, Outlet, Route, Routes, Navigate, useNavigate } from "react-router-dom";
+import { BrowserRouter as Router, Outlet, Route, Routes, useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 import ProtectedRoute from "@/components/protected-route.tsx";
 import PublicRoute from "@/components/public-route.tsx";
@@ -10,6 +10,8 @@ import SignIn from "@/page/auth/sign-in.tsx";
 import SignUp from "@/page/auth/sign-up.tsx";
 import ForgotPassword from "@/page/auth/forgot-password.tsx";
 import { Toaster } from "@/components/ui/sonner.tsx";
+import { NetworkStatusBar } from "@/components/network/network-status-bar.tsx";
+import NotFoundPage from "@/page/not-found/not-found.tsx";
 import { BrandLoader } from "@/components/auth/BrandLoader.tsx";
 import { SidebarProvider, useSidebar } from "@/components/ui/sidebar.tsx";
 import { AppSidebar } from "@/components/ui/app-sidebar.tsx";
@@ -63,12 +65,17 @@ import SettingsPage from "@/page/settings/settings.tsx";
 import { CartProvider, useCart } from "@/context/cart-context.tsx";
 import { CartDrawer } from "@/components/cart/CartDrawer.tsx";
 import CartPage from "@/page/cart/cart-page.tsx";
-import { ShoppingCart } from "lucide-react";
+import { NotificationDrawer } from "@/components/notifications/notification-drawer.tsx";
+import NotificationsPage from "@/page/notifications/notifications.tsx";
+import MessagesInboxPage from "@/page/messages/inbox.tsx";
+import { useUserConversations } from "@/hooks/use-user-conversations";
+import { ShoppingCart, MessageSquare } from "lucide-react";
 import { CallProvider } from "@/context/call-context.tsx";
 
 function DashboardHeader() {
     const { user, signOut } = useAuth();
     const { totalActiveCount, hasAcceptedUnpaid, openCart } = useCart();
+    const { unreadCount: unreadMessagesCount } = useUserConversations();
     const navigate = useNavigate();
 
     const [walletBalance, setWalletBalance] = useState<number | null>(null);
@@ -240,6 +247,24 @@ function DashboardHeader() {
                         )}
                     </button>
 
+                    {/* Notification Drawer with Bell Trigger */}
+                    <NotificationDrawer />
+
+                    {/* Messages Inbox Quick Action with Live Red Dot */}
+                    <button
+                        onClick={() => navigate("/messages")}
+                        className="relative flex items-center justify-center w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-slate-50/90 hover:bg-slate-100 border border-slate-200/90 text-gray-700 transition-all cursor-pointer shadow-2xs hover:scale-105 active:scale-95 shrink-0"
+                        title="Messages"
+                        aria-label="Messages"
+                    >
+                        <MessageSquare className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-gray-700" />
+                        {unreadMessagesCount > 0 && (
+                            <span className="absolute -top-1 -right-1 flex items-center justify-center min-w-[16px] sm:min-w-[18px] h-[16px] sm:h-[18px] px-1 text-[9px] sm:text-[10px] font-black rounded-full text-white bg-red-500 animate-pulse shadow-xs">
+                                {unreadMessagesCount > 9 ? "9+" : unreadMessagesCount}
+                            </span>
+                        )}
+                    </button>
+
                     {/* Quick navigation link */}
                     <button
                         onClick={() => navigate("/order")}
@@ -365,6 +390,7 @@ function App() {
     return (
         <>
             <Toaster />
+            <NetworkStatusBar />
             <Suspense fallback={
                 <div className="flex h-screen justify-center items-center bg-[#FAFAFA]">
                     <BrandLoader size="lg" message="Loading Projob Portal..." />
@@ -436,6 +462,14 @@ function App() {
                                         <Route path={'consultation/:id'} element={<ConsultationDetails/>}/>
                                     </Route>
 
+                                    <Route path={'/notifications'} element={<DashboardLayout />}>
+                                        <Route index element={<NotificationsPage/>} />
+                                    </Route>
+
+                                    <Route path={'/messages'} element={<DashboardLayout />}>
+                                        <Route index element={<MessagesInboxPage/>} />
+                                    </Route>
+
                                     <Route path={'/wallet'} element={<DashboardLayout />}>
                                         <Route index element={<WalletPage/>} />
                                     </Route>
@@ -461,8 +495,8 @@ function App() {
                                 {/* Public verification fallback */}
                                 <Route path={'/verify-certificate/:id'} element={<CertificateViewPage />} />
 
-                                {/* Unknown routes → back to sign-in */}
-                                <Route path={'*'} element={<Navigate to="/" replace />} />
+                                {/* 404 Route for unmatched destinations */}
+                                <Route path={'*'} element={<NotFoundPage />} />
 
                             </Routes>
                         </CallProvider>

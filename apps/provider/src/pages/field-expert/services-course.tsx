@@ -186,6 +186,26 @@ function ServicesCourse() {
                                             </Badge>
                                         </div>
 
+                                        {course.status && course.status !== "published" && (
+                                            <div className="absolute top-3 right-3">
+                                                {course.status === "pendingReview" && (
+                                                    <Badge className="bg-amber-500/90 backdrop-blur-md text-slate-950 text-[10px] font-bold">
+                                                        Pending Review
+                                                    </Badge>
+                                                )}
+                                                {course.status === "rejected" && (
+                                                    <Badge className="bg-rose-600/90 backdrop-blur-md text-white text-[10px] font-bold">
+                                                        Rejected
+                                                    </Badge>
+                                                )}
+                                                {course.status === "unpublished" && (
+                                                    <Badge className="bg-slate-600/90 backdrop-blur-md text-white text-[10px] font-bold">
+                                                        Unpublished
+                                                    </Badge>
+                                                )}
+                                            </div>
+                                        )}
+
                                         {totalInVideoQuestions > 0 && (
                                             <div className="absolute bottom-3 right-3 bg-amber-500/90 backdrop-blur-md text-slate-950 text-[10px] font-extrabold px-2.5 py-1 rounded-full flex items-center gap-1 shadow">
                                                 <Sparkles className="w-3 h-3" />
@@ -203,6 +223,17 @@ function ServicesCourse() {
                                         <p className="text-xs text-gray-500 line-clamp-2">
                                             {course.description || "Interactive video course with checkpoints and exam."}
                                         </p>
+
+                                        {course.status === "rejected" && course.rejectionReason && (
+                                            <p className="text-[11px] text-rose-700 bg-rose-50 border border-rose-200 rounded-lg px-2.5 py-1.5 line-clamp-2">
+                                                Rejected: {course.rejectionReason}
+                                            </p>
+                                        )}
+                                        {course.status === "unpublished" && course.unpublishReason && (
+                                            <p className="text-[11px] text-slate-700 bg-slate-100 border border-slate-200 rounded-lg px-2.5 py-1.5 line-clamp-2">
+                                                Unpublished: {course.unpublishReason}
+                                            </p>
+                                        )}
 
                                         {/* Course Stats row */}
                                         <div className="pt-2 border-t border-gray-100 grid grid-cols-3 gap-2 text-[11px] text-gray-600 font-medium">

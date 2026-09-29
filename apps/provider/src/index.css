@@ -211,3 +211,31 @@
     border: 1px solid rgba(226, 232, 240, 0.8);
   }
 }
+
+/* Custom Toaster Layout & Spacing */
+[data-sonner-toast] {
+  --toast-icon-margin-start: 0px !important;
+  --toast-icon-margin-end: 14px !important;
+  gap: 14px !important;
+}
+
+[data-sonner-toast] [data-icon] {
+  width: 32px !important;
+  height: 32px !important;
+  min-width: 32px !important;
+  max-width: 32px !important;
+  margin-right: 14px !important;
+  margin-left: 0px !important;
+  display: flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  flex-shrink: 0 !important;
+}
+
+[data-sonner-toast] [data-content] {
+  display: flex !important;
+  flex-direction: column !important;
+  gap: 3px !important;
+  min-width: 0 !important;
+  flex: 1 1 auto !important;
+}

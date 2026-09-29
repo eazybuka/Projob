@@ -1,100 +1,107 @@
-/* EasyBuka brand skin for the Stream Video call surface. Loaded after the SDK
-   base CSS so these variable overrides win. Mustard accent (#FFDB58) with LIGHT
-   text on a near-black stage — the SDK's default text-color1 is dark, which made
-   the top bar / participant labels unreadable on black. */
-.str-video.easybuka-call {
-    --str-video__primary-color: #ffdb58;
-    --str-video__secondary-color: #d4a900;
-    --str-video__text-color1: #f9fafb;
-    --str-video__background-color1: #0b0b0b;
-    --str-video__background-color2: #161616;
-    --str-video__border-radius-circle: 999px;
+/* EasyBuka World-Class Google Meet / Zoom skin for Consultation Calls */
 
-    /* Render truly edge-to-edge, pinned to the viewport. */
+.easybuka-stage {
     position: fixed;
     inset: 0;
     width: 100vw;
     height: 100dvh;
-    z-index: 50;
-    text-align: left;
-}
-
-/* Keep the primary (accept/active) controls readable on mustard. */
-.str-video.easybuka-call .str-video__call-controls__button.str-video__call-controls__button--primary {
-    color: #1f2937;
-}
-
-/* Toolbar: the default controls are near-black on the near-black stage. Give them
-   a visible translucent fill + light icons so users can actually find them. */
-.str-video.easybuka-call .str-video__call-controls {
-    gap: 12px;
-    padding: 10px 8px;
-}
-.str-video.easybuka-call .str-video__call-controls__button {
-    background: rgba(255, 255, 255, 0.14);
-    color: #f9fafb;
-}
-.str-video.easybuka-call .str-video__call-controls__button:hover {
-    background: rgba(255, 255, 255, 0.26);
-}
-
-/* Full-bleed participant grid (replaces SpeakerLayout). Tiles fill the stage
-   regardless of camera state, so the call reads edge-to-edge. */
-.str-video.easybuka-call .easybuka-grid {
-    display: grid;
-    gap: 8px;
-    width: 100%;
-    height: 100%;
-    padding: 8px;
-    grid-auto-rows: 1fr;
-}
-.str-video.easybuka-call .easybuka-grid[data-count="1"] {
-    grid-template-columns: 1fr;
-}
-.str-video.easybuka-call .easybuka-grid[data-count="2"],
-.str-video.easybuka-call .easybuka-grid[data-count="3"],
-.str-video.easybuka-call .easybuka-grid[data-count="4"] {
-    grid-template-columns: 1fr 1fr;
-}
-.str-video.easybuka-call .easybuka-tile {
-    width: 100%;
-    height: 100%;
-    border-radius: 16px;
+    background-color: #0d0e12;
+    background-image: radial-gradient(circle at 50% 30%, #171922 0%, #0d0e12 100%);
     overflow: hidden;
-    min-height: 0;
+    user-select: none;
+    z-index: 50;
+    color: #f9fafb;
+    font-family: inherit;
 }
 
-/* Camera-off avatar: self = teal, everyone else = brand mustard. */
-.str-video.easybuka-call .easybuka-placeholder {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    gap: 12px;
-    width: 100%;
-    height: 100%;
-    background: #161616;
+/* Ensure Stream video elements cover container cleanly */
+.easybuka-stage .str-video__video {
+    width: 100% !important;
+    height: 100% !important;
+    object-fit: cover !important;
+    border-radius: inherit;
 }
-.str-video.easybuka-call .easybuka-avatar {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    width: clamp(64px, 18vmin, 140px);
-    aspect-ratio: 1;
-    border-radius: 999px;
-    font-weight: 700;
-    font-size: clamp(20px, 6vmin, 44px);
+
+.easybuka-stage .str-video__participant-view {
+    width: 100% !important;
+    height: 100% !important;
+    position: relative !important;
+    background: transparent !important;
+    border-radius: inherit !important;
+    overflow: hidden !important;
 }
-.str-video.easybuka-call .easybuka-avatar.is-self {
-    background: #0ea5a4;
-    color: #f9fafb;
+
+/* Radar Sonar Animation for Waiting Room */
+@keyframes radar-pulse {
+    0% {
+        transform: scale(0.85);
+        opacity: 0.9;
+    }
+    50% {
+        opacity: 0.4;
+    }
+    100% {
+        transform: scale(2.2);
+        opacity: 0;
+    }
 }
-.str-video.easybuka-call .easybuka-avatar.is-remote {
-    background: #ffdb58;
-    color: #1f2937;
+
+.animate-radar-1 {
+    animation: radar-pulse 2.8s cubic-bezier(0.2, 0.8, 0.2, 1) infinite;
 }
-.str-video.easybuka-call .easybuka-name {
-    color: #f9fafb;
-    font-size: 14px;
-    font-weight: 600;
+
+.animate-radar-2 {
+    animation: radar-pulse 2.8s cubic-bezier(0.2, 0.8, 0.2, 1) infinite;
+    animation-delay: 0.9s;
+}
+
+.animate-radar-3 {
+    animation: radar-pulse 2.8s cubic-bezier(0.2, 0.8, 0.2, 1) infinite;
+    animation-delay: 1.8s;
+}
+
+/* Animated 3-Bar Audio Equalizer for Active Speaker */
+@keyframes eq-bar-1 {
+    0%, 100% { height: 4px; }
+    50% { height: 14px; }
+}
+
+@keyframes eq-bar-2 {
+    0%, 100% { height: 12px; }
+    50% { height: 5px; }
+}
+
+@keyframes eq-bar-3 {
+    0%, 100% { height: 6px; }
+    50% { height: 16px; }
+}
+
+.eq-bar-1 {
+    animation: eq-bar-1 0.8s ease-in-out infinite;
+}
+
+.eq-bar-2 {
+    animation: eq-bar-2 0.7s ease-in-out infinite;
+    animation-delay: 0.15s;
+}
+
+.eq-bar-3 {
+    animation: eq-bar-3 0.9s ease-in-out infinite;
+    animation-delay: 0.3s;
+}
+
+/* Active Speaker Ripple Circles when Camera is Off */
+@keyframes speaker-ripple {
+    0% {
+        transform: scale(0.9);
+        opacity: 0.8;
+    }
+    100% {
+        transform: scale(1.6);
+        opacity: 0;
+    }
+}
+
+.animate-speaker-ripple {
+    animation: speaker-ripple 1.6s ease-out infinite;
 }

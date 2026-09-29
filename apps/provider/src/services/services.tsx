@@ -1003,3 +1003,53 @@ export const updateConsultationStatus = async (
         throw error;
     }
 };
+
+// Toggle whether an expert currently shows up in consultation matching.
+// Missing/undefined on the doc means "available" (see notifyNearbyFieldExperts) —
+// this only ever writes an explicit boolean.
+export const setConsultationAvailability = async (
+    expertId: string,
+    isAvailable: boolean,
+): Promise<void> => {
+    await updateDoc(doc(db, 'field-experts', expertId), {
+        isAvailableForConsultations: isAvailable,
+    });
+};
+
+// Accept a consultation request, then wait briefly for the backend's claim
+// transaction (notifyUserOnExpertAcceptance) to settle. Two experts can accept
+// the same request within the match window — the loser's optimistic write above
+// still "succeeds" locally, but the backend flips their doc to "expired" a
+// moment later. Waiting here lets the caller show a correcting toast instead of
+// a false "Request accepted!" success message.
+export const acceptConsultationAndConfirm = (
+    expertId: string,
+    requestId: string,
+): Promise<'accepted' | 'expired'> => {
+    const consultationRef = doc(db, 'users', expertId, 'incomingConsultations', requestId);
+
+    return updateDoc(consultationRef, {
+        status: 'accepted',
+        updatedAt: Timestamp.now(),
+    }).then(
+        () =>
+            new Promise<'accepted' | 'expired'>((resolve) => {
+                let settled = false;
+                const timeout = setTimeout(() => {
+                    if (!settled) {
+                        settled = true;
+                        unsubscribe();
+                        resolve('accepted');
+                    }
+                }, 4000);
+                const unsubscribe = onSnapshot(consultationRef, (snap) => {
+                    if (!settled && snap.data()?.status === 'expired') {
+                        settled = true;
+                        clearTimeout(timeout);
+                        unsubscribe();
+                        resolve('expired');
+                    }
+                });
+            }),
+    );
+};

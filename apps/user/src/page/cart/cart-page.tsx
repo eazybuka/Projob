@@ -239,7 +239,14 @@ export default function CartPage() {
                                 {cartItems.map((item) => (
                                     <div
                                         key={item.id}
-                                        className="p-4 rounded-2xl bg-white border border-slate-200/90 shadow-2xs hover:border-amber-300 transition-all flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4"
+                                        className={`p-4 rounded-2xl bg-white border border-slate-200/90 shadow-2xs hover:border-amber-300 transition-all flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 ${
+                                            item.type === "course" ? "cursor-pointer" : ""
+                                        }`}
+                                        onClick={
+                                            item.type === "course" && item.courseId
+                                                ? () => navigate(`/courses/${item.courseId}`)
+                                                : undefined
+                                        }
                                     >
                                         <div className="flex items-center gap-3.5 min-w-0">
                                             <div className="w-12 h-12 rounded-xl bg-amber-50 border border-amber-200 flex items-center justify-center text-amber-700 shrink-0">
@@ -289,7 +296,10 @@ export default function CartPage() {
                                             </span>
 
                                             <button
-                                                onClick={() => removeFromCart(item.id)}
+                                                onClick={(e) => {
+                                                    e.stopPropagation();
+                                                    removeFromCart(item.id);
+                                                }}
                                                 className="p-2 text-gray-400 hover:text-red-600 hover:bg-red-50 rounded-xl transition-colors cursor-pointer"
                                                 title="Remove item"
                                             >
@@ -351,13 +361,22 @@ export default function CartPage() {
                             )}
 
                             {courseCartItems.length > 0 && (
-                                <Button
-                                    onClick={() => navigate("/courses")}
-                                    className="w-full bg-slate-900 hover:bg-slate-800 text-white font-extrabold py-3 text-xs rounded-xl shadow-xs cursor-pointer flex items-center justify-center gap-2"
-                                >
-                                    <span>Checkout Courses ({courseCartItems.length})</span>
-                                    <ArrowUpRight className="w-4 h-4" />
-                                </Button>
+                                <>
+                                    <Button
+                                        onClick={() => navigate(`/courses/${courseCartItems[0].courseId}`)}
+                                        className="w-full bg-slate-900 hover:bg-slate-800 text-white font-extrabold py-3 text-xs rounded-xl shadow-xs cursor-pointer flex items-center justify-center gap-2"
+                                    >
+                                        <span>
+                                            {courseCartItems.length === 1
+                                                ? "Go to Course to Enroll"
+                                                : `Enroll in ${courseCartItems.length} Courses Individually`}
+                                        </span>
+                                        <ArrowUpRight className="w-4 h-4" />
+                                    </Button>
+                                    <p className="text-[11px] text-center text-gray-500">
+                                        Courses are purchased one at a time — tap a course above to open its enrollment page.
+                                    </p>
+                                </>
                             )}
 
                             {cartItems.length === 0 && pendingRequests.length > 0 && (

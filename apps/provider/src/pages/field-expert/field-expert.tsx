@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button.tsx";
+import { Switch } from "@/components/ui/switch.tsx";
 import { Header } from "@/components/ui/header.tsx";
 import { Link, useNavigate } from "react-router-dom";
 import { Card, CardContent } from "@/components/ui/card.tsx";
@@ -9,7 +10,7 @@ import { FieldExpertCalendar } from "@/components/field-expert-calendar.tsx";
 import { useAuth } from "@/context/auth-context.tsx";
 import { BrandLoader } from "@/components/auth/BrandLoader";
 import { MiniSpinner } from "@/components/ui/mini-spinner";
-import {useFieldExpert ,  updateConsultationStatus } from "@/hooks/use-field-expert.tsx"
+import {useFieldExpert ,  updateConsultationStatus, acceptConsultationAndConfirm, setConsultationAvailability } from "@/hooks/use-field-expert.tsx"
 import { toast } from "sonner";
 import { collection, getDocs, limit, orderBy, query, where, onSnapshot } from "firebase/firestore";
 import { db } from "@/config/firebase.ts";
@@ -75,6 +76,7 @@ function FieldExpertPage() {
     const [liveCourseCount, setLiveCourseCount] = useState<number>(0);
     const [liveExamsCount, setLiveExamsCount] = useState<number>(0);
     const [recentCourses, setRecentCourses] = useState<any[]>([]);
+    const [togglingAvailability, setTogglingAvailability] = useState(false);
 
     // ─── Live Courses & Exams listener ─────────────────────────────────────────
     useEffect(() => {
@@ -182,13 +184,21 @@ function FieldExpertPage() {
         try {
             setProcessingConsultations((prev) => ({ ...prev, [booking.id]: true }));
 
-            // Updates users/{expertId}/incomingConsultations/{requestId} → "accepted"
-            // This triggers the notifyUserOnExpertAcceptance cloud function
-            await updateConsultationStatus(expertId, booking.id, "accepted");
+            // Updates users/{expertId}/incomingConsultations/{requestId} → "accepted",
+            // then waits briefly for the backend's claim transaction
+            // (notifyUserOnExpertAcceptance) to settle — another expert may have
+            // already claimed this same request within the match window.
+            const outcome = await acceptConsultationAndConfirm(expertId, booking.id);
 
-            toast.success(`Request accepted! ${booking.userName} will be notified.`, {
-                description: `Category: ${booking.category}`,
-            });
+            if (outcome === "expired") {
+                toast.error("Too late — already claimed", {
+                    description: `${booking.userName}'s request was accepted by another expert first.`,
+                });
+            } else {
+                toast.success(`Request accepted! ${booking.userName} will be notified.`, {
+                    description: `Category: ${booking.category}`,
+                });
+            }
         } catch (err: unknown) {
             console.error("Error accepting consultation:", err);
             toast.error("Failed to accept consultation", {
@@ -221,6 +231,25 @@ function FieldExpertPage() {
             });
         } finally {
             setProcessingConsultations((prev) => ({ ...prev, [booking.id]: false }));
+        }
+    };
+
+    // ─── Availability toggle ───────────────────────────────────────────────────
+    const handleToggleAvailability = async (checked: boolean) => {
+        if (!expertId) return;
+        setTogglingAvailability(true);
+        try {
+            await setConsultationAvailability(expertId, checked);
+            toast.success(
+                checked ? "You're now accepting consultations" : "You're now offline for consultations"
+            );
+        } catch (err: unknown) {
+            console.error("Error updating availability:", err);
+            toast.error("Failed to update availability", {
+                description: err instanceof Error ? err.message : "Please try again",
+            });
+        } finally {
+            setTogglingAvailability(false);
         }
     };
 
@@ -562,6 +591,19 @@ function FieldExpertPage() {
                         >
                             Verify Now
                         </Button>
+                    ) : hasServices ? (
+                        <div className="flex items-center gap-2.5 bg-white border border-slate-200 rounded-xl px-3.5 py-2 shadow-2xs">
+                            <span className="text-xs font-bold text-slate-700">
+                                {fieldExpert?.isAvailableForConsultations === false
+                                    ? "Offline"
+                                    : "Accepting Consultations"}
+                            </span>
+                            <Switch
+                                checked={fieldExpert?.isAvailableForConsultations !== false}
+                                onCheckedChange={handleToggleAvailability}
+                                disabled={togglingAvailability}
+                            />
+                        </div>
                     ) : null
                 }
             />

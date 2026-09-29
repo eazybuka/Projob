@@ -38,7 +38,10 @@ const OrderAction = ({ row }) => {
                     <MdOutlineDeleteOutline />
                 </CustomButton>
 
-                <Link to={`/orders/${order.id}`} title="View Order Details">
+                <Link 
+                    to={order.orderType === "consultation" ? `/field-experts/consultation/${order.id}` : `/orders/${order.id}`} 
+                    title={order.orderType === "consultation" ? "View Forensic Consultation Session & Dispute Resolution" : "View Order Details"}
+                >
                     <button className="text-sm text-primary_b_dark rounded-md hover:text-primary transition">
                         <CgMoreO />
                     </button>

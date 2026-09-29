@@ -17,7 +17,16 @@ export interface Order {
     bookingId: string;
     trackOrderId: string;
     orderType: "service" | "event" | "consultation";
-    orderStatus: "confirmed" | "provider_en_route" | "service_started" | "completed" | "approved" | "disputed" | "refunded";
+    orderStatus: "confirmed" | "provider_en_route" | "provider_arrived" | "service_started" | "completed" | "approved" | "disputed" | "refunded" | "cancelled_client_no_show" | "cancelled_provider_no_show" | "cancelled_by_client" | "cancelled";
+    providerArrivedAt?: Timestamp;
+    providerLate?: boolean;
+    providerLateMinutes?: number;
+    providerLateFineApplied?: boolean;
+    providerLateFineAmount?: number;
+    clientLate?: boolean;
+    clientLateMinutes?: number;
+    clientLateFee?: number;
+    refundAmount?: number;
     paymentStatus: "paid" | "unpaid";
     service: {
         serviceName: string;

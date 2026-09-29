@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { httpsCallable } from "firebase/functions";
-import { functions } from "@/config/firebase";
+import { collection, addDoc, serverTimestamp } from "firebase/firestore";
+import { functions, db } from "@/config/firebase";
 import { useAuth } from "@/context/auth-context";
 import { toast } from "sonner";
 import { CheckCircle, XCircle } from "lucide-react";
@@ -152,7 +153,9 @@ function PaymentCallback() {
                 setStatus("success");
                 setMessage("Consultation booked! The expert has been notified.");
                 toast.success("Consultation confirmed!");
-                setTimeout(() => navigate(`/order`), 3000);
+                const returnedOrderId = result.data.orderId || result.data.bookingId;
+                setOrderId(returnedOrderId);
+                setTimeout(() => navigate(returnedOrderId ? `/order/consultation/${returnedOrderId}` : "/order"), 2500);
             } else {
                 setStatus("failed");
                 setMessage(result.data?.message || "Payment verification failed");
@@ -169,6 +172,7 @@ function PaymentCallback() {
     const ref = searchParams.get("reference") || "";
     const isTicket = ref.startsWith("ticket_");
     const isCourse = ref.startsWith("course_");
+    const isConsultation = ref.startsWith("consultation_");
 
     return (
         <div className="min-h-screen flex items-center justify-center bg-gray-50 p-4">
@@ -194,12 +198,14 @@ function PaymentCallback() {
                                         navigate(orderId ? `/order/event/${orderId}` : "/order");
                                     } else if (isCourse) {
                                         navigate("/courses");
+                                    } else if (isConsultation) {
+                                        navigate(orderId ? `/order/consultation/${orderId}` : "/order");
                                     } else {
                                         navigate("/order");
                                     }
                                 }}
                             >
-                                {isTicket ? "View My Tickets" : isCourse ? "Go to Courses" : "View My Bookings"}
+                                {isTicket ? "View My Tickets" : isCourse ? "Go to Courses" : isConsultation ? "Track Consultation" : "View My Bookings"}
                             </Button>
                         </>
                     )}

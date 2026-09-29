@@ -48,6 +48,16 @@ export default function Sidebar() {
             id: 7,
             label: "Orders",
             url: "orders",
+        },
+        {
+            id: 8,
+            label: "Courses",
+            url: "courses",
+        },
+        {
+            id: 9,
+            label: "Field Experts",
+            url: "field-experts",
         }
     ];
 

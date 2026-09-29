@@ -42,6 +42,9 @@ import {
     ShieldCheck,
     CheckCircle2,
     Check,
+    Sparkles,
+    UserCheck,
+    Award,
 } from "lucide-react";
 import { toast } from "sonner";
 import type { Order } from "@/page/order/order.tsx";
@@ -51,6 +54,7 @@ import { OrderChatDrawer } from "@/components/order/order-chat-drawer.tsx";
 const ORDER_STEPS: { status: Order["orderStatus"]; title: string }[] = [
     { status: "confirmed", title: "Order Confirmed" },
     { status: "provider_en_route", title: "Provider En Route" },
+    { status: "provider_arrived", title: "Provider Arrived" },
     { status: "service_started", title: "Service Started" },
     { status: "completed", title: "Service Completed" },
     { status: "approved", title: "Order Approved" },
@@ -59,21 +63,31 @@ const ORDER_STEPS: { status: Order["orderStatus"]; title: string }[] = [
 const STATUS_COLOR: Record<Order["orderStatus"], string> = {
     confirmed: "bg-amber-100 text-amber-900 border-amber-300",
     provider_en_route: "bg-blue-100 text-blue-900 border-blue-300",
+    provider_arrived: "bg-indigo-100 text-indigo-900 border-indigo-300",
     service_started: "bg-purple-100 text-purple-900 border-purple-300",
     completed: "bg-emerald-100 text-emerald-900 border-emerald-300",
     approved: "bg-emerald-100 text-emerald-900 border-emerald-300",
     disputed: "bg-rose-100 text-rose-900 border-rose-300",
     refunded: "bg-slate-100 text-slate-900 border-slate-300",
+    cancelled_client_no_show: "bg-orange-100 text-orange-900 border-orange-300",
+    cancelled_provider_no_show: "bg-rose-100 text-rose-900 border-rose-300",
+    cancelled_by_client: "bg-slate-100 text-slate-800 border-slate-300",
+    cancelled: "bg-slate-100 text-slate-800 border-slate-300",
 };
 
 const STATUS_LABEL: Record<Order["orderStatus"], string> = {
     confirmed: "Confirmed",
     provider_en_route: "En Route",
+    provider_arrived: "Provider Arrived",
     service_started: "In Progress",
     completed: "Completed",
     approved: "Approved",
     disputed: "Disputed",
     refunded: "Refunded",
+    cancelled_client_no_show: "Cancelled (Client No-Show)",
+    cancelled_provider_no_show: "Cancelled (Provider No-Show)",
+    cancelled_by_client: "Cancelled by Client",
+    cancelled: "Cancelled",
 };
 
 const formatDate = (ts: Timestamp | null, fallback?: string): string => {
@@ -90,25 +104,82 @@ const formatTimestamp = (ts: Timestamp | null | undefined): string => {
 
 const formatCurrency = (n: number) => `₦${n.toLocaleString("en-NG")}`;
 
-// A tappable 1–5 star input.
-function StarInput({ value, onChange, label }: { value: number; onChange: (n: number) => void; label: string }) {
+const RATING_DESCRIPTIONS = ["", "Disappointing", "Needs Improvement", "Good Experience", "Very Good", "Exceptional! 🌟"];
+
+const REVIEW_TAGS = [
+    "⚡ On Time & Punctual",
+    "✨ Neat & Professional",
+    "💬 Great Communication",
+    "🔧 Top-Quality Work",
+    "🤝 Friendly & Courteous",
+    "💯 Highly Recommended",
+];
+
+// A polished, interactive 1–5 star input with hover animations and feedback.
+function StarInput({
+    value,
+    onChange,
+    label,
+    icon: Icon,
+    hint,
+}: {
+    value: number;
+    onChange: (n: number) => void;
+    label: string;
+    icon?: React.ComponentType<{ className?: string }>;
+    hint?: string;
+}) {
+    const [hovered, setHovered] = useState<number | null>(null);
+    const active = hovered ?? value;
+
     return (
-        <div className="flex flex-col gap-1.5">
-            <span className="text-sm font-semibold text-slate-700">{label}</span>
-            <div className="flex items-center gap-1.5">
-                {[1, 2, 3, 4, 5].map((s) => (
-                    <button
-                        key={s}
-                        type="button"
-                        onClick={() => onChange(s)}
-                        aria-label={`${label}: ${s} star${s > 1 ? "s" : ""}`}
-                        className="p-1 hover:scale-110 transition-transform cursor-pointer"
-                    >
-                        <Star
-                            className={`w-7 h-7 ${s <= value ? "fill-amber-400 text-amber-400" : "text-slate-200"}`}
-                        />
-                    </button>
-                ))}
+        <div className="flex-1 rounded-2xl bg-white/95 p-4 sm:p-5 border border-slate-200/90 shadow-2xs hover:border-amber-300 transition-all duration-200">
+            <div className="flex items-center justify-between gap-2 mb-1">
+                <div className="flex items-center gap-2">
+                    {Icon && (
+                        <div className="w-7 h-7 rounded-lg bg-amber-500/10 text-amber-700 flex items-center justify-center shrink-0">
+                            <Icon className="w-4 h-4" />
+                        </div>
+                    )}
+                    <span className="text-sm font-bold text-slate-900">{label}</span>
+                </div>
+                {active > 0 && (
+                    <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-amber-50 text-amber-900 border border-amber-200 animate-in fade-in">
+                        {RATING_DESCRIPTIONS[active]}
+                    </span>
+                )}
+            </div>
+            {hint && <p className="text-xs text-slate-500 mb-3">{hint}</p>}
+
+            <div
+                className="flex items-center gap-1.5 pt-1"
+                onMouseLeave={() => setHovered(null)}
+            >
+                {[1, 2, 3, 4, 5].map((s) => {
+                    const isFilled = s <= active;
+                    return (
+                        <button
+                            key={s}
+                            type="button"
+                            onClick={() => onChange(s)}
+                            onMouseEnter={() => setHovered(s)}
+                            aria-label={`${label}: ${s} star${s > 1 ? "s" : ""}`}
+                            className={`p-1.5 rounded-xl transition-all duration-150 cursor-pointer ${
+                                isFilled
+                                    ? "scale-105 text-amber-400 drop-shadow-[0_2px_8px_rgba(251,191,36,0.35)]"
+                                    : "text-slate-200 hover:text-amber-300 hover:scale-110"
+                            }`}
+                        >
+                            <Star
+                                className={`w-7 h-7 sm:w-8 sm:h-8 transition-colors ${
+                                    isFilled
+                                        ? "fill-amber-400 text-amber-400"
+                                        : "fill-transparent text-slate-200"
+                                }`}
+                            />
+                        </button>
+                    );
+                })}
             </div>
         </div>
     );
@@ -143,7 +214,14 @@ function OrderDetailsPage() {
 
         const unsub = onSnapshot(doc(db, "orders", id), (snap) => {
             if (snap.exists()) {
-                setOrder({ id: snap.id, ...snap.data() } as any);
+                const data = snap.data();
+                if (data.orderType === "consultation") {
+                    if (typeof window !== "undefined") {
+                        window.location.replace(`/order/consultation/${snap.id}`);
+                    }
+                    return;
+                }
+                setOrder({ id: snap.id, ...data } as any);
             }
             setLoading(false);
         });
@@ -223,6 +301,50 @@ function OrderDetailsPage() {
             setSubmittingReview(false);
         }
     };
+
+    const handleToggleTag = (tag: string) => {
+        if (comment.includes(tag)) {
+            const next = comment.replace(tag, "").replace(/\s*,\s*,/g, ",").replace(/^\s*,\s*|\s*,\s*$/g, "").trim();
+            setComment(next);
+        } else {
+            setComment((prev) => (prev.trim() ? `${prev.trim()}, ${tag}` : tag));
+        }
+    };
+
+    const [cancellingProviderNoShow, setCancellingProviderNoShow] = useState(false);
+    const handleCancelProviderNoShow = async () => {
+        if (!id) return;
+        if (!confirm("Are you sure you want to cancel this order? The provider has failed to arrive within 30 minutes of scheduled start time. You will receive an immediate 100% full refund.")) {
+            return;
+        }
+        try {
+            setCancellingProviderNoShow(true);
+            const updateOrderStatus = httpsCallable(functions, "updateOrderStatus");
+            await updateOrderStatus({ orderId: id, newStatus: "cancelled_provider_no_show" });
+            toast.success("Order cancelled. 100% full refund has been returned to your wallet.");
+        } catch (err: any) {
+            toast.error(err?.message || "Failed to cancel order.");
+        } finally {
+            setCancellingProviderNoShow(false);
+        }
+    };
+
+    // Client waiting timer & provider lateness checks
+    const [nowMs, setNowMs] = useState(Date.now());
+    useEffect(() => {
+        const interval = setInterval(() => setNowMs(Date.now()), 5000);
+        return () => clearInterval(interval);
+    }, []);
+
+    const arrivalMs = order?.providerArrivedAt?.toDate?.()?.getTime();
+    const clientWaitSeconds = arrivalMs ? Math.max(0, Math.floor((nowMs - arrivalMs) / 1000)) : 0;
+    const clientWaitMinutes = Math.floor(clientWaitSeconds / 60);
+    const clientInGracePeriod = clientWaitMinutes < 5;
+    const clientBillableMinutes = Math.min(20, Math.max(0, clientWaitMinutes - 5));
+    const accruedClientLateFee = clientBillableMinutes * 100;
+
+    const resolvedDueMs = order?.dueDate?.toDate?.()?.getTime() || (order?.preferredDate ? new Date(order.preferredDate).getTime() : null);
+    const providerIsOver30MinLate = typeof resolvedDueMs === "number" && !arrivalMs && ["confirmed", "provider_en_route"].includes(order?.orderStatus || "") && (nowMs > resolvedDueMs + 30 * 60 * 1000);
 
     const handleCopyOtp = () => {
         if (!startOtp) return;
@@ -556,46 +678,122 @@ function OrderDetailsPage() {
                         </CardContent>
                     </Card>
 
-                    {/* Doorstep Verification Code (OTP) Card */}
-                    {(order.orderStatus === "confirmed" || order.orderStatus === "provider_en_route") && startOtp && (
-                        <div className="rounded-3xl border-2 border-amber-400 bg-gradient-to-br from-amber-50 via-yellow-50 to-amber-100/60 p-5 sm:p-6 shadow-sm">
+                    {/* Doorstep Verification Code (OTP) Card (when en route or arrived) */}
+                    {(order.orderStatus === "confirmed" || order.orderStatus === "provider_en_route" || order.orderStatus === "provider_arrived") && startOtp && (
+                        <div className={`rounded-3xl border-2 p-5 sm:p-6 shadow-sm ${order.orderStatus === "provider_arrived" ? "border-indigo-400 bg-gradient-to-br from-indigo-50 via-slate-50 to-purple-50" : "border-amber-400 bg-gradient-to-br from-amber-50 via-yellow-50 to-amber-100/60"}`}>
                             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                                 <div className="flex items-start gap-3.5">
-                                    <div className="w-12 h-12 rounded-2xl bg-gradient-to-tr from-amber-400 to-yellow-300 text-slate-950 flex items-center justify-center font-black text-xl shadow-xs shrink-0">
-                                        🔐
+                                    <div className={`w-12 h-12 rounded-2xl text-slate-950 flex items-center justify-center font-black text-xl shadow-xs shrink-0 ${order.orderStatus === "provider_arrived" ? "bg-indigo-600 text-white" : "bg-gradient-to-tr from-amber-400 to-yellow-300"}`}>
+                                        {order.orderStatus === "provider_arrived" ? "📍" : "🔐"}
                                     </div>
                                     <div>
                                         <div className="flex items-center gap-2">
                                             <h4 className="text-base font-black text-slate-950">
-                                                Doorstep Verification Code
+                                                {order.orderStatus === "provider_arrived" ? `${order.providerName || "Your Specialist"} Has Arrived!` : "Doorstep Verification Code"}
                                             </h4>
-                                            <Badge className="bg-amber-200/80 text-amber-950 text-[10px] font-bold">
-                                                Security Gate
+                                            <Badge className={order.orderStatus === "provider_arrived" ? "bg-indigo-600 text-white text-[10px] font-bold" : "bg-amber-200/80 text-amber-950 text-[10px] font-bold"}>
+                                                {order.orderStatus === "provider_arrived" ? "At Doorstep" : "Security Gate"}
                                             </Badge>
                                         </div>
                                         <p className="text-xs text-slate-600 mt-1 max-w-md leading-relaxed">
-                                            Share this 6-digit code with <strong className="text-slate-900">{order.providerName || "your specialist"}</strong> only after they arrive at your door. They must enter this code in their app to begin the job.
+                                            {order.orderStatus === "provider_arrived"
+                                                ? `Share this 6-digit code with ${order.providerName || "your specialist"} to begin work. Bookings include a 5-minute free grace period.`
+                                                : `Share this 6-digit code with ${order.providerName || "your specialist"} only after they arrive at your door.`}
                                         </p>
                                     </div>
                                 </div>
 
-                                <div className="flex items-center sm:flex-col items-end sm:items-center justify-between gap-2 bg-white border-2 border-amber-400 rounded-2xl p-3 shadow-xs shrink-0">
+                                <div className={`flex items-center sm:flex-col items-end sm:items-center justify-between gap-2 bg-white border-2 rounded-2xl p-3 shadow-xs shrink-0 ${order.orderStatus === "provider_arrived" ? "border-indigo-400" : "border-amber-400"}`}>
                                     <div>
-                                        <span className="font-mono text-3xl sm:text-4xl font-black tracking-widest text-amber-950 block text-center">
+                                        <span className={`font-mono text-3xl sm:text-4xl font-black tracking-widest block text-center ${order.orderStatus === "provider_arrived" ? "text-indigo-950" : "text-amber-950"}`}>
                                             {startOtp}
                                         </span>
-                                        <p className="text-[10px] text-amber-700 font-bold uppercase tracking-wider text-center mt-0.5">
+                                        <p className={`text-[10px] font-bold uppercase tracking-wider text-center mt-0.5 ${order.orderStatus === "provider_arrived" ? "text-indigo-700" : "text-amber-700"}`}>
                                             Start Code
                                         </p>
                                     </div>
                                     <button
                                         onClick={handleCopyOtp}
-                                        className="inline-flex items-center gap-1 text-[11px] font-bold text-amber-800 hover:text-amber-950 bg-amber-50 hover:bg-amber-100 py-1 px-2.5 rounded-lg transition-colors cursor-pointer"
+                                        className={`inline-flex items-center gap-1 text-[11px] font-bold py-1 px-2.5 rounded-lg transition-colors cursor-pointer ${order.orderStatus === "provider_arrived" ? "text-indigo-800 bg-indigo-50 hover:bg-indigo-100" : "text-amber-800 bg-amber-50 hover:bg-amber-100"}`}
                                     >
                                         {copiedOtp ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
                                         <span>{copiedOtp ? "Copied" : "Copy"}</span>
                                     </button>
                                 </div>
+                            </div>
+
+                            {/* Arrival Grace Period Tracker Banner */}
+                            {order.orderStatus === "provider_arrived" && (
+                                <div className="mt-4 pt-3 border-t border-indigo-200/60 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+                                    <div className="flex items-center gap-2">
+                                        <Clock className="w-4 h-4 text-indigo-600 shrink-0" />
+                                        <span className="text-slate-700">
+                                            {clientInGracePeriod
+                                                ? `5-minute free grace period active (${5 - clientWaitMinutes}m remaining).`
+                                                : `Late window active (₦${accruedClientLateFee.toLocaleString("en-NG")} fee applies). Marked as no-show at 25m.`}
+                                        </span>
+                                    </div>
+                                    <span className="font-mono font-bold text-xs bg-indigo-100 text-indigo-950 px-2 py-0.5 rounded-md self-start sm:self-auto">
+                                        Wait Time: {Math.floor(clientWaitSeconds / 60)}:{(clientWaitSeconds % 60).toString().padStart(2, "0")}
+                                    </span>
+                                </div>
+                            )}
+                        </div>
+                    )}
+
+                    {/* Provider > 30 min Late Auto-Cancel / Full Refund Alert */}
+                    {providerIsOver30MinLate && (
+                        <div className="rounded-3xl border-2 border-rose-300 bg-rose-50 p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-sm">
+                            <div>
+                                <h4 className="font-bold text-rose-950 text-sm">Provider Over 30 Minutes Late</h4>
+                                <p className="text-xs text-rose-800 mt-0.5">
+                                    Services are automatically cancelled if providers fail to arrive within 30 minutes of scheduled start time. You are eligible for an immediate 100% full refund.
+                                </p>
+                            </div>
+                            <Button
+                                onClick={handleCancelProviderNoShow}
+                                disabled={cancellingProviderNoShow}
+                                className="bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs h-11 px-5 rounded-xl shadow-xs shrink-0 cursor-pointer"
+                            >
+                                {cancellingProviderNoShow ? "Cancelling..." : "Cancel & 100% Refund"}
+                            </Button>
+                        </div>
+                    )}
+
+                    {/* Provider Lateness 10% Discount Refund Badge */}
+                    {order.providerLateFineApplied && (
+                        <div className="rounded-2xl border border-emerald-300 bg-emerald-50/80 p-4 text-xs text-emerald-950 flex items-start gap-3 shadow-2xs">
+                            <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0 mt-0.5" />
+                            <div>
+                                <p className="font-bold">Provider Lateness Credit (10% Discount)</p>
+                                <p className="text-emerald-800 mt-0.5">
+                                    Your provider arrived after their 2-minute free waiting window ({order.providerLateMinutes} minutes late). A 10% compensation of ₦{order.providerLateFineAmount?.toLocaleString("en-NG")} is credited back to your wallet.
+                                </p>
+                            </div>
+                        </div>
+                    )}
+
+                    {/* Cancellation Banners */}
+                    {order.orderStatus === "cancelled_provider_no_show" && (
+                        <div className="rounded-3xl border border-rose-300 bg-rose-50 p-5 flex items-start gap-3.5">
+                            <AlertTriangle className="w-6 h-6 text-rose-600 shrink-0 mt-0.5" />
+                            <div>
+                                <h4 className="font-bold text-rose-950 text-sm">Service Cancelled: Provider No-Show</h4>
+                                <p className="text-xs text-rose-800 mt-1 leading-relaxed">
+                                    The provider failed to arrive within 30 minutes of the scheduled start time. 100% of your payment (₦{(order.refundAmount || order.totalAmount).toLocaleString("en-NG")}) has been refunded to your wallet.
+                                </p>
+                            </div>
+                        </div>
+                    )}
+
+                    {order.orderStatus === "cancelled_client_no_show" && (
+                        <div className="rounded-3xl border border-orange-300 bg-orange-50 p-5 flex items-start gap-3.5">
+                            <AlertTriangle className="w-6 h-6 text-orange-600 shrink-0 mt-0.5" />
+                            <div>
+                                <h4 className="font-bold text-orange-950 text-sm">Service Cancelled: Client No-Show</h4>
+                                <p className="text-xs text-orange-800 mt-1 leading-relaxed">
+                                    You were more than 25 minutes late after provider arrival without communication. Per policy, transport and late waiting fees were forfeited to the provider. Any remaining balance was refunded to your wallet.
+                                </p>
                             </div>
                         </div>
                     )}
@@ -697,32 +895,117 @@ function OrderDetailsPage() {
                         </div>
                     )}
 
+                    {/* Dispute Resolved in Provider's Favor Notice */}
+                    {isApproved && order.disputeResolution && (
+                        <div className="flex items-start gap-3 rounded-2xl border border-slate-200 bg-slate-50 p-4 text-xs sm:text-sm text-slate-800 shadow-2xs">
+                            <CheckCircle2 className="w-5 h-5 text-slate-600 mt-0.5 shrink-0" />
+                            <div>
+                                <p className="font-bold text-slate-900">Dispute Resolved</p>
+                                <p className="mt-0.5">
+                                    Our team reviewed the problem you reported and approved this order; payment was released to the provider.
+                                    {order.disputeResolution.adminNotes
+                                        ? ` Admin note: ${order.disputeResolution.adminNotes}`
+                                        : ""}
+                                </p>
+                            </div>
+                        </div>
+                    )}
+
                     {/* Review Form when Approved */}
                     {canReview && (
-                        <Card className="rounded-3xl border-2 border-amber-300 bg-gradient-to-b from-amber-50/40 to-white shadow-sm overflow-hidden">
-                            <CardContent className="p-5 sm:p-6">
-                                <h3 className="font-black text-lg text-slate-950 mb-1">Rate your experience</h3>
-                                <p className="text-xs text-slate-600 mb-4">
-                                    Optional — help others by rating {order.providerName || "the provider"} and the service.
-                                </p>
-                                <div className="flex flex-col gap-4 sm:flex-row sm:gap-10">
-                                    <StarInput value={providerStars} onChange={setProviderStars} label="Provider" />
-                                    <StarInput value={serviceStars} onChange={setServiceStars} label="Service" />
+                        <Card className="rounded-3xl border-2 border-amber-300/80 bg-gradient-to-b from-amber-50/60 via-amber-50/20 to-white shadow-md overflow-hidden transition-all">
+                            <CardContent className="p-5 sm:p-7">
+                                <div className="flex items-start justify-between gap-4 mb-5">
+                                    <div>
+                                        <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-100/80 border border-amber-200 text-amber-900 text-xs font-bold mb-2 shadow-2xs">
+                                            <Sparkles className="w-3.5 h-3.5 text-amber-600" />
+                                            Verified Feedback
+                                        </div>
+                                        <h3 className="font-black text-xl text-slate-950 tracking-tight">
+                                            Rate your experience
+                                        </h3>
+                                        <p className="text-xs sm:text-sm text-slate-600 mt-1">
+                                            Help the community and reward great service by rating <strong>{order.providerName || "the provider"}</strong> and the service.
+                                        </p>
+                                    </div>
+                                    <div className="hidden sm:flex w-12 h-12 rounded-2xl bg-gradient-to-tr from-amber-400 to-yellow-300 text-slate-950 font-bold items-center justify-center shadow-xs shrink-0">
+                                        <Star className="w-6 h-6 fill-slate-950 text-slate-950" />
+                                    </div>
                                 </div>
-                                <Textarea
-                                    className="mt-4 rounded-xl border-slate-200 focus-visible:ring-amber-400 bg-white"
-                                    placeholder="Add a comment (optional)…"
-                                    value={comment}
-                                    onChange={(e) => setComment(e.target.value)}
-                                    rows={3}
-                                />
+
+                                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                                    <StarInput
+                                        value={providerStars}
+                                        onChange={setProviderStars}
+                                        label="Provider"
+                                        icon={UserCheck}
+                                        hint={`Rate ${order.providerName || "the provider"}'s professionalism & timeliness`}
+                                    />
+                                    <StarInput
+                                        value={serviceStars}
+                                        onChange={setServiceStars}
+                                        label="Service"
+                                        icon={Award}
+                                        hint={`Rate the quality of ${order.service?.subServiceName || order.service?.serviceName || "the completed service"}`}
+                                    />
+                                </div>
+
+                                {/* Quick Highlights / Praise Chips */}
+                                <div className="mt-5">
+                                    <label className="text-xs font-bold text-slate-700 uppercase tracking-wider block mb-2">
+                                        Quick Highlights (Tap to include)
+                                    </label>
+                                    <div className="flex flex-wrap gap-2">
+                                        {REVIEW_TAGS.map((tag) => {
+                                            const isSelected = comment.includes(tag);
+                                            return (
+                                                <button
+                                                    key={tag}
+                                                    type="button"
+                                                    onClick={() => handleToggleTag(tag)}
+                                                    className={`px-3 py-1.5 rounded-full text-xs font-bold transition-all cursor-pointer border ${
+                                                        isSelected
+                                                            ? "bg-amber-400 text-slate-950 border-amber-400 shadow-xs scale-102"
+                                                            : "bg-white text-slate-700 border-slate-200 hover:border-amber-300 hover:bg-amber-50/50"
+                                                    }`}
+                                                >
+                                                    {tag}
+                                                </button>
+                                            );
+                                        })}
+                                    </div>
+                                </div>
+
                                 <div className="mt-4">
+                                    <label className="text-xs font-bold text-slate-700 uppercase tracking-wider block mb-1.5">
+                                        Your Written Review
+                                    </label>
+                                    <Textarea
+                                        className="rounded-2xl border-slate-200 focus-visible:ring-amber-400 bg-white p-3.5 text-sm placeholder:text-slate-400 transition-all shadow-2xs"
+                                        placeholder="Add a comment (optional) — share highlights of your experience…"
+                                        value={comment}
+                                        onChange={(e) => setComment(e.target.value)}
+                                        rows={3}
+                                    />
+                                </div>
+
+                                <div className="mt-5 flex flex-col sm:flex-row items-center justify-between gap-3 pt-2 border-t border-slate-100">
+                                    <p className="text-[11px] text-slate-400">
+                                        Both star ratings are required to publish. Your review will be publicly visible.
+                                    </p>
                                     <Button
-                                        className="h-11 px-6 rounded-xl bg-gradient-to-r from-amber-400 to-yellow-400 hover:from-amber-500 hover:to-yellow-500 text-slate-950 font-black text-sm shadow-md cursor-pointer disabled:opacity-50"
+                                        className="w-full sm:w-auto h-11 px-8 rounded-xl bg-gradient-to-r from-amber-400 via-yellow-400 to-amber-500 hover:from-amber-500 hover:to-yellow-500 text-slate-950 font-black text-sm shadow-md hover:shadow-lg cursor-pointer transition-all disabled:opacity-50"
                                         onClick={handleSubmitReview}
                                         disabled={submittingReview}
                                     >
-                                        {submittingReview ? "Submitting…" : "Submit review"}
+                                        {submittingReview ? (
+                                            "Submitting…"
+                                        ) : (
+                                            <>
+                                                <Sparkles className="w-4 h-4 mr-2" />
+                                                Submit review
+                                            </>
+                                        )}
                                     </Button>
                                 </div>
                             </CardContent>
@@ -730,10 +1013,32 @@ function OrderDetailsPage() {
                     )}
 
                     {isApproved && order.rating != null && (
-                        <div className="flex items-center gap-2.5 rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs sm:text-sm text-emerald-900 shadow-2xs">
-                            <Star className="w-4 h-4 fill-emerald-500 text-emerald-500" />
-                            <span>You rated this order {order.rating}/5. Thanks for your feedback!</span>
-                        </div>
+                        <Card className="rounded-3xl border border-emerald-200/90 bg-gradient-to-br from-emerald-50/80 via-white to-amber-50/30 p-5 sm:p-6 shadow-xs overflow-hidden">
+                            <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+                                <div className="flex items-start sm:items-center gap-3.5">
+                                    <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-emerald-500 to-teal-600 text-white flex items-center justify-center shrink-0 shadow-sm">
+                                        <CheckCircle2 className="w-6 h-6" />
+                                    </div>
+                                    <div>
+                                        <div className="flex items-center gap-2">
+                                            <span className="text-[11px] font-bold uppercase tracking-wider text-emerald-800 bg-emerald-100/90 px-2.5 py-0.5 rounded-full">
+                                                Verified Review
+                                            </span>
+                                            <div className="flex items-center gap-1 text-amber-500 font-black text-xs sm:text-sm">
+                                                <Star className="w-4 h-4 fill-amber-400 text-amber-400" />
+                                                <span>{order.rating}.0 / 5.0</span>
+                                            </div>
+                                        </div>
+                                        <p className="font-extrabold text-slate-900 text-sm sm:text-base mt-1">
+                                            You rated this order {order.rating}/5. Thanks for your feedback!
+                                        </p>
+                                        <p className="text-xs text-slate-500 mt-0.5">
+                                            Your rating helps {order.providerName || "the provider"} build verified reputation across EasyBuka.
+                                        </p>
+                                    </div>
+                                </div>
+                            </div>
+                        </Card>
                     )}
 
                     {/* Booked Services List */}

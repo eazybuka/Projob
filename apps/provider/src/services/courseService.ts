@@ -71,12 +71,57 @@ export const createCourseDocument = async (
             enrolledCount: 0,
             rating: 5.0,
             ratingCount: 0,
-            status: "published",
+            status: "pendingReview",
             createdAt: serverTimestamp(),
             updatedAt: serverTimestamp(),
         };
 
-        await setDoc(courseRef, fullCourse);
+        // The final exam's answer key must never live in the publicly-readable
+        // `courses` doc (any signed-in user could read it and score 100%). Split
+        // it into the provider/admin-only `courseAnswerKeys` collection and strip
+        // it from what gets published.
+        const examQuestions = fullCourse.examConfig?.questions || [];
+        const answerKeyEntries = examQuestions
+            .filter((q) => q.correctOptionIndex !== undefined)
+            .map((q) => ({ id: q.id, correctOptionIndex: q.correctOptionIndex as number }));
+
+        // In-video checkpoint quizzes have the same exposure risk — strip
+        // their answer keys the same way (checked server-side via the
+        // checkInVideoAnswer callable instead of client-side comparison).
+        const inVideoAnswerKeyEntries: { id: string; correctOptionIndex: number }[] = [];
+        const publicModules = (fullCourse.modules || []).map((mod) => ({
+            ...mod,
+            lessons: (mod.lessons || []).map((lesson) => ({
+                ...lesson,
+                inVideoQuestions: (lesson.inVideoQuestions || []).map((q) => {
+                    inVideoAnswerKeyEntries.push({ id: q.id, correctOptionIndex: q.correctOptionIndex });
+                    const { correctOptionIndex, ...rest } = q;
+                    return rest;
+                }),
+            })),
+        }));
+
+        const publicCourse: CourseDocument = {
+            ...fullCourse,
+            modules: publicModules as typeof fullCourse.modules,
+            examConfig: {
+                ...fullCourse.examConfig,
+                questions: examQuestions.map(({ correctOptionIndex, ...rest }) => rest) as typeof examQuestions,
+            },
+        };
+
+        await setDoc(courseRef, publicCourse);
+
+        if (answerKeyEntries.length > 0 || inVideoAnswerKeyEntries.length > 0) {
+            const answerKeyRef = doc(db, "courseAnswerKeys", courseId);
+            await setDoc(answerKeyRef, {
+                providerId: effectiveProviderId,
+                courseId,
+                questions: answerKeyEntries,
+                inVideoQuestions: inVideoAnswerKeyEntries,
+                updatedAt: serverTimestamp(),
+            });
+        }
 
         // Mirror to field-experts/{providerId}.courses for backward compatibility
         try {
@@ -282,3 +327,21 @@ export const gradeStudentExam = async (
         throw error;
     }
 };
+
+/**
+ * Submit instructor rebuttal / clarification for a disputed exam grade
+ */
+export const submitCourseDisputeRebuttal = async (
+    enrollmentId: string,
+    rebuttal: string
+): Promise<{ success: boolean; message: string }> => {
+    try {
+        const rebuttalFn = httpsCallable(functions, "submitCourseDisputeRebuttal");
+        const res: any = await rebuttalFn({ enrollmentId, rebuttal });
+        return res.data;
+    } catch (error) {
+        console.error("Error submitting dispute rebuttal:", error);
+        throw error;
+    }
+};
+

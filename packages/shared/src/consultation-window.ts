@@ -15,6 +15,24 @@ const WAT_OFFSET = "+01:00"; // West Africa Time, fixed (no DST)
 /** Minutes a participant may join before the booked start time. */
 export const CALL_JOIN_EARLY_GRACE_MIN = 10;
 
+/** Minutes a participant must wait before claiming a no-show resolution. */
+export const CONSULTATION_NO_SHOW_WAIT_MINUTES = 10;
+
+/** Minutes past scheduled start before provider is considered late and 25% refund policy applies. */
+export const CONSULTATION_PROVIDER_LATE_MINUTES_THRESHOLD = 15;
+
+/** Percentage refunded to client when provider is 15+ minutes late and extension is declined. */
+export const CONSULTATION_PROVIDER_LATE_REFUND_PERCENT = 25;
+
+/** Minutes a participant must wait before claiming physical consultation no-show resolution. */
+export const PHYSICAL_CONSULTATION_NO_SHOW_WAIT_MINUTES = 15;
+
+/** Maximum distance (in km) provider can be from destination to claim client no-show. */
+export const PHYSICAL_NO_SHOW_MAX_DISTANCE_KM = 1.0;
+
+/** Hours after which an untouched physical booking is marked mutually abandoned. */
+export const PHYSICAL_MUTUAL_ABANDON_HOURS = 2;
+
 /** Parses a "YYYY-MM-DD" date (or the date portion of an ISO string) + "HH:MM" time as a WAT instant. */
 export function watInstant(dateInput: string, timeStr: string): Date | null {
     if (!dateInput || !timeStr) return null;

@@ -24,7 +24,17 @@ import {
     updateWithdrawalStatus,
     updateWorkProofDocument,
     updateSingleDocument,
-    updateCertificateStatus
+    updateCertificateStatus,
+    getCoursesFunc,
+    getCourseByIdFunc,
+    getCourseEnrollmentsFunc,
+    getCourseCertificatesFunc,
+    approveCourseFn,
+    rejectCourseFn,
+    unpublishCourseFn,
+    revokeCertificateFn,
+    resolveExamDisputeFn,
+    getCourseAnswerKeyFunc
 } from "../lib/services";
 import toast from "react-hot-toast";
 
@@ -663,6 +673,153 @@ const GlobalContextProvider = ({ children }) => {
         }
     };
 
+    // ============ COURSES (moderation) ============
+
+    // get all courses
+    const [courses, setCourses] = useState([]);
+    const [isGettingCourses, setIsGettingCourses] = useState(true);
+    const getCourses = async () => {
+        setIsGettingCourses(true);
+        try {
+            const res = await getCoursesFunc();
+            const fData = res?.docs?.map((doc) => ({
+                ...doc.data(), id: doc.id
+            }));
+            setCourses(fData);
+        } catch (error) {
+            console.error("Error fetching courses:", error);
+            toast.error("Failed to fetch courses.");
+        } finally {
+            setIsGettingCourses(false);
+        }
+    };
+
+    // get single course (plus its enrollments + certificates for the detail view)
+    const [currentCourse, setCurrentCourse] = useState(null);
+    const [isGettingCurrentCourse, setIsGettingCurrentCourse] = useState(true);
+    const [courseEnrollments, setCourseEnrollments] = useState([]);
+    const [courseCertificates, setCourseCertificates] = useState([]);
+    const [courseAnswerKey, setCourseAnswerKey] = useState(null);
+
+    const getCurrentCourse = async (courseId, silent = false) => {
+        if (!silent) {
+            setIsGettingCurrentCourse(true);
+        }
+        try {
+            const [courseRes, enrollmentsRes, certificatesRes, answerKeyRes] = await Promise.all([
+                getCourseByIdFunc(courseId),
+                getCourseEnrollmentsFunc(courseId),
+                getCourseCertificatesFunc(courseId),
+                getCourseAnswerKeyFunc(courseId),
+            ]);
+
+            if (courseRes?.exists && courseRes.exists()) {
+                setCurrentCourse({ ...courseRes.data(), id: courseRes.id });
+            } else if (!silent) {
+                console.log("No such course!");
+                setCurrentCourse(null);
+            }
+
+            setCourseEnrollments(
+                enrollmentsRes?.docs?.map((doc) => ({ ...doc.data(), id: doc.id })) || []
+            );
+            setCourseCertificates(
+                certificatesRes?.docs?.map((doc) => ({ ...doc.data(), id: doc.id })) || []
+            );
+            setCourseAnswerKey(answerKeyRes || null);
+        } catch (error) {
+            console.error("Error fetching course:", error);
+            if (!silent) {
+                toast.error("Failed to fetch course.");
+                setCurrentCourse(null);
+            }
+        } finally {
+            if (!silent) {
+                setIsGettingCurrentCourse(false);
+            }
+        }
+    };
+
+    // approve / reject / unpublish course
+    const [isUpdatingCourse, setIsUpdatingCourse] = useState(false);
+
+    const approveCourse = async (courseId) => {
+        setIsUpdatingCourse(true);
+        try {
+            const res = await approveCourseFn(courseId);
+            toast.success(res?.message || "Course approved successfully");
+            await getCurrentCourse(courseId);
+            await getCourses();
+        } catch (error) {
+            console.error("Error approving course:", error);
+            toast.error(error.message || "Failed to approve course.");
+        } finally {
+            setIsUpdatingCourse(false);
+        }
+    };
+
+    const rejectCourse = async (courseId, reason) => {
+        setIsUpdatingCourse(true);
+        try {
+            const res = await rejectCourseFn(courseId, reason);
+            toast.success(res?.message || "Course rejected");
+            await getCurrentCourse(courseId);
+            await getCourses();
+        } catch (error) {
+            console.error("Error rejecting course:", error);
+            toast.error(error.message || "Failed to reject course.");
+        } finally {
+            setIsUpdatingCourse(false);
+        }
+    };
+
+    const unpublishCourse = async (courseId, reason) => {
+        setIsUpdatingCourse(true);
+        try {
+            const res = await unpublishCourseFn(courseId, reason);
+            toast.success(res?.message || "Course unpublished");
+            await getCurrentCourse(courseId);
+            await getCourses();
+        } catch (error) {
+            console.error("Error unpublishing course:", error);
+            toast.error(error.message || "Failed to unpublish course.");
+        } finally {
+            setIsUpdatingCourse(false);
+        }
+    };
+
+    // revoke certificate
+    const [isRevokingCertificate, setIsRevokingCertificate] = useState(false);
+    const revokeCertificate = async (certificateId, reason, courseId) => {
+        setIsRevokingCertificate(true);
+        try {
+            const res = await revokeCertificateFn(certificateId, reason);
+            toast.success(res?.message || "Certificate revoked");
+            if (courseId) await getCurrentCourse(courseId);
+        } catch (error) {
+            console.error("Error revoking certificate:", error);
+            toast.error(error.message || "Failed to revoke certificate.");
+        } finally {
+            setIsRevokingCertificate(false);
+        }
+    };
+
+    // resolve an open exam-grade dispute
+    const [isResolvingDispute, setIsResolvingDispute] = useState(false);
+    const resolveExamDispute = async (enrollmentId, resolution, overrideScorePercentage, adminNotes, courseId) => {
+        setIsResolvingDispute(true);
+        try {
+            const res = await resolveExamDisputeFn(enrollmentId, resolution, overrideScorePercentage, adminNotes);
+            toast.success(res?.message || "Dispute resolved");
+            if (courseId) await getCurrentCourse(courseId, true);
+        } catch (error) {
+            console.error("Error resolving dispute:", error);
+            toast.error(error.message || "Failed to resolve dispute.");
+        } finally {
+            setIsResolvingDispute(false);
+        }
+    };
+
     // get total users
     const [totalUsers, setTotalUsers] = useState(0);
     const [totalOrders, setTotalOrders] = useState(0);
@@ -776,7 +933,25 @@ const GlobalContextProvider = ({ children }) => {
             currentOrder,
             isGettingCurrentOrder,
             getOrderDoc,
-            // get counts 
+            // courses (moderation)
+            courses,
+            isGettingCourses,
+            getCourses,
+            currentCourse,
+            isGettingCurrentCourse,
+            courseEnrollments,
+            courseCertificates,
+            courseAnswerKey,
+            getCurrentCourse,
+            isUpdatingCourse,
+            approveCourse,
+            rejectCourse,
+            unpublishCourse,
+            isRevokingCertificate,
+            revokeCertificate,
+            isResolvingDispute,
+            resolveExamDispute,
+            // get counts
             totalUsers,
             totalOrders,
             totalProviders,

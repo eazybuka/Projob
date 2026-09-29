@@ -5,25 +5,35 @@ import {
     BreadcrumbLink,
     BreadcrumbList,
     BreadcrumbPage,
-    BreadcrumbSeparator
+    BreadcrumbSeparator,
 } from "@/components/ui/breadcrumb.tsx";
-import { Header } from "@/components/ui/header.tsx";
 import {
     Select,
     SelectContent,
     SelectGroup,
     SelectItem,
     SelectTrigger,
-    SelectValue
+    SelectValue,
 } from "@/components/ui/select.tsx";
 import { Button } from "@/components/ui/button.tsx";
 import { Switch } from "@/components/ui/switch.tsx";
 import { useNavigate } from "react-router-dom";
 import { Label } from "@/components/ui/label.tsx";
+import { Card, CardContent } from "@/components/ui/card.tsx";
+import { Badge } from "@/components/ui/badge.tsx";
 import { useAuth } from "@/context/auth-context.tsx";
 import { useServiceProvider } from "@/hooks/use-service-provider.tsx";
-
-
+import {
+    Award,
+    Sparkles,
+    CheckCircle2,
+    ArrowRight,
+    HelpCircle,
+    Briefcase,
+    Layers,
+    ShieldCheck,
+} from "lucide-react";
+import { VerificationStepper } from "@/components/verification/verification-stepper.tsx";
 
 interface SubService {
     id: string;
@@ -55,92 +65,60 @@ export interface CategoryConfig {
     subServices: SubServiceConfig[];
 }
 
-// Full payload passed to the next page
 export interface ExpertisePayload {
     serviceId: string;
     offersConsultation: boolean;
     categories: CategoryConfig[];
 }
 
-// ─────────────────────────────────────────────
-// Component
-// ─────────────────────────────────────────────
-
-function SelectExpertisePage() {
+export default function SelectExpertisePage() {
     const navigate = useNavigate();
     const { user } = useAuth();
     const providerId = user?.uid || "";
 
     const { loading, error, service } = useServiceProvider(providerId);
 
-
     const [selectedServiceId, setSelectedServiceId] = useState<string>('');
-
-    /**
-     * Global consultation toggle.
-     * OFF = provider doesn't offer consultations at all → section hidden.
-     * ON  = section opens, provider manages availability per category.
-     */
-    const [offersConsultation, setOffersConsultation] = useState<boolean>(false);
-
-    /**
-     * All categories for the selected service are auto-loaded here.
-     * The provider is already a verified expert in ALL of them —
-     * they only manage whether they offer consultations per category/sub-service.
-     */
+    const [offersConsultation, setOffersConsultation] = useState<boolean>(true);
     const [categoryConfigs, setCategoryConfigs] = useState<CategoryConfig[]>([]);
-
-    // ── Derived ───────────────────────────────
 
     const currentService: VerifiedService | undefined =
         service?.verifiedServices?.find((s: VerifiedService) => s.id === selectedServiceId);
 
-    // ── Effects ───────────────────────────────
-
-    /**
-     * When the selected service changes, auto-populate ALL its categories and
-     * sub-services into state. Consultation defaults to OFF — the provider opts in.
-     */
     useEffect(() => {
         if (!currentService) {
             setCategoryConfigs([]);
             return;
         }
 
-        const configs: CategoryConfig[] = (currentService.subcategories || []).map(cat => ({
+        const configs: CategoryConfig[] = (currentService.subcategories || []).map((cat) => ({
             id: cat.id,
             name: cat.name,
-            offersConsultation: false,
-            subServices: (cat.subServices || []).map(ss => ({
+            offersConsultation: true,
+            subServices: (cat.subServices || []).map((ss) => ({
                 id: ss.id,
                 name: ss.name,
-                offersConsultation: false,
+                offersConsultation: true,
             })),
         }));
 
         setCategoryConfigs(configs);
-        setOffersConsultation(false);
+        setOffersConsultation(true);
     }, [selectedServiceId]);
-
-    // ── Handlers ─────────────────────────────
 
     const handleServiceChange = (serviceId: string) => {
         setSelectedServiceId(serviceId);
     };
 
-    /**
-     * Toggles consultation for an entire category.
-     * Mirrors the new value down to all sub-services automatically.
-     */
     const handleCategoryConsultationToggle = (categoryId: string) => {
-        setCategoryConfigs(prev =>
-            prev.map(c => {
+        setCategoryConfigs((prev) =>
+            prev.map((c) => {
                 if (c.id !== categoryId) return c;
                 const newValue = !c.offersConsultation;
                 return {
                     ...c,
                     offersConsultation: newValue,
-                    subServices: c.subServices.map(ss => ({
+                    subServices: c.subServices.map((ss) => ({
                         ...ss,
                         offersConsultation: newValue,
                     })),
@@ -149,14 +127,13 @@ function SelectExpertisePage() {
         );
     };
 
-    /** Fine-grained toggle for a single sub-service within a category. */
     const handleSubServiceConsultationToggle = (categoryId: string, subServiceId: string) => {
-        setCategoryConfigs(prev =>
-            prev.map(c => {
+        setCategoryConfigs((prev) =>
+            prev.map((c) => {
                 if (c.id !== categoryId) return c;
                 return {
                     ...c,
-                    subServices: c.subServices.map(ss =>
+                    subServices: c.subServices.map((ss) =>
                         ss.id === subServiceId
                             ? { ...ss, offersConsultation: !ss.offersConsultation }
                             : ss
@@ -166,12 +143,8 @@ function SelectExpertisePage() {
         );
     };
 
-    /** Build the full payload and navigate to the next page. */
     const handleContinue = () => {
-        if (!selectedServiceId) {
-            alert('Please select a service');
-            return;
-        }
+        if (!selectedServiceId) return;
 
         const payload: ExpertisePayload = {
             serviceId: selectedServiceId,
@@ -186,180 +159,256 @@ function SelectExpertisePage() {
         navigate(`/field-experts/service-verification/add-details?${params.toString()}`);
     };
 
-    // ── Loading / Error ───────────────────────
-
     if (loading) {
         return (
-            <div className="py-4 flex items-center justify-center">
-                <p>Loading services...</p>
+            <div className="py-20 flex flex-col items-center justify-center">
+                <div className="w-10 h-10 border-3 border-amber-400 border-t-transparent rounded-full animate-spin mb-3" />
+                <p className="text-sm font-semibold text-slate-600">Loading your verified services...</p>
             </div>
         );
     }
 
     if (error) {
         return (
-            <div className="py-4 flex items-center justify-center">
-                <p className="text-red-500">Error loading services: {error}</p>
+            <div className="py-20 text-center">
+                <p className="text-sm text-rose-600 font-semibold">Error loading services: {error}</p>
             </div>
         );
     }
 
-    // ── Render ────────────────────────────────
-
     return (
-        <div className="py-4 pb-12 px-2.5 sm:px-4 md:px-6">
-
+        <div className="py-4 pb-20 px-2.5 sm:px-4 md:px-6 max-w-4xl mx-auto space-y-6">
             {/* Breadcrumb */}
             <Breadcrumb>
                 <BreadcrumbList>
                     <BreadcrumbItem>
-                        <BreadcrumbLink href="/field-experts/service-verification">
-                            Service Verification
-                        </BreadcrumbLink>
+                        <BreadcrumbLink href="/dashboard">Dashboard</BreadcrumbLink>
                     </BreadcrumbItem>
                     <BreadcrumbSeparator />
                     <BreadcrumbItem>
-                        <BreadcrumbPage>Select Expertise</BreadcrumbPage>
+                        <BreadcrumbLink href="/field-experts">Field Experts</BreadcrumbLink>
+                    </BreadcrumbItem>
+                    <BreadcrumbSeparator />
+                    <BreadcrumbItem>
+                        <BreadcrumbPage>Expert Verification</BreadcrumbPage>
                     </BreadcrumbItem>
                 </BreadcrumbList>
             </Breadcrumb>
 
-            <Header Title="Select Expertise" />
+            {/* Stepper */}
+            <VerificationStepper
+                currentStep={1}
+                title="Field Expert Certification"
+                subtitle="Select your verified field of expertise and set your 1-on-1 advisory preferences."
+            />
 
-            {/* ── Step 1: Service selection ── */}
-            <div>
-                <Label className="py-4">What is your field of expertise?</Label>
-
-                <Select value={selectedServiceId || undefined} onValueChange={handleServiceChange}>
-                    <SelectTrigger className="lg:w-[500px] w-full">
-                        <SelectValue placeholder="---Select Option---" />
-                    </SelectTrigger>
-
-                    <SelectContent>
-                        <SelectGroup>
-                            {!service?.verifiedServices || service.verifiedServices.length === 0 ? (
-                                <SelectItem value="-" disabled>
-                                    No services available
-                                </SelectItem>
-                            ) : (
-                                service.verifiedServices.map((item: VerifiedService) => (
-                                    <SelectItem key={item.id} value={item.id}>
-                                        {item.name}
-                                    </SelectItem>
-                                ))
-                            )}
-                        </SelectGroup>
-                    </SelectContent>
-                </Select>
-            </div>
-
-            {/* ── Step 2: Consultation section — only after a service is chosen ── */}
-            {selectedServiceId && categoryConfigs.length > 0 && (
-                <div className="py-6 border-t border-gray-100 mt-6">
-
-                    {/* Master consultation toggle */}
-                    <div className="flex items-start justify-between gap-4 mb-2">
+            {/* Step 1: Choose Field of Expertise */}
+            <Card className="rounded-3xl border-slate-200/90 shadow-2xs overflow-hidden bg-white">
+                <CardContent className="p-5 sm:p-7 space-y-4">
+                    <div className="flex items-center gap-3">
+                        <div className="w-10 h-10 rounded-2xl bg-amber-100 text-amber-900 flex items-center justify-center font-bold shrink-0">
+                            <Briefcase className="w-5 h-5 text-amber-700" />
+                        </div>
                         <div>
-                            <p className="text-md font-medium">Offer Consultations</p>
-                            <p className="text-sm text-muted-foreground mt-0.5">
-                                As a verified field expert you have knowledge across all categories.
-                                Enable this to let clients book consultations with you.
+                            <h2 className="text-lg font-black text-slate-950">Primary Domain of Expertise</h2>
+                            <p className="text-xs text-slate-500">
+                                Which professional domain would you like to provide certified advisory in?
                             </p>
                         </div>
-                        <Switch
-                            checked={offersConsultation}
-                            onCheckedChange={setOffersConsultation}
-                            
-                        />
                     </div>
 
-                    {/* Per-category breakdown — only visible when master toggle is ON */}
-                    {offersConsultation && (
-                        <div className="flex flex-col gap-4 mt-6">
-                            {/*<p className="text-sm text-muted-foreground mb-1 text-left">*/}
-                            {/*    You are verified in all categories below. Choose which ones*/}
-                            {/*    you want to offer consultations in.*/}
-                            {/*</p>*/}
+                    <div className="pt-2">
+                        <Label className="text-xs font-bold text-slate-700 uppercase tracking-wider block mb-2">
+                            Select Verified Service *
+                        </Label>
 
-                            {categoryConfigs.map((category) => (
-                                <div
-                                    key={category.id}
-                                    className={`
-                                        rounded-2xl border transition-colors duration-200
-                                        ${category.offersConsultation
-                                        ? 'border-[#E6C34F] bg-[#E6C34F]/5'
-                                        : 'border-gray-200 bg-gray-50'
-                                    }
-                                    `}
-                                >
-                                    {/* Category header row */}
-                                    <div className="flex items-center justify-between px-5 py-4">
-                                        <div>
-                                            <p className="text-sm font-semibold">{category.name}</p>
-                                            <p className="text-xs text-muted-foreground mt-0.5">
-                                                {category.subServices.length} sub-service
-                                                {category.subServices.length !== 1 ? 's' : ''}
-                                            </p>
-                                        </div>
+                        <Select value={selectedServiceId || undefined} onValueChange={handleServiceChange}>
+                            <SelectTrigger className="w-full h-12 rounded-xl border-slate-200 focus:ring-amber-400 text-sm">
+                                <SelectValue placeholder="--- Choose your verified service category ---" />
+                            </SelectTrigger>
 
-                                        <div className="flex items-center gap-3">
-                                            <span className={`text-xs font-medium ${category.offersConsultation ? 'text-[#b89a2e]' : 'text-muted-foreground'}`}>
-                                                {category.offersConsultation ? 'Available' : 'Unavailable'}
-                                            </span>
-                                            <Switch
-                                                checked={category.offersConsultation}
-                                                onCheckedChange={() =>
-                                                    handleCategoryConsultationToggle(category.id)
-                                                }
-                                            />
-                                        </div>
+                            <SelectContent className="rounded-xl shadow-lg border-slate-200">
+                                <SelectGroup>
+                                    {!service?.verifiedServices || service.verifiedServices.length === 0 ? (
+                                        <SelectItem value="-" disabled>
+                                            No verified services found in your profile
+                                        </SelectItem>
+                                    ) : (
+                                        service.verifiedServices.map((item: VerifiedService) => (
+                                            <SelectItem key={item.id} value={item.id} className="cursor-pointer py-2.5">
+                                                {item.name}
+                                            </SelectItem>
+                                        ))
+                                    )}
+                                </SelectGroup>
+                            </SelectContent>
+                        </Select>
+                    </div>
+                </CardContent>
+            </Card>
+
+            {/* Step 2: Consultation Offerings & Scope */}
+            {selectedServiceId && categoryConfigs.length > 0 && (
+                <Card className="rounded-3xl border-slate-200/90 shadow-2xs overflow-hidden bg-white animate-in fade-in duration-300">
+                    <CardContent className="p-5 sm:p-7 space-y-6">
+                        {/* Master Consultation Switch */}
+                        <div className="rounded-2xl p-5 bg-gradient-to-r from-amber-500/10 via-amber-400/5 to-white border border-amber-200 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+                            <div className="flex items-start gap-3.5">
+                                <div className="w-10 h-10 rounded-2xl bg-amber-400 text-slate-950 flex items-center justify-center font-bold shrink-0 shadow-xs">
+                                    <Sparkles className="w-5 h-5 text-slate-950" />
+                                </div>
+                                <div>
+                                    <div className="flex items-center gap-2">
+                                        <h3 className="font-extrabold text-slate-950 text-base">
+                                            Offer 1-on-1 Consultations
+                                        </h3>
+                                        <Badge className="bg-emerald-100 text-emerald-800 text-[10px] font-bold">
+                                            Client Bookable
+                                        </Badge>
                                     </div>
+                                    <p className="text-xs text-slate-600 mt-1 max-w-xl leading-relaxed">
+                                        Allow clients to book audio, video, and in-person advisory sessions with you. You will configure your hourly consultation rate in the next step.
+                                    </p>
+                                </div>
+                            </div>
 
-                                    {/* Sub-services — only visible when this category is ON */}
-                                    {category.offersConsultation && category.subServices.length > 0 && (
-                                        <div className="border-t border-[#E6C34F]/30 px-5 py-3 flex flex-col gap-2">
-                                            {category.subServices.map((ss) => (
-                                                <div
-                                                    key={ss.id}
-                                                    className="flex items-center justify-between py-2"
-                                                >
-                                                    <p className="text-sm text-gray-700">{ss.name}</p>
+                            <Switch
+                                checked={offersConsultation}
+                                onCheckedChange={setOffersConsultation}
+                                className="data-[state=checked]:bg-amber-400"
+                            />
+                        </div>
+
+                        {/* Breakdown */}
+                        {offersConsultation && (
+                            <div className="space-y-4">
+                                <div className="flex items-center justify-between">
+                                    <div>
+                                        <h4 className="font-extrabold text-sm text-slate-900">
+                                            Advisory Scope by Specialty
+                                        </h4>
+                                        <p className="text-xs text-slate-500">
+                                            Toggle which sub-categories and topics you are willing to consult clients on.
+                                        </p>
+                                    </div>
+                                    <Badge variant="outline" className="text-xs text-slate-600">
+                                        {categoryConfigs.filter((c) => c.offersConsultation).length} Active
+                                    </Badge>
+                                </div>
+
+                                <div className="grid grid-cols-1 gap-3.5">
+                                    {categoryConfigs.map((category) => {
+                                        const isCatActive = category.offersConsultation;
+                                        return (
+                                            <div
+                                                key={category.id}
+                                                className={`rounded-2xl border transition-all duration-200 overflow-hidden ${
+                                                    isCatActive
+                                                        ? 'border-amber-300 bg-amber-50/20 shadow-2xs'
+                                                        : 'border-slate-200 bg-slate-50/50 opacity-80'
+                                                }`}
+                                            >
+                                                <div className="flex items-center justify-between p-4 sm:p-5">
+                                                    <div className="flex items-center gap-3">
+                                                        <div
+                                                            className={`w-8 h-8 rounded-xl flex items-center justify-center font-bold text-xs ${
+                                                                isCatActive
+                                                                    ? 'bg-amber-400 text-slate-950'
+                                                                    : 'bg-slate-200 text-slate-500'
+                                                            }`}
+                                                        >
+                                                            <Layers className="w-4 h-4" />
+                                                        </div>
+                                                        <div>
+                                                            <p className="font-bold text-sm text-slate-950">
+                                                                {category.name}
+                                                            </p>
+                                                            <p className="text-xs text-slate-500">
+                                                                {category.subServices.length} sub-specialt
+                                                                {category.subServices.length === 1 ? 'y' : 'ies'}
+                                                            </p>
+                                                        </div>
+                                                    </div>
 
                                                     <div className="flex items-center gap-3">
-                                                        <span className={`text-xs ${ss.offersConsultation ? 'text-[#b89a2e]' : 'text-muted-foreground'}`}>
-                                                            {ss.offersConsultation ? 'On' : 'Off'}
+                                                        <span
+                                                            className={`text-xs font-bold ${
+                                                                isCatActive ? 'text-amber-800' : 'text-slate-400'
+                                                            }`}
+                                                        >
+                                                            {isCatActive ? 'Available' : 'Paused'}
                                                         </span>
                                                         <Switch
-                                                            checked={ss.offersConsultation}
+                                                            checked={isCatActive}
                                                             onCheckedChange={() =>
-                                                                handleSubServiceConsultationToggle(category.id, ss.id)
+                                                                handleCategoryConsultationToggle(category.id)
                                                             }
+                                                            className="data-[state=checked]:bg-amber-400"
                                                         />
                                                     </div>
                                                 </div>
-                                            ))}
-                                        </div>
-                                    )}
+
+                                                {/* Sub-services pills */}
+                                                {isCatActive && category.subServices.length > 0 && (
+                                                    <div className="px-5 py-3 bg-white border-t border-amber-200/60 flex flex-wrap gap-2">
+                                                        {category.subServices.map((ss) => {
+                                                            const isSubActive = ss.offersConsultation;
+                                                            return (
+                                                                <button
+                                                                    key={ss.id}
+                                                                    type="button"
+                                                                    onClick={() =>
+                                                                        handleSubServiceConsultationToggle(
+                                                                            category.id,
+                                                                            ss.id
+                                                                        )
+                                                                    }
+                                                                    className={`px-3 py-1.5 rounded-full text-xs font-bold transition-all cursor-pointer border flex items-center gap-1.5 ${
+                                                                        isSubActive
+                                                                            ? 'bg-amber-100/80 border-amber-300 text-amber-950 shadow-2xs'
+                                                                            : 'bg-slate-100 border-slate-200 text-slate-400'
+                                                                    }`}
+                                                                >
+                                                                    <span>{ss.name}</span>
+                                                                    <span
+                                                                        className={`w-2 h-2 rounded-full ${
+                                                                            isSubActive ? 'bg-amber-500' : 'bg-slate-300'
+                                                                        }`}
+                                                                    />
+                                                                </button>
+                                                            );
+                                                        })}
+                                                    </div>
+                                                )}
+                                            </div>
+                                        );
+                                    })}
                                 </div>
-                            ))}
-                        </div>
-                    )}
-                </div>
+                            </div>
+                        )}
+                    </CardContent>
+                </Card>
             )}
 
-            {/* ── Continue button ── */}
-            <div className="flex justify-start lg:max-w-[400px] py-4 w-full">
+            {/* Action Bar */}
+            <div className="flex items-center justify-between pt-2">
                 <Button
-                    className="bg-[#E6C34F] px-15 py-5 w-full"
+                    variant="outline"
+                    className="h-12 px-6 rounded-xl border-slate-200"
+                    onClick={() => navigate(-1)}
+                >
+                    Back
+                </Button>
+
+                <Button
+                    className="h-12 px-8 rounded-xl bg-gradient-to-r from-amber-400 via-yellow-400 to-amber-500 hover:from-amber-500 hover:to-yellow-500 text-slate-950 font-black text-sm shadow-md hover:shadow-lg transition-all cursor-pointer flex items-center gap-2 disabled:opacity-50"
                     onClick={handleContinue}
                     disabled={!selectedServiceId}
                 >
-                    Continue
+                    <span>Proceed to Credentials & KYC</span>
+                    <ArrowRight className="w-4 h-4" />
                 </Button>
             </div>
-
         </div>
     );
 }
-
-export default SelectExpertisePage;

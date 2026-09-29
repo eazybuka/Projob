@@ -125,10 +125,10 @@ function NoProvidersState({ onRetry, onGoBack }: { onRetry: () => void; onGoBack
                 <Frown className="w-8 h-8" />
             </div>
             <h2 className="text-2xl font-extrabold text-slate-900 mb-3 tracking-tight">
-                No providers available right now
+                No provider found
             </h2>
             <p className="text-sm text-slate-500 leading-relaxed mb-8">
-                No providers matching your request are available at the moment.
+                No provider found within 15 km of your location.
                 Try again shortly — providers come online throughout the day.
             </p>
             <div className="flex gap-3 justify-center flex-wrap">

@@ -161,11 +161,11 @@ function HomePage() {
             );
             setConsultationCount(consultations.length);
 
-            // Active order for hero card (prioritize en_route or service_started, then confirmed)
+            // Active order for hero card (prioritize en_route or service_started, then confirmed/upcoming)
             const active = allOrders.find(
-                (o) => o.orderType === "service" && ["provider_en_route", "service_started"].includes(o.orderStatus)
+                (o) => ["provider_en_route", "service_started"].includes(o.orderStatus)
             ) || allOrders.find(
-                (o) => o.orderType === "service" && o.orderStatus === "confirmed"
+                (o) => ["confirmed", "upcoming"].includes(o.orderStatus)
             );
 
             setActiveServiceOrder(active || null);
@@ -716,7 +716,9 @@ function HomePage() {
                                 <div>
                                     <span className="text-xs font-bold uppercase tracking-wider text-amber-600">Active Booking In Progress</span>
                                     <h3 className="text-lg font-bold text-gray-900 mt-0.5">
-                                        {activeServiceOrder.service?.subServiceName || activeServiceOrder.service?.serviceName || "Service Request"}
+                                        {activeServiceOrder.orderType === "consultation"
+                                            ? ((activeServiceOrder as any).consultationName || `${(activeServiceOrder as any).expertiseType || "Field Expert"} Advisory`)
+                                            : (activeServiceOrder.service?.subServiceName || activeServiceOrder.service?.serviceName || "Service Request")}
                                     </h3>
                                 </div>
                                 {getStatusBadge(activeServiceOrder.orderStatus)}
@@ -724,7 +726,15 @@ function HomePage() {
 
                             <div className="space-y-1.5 text-sm text-gray-600">
                                 <p className="font-medium text-gray-800">
-                                    Provider: <span className="text-gray-900 font-semibold">{activeServiceOrder.providerName || "Assigned Provider"}</span>
+                                    {activeServiceOrder.orderType === "consultation" ? "Expert: " : "Provider: "}
+                                    <span className="text-gray-900 font-semibold">
+                                        {(activeServiceOrder as any).expertName || activeServiceOrder.providerName || "Assigned Specialist"}
+                                    </span>
+                                    {activeServiceOrder.orderType === "consultation" && (
+                                        <span className="ml-2 text-xs font-bold text-amber-800 bg-amber-100/90 border border-amber-200 px-2 py-0.5 rounded-full capitalize">
+                                            {(activeServiceOrder as any).sessionType || (activeServiceOrder as any).mode || "Session"}
+                                        </span>
+                                    )}
                                 </p>
                                 <div className="flex flex-wrap items-center gap-4 text-xs sm:text-sm text-gray-600 pt-1">
                                     {(activeServiceOrder.preferredTime || activeServiceOrder.preferredDate) && (
@@ -733,9 +743,9 @@ function HomePage() {
                                             {activeServiceOrder.preferredTime || "Flexible"} | {activeServiceOrder.preferredDate || "Scheduled"}
                                         </span>
                                     )}
-                                    {activeServiceOrder.service?.duration && (
+                                    {((activeServiceOrder.service as any)?.duration || (activeServiceOrder as any).duration) && (
                                         <span className="text-gray-500">
-                                            Duration: {activeServiceOrder.service.duration}
+                                            Duration: {(activeServiceOrder.service as any)?.duration || (activeServiceOrder as any).duration}
                                         </span>
                                     )}
                                 </div>
@@ -744,7 +754,13 @@ function HomePage() {
                             <div className="pt-2 flex items-center gap-3">
                                 <Button
                                     className="bg-[#FFDB58] hover:bg-amber-400 text-gray-950 font-bold text-sm px-5 rounded-xl shadow-xs"
-                                    onClick={() => navigate(`/order/${activeServiceOrder.id}`)}
+                                    onClick={() => {
+                                        if (activeServiceOrder.orderType === "consultation") {
+                                            navigate(`/order/consultation/${activeServiceOrder.id}`);
+                                        } else {
+                                            navigate(`/order/${activeServiceOrder.id}`);
+                                        }
+                                    }}
                                 >
                                     Track Order
                                     <ArrowRight className="w-4 h-4 ml-1.5" />

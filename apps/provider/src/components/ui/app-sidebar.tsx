@@ -160,9 +160,12 @@ export function AppSidebar() {
                                             </Link>
                                         </SidebarMenuButton>
                                         {count > 0 && (
-                                            <SidebarMenuBadge className="bg-red-500 text-white text-[10px] font-bold px-1.5 py-0.5 rounded-full shadow-2xs group-data-[collapsible=icon]:hidden">
-                                                {count > 9 ? "9+" : count}
-                                            </SidebarMenuBadge>
+                                            <>
+                                                <SidebarMenuBadge className="bg-red-500 text-white text-[10px] font-bold px-1.5 py-0.5 rounded-full shadow-2xs group-data-[collapsible=icon]:hidden">
+                                                    {count > 9 ? "9+" : count}
+                                                </SidebarMenuBadge>
+                                                <span className="hidden group-data-[collapsible=icon]:block absolute top-1 right-1 w-2 h-2 rounded-full bg-red-500 animate-pulse" />
+                                            </>
                                         )}
                                     </SidebarMenuItem>
                                 );

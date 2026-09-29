@@ -29,6 +29,7 @@ function AdminEditServicePage() {
     const [serviceName, setServiceName] = useState('');
     const [description, setDescription] = useState('');
     const [image, setImage] = useState('');
+    const [consultationRatePerHour, setConsultationRatePerHour] = useState('5000');
     const [subcategories, setSubcategories] = useState([]);
 
     useEffect(() => {
@@ -47,6 +48,7 @@ function AdminEditServicePage() {
                 setServiceName(data.serviceName || '');
                 setDescription(data.description || '');
                 setImage(data.image || '');
+                setConsultationRatePerHour(String(data.consultationRatePerHour || 5000));
                 setSubcategories(data.subcategories || []);
             } else {
                 toast.error('Service not found');
@@ -170,6 +172,7 @@ function AdminEditServicePage() {
                 serviceName,
                 description,
                 image: image || null,
+                consultationRatePerHour: Number(consultationRatePerHour) || 5000,
                 subcategories: subcategories.map(cat => ({
                     id: cat.id,
                     name: cat.name,
@@ -252,6 +255,20 @@ function AdminEditServicePage() {
                                         onChange={(e) => setImage(e.target.value)}
                                         type="url"
                                     />
+                                </div>
+
+                                <div>
+                                    <Label>Field Expert Consultation Hourly Rate (₦/hr)</Label>
+                                    <Input
+                                        value={consultationRatePerHour}
+                                        onChange={(e) => setConsultationRatePerHour(e.target.value)}
+                                        placeholder="5000"
+                                        type="number"
+                                        min="0"
+                                    />
+                                    <p className="text-xs text-gray-500 mt-1">
+                                        Base hourly rate charged when clients book expert advisory sessions in this field category.
+                                    </p>
                                 </div>
                             </div>
                         </CardContent>

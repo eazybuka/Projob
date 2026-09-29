@@ -4,7 +4,9 @@ import {
     getCourseById,
     getUserCourseEnrollment,
     updateCourseLessonProgress,
-    recordInVideoAnswer
+    recordInVideoAnswer,
+    checkInVideoAnswer,
+    flagExamDispute
 } from "@/services/courseService";
 import { useAuth } from "@/context/auth-context";
 import type {
@@ -14,6 +16,14 @@ import type {
 } from "@easybuka/shared";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import {
+    Dialog,
+    DialogContent,
+    DialogHeader,
+    DialogTitle,
+    DialogDescription,
+    DialogFooter
+} from "@/components/ui/dialog";
 import { ExamSchedulerModal } from "./exam-scheduler-modal";
 import {
     Play,
@@ -72,11 +82,62 @@ function CoursePlayerPage() {
     const [activeQuestion, setActiveQuestion] = useState<CourseInVideoQuestion | null>(null);
     const [selectedOption, setSelectedOption] = useState<number | null>(null);
     const [isSubmitted, setIsSubmitted] = useState(false);
+    // Correct option index, revealed by the backend only after the student
+    // has already submitted an answer — never present in the course doc.
+    const [revealedCorrectIndex, setRevealedCorrectIndex] = useState<number | null>(null);
+    const [isCheckingAnswer, setIsCheckingAnswer] = useState(false);
     const [answeredQuestionIds, setAnsweredQuestionIds] = useState<Set<string>>(new Set());
     const [triggeredQuestionIds, setTriggeredQuestionIds] = useState<Set<string>>(new Set());
 
     // Exam Scheduler Modal State
     const [isSchedulerOpen, setIsSchedulerOpen] = useState(false);
+
+    // Exam Grade Dispute State
+    const [isDisputeOpen, setIsDisputeOpen] = useState(false);
+    const [disputeCategory, setDisputeCategory] = useState<string>("grading_error");
+    const [selectedDisputedQuestions, setSelectedDisputedQuestions] = useState<string[]>([]);
+    const [disputeReason, setDisputeReason] = useState("");
+    const [isSubmittingDispute, setIsSubmittingDispute] = useState(false);
+
+    const handleSubmitDispute = async () => {
+        if (!enrollment?.id || !disputeReason.trim()) {
+            toast.error("Please describe why you're disputing this grade");
+            return;
+        }
+        try {
+            setIsSubmittingDispute(true);
+            await flagExamDispute(
+                enrollment.id,
+                disputeReason.trim(),
+                disputeCategory,
+                selectedDisputedQuestions,
+                {
+                    providerId: course?.providerId || enrollment.providerId,
+                    courseTitle: course?.title || enrollment.courseTitle,
+                    userName: enrollment.userName,
+                }
+            );
+            toast.success("Dispute submitted — our academic team will inspect the marking scheme.");
+            setEnrollment((prev) =>
+                prev
+                    ? {
+                          ...prev,
+                          disputeStatus: "open",
+                          disputeCategory: disputeCategory as any,
+                          disputeReason: disputeReason.trim(),
+                          disputedQuestionIds: selectedDisputedQuestions,
+                      }
+                    : prev
+            );
+            setIsDisputeOpen(false);
+            setDisputeReason("");
+            setSelectedDisputedQuestions([]);
+        } catch (err: any) {
+            toast.error(err?.message || "Failed to submit dispute");
+        } finally {
+            setIsSubmittingDispute(false);
+        }
+    };
 
     useEffect(() => {
         if (!id) return;
@@ -380,10 +441,17 @@ function CoursePlayerPage() {
 
     const handleSubmitInVideoAnswer = async () => {
         if (!user?.uid || !course || !activeQuestion || selectedOption === null) return;
-        setIsSubmitted(true);
-        const isCorrect = selectedOption === activeQuestion.correctOptionIndex;
 
         try {
+            setIsCheckingAnswer(true);
+            const { isCorrect, correctOptionIndex } = await checkInVideoAnswer(
+                course.id,
+                activeQuestion.id,
+                selectedOption
+            );
+            setRevealedCorrectIndex(correctOptionIndex);
+            setIsSubmitted(true);
+
             await recordInVideoAnswer(
                 user.uid,
                 course.id,
@@ -393,7 +461,10 @@ function CoursePlayerPage() {
             );
             setAnsweredQuestionIds((prev) => new Set([...prev, activeQuestion.id]));
         } catch (error) {
-            console.error("Failed to record in-video response:", error);
+            console.error("Failed to check/record in-video response:", error);
+            toast.error("Failed to check your answer. Please try again.");
+        } finally {
+            setIsCheckingAnswer(false);
         }
     };
 
@@ -401,6 +472,7 @@ function CoursePlayerPage() {
         setActiveQuestion(null);
         setSelectedOption(null);
         setIsSubmitted(false);
+        setRevealedCorrectIndex(null);
         if (videoRef.current) {
             videoRef.current.currentTime += 0.5;
             videoRef.current.play();
@@ -743,9 +815,9 @@ function CoursePlayerPage() {
                                                 let optionClass = "border-slate-700/80 bg-slate-800/70 hover:bg-slate-800 text-slate-200";
 
                                                 if (isSubmitted) {
-                                                    if (idx === activeQuestion.correctOptionIndex) {
+                                                    if (idx === revealedCorrectIndex) {
                                                         optionClass = "border-emerald-500 bg-emerald-950/70 text-emerald-200 font-semibold";
-                                                    } else if (isSelected && idx !== activeQuestion.correctOptionIndex) {
+                                                    } else if (isSelected && idx !== revealedCorrectIndex) {
                                                         optionClass = "border-rose-500 bg-rose-950/70 text-rose-200";
                                                     }
                                                 } else if (isSelected) {
@@ -773,13 +845,13 @@ function CoursePlayerPage() {
                                         {isSubmitted && (
                                             <div
                                                 className={`p-3.5 sm:p-4 rounded-xl text-xs sm:text-sm space-y-1.5 ${
-                                                    selectedOption === activeQuestion.correctOptionIndex
+                                                    selectedOption === revealedCorrectIndex
                                                         ? "bg-emerald-950/50 border border-emerald-500/50 text-emerald-300"
                                                         : "bg-rose-950/50 border border-rose-500/50 text-rose-300"
                                                 }`}
                                             >
                                                 <p className="font-bold text-sm flex items-center gap-1.5">
-                                                    {selectedOption === activeQuestion.correctOptionIndex
+                                                    {selectedOption === revealedCorrectIndex
                                                         ? "✓ Correct Answer!"
                                                         : "✗ Incorrect"}
                                                 </p>
@@ -800,6 +872,7 @@ function CoursePlayerPage() {
                                                     variant="outline"
                                                     className="border-slate-700 text-slate-400 hover:text-white hover:bg-slate-800 text-xs py-2.5 px-4"
                                                     onClick={handleContinueVideo}
+                                                    disabled={isCheckingAnswer}
                                                 >
                                                     Skip Checkpoint
                                                 </Button>
@@ -807,9 +880,9 @@ function CoursePlayerPage() {
                                                     size="sm"
                                                     className="flex-1 bg-[#FFDB58] text-gray-950 font-bold hover:bg-yellow-400 text-xs sm:text-sm py-2.5 shadow-md"
                                                     onClick={handleSubmitInVideoAnswer}
-                                                    disabled={selectedOption === null}
+                                                    disabled={selectedOption === null || isCheckingAnswer}
                                                 >
-                                                    Submit Answer
+                                                    {isCheckingAnswer ? "Checking..." : "Submit Answer"}
                                                 </Button>
                                             </div>
                                         ) : (
@@ -1129,88 +1202,146 @@ function CoursePlayerPage() {
                             </div>
                         )}
 
-                        {activeTab === "exam" && (
-                            <div className="p-5 sm:p-6 bg-slate-950 rounded-2xl border border-slate-800 space-y-4 text-left">
-                                <div className="flex items-center justify-between flex-wrap gap-2">
-                                    <div>
-                                        <h3 className="text-base font-bold text-white">Course Final Certification Exam</h3>
-                                        <p className="text-xs text-slate-400 mt-0.5">
-                                            {course.examConfig?.durationMinutes || 60} minutes • Passing Grade:{" "}
-                                            {course.examConfig?.passingScorePercentage || 70}%
-                                        </p>
+                        {activeTab === "exam" && (() => {
+                            const scheduleType = course.examConfig?.scheduleType || "anytime";
+                            const isFlexible = scheduleType === "anytime";
+                            const todayStr = new Date().toISOString().split("T")[0];
+                            const schedule = enrollment?.examSchedule;
+                            const isScheduled = schedule?.status === "scheduled";
+                            const scheduledForToday = isScheduled && schedule?.scheduledDate === todayStr;
+                            const scheduledInFuture =
+                                isScheduled && !!schedule?.scheduledDate && schedule.scheduledDate! > todayStr;
+                            const canStartNow = isFlexible || scheduledForToday;
+
+                            return (
+                                <div className="p-5 sm:p-6 bg-slate-950 rounded-2xl border border-slate-800 space-y-4 text-left">
+                                    <div className="flex items-center justify-between flex-wrap gap-2">
+                                        <div>
+                                            <h3 className="text-base font-bold text-white">Course Final Certification Exam</h3>
+                                            <p className="text-xs text-slate-400 mt-0.5">
+                                                {course.examConfig?.durationMinutes || 60} minutes • Passing Grade:{" "}
+                                                {course.examConfig?.passingScorePercentage || 70}%
+                                            </p>
+                                        </div>
+
+                                        {enrollment?.passed ? (
+                                            <Badge className="bg-emerald-600 text-white font-bold py-1 px-3">
+                                                PASSED ({enrollment.finalGradePercentage}%)
+                                            </Badge>
+                                        ) : (
+                                            <Badge variant="outline" className="border-amber-400 text-amber-400">
+                                                {schedule?.status || "Not Scheduled"}
+                                            </Badge>
+                                        )}
                                     </div>
 
-                                    {enrollment?.passed ? (
-                                        <Badge className="bg-emerald-600 text-white font-bold py-1 px-3">
-                                            PASSED ({enrollment.finalGradePercentage}%)
-                                        </Badge>
-                                    ) : (
-                                        <Badge variant="outline" className="border-amber-400 text-amber-400">
-                                            {enrollment?.examSchedule?.status || "Not Scheduled"}
-                                        </Badge>
-                                    )}
-                                </div>
+                                    <p className="text-xs text-slate-300 leading-relaxed">
+                                        The final exam assesses your mastery across all course modules. Once you attain a passing
+                                        grade of {course.examConfig?.passingScorePercentage || 70}%, your verified certificate is
+                                        issued immediately.
+                                        {!isFlexible && (
+                                            <span className="block mt-1 text-amber-400">
+                                                This instructor requires you to schedule your exam date in advance — you can
+                                                only start the exam on the day you scheduled.
+                                            </span>
+                                        )}
+                                    </p>
 
-                                <p className="text-xs text-slate-300 leading-relaxed">
-                                    The final exam assesses your mastery across all course modules. Once you attain a passing
-                                    grade of {course.examConfig?.passingScorePercentage || 70}%, your verified certificate is
-                                    issued immediately.
-                                </p>
-
-                                {/* Scheduling / Taking Actions */}
-                                <div className="pt-2 flex flex-wrap gap-3">
-                                    {enrollment?.passed ? (
-                                        <Button
-                                            className="bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs sm:text-sm"
-                                            onClick={() => navigate(`/courses/${course.id}/certificate`)}
-                                        >
-                                            <Award className="w-4 h-4 mr-2" />
-                                            View Your Certificate
-                                        </Button>
-                                    ) : enrollment?.examSchedule?.status === "scheduled" ? (
-                                        <div className="flex flex-wrap items-center gap-3 w-full">
-                                            <div className="p-3 bg-amber-950/40 border border-amber-400/30 rounded-xl text-xs text-amber-300 flex items-center gap-2">
-                                                <Calendar className="w-4 h-4 text-amber-400" />
-                                                <span>
-                                                    Scheduled for: {enrollment.examSchedule.scheduledDate} at{" "}
-                                                    {enrollment.examSchedule.scheduledTime}
-                                                </span>
+                                    {/* Scheduling / Taking Actions */}
+                                    <div className="pt-2 flex flex-wrap gap-3">
+                                        {enrollment?.passed ? (
+                                            <Button
+                                                className="bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs sm:text-sm"
+                                                onClick={() => navigate(`/courses/${course.id}/certificate`)}
+                                            >
+                                                <Award className="w-4 h-4 mr-2" />
+                                                View Your Certificate
+                                            </Button>
+                                        ) : isScheduled ? (
+                                            <div className="flex flex-wrap items-center gap-3 w-full">
+                                                <div className="p-3 bg-amber-950/40 border border-amber-400/30 rounded-xl text-xs text-amber-300 flex items-center gap-2">
+                                                    <Calendar className="w-4 h-4 text-amber-400" />
+                                                    <span>
+                                                        Scheduled for: {schedule!.scheduledDate} at{" "}
+                                                        {schedule!.scheduledTime}
+                                                        {scheduledInFuture && " • unlocks on this date"}
+                                                    </span>
+                                                </div>
+                                                {canStartNow && (
+                                                    <Button
+                                                        className="bg-[#FFDB58] text-gray-950 font-bold hover:bg-yellow-400 text-xs sm:text-sm"
+                                                        onClick={() => navigate(`/courses/${course.id}/exam`)}
+                                                    >
+                                                        Start Exam Now →
+                                                    </Button>
+                                                )}
+                                                <Button
+                                                    variant="outline"
+                                                    className="border-slate-700 text-slate-300 hover:bg-slate-800 text-xs"
+                                                    onClick={() => setIsSchedulerOpen(true)}
+                                                >
+                                                    Reschedule Date
+                                                </Button>
                                             </div>
-                                            <Button
-                                                className="bg-[#FFDB58] text-gray-950 font-bold hover:bg-yellow-400 text-xs sm:text-sm"
-                                                onClick={() => navigate(`/courses/${course.id}/exam`)}
-                                            >
-                                                Start Exam Now →
-                                            </Button>
-                                            <Button
-                                                variant="outline"
-                                                className="border-slate-700 text-slate-300 hover:bg-slate-800 text-xs"
-                                                onClick={() => setIsSchedulerOpen(true)}
-                                            >
-                                                Reschedule Date
-                                            </Button>
-                                        </div>
-                                    ) : (
-                                        <div className="flex flex-wrap items-center gap-3">
-                                            <Button
-                                                className="bg-[#FFDB58] text-gray-950 font-bold hover:bg-yellow-400 text-xs sm:text-sm"
-                                                onClick={() => setIsSchedulerOpen(true)}
-                                            >
-                                                <Calendar className="w-4 h-4 mr-2" />
-                                                Schedule Exam Date
-                                            </Button>
-                                            <Button
-                                                variant="outline"
-                                                className="border-slate-700 text-slate-300 hover:bg-slate-800 text-xs sm:text-sm"
-                                                onClick={() => navigate(`/courses/${course.id}/exam`)}
-                                            >
-                                                Take Exam Immediately →
-                                            </Button>
+                                        ) : isFlexible ? (
+                                            <div className="flex flex-wrap items-center gap-3">
+                                                <Button
+                                                    className="bg-[#FFDB58] text-gray-950 font-bold hover:bg-yellow-400 text-xs sm:text-sm"
+                                                    onClick={() => setIsSchedulerOpen(true)}
+                                                >
+                                                    <Calendar className="w-4 h-4 mr-2" />
+                                                    Schedule Exam Date
+                                                </Button>
+                                                <Button
+                                                    variant="outline"
+                                                    className="border-slate-700 text-slate-300 hover:bg-slate-800 text-xs sm:text-sm"
+                                                    onClick={() => navigate(`/courses/${course.id}/exam`)}
+                                                >
+                                                    Take Exam Immediately →
+                                                </Button>
+                                            </div>
+                                        ) : (
+                                            <div className="flex flex-wrap items-center gap-3">
+                                                <Button
+                                                    className="bg-[#FFDB58] text-gray-950 font-bold hover:bg-yellow-400 text-xs sm:text-sm"
+                                                    onClick={() => setIsSchedulerOpen(true)}
+                                                >
+                                                    <Calendar className="w-4 h-4 mr-2" />
+                                                    Schedule Your Exam Date (Required)
+                                                </Button>
+                                            </div>
+                                        )}
+                                    </div>
+
+                                    {/* Instructor-Graded Result & Dispute */}
+                                    {schedule?.status === "graded" && (
+                                        <div className="pt-4 border-t border-slate-800 space-y-3">
+                                            <div className="p-3 bg-slate-900 border border-slate-800 rounded-xl text-xs text-slate-300 space-y-1.5">
+                                                <p className="font-bold text-white">
+                                                    Instructor-Graded Result: {enrollment?.finalGradePercentage ?? 0}%
+                                                </p>
+                                                {enrollment?.instructorFeedback && (
+                                                    <p className="text-slate-400">"{enrollment.instructorFeedback}"</p>
+                                                )}
+                                            </div>
+                                            {enrollment?.disputeStatus === "open" ? (
+                                                <Badge variant="outline" className="border-amber-400 text-amber-400">
+                                                    Dispute Under Review
+                                                </Badge>
+                                            ) : (
+                                                <Button
+                                                    variant="outline"
+                                                    className="border-slate-700 text-slate-300 hover:bg-slate-800 text-xs"
+                                                    onClick={() => setIsDisputeOpen(true)}
+                                                >
+                                                    Dispute This Grade
+                                                </Button>
+                                            )}
                                         </div>
                                     )}
                                 </div>
-                            </div>
-                        )}
+                            );
+                        })()}
                     </div>
                 </div>
 
@@ -1245,6 +1376,107 @@ function CoursePlayerPage() {
                     }}
                 />
             )}
+
+            {/* Dispute Exam Grade Dialog */}
+            <Dialog open={isDisputeOpen} onOpenChange={setIsDisputeOpen}>
+                <DialogContent className="max-w-lg w-full bg-white rounded-2xl p-5 sm:p-7 max-h-[85vh] overflow-y-auto">
+                    <DialogHeader className="text-left space-y-1.5">
+                        <DialogTitle className="text-xl font-bold text-gray-900">
+                            Dispute Exam Grade
+                        </DialogTitle>
+                        <DialogDescription className="text-xs text-gray-500">
+                            Our academic integrity team will compare your answers against the instructor's official marking scheme.
+                        </DialogDescription>
+                    </DialogHeader>
+
+                    <div className="space-y-4 pt-2">
+                        {/* Dispute Category */}
+                        <div className="space-y-1.5">
+                            <label className="text-xs font-bold text-gray-800">Reason for Dispute</label>
+                            <select
+                                value={disputeCategory}
+                                onChange={(e) => setDisputeCategory(e.target.value)}
+                                className="w-full bg-gray-50 border border-gray-200 rounded-xl p-2.5 text-xs text-gray-900 focus:outline-none focus:border-amber-400"
+                            >
+                                <option value="grading_error">Grading / Score Calculation Error</option>
+                                <option value="answer_key_error">Answer Key Error in Marking Scheme</option>
+                                <option value="ambiguous_question">Ambiguous or Unclear Question</option>
+                                <option value="technical_issue">Technical Glitch / Interruption</option>
+                                <option value="other">Other Academic Discrepancy</option>
+                            </select>
+                        </div>
+
+                        {/* Contested Question Selection */}
+                        {course?.examConfig?.questions && course.examConfig.questions.length > 0 && (
+                            <div className="space-y-1.5">
+                                <label className="text-xs font-bold text-gray-800 flex items-center justify-between">
+                                    <span>Which question(s) are you contesting?</span>
+                                    <span className="text-[10px] text-gray-400 font-normal">Optional</span>
+                                </label>
+                                <div className="flex flex-wrap gap-1.5">
+                                    {course.examConfig.questions.map((q, idx) => {
+                                        const isSelected = selectedDisputedQuestions.includes(q.id);
+                                        return (
+                                            <button
+                                                key={q.id || idx}
+                                                type="button"
+                                                onClick={() => {
+                                                    setSelectedDisputedQuestions((prev) =>
+                                                        isSelected
+                                                            ? prev.filter((id) => id !== q.id)
+                                                            : [...prev, q.id]
+                                                    );
+                                                }}
+                                                className={`px-2.5 py-1 rounded-lg text-xs font-semibold cursor-pointer transition-all ${
+                                                    isSelected
+                                                        ? "bg-amber-400 text-gray-950 font-bold shadow-xs"
+                                                        : "bg-gray-100 text-gray-600 hover:bg-gray-200"
+                                                }`}
+                                            >
+                                                Q{idx + 1}
+                                            </button>
+                                        );
+                                    })}
+                                </div>
+                            </div>
+                        )}
+
+                        {/* Detailed Description */}
+                        <div className="space-y-1.5">
+                            <label className="text-xs font-bold text-gray-800">
+                                Detailed Justification
+                            </label>
+                            <textarea
+                                rows={4}
+                                value={disputeReason}
+                                onChange={(e) => setDisputeReason(e.target.value)}
+                                placeholder="Explain why your answer is correct or why the marking scheme was applied inaccurately..."
+                                className="w-full bg-gray-50 border border-gray-200 rounded-xl p-3 text-xs text-gray-900 focus:outline-none focus:border-amber-400"
+                            />
+                        </div>
+                    </div>
+
+                    <DialogFooter className="flex flex-col sm:flex-row gap-2 pt-3">
+                        <Button
+                            type="button"
+                            variant="outline"
+                            className="w-full sm:w-1/2"
+                            onClick={() => setIsDisputeOpen(false)}
+                            disabled={isSubmittingDispute}
+                        >
+                            Cancel
+                        </Button>
+                        <Button
+                            type="button"
+                            className="w-full sm:w-1/2 bg-[#FFDB58] text-gray-950 font-bold hover:bg-yellow-400"
+                            onClick={handleSubmitDispute}
+                            disabled={isSubmittingDispute}
+                        >
+                            {isSubmittingDispute ? "Submitting..." : "Submit Dispute"}
+                        </Button>
+                    </DialogFooter>
+                </DialogContent>
+            </Dialog>
         </div>
     );
 }

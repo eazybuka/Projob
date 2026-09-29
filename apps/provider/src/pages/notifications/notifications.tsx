@@ -1,133 +1,364 @@
-import { useEffect, useMemo, useState } from "react";
+import { useState, useMemo } from "react";
 import { useNavigate } from "react-router-dom";
 import { formatDistanceToNow } from "date-fns";
+import {
+    Bell,
+    CheckCheck,
+    Trash2,
+    Truck,
+    Video,
+    MessageSquare,
+    Wallet,
+    Sparkles,
+    AlertCircle,
+    ChevronRight,
+    Search,
+    ArrowLeft,
+    Check,
+    UserPlus,
+} from "lucide-react";
 import { Header } from "@/components/ui/header.tsx";
-import { Card, CardContent } from "@/components/ui/card.tsx";
-import { Bell, UserPlus, MessageSquare } from "lucide-react";
-import { BrandLoader } from "@/components/auth/BrandLoader";
+import { useNotifications, type InAppNotification, type NotificationCategory } from "@/hooks/use-notifications";
 import { useAuth } from "@/context/auth-context.tsx";
 import { useFieldExpert } from "@/hooks/use-field-expert.tsx";
-import {
-    subscribeToProviderConversations,
-    type ProviderConversation,
-} from "@/services/services.tsx";
+import { useServiceProvider } from "@/hooks/use-service-provider.tsx";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent } from "@/components/ui/card";
 
-type FeedKind = "request" | "message";
-
-interface FeedItem {
-    id: string;
-    kind: FeedKind;
-    title: string;
-    body: string;
-    time: Date | null;
-    link: string;
-}
-
-// Derived, backend-free notifications feed. There is no persisted notifications store
-// (pushes are transient FCM), so this aggregates the real actionable signals already
-// in Firestore: new consultation requests and consultation threads awaiting a reply.
-// A true per-event, read-tracked notification centre would need the backend (owned by
-// the user repo) to write a notifications collection on each push.
-function NotificationsPage() {
+export default function NotificationsPage() {
     const navigate = useNavigate();
     const { user } = useAuth();
     const expertId = user?.uid || "";
+    const { incomingConsultations } = useFieldExpert(expertId);
+    const { incomingBookings } = useServiceProvider(expertId);
 
-    const { incomingConsultations, loading: consultLoading } = useFieldExpert(expertId);
-    const [conversations, setConversations] = useState<ProviderConversation[]>([]);
-    const [convLoading, setConvLoading] = useState(true);
+    const {
+        notifications,
+        unreadCount,
+        loading,
+        markAsRead,
+        markAllAsRead,
+        deleteNotification,
+        clearAll,
+    } = useNotifications();
 
-    useEffect(() => {
-        if (!expertId) return;
-        const unsub = subscribeToProviderConversations(expertId, (rows) => {
-            setConversations(rows);
-            setConvLoading(false);
-        });
-        return () => unsub();
-    }, [expertId]);
+    const [selectedTab, setSelectedTab] = useState<NotificationCategory>("all");
+    const [searchQuery, setSearchQuery] = useState("");
 
-    const items = useMemo<FeedItem[]>(() => {
-        const feed: FeedItem[] = [];
+    // Merge persistent notifications with any pending incoming requests (consultations & services)
+    const combinedNotifications = useMemo(() => {
+        const list: InAppNotification[] = [...notifications];
 
-        for (const b of incomingConsultations) {
-            if (b.status !== "pending") continue;
-            feed.push({
-                id: `req-${b.id}`,
-                kind: "request",
-                title: "New consultation request",
-                body: `${b.userName || "A client"} · ${b.category || b.expertiseType || "Consultation"}`,
-                time: b.createdAt?.toDate ? b.createdAt.toDate() : null,
-                link: "/field-experts/consultations?tab=incoming",
-            });
+        // Add pending incoming consultation requests if not already covered
+        for (const req of incomingConsultations) {
+            if (req.status !== "pending") continue;
+            const alreadyExists = list.some((n) => n.data?.requestId === req.id || n.id === req.id);
+            if (!alreadyExists) {
+                list.unshift({
+                    id: `req-cns-${req.id}`,
+                    userId: expertId,
+                    title: "New Consultation Request!",
+                    body: `${req.userName || "A client"} requested a consultation in ${req.category || req.expertiseType || "Field Expertise"}.`,
+                    category: "consultation",
+                    type: "consultation_request_incoming",
+                    link: "/field-experts/consultations?tab=incoming",
+                    data: { requestId: req.id },
+                    read: false,
+                    createdAt: req.createdAt || null,
+                });
+            }
         }
 
-        for (const c of conversations) {
-            // Only surface threads where the client sent the last message.
-            if (!c.lastSenderId || c.lastSenderId === expertId || !c.lastMessage) continue;
-            const orderParam = c.orderId ? `&orderId=${c.orderId}` : "";
-            feed.push({
-                id: `msg-${c.id}`,
-                kind: "message",
-                title: `New message from ${c.userName || "a client"}`,
-                body: c.lastMessage,
-                time: c.lastMessageAt?.toDate ? c.lastMessageAt.toDate() : null,
-                link: `/bookings/message-client?requestId=${c.requestId || c.id}${orderParam}`,
-            });
+        // Add pending incoming service bookings if not already covered
+        for (const req of incomingBookings) {
+            if (req.status !== "pending") continue;
+            const alreadyExists = list.some((n) => n.data?.requestId === req.id || n.id === req.id);
+            if (!alreadyExists) {
+                list.unshift({
+                    id: `req-svc-${req.id}`,
+                    userId: expertId,
+                    title: "New Service Request!",
+                    body: `${req.clientName || "A client"} requested ${req.serviceRequired || "a service"}${req.date ? ` on ${req.date}` : ""}.`,
+                    category: "order",
+                    type: "service_request_incoming",
+                    link: "/dashboard",
+                    data: { requestId: req.id },
+                    read: false,
+                    createdAt: (req as any).createdAt || null,
+                });
+            }
         }
 
-        feed.sort((a, b) => (b.time?.getTime() ?? 0) - (a.time?.getTime() ?? 0));
-        return feed;
-    }, [incomingConsultations, conversations, expertId]);
+        return list;
+    }, [notifications, incomingConsultations, incomingBookings, expertId]);
 
-    const loading = consultLoading || convLoading;
+    const filteredNotifications = useMemo(() => {
+        let result = combinedNotifications;
+
+        if (selectedTab === "order") {
+            result = result.filter((n) => n.category === "order" || n.category === "consultation");
+        } else if (selectedTab !== "all") {
+            result = result.filter((n) => n.category === selectedTab);
+        }
+
+        if (searchQuery.trim()) {
+            const q = searchQuery.toLowerCase();
+            result = result.filter(
+                (n) => n.title.toLowerCase().includes(q) || n.body.toLowerCase().includes(q)
+            );
+        }
+
+        return result;
+    }, [combinedNotifications, selectedTab, searchQuery]);
+
+    const handleItemClick = async (notif: InAppNotification) => {
+        if (!notif.read && !notif.id.startsWith("req-")) {
+            await markAsRead(notif.id);
+        }
+        if (notif.link) {
+            navigate(notif.link);
+        }
+    };
+
+    const getIcon = (category: string, type: string) => {
+        if (category === "order") {
+            return <Truck className="w-4 h-4 text-amber-600" />;
+        }
+        if (category === "consultation") {
+            return <Video className="w-4 h-4 text-purple-600" />;
+        }
+        if (category === "message") {
+            return <MessageSquare className="w-4 h-4 text-blue-600" />;
+        }
+        if (category === "wallet") {
+            return <Wallet className="w-4 h-4 text-emerald-600" />;
+        }
+        if (type.includes("request") || type.includes("lead")) {
+            return <UserPlus className="w-4 h-4 text-amber-600" />;
+        }
+        if (type.includes("dispute") || type.includes("alert") || type.includes("cancel")) {
+            return <AlertCircle className="w-4 h-4 text-red-500" />;
+        }
+        return <Sparkles className="w-4 h-4 text-amber-500" />;
+    };
+
+    const getIconWrap = (category: string) => {
+        if (category === "order") return "bg-amber-100 border-amber-200";
+        if (category === "consultation") return "bg-purple-100 border-purple-200";
+        if (category === "message") return "bg-blue-100 border-blue-200";
+        if (category === "wallet") return "bg-emerald-100 border-emerald-200";
+        return "bg-slate-100 border-slate-200";
+    };
+
+    const formatTimestamp = (createdAt: any) => {
+        try {
+            if (!createdAt) return "Just now";
+            const date = createdAt.toDate ? createdAt.toDate() : new Date(createdAt);
+            return formatDistanceToNow(date, { addSuffix: true });
+        } catch {
+            return "Just now";
+        }
+    };
 
     return (
-        <div className="w-full px-2.5 sm:px-4 md:px-6 pb-12">
-            <Header Title="Notifications" />
-
-            {loading ? (
-                <div className="w-full flex items-center justify-center py-20">
-                    <BrandLoader size="md" message="Loading notifications..." />
+        <div className="w-full max-w-5xl mx-auto px-4 sm:px-6 py-6 pb-20 space-y-6">
+            {/* Header */}
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div className="flex items-center gap-3">
+                    <button
+                        onClick={() => navigate(-1)}
+                        className="p-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-gray-700 transition-colors cursor-pointer"
+                        title="Go back"
+                    >
+                        <ArrowLeft className="w-4 h-4" />
+                    </button>
+                    <div>
+                        <h1 className="text-xl sm:text-2xl font-black text-gray-900 tracking-tight flex items-center gap-2">
+                            Provider Notifications
+                            {unreadCount > 0 && (
+                                <span className="text-xs font-bold px-2.5 py-0.5 rounded-full bg-red-100 text-red-700 border border-red-200">
+                                    {unreadCount} unread
+                                </span>
+                            )}
+                        </h1>
+                        <p className="text-xs sm:text-sm text-gray-500 mt-0.5">
+                            Real-time bookings, consultation match requests, client messages, and payouts.
+                        </p>
+                    </div>
                 </div>
-            ) : items.length === 0 ? (
-                <Card className="mt-6">
-                    <CardContent className="flex flex-col items-center justify-center py-14">
-                        <Bell className="h-12 w-12 text-gray-400 mb-2" />
-                        <p className="text-gray-600">You're all caught up</p>
-                        <p className="text-sm text-gray-500 mt-1">
-                            New requests and messages will show up here.
+
+                <div className="flex items-center gap-2 self-start sm:self-center">
+                    {unreadCount > 0 && (
+                        <Button
+                            variant="outline"
+                            size="sm"
+                            onClick={markAllAsRead}
+                            className="text-xs font-bold text-gray-800 hover:text-amber-800 hover:bg-amber-50 border-gray-200"
+                        >
+                            <CheckCheck className="w-3.5 h-3.5 mr-1 text-amber-600" />
+                            Mark all read
+                        </Button>
+                    )}
+                    {notifications.length > 0 && (
+                        <Button
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => {
+                                if (window.confirm("Are you sure you want to clear all notifications?")) {
+                                    clearAll();
+                                }
+                            }}
+                            className="text-xs font-medium text-gray-500 hover:text-red-600 hover:bg-red-50"
+                        >
+                            <Trash2 className="w-3.5 h-3.5 mr-1" />
+                            Clear all
+                        </Button>
+                    )}
+                </div>
+            </div>
+
+            {/* Filter & Search */}
+            <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 bg-white p-3 rounded-2xl border border-slate-200/80 shadow-2xs">
+                {/* Tabs */}
+                <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+                    {(
+                        [
+                            { id: "all", label: `All (${combinedNotifications.length})` },
+                            { id: "order", label: "Bookings & Requests" },
+                            { id: "message", label: "Messages" },
+                            { id: "wallet", label: "Payouts" },
+                        ] as const
+                    ).map((tab) => {
+                        const isSelected = selectedTab === tab.id;
+                        return (
+                            <button
+                                key={tab.id}
+                                onClick={() => setSelectedTab(tab.id)}
+                                className={`px-3.5 py-1.5 rounded-full text-xs font-bold transition-all whitespace-nowrap cursor-pointer ${
+                                    isSelected
+                                        ? "bg-gray-950 text-white shadow-xs"
+                                        : "bg-slate-100 text-gray-600 hover:bg-slate-200/80 hover:text-gray-900"
+                                }`}
+                            >
+                                {tab.label}
+                            </button>
+                        );
+                    })}
+                </div>
+
+                {/* Search */}
+                <div className="relative min-w-[220px]">
+                    <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
+                    <input
+                        type="text"
+                        placeholder="Search notifications..."
+                        value={searchQuery}
+                        onChange={(e) => setSearchQuery(e.target.value)}
+                        className="w-full pl-9 pr-3 py-1.5 rounded-xl text-xs bg-slate-50 border border-slate-200 text-gray-900 placeholder-gray-400 focus:outline-hidden focus:ring-1 focus:ring-amber-500 focus:bg-white transition-all"
+                    />
+                </div>
+            </div>
+
+            {/* Notifications Feed */}
+            {loading ? (
+                <div className="flex flex-col items-center justify-center py-24 text-gray-400 gap-2">
+                    <div className="w-7 h-7 border-2 border-amber-500 border-t-transparent rounded-full animate-spin" />
+                    <p className="text-xs font-medium">Loading notifications...</p>
+                </div>
+            ) : filteredNotifications.length === 0 ? (
+                <Card className="rounded-2xl border-dashed border-2 border-slate-200 bg-white">
+                    <CardContent className="flex flex-col items-center justify-center py-20 px-6 text-center">
+                        <div className="w-16 h-16 rounded-2xl bg-amber-50 border border-amber-200 flex items-center justify-center text-amber-600 mb-4 shadow-2xs">
+                            <Bell className="w-8 h-8 opacity-70" />
+                        </div>
+                        <h3 className="font-bold text-gray-900 text-base">You're All Caught Up!</h3>
+                        <p className="text-xs sm:text-sm text-gray-500 mt-1 max-w-sm">
+                            {searchQuery
+                                ? "No notifications match your current search query."
+                                : "You have no unread notifications right now. When clients request services, send messages, or payouts land, you'll see them here."}
                         </p>
                     </CardContent>
                 </Card>
             ) : (
-                <div className="flex flex-col gap-2 mt-4">
-                    {items.map((item) => {
-                        const Icon = item.kind === "request" ? UserPlus : MessageSquare;
-                        const iconWrap =
-                            item.kind === "request" ? "bg-amber-100 text-amber-600" : "bg-blue-100 text-blue-600";
+                <div className="space-y-2.5">
+                    {filteredNotifications.map((notif) => {
+                        const isUnread = !notif.read;
                         return (
-                            <Card
-                                key={item.id}
-                                className="cursor-pointer hover:shadow-md transition-shadow"
-                                onClick={() => navigate(item.link)}
+                            <div
+                                key={notif.id}
+                                onClick={() => handleItemClick(notif)}
+                                className={`group relative flex items-start sm:items-center justify-between gap-4 p-4 sm:p-5 rounded-2xl border transition-all cursor-pointer ${
+                                    isUnread
+                                        ? "bg-amber-50/50 hover:bg-amber-50/80 border-amber-200 shadow-2xs"
+                                        : "bg-white hover:bg-slate-50/90 border-slate-200/80"
+                                }`}
                             >
-                                <CardContent className="flex items-start gap-3 p-4">
-                                    <div className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${iconWrap}`}>
-                                        <Icon className="w-4 h-4" />
+                                <div className="flex items-start gap-3.5 min-w-0">
+                                    <div
+                                        className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 border ${getIconWrap(
+                                            notif.category
+                                        )}`}
+                                    >
+                                        {getIcon(notif.category, notif.type)}
                                     </div>
-                                    <div className="flex-1 min-w-0">
-                                        <div className="flex items-center justify-between gap-2">
-                                            <p className="font-medium text-gray-900 truncate">{item.title}</p>
-                                            {item.time && (
-                                                <span className="text-xs text-gray-400 shrink-0">
-                                                    {formatDistanceToNow(item.time, { addSuffix: true })}
-                                                </span>
+
+                                    <div className="min-w-0">
+                                        <div className="flex items-center gap-2 mb-1">
+                                            <h4
+                                                className={`text-sm truncate ${
+                                                    isUnread ? "font-black text-gray-950" : "font-bold text-gray-800"
+                                                }`}
+                                            >
+                                                {notif.title}
+                                            </h4>
+                                            {isUnread && (
+                                                <span className="w-2 h-2 rounded-full bg-amber-500 shrink-0" />
                                             )}
+                                            <span className="text-[10px] text-gray-400 font-medium whitespace-nowrap">
+                                                · {formatTimestamp(notif.createdAt)}
+                                            </span>
                                         </div>
-                                        <p className="text-sm text-gray-600 truncate mt-0.5">{item.body}</p>
+                                        <p className="text-xs text-gray-600 line-clamp-2 leading-relaxed">
+                                            {notif.body}
+                                        </p>
                                     </div>
-                                </CardContent>
-                            </Card>
+                                </div>
+
+                                <div className="flex items-center gap-2 shrink-0 self-center">
+                                    {isUnread && !notif.id.startsWith("req-") && (
+                                        <button
+                                            type="button"
+                                            onClick={(e) => {
+                                                e.stopPropagation();
+                                                markAsRead(notif.id);
+                                            }}
+                                            className="hidden sm:flex items-center gap-1 text-[11px] font-semibold text-amber-700 hover:text-amber-800 bg-white hover:bg-amber-100/60 border border-amber-200 px-2 py-1 rounded-lg transition-colors"
+                                            title="Mark as read"
+                                        >
+                                            <Check className="w-3 h-3" />
+                                            <span>Read</span>
+                                        </button>
+                                    )}
+
+                                    {!notif.id.startsWith("req-") && (
+                                        <button
+                                            type="button"
+                                            onClick={(e) => {
+                                                e.stopPropagation();
+                                                deleteNotification(notif.id);
+                                            }}
+                                            className="opacity-0 group-hover:opacity-100 p-2 rounded-xl text-gray-400 hover:text-red-500 hover:bg-red-50 transition-all"
+                                            title="Delete"
+                                        >
+                                            <Trash2 className="w-4 h-4" />
+                                        </button>
+                                    )}
+
+                                    <div className="w-8 h-8 rounded-full bg-slate-100 group-hover:bg-amber-100 flex items-center justify-center transition-colors">
+                                        <ChevronRight className="w-4 h-4 text-gray-500 group-hover:text-amber-900" />
+                                    </div>
+                                </div>
+                            </div>
                         );
                     })}
                 </div>
@@ -135,5 +366,3 @@ function NotificationsPage() {
         </div>
     );
 }
-
-export default NotificationsPage;

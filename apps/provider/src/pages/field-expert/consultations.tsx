@@ -17,7 +17,7 @@ import { PackageOpen, User, ChevronRight } from "lucide-react";
 import { BrandLoader } from "@/components/auth/BrandLoader";
 import { MiniSpinner } from "@/components/ui/mini-spinner";
 import { useAuth } from "@/context/auth-context.tsx";
-import { useFieldExpert, updateConsultationStatus } from "@/hooks/use-field-expert.tsx";
+import { useFieldExpert, updateConsultationStatus, acceptConsultationAndConfirm } from "@/hooks/use-field-expert.tsx";
 import type { ConsultationBooking } from "../../../interfaces/interfaces.ts";
 
 // Dedicated "view all" for the field expert's client consultations, so the dashboard
@@ -39,10 +39,27 @@ function AllConsultationsPage() {
         if (!expertId) return;
         try {
             setProcessing((p) => ({ ...p, [booking.id]: true }));
-            await updateConsultationStatus(expertId, booking.id, status);
-            toast.success(status === "accepted" ? "Request accepted" : "Request declined", {
-                description: `${booking.userName}${status === "accepted" ? " will be notified." : "'s request was declined."}`,
-            });
+
+            if (status === "accepted") {
+                // Another expert may have already claimed this same request within
+                // the match window — wait for the backend's claim transaction to
+                // settle before trusting the optimistic write.
+                const outcome = await acceptConsultationAndConfirm(expertId, booking.id);
+                if (outcome === "expired") {
+                    toast.error("Too late — already claimed", {
+                        description: `${booking.userName}'s request was accepted by another expert first.`,
+                    });
+                } else {
+                    toast.success("Request accepted", {
+                        description: `${booking.userName} will be notified.`,
+                    });
+                }
+            } else {
+                await updateConsultationStatus(expertId, booking.id, status);
+                toast.success("Request declined", {
+                    description: `${booking.userName}'s request was declined.`,
+                });
+            }
         } catch (err) {
             console.error("Error updating consultation:", err);
             toast.error("Couldn't update the request. Please try again.");

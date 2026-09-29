@@ -28,6 +28,7 @@ function AdminAddServicePage() {
     const [serviceName, setServiceName] = useState('');
     const [description, setDescription] = useState('');
     const [image, setImage] = useState('');
+    const [consultationRatePerHour, setConsultationRatePerHour] = useState('5000');
     const [subcategories, setSubcategories] = useState([]);
 
     const generateId = (prefix) => {
@@ -142,6 +143,7 @@ function AdminAddServicePage() {
                 serviceName,
                 description,
                 image: image || null,
+                consultationRatePerHour: Number(consultationRatePerHour) || 5000,
                 subcategories: subcategories.map(cat => ({
                     id: cat.id,
                     name: cat.name,
@@ -221,6 +223,20 @@ function AdminAddServicePage() {
                                         placeholder="https://example.com/image.jpg"
                                         type="url"
                                     />
+                                </div>
+
+                                <div>
+                                    <Label>Field Expert Consultation Hourly Rate (₦/hr)</Label>
+                                    <Input
+                                        value={consultationRatePerHour}
+                                        onChange={(e) => setConsultationRatePerHour(e.target.value)}
+                                        placeholder="5000"
+                                        type="number"
+                                        min="0"
+                                    />
+                                    <p className="text-xs text-gray-500 mt-1">
+                                        Base hourly rate charged when clients book expert advisory sessions in this field category.
+                                    </p>
                                 </div>
                             </div>
                         </CardContent>

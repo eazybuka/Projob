@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useMemo } from "react";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
 import { Compass, Radio, Clock, MapPin, AlertCircle } from "lucide-react";
@@ -16,12 +16,14 @@ export interface SearchingRadarMapProps {
         price?: number;
     }>;
     totalAmount?: number;
+    searchType?: "service" | "field_expert";
+    expertiseType?: string;
     onCancel?: () => void;
     className?: string;
 }
 
-// Real providers queried from the database
-interface NearbyProviderCandidate {
+// Genuine providers/experts queried from Firestore (strictly verified, real coordinates only)
+interface GenuineCandidate {
     id: string;
     name: string;
     rating: number;
@@ -29,12 +31,33 @@ interface NearbyProviderCandidate {
     icon: string;
     lat: number;
     lng: number;
-    status: "notifying" | "reviewing" | "ready";
+    distanceKm: number;
+    verified: boolean;
+}
+
+// Haversine formula for genuine spherical distance (km)
+function calculateHaversineDistanceKm(
+    lat1: number,
+    lon1: number,
+    lat2: number,
+    lon2: number
+): number {
+    const R = 6371; // Earth's mean radius in km
+    const dLat = ((lat2 - lat1) * Math.PI) / 180;
+    const dLon = ((lon2 - lon1) * Math.PI) / 180;
+    const a =
+        Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+        Math.cos((lat1 * Math.PI) / 180) *
+        Math.cos((lat2 * Math.PI) / 180) *
+        Math.sin(dLon / 2) *
+        Math.sin(dLon / 2);
+    const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+    return R * c;
 }
 
 // Format provider full names nicely (e.g. "OLUWATAYO DAVID" -> "Oluwatayo David")
 function formatProviderDisplayName(rawName: string): string {
-    if (!rawName) return "Verified Provider";
+    if (!rawName) return "Verified Specialist";
     const trimmed = rawName.trim();
     if (trimmed === trimmed.toUpperCase() && trimmed.length > 2) {
         return trimmed
@@ -59,6 +82,13 @@ const CATEGORY_ICONS: Record<string, string> = {
     tailor: "🧵",
     paint: "🎨",
     tutor: "📚",
+    solar: "☀️",
+    ac: "❄️",
+    carpenter: "🪚",
+    expert: "🎓",
+    legal: "⚖️",
+    finance: "💼",
+    medical: "🩺",
 };
 
 function pickCategoryIcon(category?: string, serviceName?: string): string {
@@ -69,149 +99,344 @@ function pickCategoryIcon(category?: string, serviceName?: string): string {
     return "🛠️";
 }
 
+function matchesServiceOrExpertise(
+    providerData: any,
+    searchType: "service" | "field_expert",
+    requestedServices: SearchingRadarMapProps["services"],
+    targetExpertise?: string
+): boolean {
+    if (searchType === "field_expert") {
+        const queryExp = (targetExpertise || requestedServices?.[0]?.subServiceName || "").toLowerCase().trim();
+        if (!queryExp) return true;
+        const expertCategory = (providerData.category || "").toLowerCase();
+        const expertiseType = (providerData.expertiseType || "").toLowerCase();
+        const expertises: string[] = Array.isArray(providerData.expertise)
+            ? providerData.expertise.map((e: any) => (typeof e === "string" ? e : e?.name || "").toLowerCase())
+            : [];
+        return (
+            expertCategory.includes(queryExp) ||
+            queryExp.includes(expertCategory) ||
+            expertiseType.includes(queryExp) ||
+            queryExp.includes(expertiseType) ||
+            expertises.some((e) => e.includes(queryExp) || queryExp.includes(e))
+        );
+    }
+
+    // For regular services:
+    if (!requestedServices || requestedServices.length === 0) return true;
+    const reqNames = requestedServices
+        .flatMap((s) => [s.subServiceName, s.serviceName, s.subcategoryName])
+        .filter(Boolean)
+        .map((s) => s!.toLowerCase().trim());
+
+    const provCategory = (providerData.category || "").toLowerCase();
+    const provServices = Array.isArray(providerData.services)
+        ? providerData.services.map((s: any) =>
+              (typeof s === "string" ? s : s?.name || s?.subServiceName || s?.serviceName || "").toLowerCase()
+          )
+        : [];
+    const provServicesOffered = Array.isArray(providerData.servicesOffered)
+        ? providerData.servicesOffered.map((s: any) => String(s).toLowerCase())
+        : typeof providerData.servicesOffered === "string"
+        ? [providerData.servicesOffered.toLowerCase()]
+        : [];
+
+    return reqNames.some(
+        (req) =>
+            provCategory.includes(req) ||
+            req.includes(provCategory) ||
+            provServices.some((ps: string) => ps.includes(req) || req.includes(ps)) ||
+            provServicesOffered.some((pso: string) => pso.includes(req) || req.includes(pso))
+    );
+}
+
 export function SearchingRadarMap({
     userLocation,
     userAddress,
     services = [],
     totalAmount = 0,
+    searchType = "service",
+    expertiseType,
     onCancel,
     className = "",
 }: SearchingRadarMapProps) {
     const mapContainerRef = useRef<HTMLDivElement | null>(null);
     const mapInstanceRef = useRef<L.Map | null>(null);
+    const radiusCircleRef = useRef<L.Circle | null>(null);
     const candidateMarkersRef = useRef<L.Marker[]>([]);
 
-    // Real providers state from Firestore
-    const [nearbyProviders, setNearbyProviders] = useState<NearbyProviderCandidate[]>([]);
+    // Progressive radius search state: strictly 10km initially, auto-expanding to 15km
+    const [searchRadiusKm, setSearchRadiusKm] = useState<10 | 15>(10);
+    const [hasExpandedRadius, setHasExpandedRadius] = useState<boolean>(false);
 
-    // Ticker & timer state
-    const [tickerIndex, setTickerIndex] = useState(0);
+    // Genuine candidates fetched from Firestore (no hardcoding, verified only, real coordinates)
+    const [allDiscoveredCandidates, setAllDiscoveredCandidates] = useState<GenuineCandidate[]>([]);
+    const [isSearchingDb, setIsSearchingDb] = useState<boolean>(true);
+
+    // Elapsed timer & dynamic ticker
     const [elapsedSeconds, setElapsedSeconds] = useState(0);
+    const [tickerIndex, setTickerIndex] = useState(0);
     const [isCancelConfirmOpen, setIsCancelConfirmOpen] = useState(false);
 
-    // Default fallback coordinate (Lagos Mainland/Ikeja) if location is not yet ready
+    // Fallback coordinates if user location is resolving
     const centerLat = userLocation?.latitude ?? 6.5244;
     const centerLng = userLocation?.longitude ?? 3.3792;
 
     // ─────────────────────────────────────────────────────────────────────────
-    // 1. Fetch Real Providers from Firestore Database
+    // 1. Fetch Genuine, Verified Candidates from Firestore
     // ─────────────────────────────────────────────────────────────────────────
     useEffect(() => {
         let isMounted = true;
-        const fetchRealProviders = async () => {
+        setIsSearchingDb(true);
+
+        const fetchCandidates = async () => {
             try {
-                // Query real registered providers from Firestore
-                const q = query(
-                    collection(db, "users"),
-                    where("role", "==", "provider"),
-                    limit(10)
-                );
-                const snap = await getDocs(q);
-                const list: NearbyProviderCandidate[] = [];
+                const list: GenuineCandidate[] = [];
 
-                // Spatial radial offsets along surrounding streets around the user's location
-                const radialOffsets = [
-                    { lat: 0.0035, lng: 0.0038 },
-                    { lat: -0.0042, lng: 0.0031 },
-                    { lat: 0.0028, lng: -0.0048 },
-                    { lat: -0.0036, lng: -0.0035 },
-                    { lat: 0.0051, lng: -0.0019 },
-                    { lat: -0.0021, lng: 0.0054 },
-                ];
+                if (searchType === "field_expert") {
+                    // Query field experts
+                    const qUsers = query(
+                        collection(db, "users"),
+                        where("role", "in", ["expert", "provider"]),
+                        limit(50)
+                    );
+                    const qExperts = query(
+                        collection(db, "field-experts"),
+                        limit(50)
+                    );
 
-                let idx = 0;
-                snap.forEach((d) => {
-                    const data = d.data();
-                    const rawFullName = [data.firstName, data.lastName].filter(Boolean).join(" ").trim()
-                        || data.name
-                        || data.fullName
-                        || data.businessName
-                        || data.userName
-                        || "Specialist";
+                    const [snapUsers, snapExperts] = await Promise.all([
+                        getDocs(qUsers).catch(() => null),
+                        getDocs(qExperts).catch(() => null),
+                    ]);
 
-                    const displayName = formatProviderDisplayName(rawFullName);
-                    const rating = typeof data.rating === "number" && data.rating > 0
-                        ? Number(data.rating.toFixed(1))
-                        : 5.0;
+                    const seenIds = new Set<string>();
 
-                    const offset = radialOffsets[idx % radialOffsets.length];
-                    let pLat = centerLat + offset.lat;
-                    let pLng = centerLng + offset.lng;
+                    const processDoc = (docId: string, data: any) => {
+                        if (seenIds.has(docId)) return;
 
-                    // If provider has real coordinates close to user, place near real location
-                    if (data.location?.latitude && data.location?.longitude) {
-                        const dLat = Math.abs(data.location.latitude - centerLat);
-                        const dLng = Math.abs(data.location.longitude - centerLng);
-                        if (dLat < 0.15 && dLng < 0.15) {
-                            pLat = data.location.latitude;
-                            pLng = data.location.longitude;
+                        // Strict verification requirement
+                        const isVerified =
+                            data.verified === true ||
+                            data.isVerified === true ||
+                            data.verificationStatus === "verified";
+                        if (!isVerified) return;
+
+                        // Check offers consultation
+                        if (data.offersConsultation === false) return;
+
+                        // Check expertise match
+                        if (!matchesServiceOrExpertise(data, "field_expert", services, expertiseType)) {
+                            return;
                         }
-                    }
 
-                    const category = data.category || data.expertiseType || data.servicesOffered || "Provider";
-                    const icon = pickCategoryIcon(category, services[0]?.serviceName);
+                        // Real coordinates only - NO radial offsets, NO fake placement
+                        const lat = data.location?.latitude ?? data.coordinates?.latitude;
+                        const lng = data.location?.longitude ?? data.coordinates?.longitude;
+                        if (typeof lat !== "number" || typeof lng !== "number" || isNaN(lat) || isNaN(lng)) {
+                            return;
+                        }
 
-                    list.push({
-                        id: d.id,
-                        name: displayName,
-                        rating,
-                        category,
-                        icon,
-                        lat: pLat,
-                        lng: pLng,
-                        status: "notifying",
+                        const distanceKm = calculateHaversineDistanceKm(centerLat, centerLng, lat, lng);
+                        // Upper bound max 15km
+                        if (distanceKm > 15) return;
+
+                        const rawName =
+                            [data.firstName, data.lastName].filter(Boolean).join(" ").trim() ||
+                            data.name ||
+                            data.fullName ||
+                            data.businessName ||
+                            "Field Expert";
+
+                        const rating =
+                            typeof data.rating === "number" && data.rating > 0
+                                ? Number(data.rating.toFixed(1))
+                                : 5.0;
+
+                        const category = data.category || data.expertiseType || "Field Expert";
+                        const icon = pickCategoryIcon(category, expertiseType);
+
+                        seenIds.add(docId);
+                        list.push({
+                            id: docId,
+                            name: formatProviderDisplayName(rawName),
+                            rating,
+                            category,
+                            icon,
+                            lat,
+                            lng,
+                            distanceKm: Number(distanceKm.toFixed(1)),
+                            verified: true,
+                        });
+                    };
+
+                    snapUsers?.forEach((d) => processDoc(d.id, d.data()));
+                    snapExperts?.forEach((d) => processDoc(d.id, d.data()));
+                } else {
+                    // Regular service providers
+                    const q = query(
+                        collection(db, "users"),
+                        where("role", "==", "provider"),
+                        limit(60)
+                    );
+                    const snap = await getDocs(q);
+
+                    snap.forEach((d) => {
+                        const data = d.data();
+
+                        // Strict verification requirement
+                        const isVerified =
+                            data.verified === true ||
+                            data.isVerified === true ||
+                            data.verificationStatus === "verified";
+                        if (!isVerified) return;
+
+                        // Check service ordered matches provider's offerings
+                        if (!matchesServiceOrExpertise(data, "service", services)) {
+                            return;
+                        }
+
+                        // Real coordinates only - NO fake offsets
+                        const lat = data.location?.latitude ?? data.coordinates?.latitude;
+                        const lng = data.location?.longitude ?? data.coordinates?.longitude;
+                        if (typeof lat !== "number" || typeof lng !== "number" || isNaN(lat) || isNaN(lng)) {
+                            return;
+                        }
+
+                        const distanceKm = calculateHaversineDistanceKm(centerLat, centerLng, lat, lng);
+                        if (distanceKm > 15) return;
+
+                        const rawName =
+                            [data.firstName, data.lastName].filter(Boolean).join(" ").trim() ||
+                            data.name ||
+                            data.fullName ||
+                            data.businessName ||
+                            data.userName ||
+                            "Service Provider";
+
+                        const rating =
+                            typeof data.rating === "number" && data.rating > 0
+                                ? Number(data.rating.toFixed(1))
+                                : 5.0;
+
+                        const category = data.category || data.servicesOffered || "Provider";
+                        const icon = pickCategoryIcon(category, services[0]?.serviceName);
+
+                        list.push({
+                            id: d.id,
+                            name: formatProviderDisplayName(rawName),
+                            rating,
+                            category,
+                            icon,
+                            lat,
+                            lng,
+                            distanceKm: Number(distanceKm.toFixed(1)),
+                            verified: true,
+                        });
                     });
-                    idx++;
-                });
+                }
+
+                // Sort by nearest genuine distance
+                list.sort((a, b) => a.distanceKm - b.distanceKm);
 
                 if (isMounted) {
-                    setNearbyProviders(list);
+                    setAllDiscoveredCandidates(list);
+                    setIsSearchingDb(false);
+
+                    // If no providers found within 10km, automatically expand search to 15km
+                    const countWithin10Km = list.filter((c) => c.distanceKm <= 10).length;
+                    if (countWithin10Km === 0 && list.length > 0) {
+                        setSearchRadiusKm(15);
+                        setHasExpandedRadius(true);
+                    }
                 }
-            } catch (error) {
-                console.warn("SearchingRadarMap: error loading real providers from DB:", error);
+            } catch (err) {
+                console.warn("SearchingRadarMap: error querying verified providers:", err);
+                if (isMounted) setIsSearchingDb(false);
             }
         };
 
-        fetchRealProviders();
-        return () => { isMounted = false; };
-    }, [centerLat, centerLng, services]);
+        fetchCandidates();
+        return () => {
+            isMounted = false;
+        };
+    }, [centerLat, centerLng, services, searchType, expertiseType]);
 
     // ─────────────────────────────────────────────────────────────────────────
-    // 2. Elapsed Timer & Dynamic Status Ticker
+    // 2. Active Candidates Filtered by Current Radius (10km or 15km)
     // ─────────────────────────────────────────────────────────────────────────
-    const tickerMessages = nearbyProviders.length > 0
-        ? [
-            "Locating verified providers near your service address...",
-            `Notifying ${nearbyProviders[0].name} and nearby active specialists...`,
-            `Broadcasting request to ${nearbyProviders.length} verified specialist${nearbyProviders.length === 1 ? "" : "s"}...`,
-            "Waiting for the quickest provider to accept your booking...",
-            `Prioritizing top-rated specialists (★ ${nearbyProviders[0].rating}) in your area...`,
-        ]
-        : [
-            "Locating verified providers near your service address...",
-            "Searching for active specialists in your area...",
-            "Sending dispatch notifications to nearest available providers...",
-            "Waiting for the quickest provider to accept your booking...",
-            "Checking provider availability for the fastest response...",
-        ];
+    const activeCandidates = useMemo(() => {
+        return allDiscoveredCandidates.filter((c) => c.distanceKm <= searchRadiusKm);
+    }, [allDiscoveredCandidates, searchRadiusKm]);
 
+    // Progressive expansion timer: if after 15s we are still at 10km, expand to 15km
+    useEffect(() => {
+        const expansionTimer = setTimeout(() => {
+            if (searchRadiusKm === 10) {
+                setSearchRadiusKm(15);
+                setHasExpandedRadius(true);
+            }
+        }, 15000);
+
+        return () => clearTimeout(expansionTimer);
+    }, [searchRadiusKm]);
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // 3. Elapsed Timer & Dynamic Status Ticker
+    // ─────────────────────────────────────────────────────────────────────────
     useEffect(() => {
         const timer = setInterval(() => {
             setElapsedSeconds((prev) => prev + 1);
         }, 1000);
 
+        return () => clearInterval(timer);
+    }, []);
+
+    const tickerMessages = useMemo(() => {
+        const label = searchType === "field_expert" ? "field expert" : "service provider";
+        const labelPlural = searchType === "field_expert" ? "field experts" : "service providers";
+
+        if (isSearchingDb) {
+            return [
+                `Locating verified ${labelPlural} within ${searchRadiusKm} km...`,
+                "Verifying credentials and live locations...",
+                `Scanning ${searchRadiusKm} km coverage perimeter...`,
+            ];
+        }
+
+        if (activeCandidates.length === 0) {
+            if (searchRadiusKm === 10) {
+                return [
+                    `No verified ${labelPlural} found within 10 km. Expanding to 15 km...`,
+                    "Scanning wider 15 km area for active specialists...",
+                    "Checking availability of verified specialists nearby...",
+                ];
+            }
+            return [
+                `No verified ${label} found within 15 km.`,
+                "Broadcasting request to active specialists in range...",
+                "Waiting for an available specialist to come online...",
+            ];
+        }
+
+        return [
+            `Broadcasting request to ${activeCandidates.length} verified ${activeCandidates.length === 1 ? label : labelPlural} within ${searchRadiusKm} km...`,
+            `Prioritizing closest specialist (${activeCandidates[0].distanceKm} km away)...`,
+            `Waiting for ${activeCandidates[0].name} or nearby specialist to accept...`,
+            "Live dispatch active — fastest available specialist will be assigned...",
+        ];
+    }, [isSearchingDb, activeCandidates, searchRadiusKm, searchType]);
+
+    useEffect(() => {
         const ticker = setInterval(() => {
             setTickerIndex((prev) => (prev + 1) % tickerMessages.length);
-        }, 4500);
+        }, 4000);
 
-        return () => {
-            clearInterval(timer);
-            clearInterval(ticker);
-        };
+        return () => clearInterval(ticker);
     }, [tickerMessages.length]);
 
     // ─────────────────────────────────────────────────────────────────────────
-    // 3. Initialize Leaflet Map with Central Radar Pulse
+    // 4. Initialize Leaflet Map with Central Radar & Search Radius Circle
     // ─────────────────────────────────────────────────────────────────────────
     useEffect(() => {
         if (!mapContainerRef.current || mapInstanceRef.current) return;
@@ -219,12 +444,12 @@ export function SearchingRadarMap({
         try {
             const map = L.map(mapContainerRef.current, {
                 center: [centerLat, centerLng],
-                zoom: 15,
+                zoom: 13,
                 zoomControl: false,
                 attributionControl: false,
             });
 
-            // Carto (Voyager) tiles for a clean, minimal basemap
+            // Clean Carto Voyager basemap
             const cartoKey = (import.meta.env.VITE_CARTO_API_KEY as string | undefined)?.trim();
             L.tileLayer(
                 cartoKey
@@ -237,26 +462,28 @@ export function SearchingRadarMap({
                 }
             ).addTo(map);
 
-            // User Central Pin with Multi-Ring Sonar Radar Pulse
+            // Search Radius Circle on Map (Visualizes 10km / 15km boundary)
+            const circle = L.circle([centerLat, centerLng], {
+                radius: searchRadiusKm * 1000,
+                color: "#f59e0b",
+                fillColor: "#f59e0b",
+                fillOpacity: 0.07,
+                weight: 1.5,
+                dashArray: "6, 6",
+            }).addTo(map);
+            radiusCircleRef.current = circle;
+
+            // User Central Pin with Sonar Radar Pulse
             const userIconHtml = `
-                <div class="relative flex items-center justify-center -translate-x-1/2 -translate-y-1/2" style="width: 220px; height: 220px;">
-                    <!-- Outer Sonar Ripple 1 -->
-                    <div class="absolute w-44 h-44 rounded-full bg-amber-400/20 animate-ping" style="animation-duration: 3.2s; animation-iteration-count: infinite;"></div>
-                    <!-- Outer Sonar Ripple 2 -->
-                    <div class="absolute w-32 h-32 rounded-full bg-amber-500/25 animate-ping" style="animation-duration: 2.4s; animation-delay: 0.8s; animation-iteration-count: infinite;"></div>
-                    <!-- Rotating Conic Radar Sweep Beam -->
-                    <div class="absolute w-48 h-48 rounded-full pointer-events-none animate-spin"
-                         style="animation-duration: 7s; background: conic-gradient(from 0deg, rgba(245, 158, 11, 0.3) 0deg, rgba(245, 158, 11, 0.05) 50deg, transparent 60deg);">
-                    </div>
-                    <!-- Ambient Glow -->
-                    <div class="absolute w-14 h-14 rounded-full bg-amber-400/40 blur-md"></div>
-                    <!-- Core Pin -->
-                    <div class="relative z-10 w-11 h-11 rounded-full bg-gradient-to-tr from-amber-600 via-amber-500 to-yellow-400 border-[3px] border-white shadow-2xl flex items-center justify-center text-white">
+                <div class="relative flex items-center justify-center -translate-x-1/2 -translate-y-1/2" style="width: 180px; height: 180px;">
+                    <div class="absolute w-36 h-36 rounded-full bg-amber-400/20 animate-ping" style="animation-duration: 3s; animation-iteration-count: infinite;"></div>
+                    <div class="absolute w-28 h-28 rounded-full bg-amber-500/25 animate-ping" style="animation-duration: 2.2s; animation-delay: 0.6s; animation-iteration-count: infinite;"></div>
+                    <div class="absolute w-12 h-12 rounded-full bg-amber-400/40 blur-md"></div>
+                    <div class="relative z-10 w-10 h-10 rounded-full bg-gradient-to-tr from-amber-600 via-amber-500 to-yellow-400 border-[3px] border-white shadow-2xl flex items-center justify-center text-white">
                         <svg class="w-5 h-5 fill-current" viewBox="0 0 24 24">
                             <path d="M12 2C8.13 2 5 5.13 5 9c0 5.25 7 13 7 13s7-7.75 7-13c0-3.87-3.13-7-7-7zm0 9.5c-1.38 0-2.5-1.12-2.5-2.5s1.12-2.5 2.5-2.5 2.5 1.12 2.5 2.5-1.12 2.5-2.5 2.5z"/>
                         </svg>
                     </div>
-                    <!-- User Label Badge -->
                     <div class="absolute -bottom-1 whitespace-nowrap bg-slate-900/90 backdrop-blur-md text-white text-[10px] font-bold px-2 py-0.5 rounded-full shadow-md border border-white/20">
                         Your Location
                     </div>
@@ -266,8 +493,8 @@ export function SearchingRadarMap({
             const userMarkerIcon = L.divIcon({
                 className: "custom-radar-center-pin",
                 html: userIconHtml,
-                iconSize: [220, 220],
-                iconAnchor: [110, 110],
+                iconSize: [180, 180],
+                iconAnchor: [90, 90],
             });
 
             L.marker([centerLat, centerLng], {
@@ -289,7 +516,21 @@ export function SearchingRadarMap({
     }, [centerLat, centerLng]);
 
     // ─────────────────────────────────────────────────────────────────────────
-    // 4. Render Real Providers from Database onto the Map
+    // 5. Update Search Radius Circle when Expanding (10km -> 15km)
+    // ─────────────────────────────────────────────────────────────────────────
+    useEffect(() => {
+        if (radiusCircleRef.current) {
+            radiusCircleRef.current.setRadius(searchRadiusKm * 1000);
+        }
+        if (mapInstanceRef.current) {
+            // Adjust map view to encompass the active search perimeter
+            const targetZoom = searchRadiusKm === 10 ? 12 : 11;
+            mapInstanceRef.current.flyTo([centerLat, centerLng], targetZoom, { duration: 1.2 });
+        }
+    }, [searchRadiusKm, centerLat, centerLng]);
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // 6. Render Verified Provider/Expert Markers on Real Coordinates
     // ─────────────────────────────────────────────────────────────────────────
     useEffect(() => {
         const map = mapInstanceRef.current;
@@ -299,24 +540,25 @@ export function SearchingRadarMap({
         candidateMarkersRef.current.forEach((m) => m.remove());
         candidateMarkersRef.current = [];
 
-        // Render each real provider from Firestore
-        candidateMarkersRef.current = nearbyProviders.map((prov) => {
+        // Render each genuine candidate
+        candidateMarkersRef.current = activeCandidates.map((prov) => {
             const provHtml = `
                 <div class="relative flex items-center justify-center -translate-x-1/2 -translate-y-1/2 group cursor-pointer" style="width: 50px; height: 50px;">
-                    <!-- Ping Beacon Ring -->
-                    <span class="absolute w-9 h-9 rounded-full bg-blue-500/30 animate-pulse"></span>
-                    <!-- Provider Avatar / Tool Badge -->
+                    <!-- Pulse Beacon Ring -->
+                    <span class="absolute w-9 h-9 rounded-full bg-blue-500/25 animate-pulse"></span>
+                    <!-- Provider Avatar Badge -->
                     <div class="relative z-10 w-9 h-9 rounded-full bg-white border-2 border-amber-500 shadow-xl flex items-center justify-center text-sm transform transition-transform group-hover:scale-110">
                         <span>${prov.icon}</span>
                     </div>
-                    <!-- Micro Status Beacon -->
-                    <span class="absolute top-1 right-1 w-2.5 h-2.5 rounded-full bg-emerald-500 border-2 border-white"></span>
-                    <!-- Floating Identity Pill with Real Name from DB -->
+                    <!-- Verified Status Beacon -->
+                    <span class="absolute top-1 right-1 w-2.5 h-2.5 rounded-full bg-emerald-500 border-2 border-white shadow-xs"></span>
+                    <!-- Floating Identity Pill -->
                     <div class="absolute -top-5 whitespace-nowrap bg-white/95 backdrop-blur-sm text-slate-800 text-[9px] font-bold px-1.5 py-0.5 rounded-md shadow border border-slate-200/80 flex items-center gap-1">
                         <span class="text-amber-500">★</span>
                         <span>${prov.rating}</span>
                         <span class="text-slate-400">•</span>
                         <span>${prov.name}</span>
+                        <span class="text-amber-600 font-semibold">(${prov.distanceKm}km)</span>
                     </div>
                 </div>
             `;
@@ -333,48 +575,55 @@ export function SearchingRadarMap({
                 zIndexOffset: 300,
             }).addTo(map);
 
-            marker.bindTooltip(`Verified Specialist: ${prov.name} (★ ${prov.rating})`, {
-                direction: "top",
-                offset: [0, -18],
-            });
+            marker.bindTooltip(
+                `<b>${prov.name}</b><br/>Verified Specialist • ★ ${prov.rating}<br/>${prov.distanceKm} km from you`,
+                { direction: "top", offset: [0, -18] }
+            );
 
             return marker;
         });
-    }, [nearbyProviders]);
+    }, [activeCandidates]);
 
-    // Recenter camera on the user's location
     const handleRecenter = () => {
         if (!mapInstanceRef.current) return;
-        mapInstanceRef.current.flyTo([centerLat, centerLng], 15, { duration: 1 });
+        const targetZoom = searchRadiusKm === 10 ? 12 : 11;
+        mapInstanceRef.current.flyTo([centerLat, centerLng], targetZoom, { duration: 0.8 });
     };
 
-    // Format seconds into MM:SS
     const formatTime = (secs: number) => {
         const m = Math.floor(secs / 60);
         const s = secs % 60;
         return `${m.toString().padStart(2, "0")}:${s.toString().padStart(2, "0")}`;
     };
 
-    const mainServiceName = services[0]?.subServiceName || services[0]?.serviceName || "Requested Service";
+    const mainServiceName =
+        services[0]?.subServiceName ||
+        services[0]?.serviceName ||
+        (searchType === "field_expert" ? "Expert Consultation" : "Requested Service");
     const servicesCount = services.length;
 
     return (
         <div className={`relative w-full rounded-2xl overflow-hidden border border-slate-200/90 shadow-xl bg-slate-900 ${className}`}>
-            {/* ── Top Floating Radar Search HUD (Bolt / inDrive style) ──────── */}
-            <div className="absolute top-3 left-3 right-3 z-[1000] pointer-events-none flex items-center justify-between gap-2">
-                {/* Status Pill */}
-                <div className="pointer-events-auto bg-slate-950/85 backdrop-blur-md px-3.5 py-2 rounded-xl shadow-lg border border-white/15 text-white flex items-center gap-2.5">
+            {/* ── Top Floating Radar Search HUD ───────────────────────────── */}
+            <div className="absolute top-3 left-3 right-3 z-[1000] pointer-events-none flex items-center justify-between gap-2 flex-wrap">
+                {/* Search Radius Pill (10km -> 15km) */}
+                <div className="pointer-events-auto bg-slate-950/85 backdrop-blur-md px-3 py-1.5 rounded-xl shadow-lg border border-white/15 text-white flex items-center gap-2 text-xs">
                     <span className="relative flex h-2.5 w-2.5">
                         <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
                         <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-emerald-500"></span>
                     </span>
-                    <span className="text-xs font-bold tracking-wider uppercase text-emerald-400">
-                        Live Radar Search
+                    <span className="font-bold text-emerald-400">
+                        Radius: {searchRadiusKm} km
                     </span>
+                    {hasExpandedRadius && (
+                        <span className="text-[10px] text-amber-300 font-medium px-1.5 py-0.5 rounded bg-amber-500/20 border border-amber-500/30">
+                            Auto-Extended
+                        </span>
+                    )}
                 </div>
 
                 {/* Live Timer Pill */}
-                <div className="pointer-events-auto bg-slate-950/85 backdrop-blur-md px-3 py-2 rounded-xl shadow-lg border border-white/15 text-white flex items-center gap-2 font-mono text-xs">
+                <div className="pointer-events-auto bg-slate-950/85 backdrop-blur-md px-3 py-1.5 rounded-xl shadow-lg border border-white/15 text-white flex items-center gap-2 font-mono text-xs">
                     <Clock className="w-3.5 h-3.5 text-amber-400" />
                     <span>{formatTime(elapsedSeconds)}</span>
                 </div>
@@ -387,8 +636,8 @@ export function SearchingRadarMap({
                 style={{ outline: "none" }}
             />
 
-            {/* ── Recenter Camera Button (Floating above sheet) ────────────── */}
-            <div className="absolute right-3 bottom-[180px] sm:bottom-[170px] z-[1000] pointer-events-none">
+            {/* ── Recenter Camera Button ──────────────────────────────────── */}
+            <div className="absolute right-3 bottom-[185px] sm:bottom-[175px] z-[1000] pointer-events-none">
                 <button
                     type="button"
                     onClick={handleRecenter}
@@ -399,7 +648,7 @@ export function SearchingRadarMap({
                 </button>
             </div>
 
-            {/* ── Bottom inDrive/Bolt Style Search Drawer ─────────────────── */}
+            {/* ── Bottom Search Status Drawer ─────────────────────────────── */}
             <div className="relative z-10 bg-white border-t border-slate-200/90 px-4 py-4 sm:px-6 sm:py-5 shadow-2xl">
                 {/* Animated gradient scan line */}
                 <div className="absolute top-0 left-0 right-0 h-1 overflow-hidden bg-slate-100">
@@ -415,7 +664,9 @@ export function SearchingRadarMap({
                             </div>
                             <div>
                                 <h2 className="text-lg sm:text-xl font-extrabold text-slate-900 tracking-tight">
-                                    Finding your provider…
+                                    {searchType === "field_expert"
+                                        ? "Locating Field Expert…"
+                                        : "Locating Service Provider…"}
                                 </h2>
                                 <p className="text-xs text-slate-500 font-medium transition-all duration-300 min-h-[18px]">
                                     {tickerMessages[tickerIndex]}
@@ -442,7 +693,7 @@ export function SearchingRadarMap({
                         <div className="flex items-center gap-2 bg-slate-50 border border-slate-200/70 rounded-xl px-3 py-2 text-xs text-slate-700">
                             <MapPin className="w-4 h-4 text-amber-600 shrink-0" />
                             <span className="truncate font-medium">
-                                {userAddress || "Current Pinned Location"}
+                                {userAddress || "Pinned Location"}
                             </span>
                         </div>
 
@@ -472,7 +723,7 @@ export function SearchingRadarMap({
                             <div>
                                 <h3 className="font-bold text-slate-900 text-sm">Cancel this search?</h3>
                                 <p className="text-xs text-slate-500 mt-1">
-                                    Providers in your area are currently reviewing your request. Are you sure you want to stop searching?
+                                    Specialists in your area are currently reviewing your request. Are you sure you want to stop searching?
                                 </p>
                             </div>
                         </div>

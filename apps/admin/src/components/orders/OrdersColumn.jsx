@@ -43,20 +43,30 @@ export const orderColumns = [
     },
     {
         accessorKey: "service",
-        header: "Service",
+        header: "Service / Consultation",
         cell: ({ row }) => {
+            const isConsultation = row.original.orderType === "consultation";
             const serviceName =
+                row.original.consultationName ||
+                row.original.expertiseType ||
                 row.original.service?.subServiceName ||
                 row.original.service?.serviceName ||
                 (typeof row.original.services === "object" && row.original.services !== null
                     ? Object.values(row.original.services)?.[0]?.name
                     : null) ||
                 row.original.name ||
-                "Service Booking";
+                "Booking";
 
             return (
-                <div className="font-medium text-sm text-text_1 max-w-[200px] truncate" title={serviceName}>
-                    {serviceName}
+                <div className="flex items-center gap-1.5 max-w-[220px]">
+                    {isConsultation && (
+                        <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200 shrink-0">
+                            Expert
+                        </span>
+                    )}
+                    <div className="font-medium text-sm text-text_1 truncate" title={serviceName}>
+                        {serviceName}
+                    </div>
                 </div>
             );
         },
@@ -72,10 +82,10 @@ export const orderColumns = [
     },
     {
         accessorKey: "providerName",
-        header: "Provider",
+        header: "Provider / Expert",
         cell: ({ row }) => (
             <div className="text-sm text-text_4">
-                {row.original.providerName || (
+                {row.original.providerName || row.original.expertName || (
                     <span className="text-xs text-gray-400 italic">Unassigned</span>
                 )}
             </div>

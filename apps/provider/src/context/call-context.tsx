@@ -1,12 +1,15 @@
 import React, { createContext, useContext, useEffect, useState, useRef, useCallback } from "react";
-import { collection, query, where, onSnapshot } from "firebase/firestore";
+import { collection, query, where, onSnapshot, doc, updateDoc } from "firebase/firestore";
+import { useNavigate } from "react-router-dom";
 import { db } from "@/config/firebase";
 import { useAuth } from "@/context/auth-context";
 import { ringtoneManager } from "@/lib/audio-ringtone";
 import { ServiceCallScreen, type CallPeer } from "@/components/call/service-call-screen";
+import { IncomingConsultationModal, type IncomingConsultationInfo } from "@/components/call/incoming-consultation-modal";
 
 interface ActiveCallData {
     orderId: string;
+    callType?: "service" | "consultation";
     callerId: string;
     callerName: string;
     callerPhoto?: string;
@@ -15,6 +18,7 @@ interface ActiveCallData {
     receiverId: string;
     receiverName: string;
     receiverPhone?: string;
+    mode?: "audio" | "video";
     status: "ringing" | "connected" | "ended";
 }
 
@@ -28,10 +32,12 @@ const CallContext = createContext<CallContextType | undefined>(undefined);
 
 export function CallProvider({ children }: { children: React.ReactNode }) {
     const { user } = useAuth();
+    const navigate = useNavigate();
     const [callActive, setCallActive] = useState(false);
     const [isInitiator, setIsInitiator] = useState(false);
     const [activeOrderId, setActiveOrderId] = useState<string>("");
     const [activePeer, setActivePeer] = useState<CallPeer | null>(null);
+    const [incomingConsultation, setIncomingConsultation] = useState<IncomingConsultationInfo | null>(null);
 
     const isInitiatorRef = useRef(false);
     const activeOrderIdRef = useRef<string>("");
@@ -57,6 +63,26 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
                 if (ringingOrConnectedDoc) {
                     const data = ringingOrConnectedDoc.data() as ActiveCallData;
 
+                    // If this is a consultation call
+                    if (data.callType === "consultation") {
+                        const isOnCallPage = typeof window !== "undefined" && window.location.pathname.includes("consultation-call");
+                        if (data.status === "ringing" && data.callerId !== user.uid && !isOnCallPage) {
+                            setIncomingConsultation({
+                                orderId: data.orderId,
+                                callerId: data.callerId,
+                                callerName: data.callerName || "Client",
+                                callerPhoto: data.callerPhoto,
+                                callerRole: data.callerRole,
+                                mode: data.mode === "audio" ? "audio" : "video",
+                            });
+                            ringtoneManager.playIncomingRingtone();
+                        } else if (data.status === "connected" || data.status === "ended" || isOnCallPage) {
+                            ringtoneManager.stopAll();
+                            setIncomingConsultation(null);
+                        }
+                        return;
+                    }
+
                     // If this exact tab already initiated this call, do not overwrite initiator state
                     if (isInitiatorRef.current && activeOrderIdRef.current === data.orderId) {
                         return;
@@ -77,13 +103,19 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
                         });
                         setCallActive(true);
                     }
-                } else if (!isInitiatorRef.current && callActive) {
-                    // Document was deleted or status changed to ended by caller
-                    ringtoneManager.stopAll();
-                    setCallActive(false);
-                    activeOrderIdRef.current = "";
-                    setActiveOrderId("");
-                    setActivePeer(null);
+                } else {
+                    if (incomingConsultation) {
+                        ringtoneManager.stopAll();
+                        setIncomingConsultation(null);
+                    }
+                    if (!isInitiatorRef.current && callActive) {
+                        // Document was deleted or status changed to ended by caller
+                        ringtoneManager.stopAll();
+                        setCallActive(false);
+                        activeOrderIdRef.current = "";
+                        setActiveOrderId("");
+                        setActivePeer(null);
+                    }
                 }
             },
             (err) => {
@@ -92,7 +124,7 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
         );
 
         return () => unsub();
-    }, [user?.uid, callActive]);
+    }, [user?.uid, callActive, incomingConsultation]);
 
     // 2. Start call initiator trigger
     const startCall = useCallback(
@@ -117,6 +149,23 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
         setCallActive(false);
     }, []);
 
+    const handleAcceptConsultation = useCallback(() => {
+        ringtoneManager.stopAll();
+        if (!incomingConsultation) return;
+        const { orderId, mode } = incomingConsultation;
+        updateDoc(doc(db, "activeCalls", orderId), { status: "connected" }).catch(() => {});
+        setIncomingConsultation(null);
+        navigate(`/bookings/consultation-call?orderId=${orderId}&mode=${mode}`);
+    }, [incomingConsultation, navigate]);
+
+    const handleDeclineConsultation = useCallback(() => {
+        ringtoneManager.stopAll();
+        if (!incomingConsultation) return;
+        const { orderId } = incomingConsultation;
+        updateDoc(doc(db, "activeCalls", orderId), { status: "ended" }).catch(() => {});
+        setIncomingConsultation(null);
+    }, [incomingConsultation]);
+
     const currentUserData = {
         uid: user?.uid || "provider",
         displayName: user?.displayName || "Specialist",
@@ -132,6 +181,14 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
             }}
         >
             {children}
+
+            {incomingConsultation && (
+                <IncomingConsultationModal
+                    call={incomingConsultation}
+                    onAccept={handleAcceptConsultation}
+                    onDecline={handleDeclineConsultation}
+                />
+            )}
 
             {callActive && activeOrderId && activePeer && (
                 <ServiceCallScreen

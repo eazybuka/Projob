@@ -18,7 +18,15 @@ import { Badge } from "@/components/ui/badge.tsx";
 import { BrandLoader } from "@/components/auth/BrandLoader";
 import { MiniSpinner } from "@/components/ui/mini-spinner";
 import { useAuth } from "@/context/auth-context.tsx";
-import { gradeStudentExam, getProviderEnrollments } from "@/services/courseService";
+import { gradeStudentExam, getProviderEnrollments, submitCourseDisputeRebuttal } from "@/services/courseService";
+import {
+    Dialog,
+    DialogContent,
+    DialogHeader,
+    DialogTitle,
+    DialogDescription,
+    DialogFooter
+} from "@/components/ui/dialog.tsx";
 import { doc, getDoc } from "firebase/firestore";
 import { db } from "@/config/firebase.ts";
 import type { CourseEnrollment, CourseDocument, CourseExamQuestion } from "@easybuka/shared";
@@ -31,7 +39,8 @@ import {
     ArrowLeft,
     Clock,
     Users,
-    Search
+    Search,
+    ShieldAlert
 } from "lucide-react";
 import { toast } from "sonner";
 
@@ -52,13 +61,45 @@ function GradeCandidatePage() {
 
     // Gradebook List State (when no candidate is active or viewing all)
     const [allEnrollments, setAllEnrollments] = useState<CourseEnrollment[]>([]);
-    const [filterTab, setFilterTab] = useState<"needs_review" | "all" | "passed">("needs_review");
+    const [filterTab, setFilterTab] = useState<"needs_review" | "disputed" | "all" | "passed">("needs_review");
     const [searchQuery, setSearchQuery] = useState("");
 
     const [loading, setLoading] = useState(true);
     const [score, setScore] = useState<string>("85");
     const [feedback, setFeedback] = useState("");
     const [isSubmitting, setIsSubmitting] = useState(false);
+
+    // Rebuttal state
+    const [isRebuttalModalOpen, setIsRebuttalModalOpen] = useState(false);
+    const [rebuttalText, setRebuttalText] = useState("");
+    const [isSubmittingRebuttal, setIsSubmittingRebuttal] = useState(false);
+
+    const handleSubmitRebuttal = async () => {
+        const targetId = activeEnrollmentId || enrollment?.id;
+        if (!targetId || !rebuttalText.trim()) {
+            toast.error("Please enter your rebuttal explanation");
+            return;
+        }
+        try {
+            setIsSubmittingRebuttal(true);
+            await submitCourseDisputeRebuttal(targetId, rebuttalText.trim());
+            toast.success("Instructor statement submitted to dispute review dossier!");
+            setEnrollment((prev) =>
+                prev
+                    ? {
+                          ...prev,
+                          providerRebuttal: rebuttalText.trim(),
+                          providerRebuttalAt: new Date()
+                      }
+                    : prev
+            );
+            setIsRebuttalModalOpen(false);
+        } catch (err: any) {
+            toast.error(err?.message || "Failed to submit rebuttal");
+        } finally {
+            setIsSubmittingRebuttal(false);
+        }
+    };
 
     useEffect(() => {
         if (!providerId) return;
@@ -188,6 +229,7 @@ function GradeCandidatePage() {
             (e.examAttempts?.length > 0 && !e.passed);
 
         if (filterTab === "needs_review") return isNeedsReview;
+        if (filterTab === "disputed") return e.disputeStatus === "open";
         if (filterTab === "passed") return e.passed;
         return true;
     });
@@ -198,6 +240,7 @@ function GradeCandidatePage() {
             e.examSchedule?.status === "needs_review" ||
             (e.examAttempts?.length > 0 && !e.passed)
     ).length;
+    const disputedCount = allEnrollments.filter((e) => e.disputeStatus === "open").length;
     const passedCount = allEnrollments.filter((e) => e.passed).length;
 
     return (
@@ -287,6 +330,63 @@ function GradeCandidatePage() {
                             </div>
                         </div>
                     </Card>
+
+                    {/* Active Exam Dispute Alert Card */}
+                    {enrollment?.disputeStatus === "open" && (
+                        <Card className="p-5 rounded-2xl border border-rose-200 bg-rose-50/50 space-y-3">
+                            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                                <div className="flex items-center gap-2">
+                                    <ShieldAlert className="w-5 h-5 text-rose-600 shrink-0" />
+                                    <h3 className="font-bold text-sm text-rose-950">
+                                        Exam Grade Disputed by Candidate
+                                    </h3>
+                                </div>
+                                <span className="text-[11px] font-semibold text-rose-800 bg-rose-100 px-2.5 py-0.5 rounded-full self-start sm:self-auto">
+                                    Under Admin Review
+                                </span>
+                            </div>
+
+                            <div className="p-3 bg-white rounded-xl border border-rose-100 text-xs space-y-1">
+                                <div className="flex items-center justify-between text-[11px] font-semibold text-gray-700">
+                                    <span>Candidate&apos;s Claim ({enrollment.disputeCategory || "Dispute"}):</span>
+                                    {enrollment.disputedQuestionIds && enrollment.disputedQuestionIds.length > 0 && (
+                                        <span className="text-rose-700">
+                                            Questions: {enrollment.disputedQuestionIds.join(", ")}
+                                        </span>
+                                    )}
+                                </div>
+                                <p className="text-gray-900 italic">
+                                    &quot;{enrollment.disputeReason || "No explanation provided"}&quot;
+                                </p>
+                            </div>
+
+                            {/* Provider Rebuttal Display or Prompt */}
+                            <div className="pt-1 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                                {enrollment.providerRebuttal ? (
+                                    <div className="text-xs text-blue-950 flex-1">
+                                        <span className="font-bold text-blue-900">Your Submitted Statement: </span>
+                                        <span className="text-gray-800">{enrollment.providerRebuttal}</span>
+                                    </div>
+                                ) : (
+                                    <p className="text-xs text-gray-600">
+                                        The admin is inspecting your marking scheme to resolve this dispute. You can submit an instructor explanation to support your evaluation.
+                                    </p>
+                                )}
+
+                                <Button
+                                    size="sm"
+                                    variant="outline"
+                                    onClick={() => {
+                                        setRebuttalText(enrollment.providerRebuttal || "");
+                                        setIsRebuttalModalOpen(true);
+                                    }}
+                                    className="border-rose-300 text-rose-900 hover:bg-rose-100 shrink-0 text-xs font-bold"
+                                >
+                                    {enrollment.providerRebuttal ? "Edit Rebuttal" : "Submit Rebuttal / Clarification"}
+                                </Button>
+                            </div>
+                        </Card>
+                    )}
 
                     {/* Question by Question Review */}
                     <div className="space-y-4">
@@ -502,6 +602,17 @@ function GradeCandidatePage() {
                             </button>
                             <button
                                 type="button"
+                                onClick={() => setFilterTab("disputed")}
+                                className={`px-4 py-2 rounded-lg text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
+                                    filterTab === "disputed"
+                                        ? "bg-rose-600 text-white shadow-sm"
+                                        : "text-rose-700 hover:text-rose-900"
+                                }`}
+                            >
+                                Disputed ({disputedCount})
+                            </button>
+                            <button
+                                type="button"
                                 onClick={() => setFilterTab("passed")}
                                 className={`px-4 py-2 rounded-lg text-xs font-bold transition-all cursor-pointer ${
                                     filterTab === "passed"
@@ -582,7 +693,12 @@ function GradeCandidatePage() {
 
                                             <div className="flex items-center gap-3 w-full sm:w-auto justify-between sm:justify-end">
                                                 <div>
-                                                    {enr.passed ? (
+                                                    {enr.disputeStatus === "open" ? (
+                                                        <Badge className="bg-rose-100 text-rose-800 font-bold text-xs border border-rose-300 flex items-center gap-1">
+                                                            <ShieldAlert className="w-3 h-3 text-rose-600" />
+                                                            Grade Disputed
+                                                        </Badge>
+                                                    ) : enr.passed ? (
                                                         <Badge className="bg-emerald-100 text-emerald-800 font-bold text-xs">
                                                             Passed ({enr.finalGradePercentage}%)
                                                         </Badge>
@@ -600,13 +716,19 @@ function GradeCandidatePage() {
                                                 <Button
                                                     size="sm"
                                                     className={`text-xs font-bold px-4 py-2 rounded-xl shadow-sm ${
-                                                        needsReview
+                                                        enr.disputeStatus === "open"
+                                                            ? "bg-rose-600 text-white hover:bg-rose-700"
+                                                            : needsReview
                                                             ? "bg-[#FFDB58] text-gray-950 hover:bg-yellow-400"
                                                             : "bg-slate-900 text-white hover:bg-slate-800"
                                                     }`}
                                                     onClick={() => handleSelectCandidate(enr)}
                                                 >
-                                                    {needsReview ? "Grade Exam →" : "View Record"}
+                                                    {enr.disputeStatus === "open"
+                                                        ? "View Dispute & Rebuttal →"
+                                                        : needsReview
+                                                        ? "Grade Exam →"
+                                                        : "View Record"}
                                                 </Button>
                                             </div>
                                         </div>
@@ -617,6 +739,59 @@ function GradeCandidatePage() {
                     )}
                 </div>
             )}
+
+            {/* Instructor Dispute Rebuttal Modal */}
+            <Dialog open={isRebuttalModalOpen} onOpenChange={setIsRebuttalModalOpen}>
+                <DialogContent className="max-w-lg w-full bg-white rounded-2xl p-6">
+                    <DialogHeader className="text-left space-y-1.5">
+                        <DialogTitle className="text-lg font-bold text-gray-900">
+                            Instructor Clarification / Rebuttal
+                        </DialogTitle>
+                        <DialogDescription className="text-xs text-gray-500">
+                            Provide your academic evaluation rationale to the admin reviewing this dispute.
+                        </DialogDescription>
+                    </DialogHeader>
+
+                    <div className="space-y-3 pt-2">
+                        <div className="p-3 bg-rose-50 rounded-xl border border-rose-100 text-xs space-y-1">
+                            <span className="font-bold text-rose-900">Student Claim: </span>
+                            <p className="text-rose-800 italic">&quot;{enrollment?.disputeReason}&quot;</p>
+                        </div>
+
+                        <div className="space-y-1.5">
+                            <Label className="text-xs font-bold text-gray-800">
+                                Instructor Evaluation Rationale & Rubric Notes
+                            </Label>
+                            <Textarea
+                                rows={4}
+                                value={rebuttalText}
+                                onChange={(e) => setRebuttalText(e.target.value)}
+                                placeholder="Explain why the candidate's answer was marked down, referring to specific question rubrics or course concepts..."
+                                className="text-xs"
+                            />
+                        </div>
+                    </div>
+
+                    <DialogFooter className="flex flex-col sm:flex-row gap-2 pt-3">
+                        <Button
+                            type="button"
+                            variant="outline"
+                            onClick={() => setIsRebuttalModalOpen(false)}
+                            disabled={isSubmittingRebuttal}
+                        >
+                            Cancel
+                        </Button>
+                        <Button
+                            type="button"
+                            className="bg-rose-600 text-white font-bold hover:bg-rose-700"
+                            onClick={handleSubmitRebuttal}
+                            disabled={isSubmittingRebuttal}
+                        >
+                            {isSubmittingRebuttal ? "Submitting..." : "Submit to Review Dossier"}
+                        </Button>
+                    </DialogFooter>
+                </DialogContent>
+            </Dialog>
         </div>
     );
 }

@@ -7,6 +7,12 @@ export interface CourseInVideoQuestion {
     explanation: string;
 }
 
+// Shape stored in the public `courses/{id}` document: same answer-key
+// stripping as CourseExamQuestionPublic — a student must ask the
+// checkInVideoAnswer Cloud Function whether their pick was correct instead
+// of reading it off the course doc.
+export type CourseInVideoQuestionPublic = Omit<CourseInVideoQuestion, "correctOptionIndex">;
+
 export interface CourseLesson {
     id: string;
     title: string;
@@ -32,6 +38,27 @@ export interface CourseExamQuestion {
     correctOptionIndex?: number;
     points: number;
     explanation?: string;
+}
+
+// Shape stored in the public `courses/{id}` document: the answer key
+// (`correctOptionIndex`) is stripped out and kept only in the
+// provider/admin-only `courseAnswerKeys/{courseId}` collection, so a student
+// can never read the final exam's correct answers off the public course doc.
+export type CourseExamQuestionPublic = Omit<CourseExamQuestion, "correctOptionIndex">;
+
+export interface CourseAnswerKeyEntry {
+    id: string;
+    correctOptionIndex: number;
+}
+
+export interface CourseAnswerKeyDocument {
+    providerId: string;
+    courseId: string;
+    questions: CourseAnswerKeyEntry[];
+    // In-video checkpoint answer keys, keyed by CourseInVideoQuestion.id
+    // (separate from the final-exam `questions` above).
+    inVideoQuestions?: CourseAnswerKeyEntry[];
+    updatedAt?: any;
 }
 
 export interface CourseExamConfig {
@@ -72,7 +99,20 @@ export interface CourseDocument {
     enrolledCount: number;
     rating: number;
     ratingCount: number;
-    status: "published" | "draft";
+
+    // "pendingReview" is the only status a provider's client can set on
+    // create (enforced in firestore.rules); every other transition happens
+    // via an admin-gated Cloud Function.
+    status: "pendingReview" | "published" | "rejected" | "unpublished" | "draft";
+    approvedBy?: string;
+    approvedAt?: any;
+    rejectedBy?: string;
+    rejectedAt?: any;
+    rejectionReason?: string;
+    unpublishedBy?: string;
+    unpublishedAt?: any;
+    unpublishReason?: string;
+
     createdAt?: any;
     updatedAt?: any;
 }
@@ -136,6 +176,40 @@ export interface CourseEnrollment {
     passed: boolean;
     certificateId?: string;
     certificateIssuedAt?: any;
+
+    // Set by flagExamGradeDispute / resolved by resolveExamGradeDispute
+    // (admin-gated Cloud Functions — see functions/src/index.ts).
+    disputeStatus?: "open" | "resolved";
+    disputeCategory?: "grading_error" | "answer_key_error" | "technical_issue" | "ambiguous_question" | "other";
+    disputeReason?: string;
+    disputedQuestionIds?: string[];
+    disputedAt?: any;
+    providerRebuttal?: string;
+    providerRebuttalAt?: any;
+    disputeResolution?: {
+        resolvedBy: string;
+        resolvedAt?: any;
+        adminNotes?: string;
+        resolution?: "uphold" | "override" | "grant_retake";
+        overrode?: boolean;
+        grantedRetake?: boolean;
+        overrideScore?: number;
+    };
+    additionalMaxAttempts?: number;
+
+    // Audit trail of every gradeStudentCourseExam call (including re-grades),
+    // so a provider/admin overwriting a score always leaves a record of the
+    // prior value and who made the change.
+    gradeHistory?: Array<{
+        finalScorePercentage: number;
+        passed: boolean;
+        feedback?: string;
+        gradedBy: string;
+        gradedAt?: any;
+        previousScore?: number;
+        previousPassed?: boolean;
+    }>;
+
     createdAt?: any;
     updatedAt?: any;
 }
@@ -154,4 +228,7 @@ export interface CertificateDocument {
     enrollmentId: string;
     verificationUrl: string;
     isValid: boolean;
+    revokedBy?: string;
+    revokedAt?: any;
+    revokeReason?: string;
 }

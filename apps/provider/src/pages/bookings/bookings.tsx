@@ -23,13 +23,38 @@ export interface Order {
     // Consultation display fields used by the details/chat header.
     consultationName?: string;
     mode?: string;
+    sessionType?: "online" | "physical";
+    // Online-consultation review/auto-completion time gate (preferred start + booked hours).
+    sessionEndsAt?: Timestamp;
     // Physical-consultation meetup address, set at booking time (client-entered).
     address?: string;
     orderType: "service" | "consultation" | "course";
-    orderStatus: "upcoming" | "confirmed" | "provider_en_route" | "service_started" | "completed" | "approved" | "disputed";
+    orderStatus: "upcoming" | "confirmed" | "provider_en_route" | "provider_arrived" | "service_started" | "completed" | "approved" | "disputed" | "refunded" | "cancelled_client_no_show" | "cancelled_provider_no_show" | "cancelled_by_client" | "cancelled";
+    providerArrivedAt?: Timestamp;
+    providerLate?: boolean;
+    providerLateMinutes?: number;
+    providerLateFineApplied?: boolean;
+    providerLateFineAmount?: number;
+    clientLate?: boolean;
+    clientLateMinutes?: number;
+    clientLateFee?: number;
     paymentStatus: "paid" | "unpaid";
     // Set by the client via updateOrderStatus when they report a problem.
     disputeReason?: string;
+    disputedAt?: Timestamp;
+    // Set by submitDisputeRebuttal (provider-only) once they respond to a dispute.
+    disputeRebuttal?: {
+        text: string;
+        evidenceUrls: string[];
+        submittedAt?: Timestamp;
+    };
+    // Set by resolveOrderDispute (admin-only) once a disputed order is resolved.
+    disputeResolution?: {
+        resolution: "release_to_provider" | "refund_customer";
+        adminNotes?: string;
+        resolvedBy?: string;
+        resolvedAt?: Timestamp;
+    };
     // Set by the auto-approve scheduler when the client never acted in the window.
     autoApproved?: boolean;
     statusHistory?: Record<string, Timestamp>;
@@ -73,8 +98,14 @@ export interface Order {
     userLocation?: { lat: number; lng: number };
     notes?: string;
     duration?: string | number;
+    hours?: number;
+    price?: number;
     rating: number | null;
     createdAt: Timestamp;
+    subStatus?: "client_no_show" | "provider_no_show" | "unattended_mutual_no_show" | "pro_rata_settled" | string;
+    clientRefund?: number;
+    providerPayout?: number;
+    cancellationReason?: string;
 }
 
 // Local YYYY-MM-DD key for an order's scheduled day: prefer the dueDate

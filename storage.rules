@@ -32,5 +32,18 @@ service firebase.storage {
       allow read: if true;
       allow write: if request.auth != null && request.auth.uid == userId;
     }
+
+    // Dispute rebuttal evidence: the assigned provider uploads photos here when
+    // responding to a dispute (see submitDisputeRebuttal in functions/src/index.ts).
+    // providerId lives in the path (not looked up from Firestore, matching the
+    // simple ownership pattern above) so the write rule stays a plain uid match.
+    match /disputeEvidence/{orderId}/{providerId}/{allPaths=**} {
+      allow read: if request.auth != null && (
+        request.auth.uid == providerId ||
+        request.auth.uid == 'hrYD5ThwGlR43wNRQtR9hG0Dsv13' ||
+        request.auth.token.admin == true
+      );
+      allow write: if request.auth != null && request.auth.uid == providerId;
+    }
   }
 }

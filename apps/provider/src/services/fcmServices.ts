@@ -56,22 +56,30 @@ export const requestNotificationPermission = async (userId: string) => {
     }
 };
 
+import { ringtoneManager } from '@/lib/audio-ringtone';
+
 export const listenToForegroundMessages = (navigate?: (path: string) => void) => {
     onMessage(messaging, (payload) => {
         console.log('📬 Foreground message:', payload);
 
         // A consultation call ring: the app is already open (this is a foreground
         // message), so the deep-link the service worker handles for background push
-        // never fires. Make the toast itself actionable instead.
+        // never fires. Make the toast itself actionable and ring!
         if (payload.data?.type === 'consultation_call' && payload.data?.orderId && navigate) {
             const orderId = payload.data.orderId;
             const mode = payload.data.mode === 'audio' ? 'audio' : 'video';
-            toast.success(payload.notification?.title || 'Incoming call', {
-                description: payload.notification?.body,
-                duration: 20000,
+            ringtoneManager.playIncomingRingtone();
+            toast.success(payload.notification?.title || 'Incoming Consultation Call', {
+                description: payload.notification?.body || 'Tap Join to enter the consultation room.',
+                duration: 30000,
+                onDismiss: () => ringtoneManager.stopAll(),
+                onAutoClose: () => ringtoneManager.stopAll(),
                 action: {
-                    label: 'Join',
-                    onClick: () => navigate(`/bookings/consultation-call?orderId=${orderId}&mode=${mode}`),
+                    label: 'Join Call',
+                    onClick: () => {
+                        ringtoneManager.stopAll();
+                        navigate(`/bookings/consultation-call?orderId=${orderId}&mode=${mode}`);
+                    },
                 },
             });
             return;
