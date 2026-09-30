@@ -33,6 +33,13 @@ service firebase.storage {
       allow write: if request.auth != null && request.auth.uid == userId;
     }
 
+    // User and provider profile photos
+    match /users/{userId}/profile-photo {
+      allow read: if true;
+      allow write: if request.auth != null && request.auth.uid == userId;
+      allow delete: if request.auth != null && request.auth.uid == userId;
+    }
+
     // Dispute rebuttal evidence: the assigned provider uploads photos here when
     // responding to a dispute (see submitDisputeRebuttal in functions/src/index.ts).
     // providerId lives in the path (not looked up from Firestore, matching the

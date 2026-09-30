@@ -52,12 +52,16 @@ import {
     Home,
     KeyRound,
     Sparkles,
-    CheckCircle2
+    CheckCircle2,
+    Upload,
+    X,
+    Image as ImageIcon
 } from "lucide-react";
 import { MiniSpinner } from "@/components/ui/mini-spinner";
 import { useAuth } from "@/context/auth-context";
-import { auth, db, functions } from "@/config/firebase";
+import { auth, db, functions, storage } from "@/config/firebase";
 import { updateProfile, sendPasswordResetEmail } from "firebase/auth";
+import { ref, uploadBytes, getDownloadURL, deleteObject } from "firebase/storage";
 import {
     doc,
     collection,
@@ -143,6 +147,9 @@ export default function SettingsPage() {
     const [city, setCity] = useState("");
     const [stateName, setStateName] = useState("");
     const [savingProfile, setSavingProfile] = useState(false);
+    const [profilePhotoFile, setProfilePhotoFile] = useState<File | null>(null);
+    const [uploadingPhoto, setUploadingPhoto] = useState(false);
+    const [photoPreviewURL, setPhotoPreviewURL] = useState<string | null>(null);
 
     useEffect(() => {
         if (!user?.uid) return;
@@ -202,6 +209,97 @@ export default function SettingsPage() {
             toast.error(err.message || "Failed to update profile");
         } finally {
             setSavingProfile(false);
+        }
+    };
+
+    const handlePhotoSelect = (file: File) => {
+        if (!file.type.startsWith("image/")) {
+            toast.error("Please select a valid image file");
+            return;
+        }
+
+        if (file.size > 5 * 1024 * 1024) {
+            toast.error("Image size must be less than 5MB");
+            return;
+        }
+
+        const reader = new FileReader();
+        reader.onloadend = () => {
+            setPhotoPreviewURL(reader.result as string);
+            setProfilePhotoFile(file);
+        };
+        reader.readAsDataURL(file);
+    };
+
+    const handleUploadPhoto = async () => {
+        if (!profilePhotoFile || !user?.uid || !auth.currentUser) {
+            toast.error("Please select a photo first");
+            return;
+        }
+
+        try {
+            setUploadingPhoto(true);
+            const photoRef = ref(storage, `users/${user.uid}/profile-photo`);
+            await uploadBytes(photoRef, profilePhotoFile);
+            const photoURL = await getDownloadURL(photoRef);
+
+            await updateProfile(auth.currentUser, {
+                photoURL,
+            });
+
+            await setDoc(
+                doc(db, "users", user.uid),
+                {
+                    photoURL,
+                    updatedAt: serverTimestamp(),
+                },
+                { merge: true }
+            );
+
+            setProfilePhotoFile(null);
+            setPhotoPreviewURL(null);
+            toast.success("Profile photo updated successfully!");
+        } catch (err: any) {
+            console.error("Error uploading photo:", err);
+            toast.error(err.message || "Failed to upload photo");
+        } finally {
+            setUploadingPhoto(false);
+        }
+    };
+
+    const handleRemovePhoto = async () => {
+        if (!user?.uid || !auth.currentUser) return;
+
+        try {
+            setUploadingPhoto(true);
+            const photoRef = ref(storage, `users/${user.uid}/profile-photo`);
+            try {
+                await deleteObject(photoRef);
+            } catch {
+                // File may not exist, continue
+            }
+
+            await updateProfile(auth.currentUser, {
+                photoURL: null,
+            });
+
+            await setDoc(
+                doc(db, "users", user.uid),
+                {
+                    photoURL: null,
+                    updatedAt: serverTimestamp(),
+                },
+                { merge: true }
+            );
+
+            setProfilePhotoFile(null);
+            setPhotoPreviewURL(null);
+            toast.success("Profile photo removed");
+        } catch (err: any) {
+            console.error("Error removing photo:", err);
+            toast.error("Failed to remove photo");
+        } finally {
+            setUploadingPhoto(false);
         }
     };
 
@@ -557,7 +655,7 @@ export default function SettingsPage() {
                                             userInitials
                                         )}
                                     </div>
-                                    <div className="space-y-1">
+                                    <div className="space-y-1 flex-1">
                                         <p className="font-semibold text-gray-900">
                                             {firstName || lastName
                                                 ? `${firstName} ${lastName}`
@@ -571,7 +669,98 @@ export default function SettingsPage() {
                                             Active Client
                                         </Badge>
                                     </div>
+                                    <div className="flex gap-2">
+                                        <Button
+                                            type="button"
+                                            variant="outline"
+                                            size="sm"
+                                            onClick={() => document.getElementById("photo-input")?.click()}
+                                            disabled={uploadingPhoto}
+                                            className="h-8 gap-1"
+                                        >
+                                            <Upload className="w-3.5 h-3.5" />
+                                            <span className="text-xs">Change</span>
+                                        </Button>
+                                        {user?.photoURL && (
+                                            <Button
+                                                type="button"
+                                                variant="destructive"
+                                                size="sm"
+                                                onClick={handleRemovePhoto}
+                                                disabled={uploadingPhoto}
+                                                className="h-8 gap-1 bg-red-600 hover:bg-red-700"
+                                            >
+                                                <X className="w-3.5 h-3.5" />
+                                                <span className="text-xs">Remove</span>
+                                            </Button>
+                                        )}
+                                    </div>
+                                    <input
+                                        id="photo-input"
+                                        type="file"
+                                        accept="image/*"
+                                        className="hidden"
+                                        onChange={(e) => e.target.files?.[0] && handlePhotoSelect(e.target.files[0])}
+                                        disabled={uploadingPhoto}
+                                    />
                                 </div>
+
+                                {/* Photo Upload Section */}
+                                {photoPreviewURL && (
+                                    <div className="p-4 rounded-xl bg-amber-50/60 border border-amber-200 space-y-3">
+                                        <div className="flex items-start gap-3">
+                                            <div className="w-20 h-20 rounded-lg overflow-hidden border-2 border-amber-300 bg-white shrink-0">
+                                                <img
+                                                    src={photoPreviewURL}
+                                                    alt="Preview"
+                                                    className="w-full h-full object-cover"
+                                                />
+                                            </div>
+                                            <div className="flex-1 space-y-2">
+                                                <p className="text-sm font-semibold text-gray-900">
+                                                    New Profile Photo
+                                                </p>
+                                                <p className="text-xs text-gray-600">
+                                                    Providers see this to verify your identity and accept your service request.
+                                                </p>
+                                                <div className="flex gap-2 pt-2">
+                                                    <Button
+                                                        type="button"
+                                                        size="sm"
+                                                        onClick={handleUploadPhoto}
+                                                        disabled={uploadingPhoto}
+                                                        className="h-8 text-xs bg-primary text-black hover:bg-primary/90"
+                                                    >
+                                                        {uploadingPhoto ? (
+                                                            <>
+                                                                <MiniSpinner size="xs" className="mr-1" />
+                                                                Uploading...
+                                                            </>
+                                                        ) : (
+                                                            <>
+                                                                <Check className="w-3 h-3 mr-1" />
+                                                                Save Photo
+                                                            </>
+                                                        )}
+                                                    </Button>
+                                                    <Button
+                                                        type="button"
+                                                        variant="outline"
+                                                        size="sm"
+                                                        onClick={() => {
+                                                            setPhotoPreviewURL(null);
+                                                            setProfilePhotoFile(null);
+                                                        }}
+                                                        disabled={uploadingPhoto}
+                                                        className="h-8 text-xs"
+                                                    >
+                                                        Cancel
+                                                    </Button>
+                                                </div>
+                                            </div>
+                                        </div>
+                                    </div>
+                                )}
 
                                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                                     <div className="space-y-2">

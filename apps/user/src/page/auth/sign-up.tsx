@@ -42,7 +42,10 @@ import { OtpVerificationScreen } from "@/components/auth/OtpVerificationScreen";
 import { PermissionsScreen } from "@/components/auth/PermissionsScreen";
 import { PasswordStrengthMeter } from "@/components/auth/PasswordStrengthMeter";
 import { GoogleOnboardingScreen } from "@/components/auth/GoogleOnboardingScreen";
+import { ProfilePhotoUpload } from "@/components/auth/ProfilePhotoUpload";
 import type { GoogleOnboardFormValues } from "@/components/auth/GoogleOnboardingScreen";
+import { ref, uploadBytes, getDownloadURL } from "firebase/storage";
+import { storage } from "@/config/firebase";
 
 const formSchema = z.object({
     first_name: z.string().min(2, {
@@ -74,8 +77,8 @@ const formSchema = z.object({
 export function SignUpPage() {
     const navigate = useNavigate();
 
-    // Steps: 1: Details -> 'google-onboard': Google user onboarding -> 2: Phone Verification -> 3: Permissions
-    const [step, setStep] = useState<1 | 'google-onboard' | 2 | 3>(1);
+    // Steps: 1: Details -> 'google-onboard': Google user onboarding -> 2: Phone Verification -> 2.5: Profile Photo (Optional) -> 3: Permissions
+    const [step, setStep] = useState<1 | 'google-onboard' | 2 | 2.5 | 3>(1);
     const [loading, setLoading] = useState(false);
     const [loadingMessage, setLoadingMessage] = useState("");
     const [showPassword, setShowPassword] = useState(false);
@@ -95,6 +98,10 @@ export function SignUpPage() {
         email: string;
         photoURL?: string;
     } | null>(null);
+
+    // Profile photo state (optional for users)
+    const [profilePhotoFile, setProfilePhotoFile] = useState<File | null>(null);
+    const [uploadingPhoto, setUploadingPhoto] = useState(false);
 
     // Permissions state
     const [locationGranted, setLocationGranted] = useState(false);
@@ -396,8 +403,8 @@ export function SignUpPage() {
             setVerifiedUser(user);
             toast.success("Account saved successfully! 🎉");
 
-            // Advance to Step 3: Permissions & Home Screen Setup
-            setStep(3);
+            // Advance to Step 2.5: Profile Photo (Optional)
+            setStep(2.5);
         } catch (e: any) {
             console.error("[OTP][signup] status: FAILED at verify step", { code: e.code, message: e.message, raw: e });
             if (e.code === "auth/invalid-verification-code") {
@@ -454,6 +461,38 @@ export function SignUpPage() {
             setLoading(false);
             setLoadingMessage("");
         }
+    };
+
+    // Step 2.5: Upload Profile Photo (Optional)
+    const handleUploadProfilePhoto = async () => {
+        try {
+            setUploadingPhoto(true);
+            let photoURL: string | null = null;
+
+            if (profilePhotoFile && verifiedUser?.uid) {
+                setLoadingMessage("Uploading profile photo...");
+                const photoRef = ref(storage, `users/${verifiedUser.uid}/profile-photo`);
+                await uploadBytes(photoRef, profilePhotoFile);
+                photoURL = await getDownloadURL(photoRef);
+
+                await updateProfile(verifiedUser, {
+                    photoURL,
+                });
+            }
+
+            setLoadingMessage("");
+            setStep(3);
+        } catch (err: any) {
+            console.error("Error uploading profile photo:", err);
+            toast.error("Failed to upload photo. You can add it later in settings.");
+            setStep(3);
+        } finally {
+            setUploadingPhoto(false);
+        }
+    };
+
+    const handleSkipProfilePhoto = () => {
+        setStep(3);
     };
 
     // Step 3: Permissions Handling
@@ -605,7 +644,7 @@ export function SignUpPage() {
                                 className={`h-1.5 rounded-full transition-all duration-300 ${
                                     step === 'google-onboard'
                                         ? "w-8 bg-amber-500"
-                                        : step === 2 || step === 3
+                                        : step === 2 || step === 2.5 || step === 3
                                         ? "w-4 bg-emerald-500"
                                         : "w-4 bg-gray-200"
                                 }`}
@@ -615,6 +654,16 @@ export function SignUpPage() {
                         <div
                             className={`h-1.5 rounded-full transition-all duration-300 ${
                                 step === 2
+                                    ? "w-8 bg-amber-500"
+                                    : step === 2.5 || step === 3
+                                    ? "w-4 bg-emerald-500"
+                                    : "w-4 bg-gray-200"
+                            }`}
+                        />
+                        {/* Step 2.5: Profile Photo (Optional) */}
+                        <div
+                            className={`h-1.5 rounded-full transition-all duration-300 ${
+                                step === 2.5
                                     ? "w-8 bg-amber-500"
                                     : step === 3
                                     ? "w-4 bg-emerald-500"
@@ -656,6 +705,67 @@ export function SignUpPage() {
                             title="Confirm your phone number"
                             description="We just sent a 6-digit verification code to confirm this phone number is real and active."
                         />
+                    ) : step === 2.5 ? (
+                        /* Step 2.5: Optional Profile Photo Upload */
+                        <div className="space-y-6">
+                            <div className="space-y-2">
+                                <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-gray-900">
+                                    Add Your Profile Photo
+                                </h1>
+                                <p className="text-sm text-gray-500">
+                                    Providers review your photo to verify your identity and decide to accept your service request.
+                                </p>
+                            </div>
+
+                            <div className="bg-amber-50/60 border border-amber-200 rounded-xl p-4 flex items-start gap-3">
+                                <div className="p-2 bg-amber-100 rounded-lg shrink-0">
+                                    <Sparkles className="w-4 h-4 text-amber-700" />
+                                </div>
+                                <div className="text-sm">
+                                    <p className="font-semibold text-amber-900">Help Providers Accept Your Request</p>
+                                    <p className="text-amber-800/80 text-xs mt-1">
+                                        Requests with photos are 3x more likely to be accepted. Providers want to know who they're working with.
+                                    </p>
+                                </div>
+                            </div>
+
+                            <ProfilePhotoUpload
+                                onPhotoSelected={setProfilePhotoFile}
+                                isLoading={uploadingPhoto}
+                                isRequired={false}
+                            />
+
+                            <div className="flex gap-3 pt-2">
+                                <Button
+                                    type="button"
+                                    onClick={handleUploadProfilePhoto}
+                                    disabled={uploadingPhoto}
+                                    className="flex-1 h-11 bg-gradient-to-r from-[#FFDB58] via-amber-400 to-yellow-500 hover:brightness-105 text-gray-950 font-bold shadow-md shadow-amber-500/20 rounded-xl transition-all cursor-pointer flex items-center justify-center gap-2"
+                                >
+                                    {uploadingPhoto ? (
+                                        <BrandLoader size="sm" />
+                                    ) : (
+                                        <>
+                                            <span>{profilePhotoFile ? "Upload Photo" : "Continue"}</span>
+                                            <ArrowRight className="w-4 h-4" />
+                                        </>
+                                    )}
+                                </Button>
+                            </div>
+
+                            <button
+                                type="button"
+                                onClick={handleSkipProfilePhoto}
+                                disabled={uploadingPhoto}
+                                className="w-full text-sm font-semibold text-gray-600 hover:text-gray-900 transition-colors disabled:opacity-50 py-2"
+                            >
+                                Skip for now
+                            </button>
+
+                            <p className="text-center text-xs text-gray-400">
+                                You can always add or change your photo later in settings.
+                            </p>
+                        </div>
                     ) : step === 3 ? (
                         /* Step 3: Permissions Screen */
                         <PermissionsScreen
