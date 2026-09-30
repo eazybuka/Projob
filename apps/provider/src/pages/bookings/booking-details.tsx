@@ -1,6 +1,6 @@
 import { useEffect, useState, useMemo } from "react";
 import { useParams } from "react-router-dom";
-import { doc, onSnapshot, Timestamp } from "firebase/firestore";
+import { doc, onSnapshot, Timestamp, getDoc } from "firebase/firestore";
 import { db, auth } from "@/config/firebase.ts";
 import { getFunctions, httpsCallable } from "firebase/functions";
 import {
@@ -164,6 +164,7 @@ function OrderDetailsPage() {
     const [order, setOrder] = useState<(Order & { statusHistory?: Record<string, Timestamp> }) | null>(null);
     const [loading, setLoading] = useState(true);
     const [updating, setUpdating] = useState(false);
+    const [providerLocation, setProviderLocation] = useState<{ lat: number; lng: number } | null>(null);
 
     // Doorstep code modal state
     const [otpModalOpen, setOtpModalOpen] = useState(false);
@@ -192,6 +193,29 @@ function OrderDetailsPage() {
 
         return () => unsub();
     }, [id]);
+
+    // 2. Fetch provider's stored location for map initial position
+    useEffect(() => {
+        const fetchProviderLocation = async () => {
+            const currentUser = auth?.currentUser;
+            if (!currentUser?.uid) return;
+            try {
+                const userDoc = await getDoc(doc(db, "users", currentUser.uid));
+                if (userDoc.exists()) {
+                    const userData = userDoc.data();
+                    const loc = userData.location || userData.coordinates;
+                    const lat = loc?.latitude ?? loc?.lat ?? userData.latitude;
+                    const lng = loc?.longitude ?? loc?.lng ?? userData.longitude;
+                    if (typeof lat === "number" && typeof lng === "number" && !isNaN(lat) && !isNaN(lng)) {
+                        setProviderLocation({ lat, lng });
+                    }
+                }
+            } catch (e) {
+                console.warn("Failed to load provider location:", e);
+            }
+        };
+        fetchProviderLocation();
+    }, []);
 
     // Advance status logic
     const handleAdvanceStatus = async () => {
@@ -290,13 +314,14 @@ function OrderDetailsPage() {
     const accruedClientLateFee = clientBillableMinutes * 100;
     const isClientNoShowEligible = clientWaitMinutes >= 25;
 
-    // Calculate Destination LatLng
+    // Calculate Destination LatLng - use actual user location from order
     const destinationLatLng = useMemo(() => {
-        if (order?.userLocation?.lat && order?.userLocation?.lng) {
-            return { lat: order.userLocation.lat, lng: order.userLocation.lng };
-        }
-        // Fallback default coordinates (Central Abuja) if user coordinates were unpinned
-        return { lat: 6.9271, lng: 7.1762 };
+        const loc = order?.userLocation as any;
+        const lat = loc?.lat ?? loc?.latitude;
+        const lng = loc?.lng ?? loc?.longitude;
+        if (lat && lng) return { lat, lng };
+        // Fallback only if no coordinates available - use Nigeria's center
+        return { lat: 9.0765, lng: 8.6753 };
     }, [order?.userLocation]);
 
     // Tracker milestone component
@@ -546,6 +571,7 @@ function OrderDetailsPage() {
                         <ProviderTrackingMap
                             destination={destinationLatLng}
                             destinationAddress={order.location || order.address}
+                            initialProviderLocation={providerLocation}
                         />
                     </div>
 

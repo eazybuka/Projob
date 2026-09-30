@@ -207,8 +207,8 @@ function ExpertMap({
         if (!expertLocation && !userLocation) return;
 
         try {
-            const centerLat = expertLocation?.latitude ?? userLocation?.latitude ?? 6.9271;
-            const centerLng = expertLocation?.longitude ?? userLocation?.longitude ?? 7.1762;
+            const centerLat = expertLocation?.latitude ?? userLocation?.latitude ?? 9.0765;
+            const centerLng = expertLocation?.longitude ?? userLocation?.longitude ?? 8.6753;
 
             const map = L.map(mapContainerRef.current, {
                 center: [centerLat, centerLng],

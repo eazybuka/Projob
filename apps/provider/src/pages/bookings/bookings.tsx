@@ -95,7 +95,7 @@ export interface Order {
     providerId?: string;
     providerName: string;
     location: string;
-    userLocation?: { lat: number; lng: number };
+    userLocation?: { latitude?: number; longitude?: number; lat?: number; lng?: number; address?: string };
     notes?: string;
     duration?: string | number;
     hours?: number;

@@ -1,7 +1,7 @@
 import { useEffect, useState, useMemo } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { doc, getDoc } from "firebase/firestore";
-import { db, functions } from "@/config/firebase";
+import { db, functions, auth } from "@/config/firebase";
 import { httpsCallable } from "firebase/functions";
 import {
     AlertTriangle,
@@ -105,6 +105,7 @@ export default function ConsultationDetailsPage() {
     const [order, setOrder] = useState<Order | null>(null);
     const [loading, setLoading] = useState(true);
     const [updatingStatus, setUpdatingStatus] = useState(false);
+    const [providerLocation, setProviderLocation] = useState<{ lat: number; lng: number } | null>(null);
 
     // Doorstep OTP dialog
     const [otpModalOpen, setOtpModalOpen] = useState(false);
@@ -145,17 +146,41 @@ export default function ConsultationDetailsPage() {
     // Stream provider live coordinates when en route to physical client
     useProviderLocationTracker(order, isPhysical && currentStatus === "provider_en_route");
 
-    // Destination LatLng
+    // Destination LatLng - use actual user location from order
     const destinationLatLng = useMemo(() => {
         const loc = order?.userLocation as any;
         const lat = loc?.lat ?? loc?.latitude;
         const lng = loc?.lng ?? loc?.longitude;
         if (lat && lng) return { lat, lng };
-        return { lat: 6.9271, lng: 7.1762 };
+        // Fallback only if no coordinates available - use Nigeria's center
+        return { lat: 9.0765, lng: 8.6753 };
     }, [order?.userLocation]);
 
     const [reportingClientNoShow, setReportingClientNoShow] = useState(false);
     const [currentTime, setCurrentTime] = useState(Date.now());
+
+    // Fetch provider's stored location for map initial position
+    useEffect(() => {
+        const fetchProviderLocation = async () => {
+            const currentUser = auth?.currentUser;
+            if (!currentUser?.uid) return;
+            try {
+                const userDoc = await getDoc(doc(db, "users", currentUser.uid));
+                if (userDoc.exists()) {
+                    const userData = userDoc.data();
+                    const loc = userData.location || userData.coordinates;
+                    const lat = loc?.latitude ?? loc?.lat ?? userData.latitude;
+                    const lng = loc?.longitude ?? loc?.lng ?? userData.longitude;
+                    if (typeof lat === "number" && typeof lng === "number" && !isNaN(lat) && !isNaN(lng)) {
+                        setProviderLocation({ lat, lng });
+                    }
+                }
+            } catch (e) {
+                console.warn("Failed to load provider location:", e);
+            }
+        };
+        fetchProviderLocation();
+    }, []);
 
     useEffect(() => {
         const interval = setInterval(() => setCurrentTime(Date.now()), 10000);
@@ -569,6 +594,7 @@ export default function ConsultationDetailsPage() {
                                         <ProviderTrackingMap
                                             destination={destinationLatLng}
                                             destinationAddress={order.address}
+                                            initialProviderLocation={providerLocation}
                                             className="w-full h-full"
                                         />
                                     </div>

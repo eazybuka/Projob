@@ -239,9 +239,9 @@ export function SearchingRadarMap({
     const [tickerIndex, setTickerIndex] = useState(0);
     const [isCancelConfirmOpen, setIsCancelConfirmOpen] = useState(false);
 
-    // Authoritative user location coordinates (defaults to Abuja if resolving or unsupplied)
-    const centerLat = userLocation?.latitude ?? 6.9271;
-    const centerLng = userLocation?.longitude ?? 7.1762;
+    // Authoritative user location coordinates (defaults to Nigeria center if not provided)
+    const centerLat = userLocation?.latitude ?? 9.0765;
+    const centerLng = userLocation?.longitude ?? 8.6753;
 
     // ─────────────────────────────────────────────────────────────────────────
     // 1. Fetch Genuine, Verified Candidates from Firestore
