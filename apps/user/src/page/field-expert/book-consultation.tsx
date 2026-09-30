@@ -66,6 +66,8 @@ interface AcceptedRequest {
     ratePerHour: number;
     quotedSubtotal: number;
     quotedVat: number;
+    transportFee?: number;
+    transportMaintenance?: number;
     quotedAmount: number;
 }
 
@@ -379,8 +381,11 @@ export default function BookConsultationPage() {
 
     const hours = req.preferences.hours;
     const ratePerHour = req.ratePerHour;
+    const sessionType = req.preferences.sessionType;
     const subtotal = req.quotedSubtotal;
     const vat = req.quotedVat;
+    const transportFee = req.transportFee ?? 0;
+    const transportMaintenance = req.transportMaintenance ?? 0;
     const totalAmount = req.quotedAmount;
 
     return (
@@ -771,7 +776,7 @@ export default function BookConsultationPage() {
 
                                 <div className="space-y-3 text-xs sm:text-sm">
                                     <div className="flex justify-between text-slate-600">
-                                        <span>Advisory Rate ({hours} hr)</span>
+                                        <span>Consultation Rate ({hours} hr × ₦{ratePerHour.toLocaleString("en-NG")}/hr)</span>
                                         <span className="font-bold text-slate-900">
                                             {formatNaira(subtotal)}
                                         </span>
@@ -783,6 +788,40 @@ export default function BookConsultationPage() {
                                             {formatNaira(vat)}
                                         </span>
                                     </div>
+
+                                    {sessionType === "physical" && transportFee > 0 && (
+                                        <>
+                                            <div className="flex justify-between text-slate-600">
+                                                <div>
+                                                    <span>Transportation Fee</span>
+                                                    <span className="block text-[10px] text-slate-400 mt-0.5">
+                                                        Physical consultation
+                                                    </span>
+                                                </div>
+                                                <span className="font-bold text-slate-900">
+                                                    {formatNaira(transportFee)}
+                                                </span>
+                                            </div>
+
+                                            <div className="flex justify-between text-slate-600">
+                                                <div>
+                                                    <span>Transport Maintenance (2.5%)</span>
+                                                    <span className="block text-[10px] text-slate-400 mt-0.5">
+                                                        On transport fee
+                                                    </span>
+                                                </div>
+                                                <span className="font-bold text-slate-900">
+                                                    {formatNaira(transportMaintenance)}
+                                                </span>
+                                            </div>
+                                        </>
+                                    )}
+
+                                    {sessionType === "online" && (
+                                        <div className="flex justify-between items-center text-emerald-600 bg-emerald-50 p-2 rounded-lg">
+                                            <span className="text-xs font-semibold">✓ No transport fee (online session)</span>
+                                        </div>
+                                    )}
 
                                     <div className="pt-3 border-t border-slate-200 flex justify-between items-baseline">
                                         <span className="font-black text-slate-950 text-base">Total Amount</span>
