@@ -151,7 +151,7 @@ export default function ConsultationDetailsPage() {
         const lat = loc?.lat ?? loc?.latitude;
         const lng = loc?.lng ?? loc?.longitude;
         if (lat && lng) return { lat, lng };
-        return { lat: 6.5244, lng: 3.3792 };
+        return { lat: 6.9271, lng: 7.1762 };
     }, [order?.userLocation]);
 
     const [reportingClientNoShow, setReportingClientNoShow] = useState(false);

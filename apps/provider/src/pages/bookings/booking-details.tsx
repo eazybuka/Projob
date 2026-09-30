@@ -295,8 +295,8 @@ function OrderDetailsPage() {
         if (order?.userLocation?.lat && order?.userLocation?.lng) {
             return { lat: order.userLocation.lat, lng: order.userLocation.lng };
         }
-        // Fallback default coordinates (Central Lagos) if user coordinates were unpinned
-        return { lat: 6.5244, lng: 3.3792 };
+        // Fallback default coordinates (Central Abuja) if user coordinates were unpinned
+        return { lat: 6.9271, lng: 7.1762 };
     }, [order?.userLocation]);
 
     // Tracker milestone component

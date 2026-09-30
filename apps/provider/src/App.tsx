@@ -126,9 +126,19 @@ function DashboardHeader() {
             }
         });
 
+        // Services document listener to check verified services status (authoritative)
+        const unsubServices = onSnapshot(doc(db, "services", user.uid), (snap) => {
+            if (snap.exists()) {
+                const serviceData = snap.data();
+                const servicesVerified = serviceData?.verified === true;
+                setIsVerified(servicesVerified);
+            }
+        });
+
         return () => {
             unsubWallet();
             unsubUser();
+            unsubServices();
         };
     }, [user?.uid]);
 
