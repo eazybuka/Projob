@@ -8,6 +8,8 @@ import { toast } from "sonner";
 import { useAuth } from "@/context/auth-context.tsx";
 import { BrandLoader } from "@/components/auth/BrandLoader";
 import { MiniSpinner } from "@/components/ui/mini-spinner";
+import { doc, onSnapshot } from "firebase/firestore";
+import { db } from "@/config/firebase";
 import {
     PackageOpen,
     MapPin,
@@ -73,6 +75,7 @@ function ServiceProviderPage() {
     } = useServiceProvider(providerId);
 
     const [processingBookings, setProcessingBookings] = useState<{ [key: string]: boolean }>({});
+    const [userDoc, setUserDoc] = useState<any>(null);
 
     // Tick on a clock so an incoming card whose expiresAt has passed disappears the
     // instant it expires, not only when the next Firestore write re-runs the query.
@@ -81,6 +84,18 @@ function ServiceProviderPage() {
         const id = setInterval(() => setNowMs(Date.now()), 1000);
         return () => clearInterval(id);
     }, []);
+
+    useEffect(() => {
+        if (!providerId) return;
+
+        const unsubscribe = onSnapshot(doc(db, 'users', providerId), (snap) => {
+            if (snap.exists()) {
+                setUserDoc(snap.data());
+            }
+        });
+
+        return () => unsubscribe();
+    }, [providerId]);
 
     const liveIncomingBookings = incomingBookings.filter((b) => {
         const expMs = timestampToMillis(b.expiresAt);
@@ -425,8 +440,8 @@ function ServiceProviderPage() {
         );
     }
 
-    // Check verification status
-    const isVerified = service?.verified ?? false;
+    // Check verification status from both service and user documents
+    const isVerified = Boolean(service?.verified || userDoc?.verified || userDoc?.isVerified) ?? false;
     const hasServices = service?.verifiedServices && service.verifiedServices.length > 0;
     return (
         <div className="w-full px-2.5 sm:px-4 md:px-6 pb-12">
