@@ -150,12 +150,6 @@ function WalletPage() {
                 >
                     Withdraw Funds
                 </Button>
-                <Button
-                    className="bg-[#FFDB58] hover:bg-[#F2CE46] text-slate-950 flex-1 font-bold rounded-xl h-11 shadow-xs transition-all"
-                    onClick={() => navigate("topup-wallet")}
-                >
-                    Top Up
-                </Button>
             </div>
 
             {/* Transactions Section */}

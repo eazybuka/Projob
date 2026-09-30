@@ -10134,6 +10134,17 @@ export const requestWithdrawal = onCall(
     const userEmail = userData.email || "";
     const userRole = userData.role || "provider";
 
+    // Validate bank account name matches provider's registered name (security check)
+    const normalizedUserName = userName.toLowerCase().replace(/\s+/g, " ").trim();
+    const normalizedAccountName = bankDetails.accountName.toLowerCase().replace(/\s+/g, " ").trim();
+
+    if (!normalizedAccountName.includes(normalizedUserName) && !normalizedUserName.includes(normalizedAccountName)) {
+      throw new HttpsError(
+        "invalid-argument",
+        `Bank account name does not match your registered name. Account: "${bankDetails.accountName}", Your name: "${userName}". Please use an account that matches your registered name for security reasons.`
+      );
+    }
+
     const withdrawalId = `wth_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
     const walletRef = firestore.collection("wallets").doc(userId);
     const topWithdrawalRef = firestore.collection("withdrawals").doc(withdrawalId);

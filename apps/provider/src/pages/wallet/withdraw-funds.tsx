@@ -469,6 +469,14 @@ function WithdrawFundsPage() {
                                 </div>
                             )}
 
+                            {/* Security Disclaimer */}
+                            <div className="p-3 bg-blue-50 border border-blue-200 rounded-lg text-xs text-blue-900">
+                                <p className="font-semibold mb-1">🔒 Security Requirement</p>
+                                <p>
+                                    The bank account name must match your registered name. This protects your account from unauthorized withdrawals. If the name doesn't match, the withdrawal will be rejected.
+                                </p>
+                            </div>
+
                             <div className="flex items-center gap-2 pt-1">
                                 <input
                                     type="checkbox"
