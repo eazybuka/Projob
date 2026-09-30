@@ -381,12 +381,16 @@ export default function BookConsultationPage() {
 
     const hours = req.preferences.hours;
     const ratePerHour = req.ratePerHour;
-    const sessionType = req.preferences.sessionType;
+    const sessionType = consultationType; // Use the toggled state, not the initial preference
     const subtotal = req.quotedSubtotal;
     const vat = req.quotedVat;
     const maintenanceFee = req.maintenanceFee ?? 0;
-    const transportFee = req.transportFee ?? 0;
-    const totalAmount = req.quotedAmount;
+
+    // Dynamically calculate transport fee based on current session type toggle
+    const transportFee = sessionType === "physical" ? 5000 : 0;
+
+    // Recalculate total based on current session type (physical includes transport, online doesn't)
+    const totalAmount = subtotal + vat + maintenanceFee + transportFee;
 
     return (
         <div className="w-full max-w-7xl mx-auto px-3.5 sm:px-6 lg:px-8 pb-28 lg:pb-16 pt-2">
