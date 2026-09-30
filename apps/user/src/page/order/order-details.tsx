@@ -678,6 +678,25 @@ function OrderDetailsPage() {
                         </CardContent>
                     </Card>
 
+                    {/* Security Notice for Verification Code */}
+                    {(order.orderStatus === "confirmed" || order.orderStatus === "provider_en_route" || order.orderStatus === "provider_arrived") && startOtp && (
+                        <div className="rounded-3xl border-2 border-orange-300 bg-orange-50 p-5 sm:p-6 shadow-sm mb-4">
+                            <div className="flex items-start gap-3.5">
+                                <div className="w-10 h-10 rounded-2xl bg-orange-600 text-white flex items-center justify-center font-black text-lg shrink-0">
+                                    ⚠️
+                                </div>
+                                <div>
+                                    <h4 className="text-base font-black text-orange-950">
+                                        Keep Your Verification Code Private
+                                    </h4>
+                                    <p className="text-sm text-orange-900 mt-1.5 leading-relaxed">
+                                        <strong>Important Security Notice:</strong> Do not share this verification code with the service provider until you have <strong>physically met them in person at your location</strong>. This code proves you are receiving the service and prevents unauthorized access to your account.
+                                    </p>
+                                </div>
+                            </div>
+                        </div>
+                    )}
+
                     {/* Doorstep Verification Code (OTP) Card (when en route or arrived) */}
                     {(order.orderStatus === "confirmed" || order.orderStatus === "provider_en_route" || order.orderStatus === "provider_arrived") && startOtp && (
                         <div className={`rounded-3xl border-2 p-5 sm:p-6 shadow-sm ${order.orderStatus === "provider_arrived" ? "border-indigo-400 bg-gradient-to-br from-indigo-50 via-slate-50 to-purple-50" : "border-amber-400 bg-gradient-to-br from-amber-50 via-yellow-50 to-amber-100/60"}`}>

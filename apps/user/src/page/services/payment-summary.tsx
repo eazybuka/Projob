@@ -38,9 +38,10 @@ import { BrandLoader } from "@/components/auth/BrandLoader";
 import { MiniSpinner } from "@/components/ui/mini-spinner";
 
 // Fee constants (single source of truth for the service payment maths).
-const VAT_PERCENTAGE = 0.075; // 7.5% VAT
-const TRANSPORT_BASE = 1000; // Base transport cost (₦)
-const TRANSPORT_PER_KM = 50; // ₦50 per km
+// Must match backend constants in functions/src/index.ts
+const VAT_PERCENTAGE = 0.075; // 7.5% VAT on booking fee only
+const MAINTENANCE_FEE_PERCENTAGE = 0.025; // 2.5% maintenance fee for users
+const FLAT_TRANSPORT_FEE = 5000; // ₦5,000 flat fee for 15km radius
 
 interface RequestService {
     serviceId: string;
@@ -157,13 +158,21 @@ function PaymentSummary() {
         };
     }, [requestId]);
 
-    // Calculate costs from the request's stored distance (never a recomputed guess).
+    // Calculate costs using Jami's standard pricing formula
     const bookingFee = request?.totalAmount ?? 0;
-    const distance = request?.acceptedByDistance ?? 0;
-    const transportCost = TRANSPORT_BASE + distance * TRANSPORT_PER_KM;
-    const subtotal = bookingFee + transportCost;
-    const vat = subtotal * VAT_PERCENTAGE;
-    const finalTotal = subtotal + vat;
+    const distance = request?.acceptedByDistance ?? 0; // For UI display only
+
+    // VAT applies to booking fee only (7.5%)
+    const bookingFeeVat = Math.round(bookingFee * VAT_PERCENTAGE);
+
+    // Service maintenance fee on booking fee (2.5%)
+    const serviceMaintenance = Math.round(bookingFee * MAINTENANCE_FEE_PERCENTAGE);
+
+    // Flat transportation fee (₦5,000 for 15km radius)
+    const transportCost = FLAT_TRANSPORT_FEE;
+
+    // Total: booking + vat + maintenance + transport
+    const finalTotal = bookingFee + bookingFeeVat + serviceMaintenance + transportCost;
     const roundedTotal = Math.round(finalTotal);
 
     const handleProceedToCheckout = async () => {
@@ -192,9 +201,10 @@ function PaymentSummary() {
                     bookingDate: request.preferredDate,
                     bookingTime: request.preferredTime,
                     providerName: request.acceptedByName,
-                    transportCost: Math.round(transportCost),
-                    vat: Math.round(vat),
                     bookingFee: bookingFee,
+                    bookingFeeVat: bookingFeeVat,
+                    serviceMaintenance: serviceMaintenance,
+                    transportCost: transportCost,
                 },
             });
 
@@ -557,20 +567,37 @@ function PaymentSummary() {
 
                                     <div className="flex justify-between text-slate-600">
                                         <div>
-                                            <span>Transportation Cost</span>
+                                            <span>VAT (7.5%)</span>
                                             <span className="block text-[10px] text-slate-400 mt-0.5">
-                                                (Base ₦{TRANSPORT_BASE} + {distance.toFixed(1)}km × ₦{TRANSPORT_PER_KM})
+                                                On booking fee only
                                             </span>
                                         </div>
-                                        <span className="font-bold text-slate-900 whitespace-nowrap">
-                                            ₦{Math.round(transportCost).toLocaleString()}
+                                        <span className="font-bold text-slate-900">
+                                            ₦{bookingFeeVat.toLocaleString()}
                                         </span>
                                     </div>
 
                                     <div className="flex justify-between text-slate-600">
-                                        <span>VAT (7.5%)</span>
+                                        <div>
+                                            <span>Maintenance Fee (2.5%)</span>
+                                            <span className="block text-[10px] text-slate-400 mt-0.5">
+                                                Service platform fee
+                                            </span>
+                                        </div>
                                         <span className="font-bold text-slate-900">
-                                            ₦{Math.round(vat).toLocaleString()}
+                                            ₦{serviceMaintenance.toLocaleString()}
+                                        </span>
+                                    </div>
+
+                                    <div className="flex justify-between text-slate-600">
+                                        <div>
+                                            <span>Transportation Cost</span>
+                                            <span className="block text-[10px] text-slate-400 mt-0.5">
+                                                Flat fee for 15km radius
+                                            </span>
+                                        </div>
+                                        <span className="font-bold text-slate-900 whitespace-nowrap">
+                                            ₦{transportCost.toLocaleString()}
                                         </span>
                                     </div>
 

@@ -386,10 +386,15 @@ const SERVICE_START_GRACE_MS = 60 * 60 * 1000;
 const ADMIN_UID = "hrYD5ThwGlR43wNRQtR9hG0Dsv13";
 
 // =============================================================================
-// Consultation hours-based pricing (spec 0004). Authoritative; the client mirror
-// lives in src/lib/consultation-pricing.ts — keep the two in sync.
 // =============================================================================
-const CONSULTATION_VAT = 0.075; // Nigerian VAT, same rate as services.
+// PRICING CONSTANTS (Jami Standard Rates)
+// =============================================================================
+const SERVICE_VAT = 0.075; // 7.5% VAT on booking fee only
+const SERVICE_MAINTENANCE_FEE = 0.025; // 2.5% maintenance fee for users
+// const PROVIDER_PLATFORM_FEE = 0.10; // 10% platform fee for providers upon completion (future: used in payout logic)
+const FLAT_TRANSPORTATION_FEE = 5000; // ₦5,000 flat fee for 15km radius
+const CONSULTATION_VAT = 0.075; // 7.5% VAT, same rate as services
+const CONSULTATION_TRANSPORT_MAINTENANCE_FEE = 0.025; // 2.5% maintenance on transport for physical consultations
 const MIN_HOURS = 1; // Bounds on booked hours (dialog + server).
 const MAX_HOURS = 8;
 // Fallback naira/hour when a field has no consultationRatePerHour authored.
@@ -404,22 +409,36 @@ const MATCH_WINDOW_MS = 1 * 60 * 1000; // 1 minute
 
 /**
  * Compute a consultation quote as hours × ratePerHour × (1 + VAT).
+ * For physical consultations, add flat transport fee + 2.5% maintenance on transport.
  * `quotedAmount` is rounded to the nearest whole naira exactly once, here at
  * create time; every later step reads that stored integer (Paystack kobo and
  * the order total), never re-rounds.
  * @param {number} hours The consultation duration in hours.
  * @param {number} ratePerHour The field expert's hourly rate, in naira.
- * @return {{quotedSubtotal: number, quotedVat: number, quotedAmount: number}} The computed quote breakdown.
+ * @param {boolean} isPhysical Whether this is a physical (not online) consultation.
+ * @return {{quotedSubtotal: number, quotedVat: number, transportFee?: number, transportMaintenance?: number, quotedAmount: number}} The computed quote breakdown.
  */
-function computeConsultationQuote(hours: number, ratePerHour: number): {
+function computeConsultationQuote(hours: number, ratePerHour: number, isPhysical = false): {
     quotedSubtotal: number;
     quotedVat: number;
+    transportFee?: number;
+    transportMaintenance?: number;
     quotedAmount: number;
 } {
   const quotedSubtotal = hours * ratePerHour;
   const quotedVat = quotedSubtotal * CONSULTATION_VAT;
-  const quotedAmount = Math.round(quotedSubtotal + quotedVat);
-  return {quotedSubtotal, quotedVat, quotedAmount};
+
+  let transportFee = 0;
+  let transportMaintenance = 0;
+
+  // Physical consultations include transport fee and maintenance
+  if (isPhysical) {
+    transportFee = FLAT_TRANSPORTATION_FEE;
+    transportMaintenance = Math.round(transportFee * CONSULTATION_TRANSPORT_MAINTENANCE_FEE);
+  }
+
+  const quotedAmount = Math.round(quotedSubtotal + quotedVat + transportFee + transportMaintenance);
+  return {quotedSubtotal, quotedVat, transportFee, transportMaintenance, quotedAmount};
 }
 
 // =============================================================================
@@ -1872,12 +1891,22 @@ export const initializePayment = onCall(
 
       const servicesList: any[] = Array.isArray(requestData.services) ? requestData.services : [];
       const servicesSubtotal = servicesList.reduce((acc: number, s: any) => acc + (Number(s?.price) || 0), 0) || Number(requestData.totalAmount) || 0;
-      const distance = Number(requestData.acceptedByDistance) || 0;
-      // Transport formula: ₦1000 base + ₦50/km
-      const transportCost = 1000 + Math.round(distance * 50);
-      const subtotal = servicesSubtotal + transportCost;
-      const vat = Math.round(subtotal * 0.075);
-      const authoritativeTotal = subtotal + vat;
+
+      // Pricing formula per Jami standard:
+      // 1. Booking fee (services subtotal)
+      const bookingFee = servicesSubtotal;
+
+      // 2. VAT on booking fee only (7.5%)
+      const bookingFeeVat = Math.round(bookingFee * SERVICE_VAT);
+
+      // 3. Service maintenance fee on booking fee (2.5%)
+      const serviceMaintenance = Math.round(bookingFee * SERVICE_MAINTENANCE_FEE);
+
+      // 4. Flat transportation fee (₦5,000 for 15km radius)
+      const transportCost = FLAT_TRANSPORTATION_FEE;
+
+      // Total before display: booking + vat + maintenance + transport
+      const authoritativeTotal = bookingFee + bookingFeeVat + serviceMaintenance + transportCost;
 
       const paystackSecretKey = process.env.PAYSTACK_SECRET_KEY || "";
 
@@ -1892,9 +1921,10 @@ export const initializePayment = onCall(
           metadata: {
             userId, requestId, cartIds: cartIds || requestData.cartIds || [],
             custom_fields: [{display_name: "Service Request", variable_name: "request_id", value: requestId}],
-            servicesSubtotal,
+            bookingFee,
+            bookingFeeVat,
+            serviceMaintenance,
             transportCost,
-            vat,
             authoritativeTotal,
             ...metadata,
           },
@@ -5872,7 +5902,8 @@ export const createConsultationRequest = onCall(
 
       // Snapshot the quote once, at create time. quotedAmount is authoritative
       // for payment; nothing downstream recomputes or re-rounds it.
-      const {quotedSubtotal, quotedVat, quotedAmount} = computeConsultationQuote(hours, ratePerHour);
+      const isPhysical = sessionType === "physical";
+      const {quotedSubtotal, quotedVat, transportFee, transportMaintenance, quotedAmount} = computeConsultationQuote(hours, ratePerHour, isPhysical);
 
       const requestRef = firestore.collection("consultationRequests").doc();
       const requestId = requestRef.id;
@@ -5941,6 +5972,8 @@ export const createConsultationRequest = onCall(
         ratePerHour,
         quotedSubtotal,
         quotedVat,
+        transportFee: transportFee || 0,
+        transportMaintenance: transportMaintenance || 0,
         quotedAmount,
         additionalNotes: additionalNotes || "",
         status: "pending",
