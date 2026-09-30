@@ -2102,8 +2102,8 @@ export const verifyPayment = onCall(
         const subtotal = servicesSubtotal + transportFee;
         const vatAmount = Math.round(subtotal * 0.075);
         const grossTotal = subtotal + vatAmount;
-        const platformCommission = Math.round(servicesSubtotal * 0.15) + vatAmount;
-        const providerPayout = Math.round(servicesSubtotal * 0.85) + transportFee;
+        const platformCommission = Math.round(servicesSubtotal * SERVICE_MAINTENANCE_FEE) + vatAmount;
+        const providerPayout = Math.round(servicesSubtotal * (1 - SERVICE_MAINTENANCE_FEE)) + transportFee;
 
         // Generate the doorstep start code (stored separately in
         // orderSecrets, not on the order doc — see below).
@@ -2132,9 +2132,9 @@ export const verifyPayment = onCall(
             transportFee,
             vatAmount,
             grossTotal,
-            platformCommissionRate: 0.15,
+            platformCommissionRate: SERVICE_MAINTENANCE_FEE,
             platformCommissionAmount: platformCommission,
-            providerServiceEarnings: Math.round(servicesSubtotal * 0.85),
+            providerServiceEarnings: Math.round(servicesSubtotal * (1 - SERVICE_MAINTENANCE_FEE)),
             providerTransportEarnings: transportFee,
             providerTotalPayout: providerPayout,
           },
@@ -10406,8 +10406,8 @@ export const payWithWallet = onCall(
       const subtotal = servicesSubtotal + transportFee;
       const vatAmount = Math.round(subtotal * 0.075);
       const finalTotal = subtotal + vatAmount;
-      const platformCommission = Math.round(servicesSubtotal * 0.15) + vatAmount;
-      const providerPayout = Math.round(servicesSubtotal * 0.85) + transportFee;
+      const platformCommission = Math.round(servicesSubtotal * SERVICE_MAINTENANCE_FEE) + vatAmount;
+      const providerPayout = Math.round(servicesSubtotal * (1 - SERVICE_MAINTENANCE_FEE)) + transportFee;
 
       const startOtp = generateStartOtp();
 
@@ -10493,9 +10493,9 @@ export const payWithWallet = onCall(
             transportFee,
             vatAmount,
             grossTotal: finalTotal,
-            platformCommissionRate: 0.15,
+            platformCommissionRate: SERVICE_MAINTENANCE_FEE,
             platformCommissionAmount: platformCommission,
-            providerServiceEarnings: Math.round(servicesSubtotal * 0.85),
+            providerServiceEarnings: Math.round(servicesSubtotal * (1 - SERVICE_MAINTENANCE_FEE)),
             providerTransportEarnings: transportFee,
             providerTotalPayout: providerPayout,
           },
