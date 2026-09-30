@@ -20,7 +20,7 @@ import { isValidPhoneNumber } from "libphonenumber-js";
 import "react-phone-number-input/style.css";
 import { toast } from "sonner";
 import { useState, useEffect, useRef } from "react";
-import { auth, functions } from "@/config/firebase";
+import { auth, functions, db, storage } from "@/config/firebase";
 import {
     RecaptchaVerifier,
     signInWithPhoneNumber,
@@ -32,6 +32,8 @@ import {
     signInWithPopup,
 } from "firebase/auth";
 import { httpsCallable } from "firebase/functions";
+import { doc, setDoc } from "firebase/firestore";
+import { ref, uploadBytes, getDownloadURL } from "firebase/storage";
 import { getAccuratePosition } from "@/lib/geolocation";
 import { getVisitorId } from "@/lib/fingerprint";
 import { BrandLogo } from "@/components/auth/BrandLogo";
@@ -41,6 +43,7 @@ import { OtpVerificationScreen } from "@/components/auth/OtpVerificationScreen";
 import { PermissionsScreen } from "@/components/auth/PermissionsScreen";
 import { PasswordStrengthMeter } from "@/components/auth/PasswordStrengthMeter";
 import { GoogleOnboardingScreen } from "@/components/auth/GoogleOnboardingScreen";
+import { ProfilePhotoUpload } from "@/components/auth/ProfilePhotoUpload";
 import type { GoogleOnboardFormValues } from "@/components/auth/GoogleOnboardingScreen";
 
 const formSchema = z.object({
@@ -73,8 +76,8 @@ const formSchema = z.object({
 export function SignUpPage() {
     const navigate = useNavigate();
 
-    // Steps: 1: Provider Details -> 'google-onboard': Google user onboarding -> 2: Phone Verification -> 3: Permissions
-    const [step, setStep] = useState<1 | 'google-onboard' | 2 | 3>(1);
+    // Steps: 1: Provider Details -> 'google-onboard': Google user onboarding -> 2: Phone Verification -> 2.5: Profile Photo (Required) -> 3: Permissions
+    const [step, setStep] = useState<1 | 'google-onboard' | 2 | 2.5 | 3>(1);
     const [loading, setLoading] = useState(false);
     const [loadingMessage, setLoadingMessage] = useState("");
     const [showPassword, setShowPassword] = useState(false);
@@ -94,6 +97,10 @@ export function SignUpPage() {
         email: string;
         photoURL?: string;
     } | null>(null);
+
+    // Profile photo state (required for providers)
+    const [profilePhotoFile, setProfilePhotoFile] = useState<File | null>(null);
+    const [uploadingPhoto, setUploadingPhoto] = useState(false);
 
     // Permissions state
     const [locationGranted, setLocationGranted] = useState(false);
@@ -367,8 +374,8 @@ export function SignUpPage() {
             setVerifiedUser(user);
             toast.success("Provider account saved successfully! 🎉");
 
-            // Advance to Step 3: Permissions & Home Screen Setup
-            setStep(3);
+            // Advance to Step 2.5: Profile Photo (Required)
+            setStep(2.5);
         } catch (e: any) {
             console.error("Error verifying OTP:", e);
             if (e.code === "auth/invalid-verification-code") {
@@ -417,6 +424,49 @@ export function SignUpPage() {
     };
 
     // Step 3: Permissions
+    // Step 2.5: Upload Profile Photo (Required for providers)
+    const handleUploadProfilePhoto = async () => {
+        if (!profilePhotoFile || !verifiedUser) {
+            toast.error("Profile photo is required to continue");
+            return;
+        }
+
+        try {
+            setUploadingPhoto(true);
+            setLoadingMessage("Uploading profile photo...");
+            const photoRef = ref(storage, `users/${verifiedUser.uid}/profile-photo`);
+            await uploadBytes(photoRef, profilePhotoFile);
+            const photoURL = await getDownloadURL(photoRef);
+
+            await updateProfile(verifiedUser, {
+                photoURL,
+            });
+
+            await setDoc(
+                doc(db, "users", verifiedUser.uid),
+                {
+                    photoURL,
+                    updatedAt: new Date().toISOString(),
+                },
+                { merge: true }
+            );
+
+            setProfilePhotoFile(null);
+            toast.success("Profile photo uploaded successfully!");
+            setStep(3);
+        } catch (err: any) {
+            console.error("Error uploading photo:", err);
+            toast.error(err.message || "Failed to upload photo");
+        } finally {
+            setUploadingPhoto(false);
+        }
+    };
+
+    const handleSkipProfilePhoto = () => {
+        toast.info("You can add a profile photo later in Settings.");
+        setStep(3);
+    };
+
     const handleEnablePermissions = async () => {
         try {
             setLoading(true);
@@ -573,6 +623,16 @@ export function SignUpPage() {
                             className={`h-1.5 rounded-full transition-all duration-300 ${
                                 step === 2
                                     ? "w-8 bg-amber-500"
+                                    : step === 2.5 || step === 3
+                                    ? "w-4 bg-emerald-500"
+                                    : "w-4 bg-gray-200"
+                            }`}
+                        />
+                        {/* Step 2.5: Profile Photo */}
+                        <div
+                            className={`h-1.5 rounded-full transition-all duration-300 ${
+                                step === 2.5
+                                    ? "w-8 bg-amber-500"
                                     : step === 3
                                     ? "w-4 bg-emerald-500"
                                     : "w-4 bg-gray-200"
@@ -612,6 +672,50 @@ export function SignUpPage() {
                             title="Confirm Provider Phone"
                             description="We sent a 6-digit verification code to confirm this phone number is active for direct job requests."
                         />
+                    ) : step === 2.5 ? (
+                        <div className="space-y-6">
+                            <div className="space-y-1">
+                                <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-gray-900">
+                                    Add Your Profile Photo
+                                </h1>
+                                <p className="text-sm text-gray-500">
+                                    Providers with photos get more bookings. You can always update this later.
+                                </p>
+                            </div>
+
+                            <ProfilePhotoUpload
+                                onPhotoSelected={setProfilePhotoFile}
+                                isLoading={uploadingPhoto}
+                                isRequired={true}
+                            />
+
+                            <div className="flex flex-col gap-3">
+                                <Button
+                                    type="button"
+                                    onClick={handleUploadProfilePhoto}
+                                    disabled={!profilePhotoFile || uploadingPhoto}
+                                    className="w-full h-11 bg-amber-500 hover:bg-amber-600 text-white font-semibold rounded-xl transition-all"
+                                >
+                                    {uploadingPhoto ? (
+                                        <>
+                                            <BrandLoader size="sm" className="mr-2" />
+                                            Uploading...
+                                        </>
+                                    ) : (
+                                        "Continue with Photo"
+                                    )}
+                                </Button>
+                                <Button
+                                    type="button"
+                                    variant="outline"
+                                    onClick={handleSkipProfilePhoto}
+                                    disabled={uploadingPhoto}
+                                    className="w-full h-11"
+                                >
+                                    Skip for Now
+                                </Button>
+                            </div>
+                        </div>
                     ) : step === 3 ? (
                         <PermissionsScreen
                             locationGranted={locationGranted}
