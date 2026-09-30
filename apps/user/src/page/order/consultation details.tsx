@@ -1571,27 +1571,26 @@ export default function ConsultationDetailsPage() {
                                     <span className="font-bold text-slate-900">{formatNaira(order.vat)}</span>
                                 </div>
 
+                                <div className="flex justify-between text-slate-600">
+                                    <div>
+                                        <span>Service Fee (2.5%)</span>
+                                        <span className="block text-[10px] text-slate-400 mt-0.5">Company maintenance</span>
+                                    </div>
+                                    <span className="font-bold text-slate-900">
+                                        {formatNaira(Math.round((order.subtotal || (order.ratePerHour * order.hours)) * 0.025))}
+                                    </span>
+                                </div>
+
                                 {(order.sessionType === "physical" || order.mode === "physical") && (
-                                    <>
-                                        <div className="flex justify-between text-slate-600">
-                                            <div>
-                                                <span>Transportation Fee</span>
-                                                <span className="block text-[10px] text-slate-400 mt-0.5">Physical consultation</span>
-                                            </div>
-                                            <span className="font-bold text-slate-900">
-                                                {formatNaira(order.pricing?.transportFee || 5000)}
-                                            </span>
+                                    <div className="flex justify-between text-slate-600">
+                                        <div>
+                                            <span>Transportation Fee</span>
+                                            <span className="block text-[10px] text-slate-400 mt-0.5">Physical consultation</span>
                                         </div>
-                                        <div className="flex justify-between text-slate-600">
-                                            <div>
-                                                <span>Transport Maintenance (2.5%)</span>
-                                                <span className="block text-[10px] text-slate-400 mt-0.5">On transport fee</span>
-                                            </div>
-                                            <span className="font-bold text-slate-900">
-                                                {formatNaira(Math.round((order.pricing?.transportFee || 5000) * 0.025))}
-                                            </span>
-                                        </div>
-                                    </>
+                                        <span className="font-bold text-slate-900">
+                                            {formatNaira(order.pricing?.transportFee || 5000)}
+                                        </span>
+                                    </div>
                                 )}
 
                                 {(order.sessionType === "online" || order.mode === "online") && (

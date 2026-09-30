@@ -408,37 +408,36 @@ const DEFAULT_CONSULTATION_RATE = 5000;
 const MATCH_WINDOW_MS = 1 * 60 * 1000; // 1 minute
 
 /**
- * Compute a consultation quote as hours × ratePerHour × (1 + VAT).
- * For physical consultations, add flat transport fee + 2.5% maintenance on transport.
+ * Compute a consultation quote as hours × ratePerHour + VAT + Maintenance + (Transport if physical).
+ * Maintenance (2.5%) is a company service fee deducted from the consultation rate.
+ * For physical consultations, also add flat transport fee (₦5,000).
  * `quotedAmount` is rounded to the nearest whole naira exactly once, here at
  * create time; every later step reads that stored integer (Paystack kobo and
  * the order total), never re-rounds.
  * @param {number} hours The consultation duration in hours.
  * @param {number} ratePerHour The field expert's hourly rate, in naira.
  * @param {boolean} isPhysical Whether this is a physical (not online) consultation.
- * @return {{quotedSubtotal: number, quotedVat: number, transportFee?: number, transportMaintenance?: number, quotedAmount: number}} The computed quote breakdown.
+ * @return {{quotedSubtotal: number, quotedVat: number, maintenanceFee?: number, transportFee?: number, quotedAmount: number}} The computed quote breakdown.
  */
 function computeConsultationQuote(hours: number, ratePerHour: number, isPhysical = false): {
     quotedSubtotal: number;
     quotedVat: number;
+    maintenanceFee?: number;
     transportFee?: number;
-    transportMaintenance?: number;
     quotedAmount: number;
 } {
   const quotedSubtotal = hours * ratePerHour;
-  const quotedVat = quotedSubtotal * CONSULTATION_VAT;
+  const quotedVat = Math.round(quotedSubtotal * CONSULTATION_VAT);
+  const maintenanceFee = Math.round(quotedSubtotal * CONSULTATION_TRANSPORT_MAINTENANCE_FEE);
 
   let transportFee = 0;
-  let transportMaintenance = 0;
-
-  // Physical consultations include transport fee and maintenance
+  // Physical consultations include flat transport fee
   if (isPhysical) {
     transportFee = FLAT_TRANSPORTATION_FEE;
-    transportMaintenance = Math.round(transportFee * CONSULTATION_TRANSPORT_MAINTENANCE_FEE);
   }
 
-  const quotedAmount = Math.round(quotedSubtotal + quotedVat + transportFee + transportMaintenance);
-  return {quotedSubtotal, quotedVat, transportFee, transportMaintenance, quotedAmount};
+  const quotedAmount = Math.round(quotedSubtotal + quotedVat + maintenanceFee + transportFee);
+  return {quotedSubtotal, quotedVat, maintenanceFee, transportFee, quotedAmount};
 }
 
 // =============================================================================
@@ -1896,17 +1895,17 @@ export const initializePayment = onCall(
       // 1. Booking fee (services subtotal)
       const bookingFee = servicesSubtotal;
 
-      // 2. VAT on booking fee only (7.5%)
+      // 2. VAT on booking fee (7.5%)
       const bookingFeeVat = Math.round(bookingFee * SERVICE_VAT);
 
-      // 3. Service maintenance fee on booking fee (2.5%)
-      const serviceMaintenance = Math.round(bookingFee * SERVICE_MAINTENANCE_FEE);
+      // 3. Maintenance fee on booking fee (2.5% - company service fee)
+      const maintenanceFee = Math.round(bookingFee * SERVICE_MAINTENANCE_FEE);
 
       // 4. Flat transportation fee (₦5,000 for 15km radius)
       const transportCost = FLAT_TRANSPORTATION_FEE;
 
-      // Total before display: booking + vat + maintenance + transport
-      const authoritativeTotal = bookingFee + bookingFeeVat + serviceMaintenance + transportCost;
+      // Total: booking + vat + maintenance + transport
+      const authoritativeTotal = bookingFee + bookingFeeVat + maintenanceFee + transportCost;
 
       const paystackSecretKey = process.env.PAYSTACK_SECRET_KEY || "";
 
@@ -1923,7 +1922,7 @@ export const initializePayment = onCall(
             custom_fields: [{display_name: "Service Request", variable_name: "request_id", value: requestId}],
             bookingFee,
             bookingFeeVat,
-            serviceMaintenance,
+            maintenanceFee,
             transportCost,
             authoritativeTotal,
             ...metadata,
@@ -5903,7 +5902,7 @@ export const createConsultationRequest = onCall(
       // Snapshot the quote once, at create time. quotedAmount is authoritative
       // for payment; nothing downstream recomputes or re-rounds it.
       const isPhysical = sessionType === "physical";
-      const {quotedSubtotal, quotedVat, transportFee, transportMaintenance, quotedAmount} = computeConsultationQuote(hours, ratePerHour, isPhysical);
+      const {quotedSubtotal, quotedVat, maintenanceFee, transportFee, quotedAmount} = computeConsultationQuote(hours, ratePerHour, isPhysical);
 
       const requestRef = firestore.collection("consultationRequests").doc();
       const requestId = requestRef.id;
@@ -5972,8 +5971,8 @@ export const createConsultationRequest = onCall(
         ratePerHour,
         quotedSubtotal,
         quotedVat,
+        maintenanceFee: maintenanceFee || 0,
         transportFee: transportFee || 0,
-        transportMaintenance: transportMaintenance || 0,
         quotedAmount,
         additionalNotes: additionalNotes || "",
         status: "pending",

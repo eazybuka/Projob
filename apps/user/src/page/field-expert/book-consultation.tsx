@@ -66,8 +66,8 @@ interface AcceptedRequest {
     ratePerHour: number;
     quotedSubtotal: number;
     quotedVat: number;
+    maintenanceFee?: number;
     transportFee?: number;
-    transportMaintenance?: number;
     quotedAmount: number;
 }
 
@@ -384,8 +384,8 @@ export default function BookConsultationPage() {
     const sessionType = req.preferences.sessionType;
     const subtotal = req.quotedSubtotal;
     const vat = req.quotedVat;
+    const maintenanceFee = req.maintenanceFee ?? 0;
     const transportFee = req.transportFee ?? 0;
-    const transportMaintenance = req.transportMaintenance ?? 0;
     const totalAmount = req.quotedAmount;
 
     return (
@@ -789,32 +789,30 @@ export default function BookConsultationPage() {
                                         </span>
                                     </div>
 
-                                    {sessionType === "physical" && transportFee > 0 && (
-                                        <>
-                                            <div className="flex justify-between text-slate-600">
-                                                <div>
-                                                    <span>Transportation Fee</span>
-                                                    <span className="block text-[10px] text-slate-400 mt-0.5">
-                                                        Physical consultation
-                                                    </span>
-                                                </div>
-                                                <span className="font-bold text-slate-900">
-                                                    {formatNaira(transportFee)}
-                                                </span>
-                                            </div>
+                                    <div className="flex justify-between text-slate-600">
+                                        <div>
+                                            <span>Service Fee (2.5%)</span>
+                                            <span className="block text-[10px] text-slate-400 mt-0.5">
+                                                Company maintenance
+                                            </span>
+                                        </div>
+                                        <span className="font-bold text-slate-900">
+                                            {formatNaira(maintenanceFee)}
+                                        </span>
+                                    </div>
 
-                                            <div className="flex justify-between text-slate-600">
-                                                <div>
-                                                    <span>Transport Maintenance (2.5%)</span>
-                                                    <span className="block text-[10px] text-slate-400 mt-0.5">
-                                                        On transport fee
-                                                    </span>
-                                                </div>
-                                                <span className="font-bold text-slate-900">
-                                                    {formatNaira(transportMaintenance)}
+                                    {sessionType === "physical" && transportFee > 0 && (
+                                        <div className="flex justify-between text-slate-600">
+                                            <div>
+                                                <span>Transportation Fee</span>
+                                                <span className="block text-[10px] text-slate-400 mt-0.5">
+                                                    Physical consultation
                                                 </span>
                                             </div>
-                                        </>
+                                            <span className="font-bold text-slate-900">
+                                                {formatNaira(transportFee)}
+                                            </span>
+                                        </div>
                                     )}
 
                                     {sessionType === "online" && (

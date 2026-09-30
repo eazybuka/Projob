@@ -162,17 +162,17 @@ function PaymentSummary() {
     const bookingFee = request?.totalAmount ?? 0;
     const distance = request?.acceptedByDistance ?? 0; // For UI display only
 
-    // VAT applies to booking fee only (7.5%)
+    // VAT on booking fee (7.5%)
     const bookingFeeVat = Math.round(bookingFee * VAT_PERCENTAGE);
 
-    // Service maintenance fee on booking fee (2.5%)
-    const serviceMaintenance = Math.round(bookingFee * MAINTENANCE_FEE_PERCENTAGE);
+    // Maintenance fee on booking fee (2.5% - company service fee)
+    const maintenanceFee = Math.round(bookingFee * MAINTENANCE_FEE_PERCENTAGE);
 
     // Flat transportation fee (₦5,000 for 15km radius)
     const transportCost = FLAT_TRANSPORT_FEE;
 
     // Total: booking + vat + maintenance + transport
-    const finalTotal = bookingFee + bookingFeeVat + serviceMaintenance + transportCost;
+    const finalTotal = bookingFee + bookingFeeVat + maintenanceFee + transportCost;
     const roundedTotal = Math.round(finalTotal);
 
     const handleProceedToCheckout = async () => {
@@ -203,7 +203,7 @@ function PaymentSummary() {
                     providerName: request.acceptedByName,
                     bookingFee: bookingFee,
                     bookingFeeVat: bookingFeeVat,
-                    serviceMaintenance: serviceMaintenance,
+                    maintenanceFee: maintenanceFee,
                     transportCost: transportCost,
                 },
             });
@@ -569,7 +569,7 @@ function PaymentSummary() {
                                         <div>
                                             <span>VAT (7.5%)</span>
                                             <span className="block text-[10px] text-slate-400 mt-0.5">
-                                                On booking fee only
+                                                On booking fee
                                             </span>
                                         </div>
                                         <span className="font-bold text-slate-900">
@@ -579,13 +579,13 @@ function PaymentSummary() {
 
                                     <div className="flex justify-between text-slate-600">
                                         <div>
-                                            <span>Maintenance Fee (2.5%)</span>
+                                            <span>Service Fee (2.5%)</span>
                                             <span className="block text-[10px] text-slate-400 mt-0.5">
-                                                Service platform fee
+                                                Company maintenance
                                             </span>
                                         </div>
                                         <span className="font-bold text-slate-900">
-                                            ₦{serviceMaintenance.toLocaleString()}
+                                            ₦{maintenanceFee.toLocaleString()}
                                         </span>
                                     </div>
 
