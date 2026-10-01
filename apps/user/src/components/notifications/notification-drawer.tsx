@@ -23,6 +23,7 @@ import {
 } from "@/components/ui/sheet";
 import { useNotifications, type InAppNotification, type NotificationCategory } from "@/hooks/use-notifications";
 import { Button } from "@/components/ui/button";
+import { isServiceResolved } from "@/lib/messaging-utils";
 
 export function NotificationDrawer() {
     const navigate = useNavigate();
@@ -53,6 +54,12 @@ export function NotificationDrawer() {
         setOpen(false);
         if (notif.link) {
             navigate(notif.link);
+        } else if (notif.data?.orderId) {
+            navigate(`/order/${notif.data.orderId}`);
+        } else if (notif.data?.requestId) {
+            navigate(`/services/match-result/${notif.data.requestId}`);
+        } else {
+            navigate('/dashboard');
         }
     };
 
@@ -73,6 +80,17 @@ export function NotificationDrawer() {
             return <AlertCircle className="w-4 h-4 text-red-500" />;
         }
         return <Sparkles className="w-4 h-4 text-amber-500" />;
+    };
+
+    const getCategoryBadge = (category: string) => {
+        const badges: Record<string, { bg: string; text: string; label: string }> = {
+            order: { bg: "bg-amber-100", text: "text-amber-700", label: "Order" },
+            consultation: { bg: "bg-purple-100", text: "text-purple-700", label: "Consultation" },
+            message: { bg: "bg-blue-100", text: "text-blue-700", label: "Message" },
+            wallet: { bg: "bg-emerald-100", text: "text-emerald-700", label: "Wallet" },
+            system: { bg: "bg-slate-100", text: "text-slate-700", label: "Update" },
+        };
+        return badges[category] || badges.system;
     };
 
     const getIconWrap = (category: string) => {
@@ -190,14 +208,19 @@ export function NotificationDrawer() {
                     ) : (
                         filteredNotifications.map((notif) => {
                             const isUnread = !notif.read;
+                            const isResolved = notif.data?.orderStatus ? isServiceResolved(notif.data.orderStatus) : false;
                             return (
                                 <div
                                     key={notif.id}
-                                    onClick={() => handleItemClick(notif)}
-                                    className={`group relative flex items-start gap-3 p-4 transition-all cursor-pointer ${
-                                        isUnread
-                                            ? "bg-amber-50/40 hover:bg-amber-50/70"
-                                            : "hover:bg-slate-50/80 bg-white"
+                                    onClick={() => !isResolved && handleItemClick(notif)}
+                                    className={`group relative flex items-start gap-3 p-4 transition-all ${
+                                        isResolved
+                                            ? "opacity-60 pointer-events-none bg-gray-50"
+                                            : `cursor-pointer ${
+                                                isUnread
+                                                    ? "bg-amber-50/40 hover:bg-amber-50/70"
+                                                    : "hover:bg-slate-50/80 bg-white"
+                                            }`
                                     }`}
                                 >
                                     {/* Icon */}
@@ -211,7 +234,7 @@ export function NotificationDrawer() {
 
                                     {/* Content */}
                                     <div className="flex-1 min-w-0 pr-4">
-                                        <div className="flex items-center gap-1.5 mb-0.5">
+                                        <div className="flex items-center gap-1.5 mb-0.5 flex-wrap">
                                             <p
                                                 className={`text-xs font-bold truncate ${
                                                     isUnread ? "text-gray-950 font-extrabold" : "text-gray-800"
@@ -219,6 +242,9 @@ export function NotificationDrawer() {
                                             >
                                                 {notif.title}
                                             </p>
+                                            <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded-full ${getCategoryBadge(notif.category).bg} ${getCategoryBadge(notif.category).text}`}>
+                                                {getCategoryBadge(notif.category).label}
+                                            </span>
                                             {isUnread && (
                                                 <span className="w-1.5 h-1.5 rounded-full bg-amber-500 shrink-0" />
                                             )}
@@ -229,6 +255,11 @@ export function NotificationDrawer() {
                                         <span className="text-[10px] text-gray-400 font-medium mt-1 inline-block">
                                             {formatTimestamp(notif.createdAt)}
                                         </span>
+                                        {isResolved && (
+                                            <span className="text-[10px] text-gray-500 font-medium ml-2 inline-block">
+                                                • Conversation ended
+                                            </span>
+                                        )}
                                     </div>
 
                                     {/* Right actions: Delete & Arrow */}

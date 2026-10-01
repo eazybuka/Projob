@@ -57,6 +57,9 @@ import { ProviderTrackingMap } from "@/components/map/provider-tracking-map.tsx"
 import { type CallPeer } from "@/components/call/service-call-screen";
 import { OrderChatDrawer } from "@/components/order/order-chat-drawer.tsx";
 import { DisputeRebuttalPanel } from "@/components/order/dispute-rebuttal-panel.tsx";
+import { PhotoCaptureModal, type CapturedPhoto } from "@/components/modals/photo-capture-modal";
+import { uploadPhotosToStorage, type PhotoWithUrl } from "@/services/storage-service";
+import { isServiceResolved, getResolutionMessage } from "@/lib/messaging-utils";
 
 // Each step maps to a Firestore orderStatus value.
 const ORDER_STEPS: { status: Order["orderStatus"]; title: string }[] = [
@@ -171,6 +174,9 @@ function OrderDetailsPage() {
     const [otpInput, setOtpInput] = useState("");
     const [verifyingOtp, setVerifyingOtp] = useState(false);
 
+    // Photo capture modal state
+    const [isPhotoModalOpen, setIsPhotoModalOpen] = useState(false);
+
     // Calling and Chat state
     const [chatDrawerOpen, setChatDrawerOpen] = useState(false);
 
@@ -231,6 +237,12 @@ function OrderDetailsPage() {
             return;
         }
 
+        // Intercept completed to capture evidence photos
+        if (nextStatus === "completed") {
+            setIsPhotoModalOpen(true);
+            return;
+        }
+
         try {
             setUpdating(true);
             const functions = getFunctions();
@@ -241,6 +253,47 @@ function OrderDetailsPage() {
             const message = err instanceof Error ? err.message : "";
             console.error("Failed to update order status:", message);
             toast.error(message || "Couldn't update the order. Please try again.");
+        } finally {
+            setUpdating(false);
+        }
+    };
+
+    // Handle photo capture and service completion
+    const handlePhotosCapture = async (photos: CapturedPhoto[]) => {
+        if (!order || !id) return;
+
+        try {
+            setUpdating(true);
+
+            const currentUser = auth.currentUser;
+            if (!currentUser?.uid) {
+                throw new Error("User not authenticated");
+            }
+
+            // Upload photos to Firebase Storage
+            const photosWithUrls = await uploadPhotosToStorage(id, currentUser.uid, true, photos);
+
+            // Call Cloud Function to update order status with photos
+            const functions = getFunctions();
+            const updateOrderStatus = httpsCallable(functions, "updateOrderStatus");
+            await updateOrderStatus({
+                orderId: id,
+                newStatus: "completed",
+                providerCompletionPhotos: photosWithUrls.map((p) => ({
+                    url: p.url,
+                    timestamp: p.timestamp,
+                    deviceSource: p.deviceSource,
+                    location: p.location,
+                    sequenceNumber: p.sequenceNumber,
+                })),
+            });
+
+            toast.success(ADVANCE_TOAST.completed ?? "Service marked as completed with photos!");
+            setIsPhotoModalOpen(false);
+        } catch (err: unknown) {
+            const message = err instanceof Error ? err.message : "";
+            console.error("Failed to complete service with photos:", message);
+            toast.error(message || "Couldn't complete the service. Please try again.");
         } finally {
             setUpdating(false);
         }
@@ -1038,26 +1091,34 @@ function OrderDetailsPage() {
             </div>
 
             {/* In-App Slide-over Chat Drawer with Quick Reply Chips */}
-            <OrderChatDrawer
-                open={chatDrawerOpen && !isOrderLocked}
-                onOpenChange={setChatDrawerOpen}
-                orderId={order.id}
-                locked={isOrderLocked}
-                currentUser={{
-                    uid: currentUserId,
-                    displayName: currentUserName,
-                    photoURL: currentUserPhoto,
-                }}
-                peer={peer}
-                onStartCall={() => {
-                    setChatDrawerOpen(false);
-                    if (!peer.phone) {
-                        toast.error("No phone number available for this contact.");
-                        return;
-                    }
-                    window.location.href = `tel:${peer.phone}`;
-                }}
-            />
+            {isServiceResolved(order.orderStatus) ? (
+                <div className="mx-4 mb-4 p-4 bg-gray-50 rounded-lg border border-gray-200 text-center">
+                    <p className="text-sm text-gray-600">
+                        Service {getResolutionMessage(order as any)}. Messaging is no longer available.
+                    </p>
+                </div>
+            ) : (
+                <OrderChatDrawer
+                    open={chatDrawerOpen && !isOrderLocked}
+                    onOpenChange={setChatDrawerOpen}
+                    orderId={order.id}
+                    locked={isOrderLocked}
+                    currentUser={{
+                        uid: currentUserId,
+                        displayName: currentUserName,
+                        photoURL: currentUserPhoto,
+                    }}
+                    peer={peer}
+                    onStartCall={() => {
+                        setChatDrawerOpen(false);
+                        if (!peer.phone) {
+                            toast.error("No phone number available for this contact.");
+                            return;
+                        }
+                        window.location.href = `tel:${peer.phone}`;
+                    }}
+                />
+            )}
 
             {/* Doorstep Start-OTP Verification Dialog */}
             <Dialog open={otpModalOpen} onOpenChange={setOtpModalOpen}>
@@ -1113,6 +1174,14 @@ function OrderDetailsPage() {
                     </form>
                 </DialogContent>
             </Dialog>
+
+            {/* Service Completion Photo Capture Modal */}
+            <PhotoCaptureModal
+                isOpen={isPhotoModalOpen}
+                isProvider={true}
+                onPhotosCapture={handlePhotosCapture}
+                onClose={() => setIsPhotoModalOpen(false)}
+            />
         </div>
     );
 }

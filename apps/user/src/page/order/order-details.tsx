@@ -5,6 +5,8 @@ import { db, functions, auth } from "@/config/firebase";
 import { httpsCallable } from "firebase/functions";
 import { LiveTrackingMap } from "@/components/map/live-tracking-map.tsx";
 import { BrandLoader } from "@/components/auth/BrandLoader";
+import { PhotoCaptureModal, type CapturedPhoto } from "@/components/modals/photo-capture-modal";
+import { uploadPhotosToStorage, type PhotoWithUrl } from "@/services/storage-service";
 import {
     Breadcrumb,
     BreadcrumbItem,
@@ -50,6 +52,7 @@ import { toast } from "sonner";
 import type { Order } from "@/page/order/order.tsx";
 import { type CallPeer } from "@/components/call/service-call-screen";
 import { OrderChatDrawer } from "@/components/order/order-chat-drawer.tsx";
+import { isServiceResolved, getResolutionMessage } from "@/lib/messaging-utils";
 
 const ORDER_STEPS: { status: Order["orderStatus"]; title: string }[] = [
     { status: "confirmed", title: "Order Confirmed" },
@@ -196,6 +199,7 @@ function OrderDetailsPage() {
     const [disputing, setDisputing] = useState(false);
     const [disputeReason, setDisputeReason] = useState("");
     const [showDispute, setShowDispute] = useState(false);
+    const [showPhotoModal, setShowPhotoModal] = useState(false);
 
     // Review prompt.
     const [providerStars, setProviderStars] = useState(0);
@@ -245,11 +249,39 @@ function OrderDetailsPage() {
 
     const handleApprove = async () => {
         if (!id) return;
+        setShowPhotoModal(true);
+    };
+
+    const handlePhotosCapture = async (photos: CapturedPhoto[]) => {
+        if (!id || !auth.currentUser) return;
+
         try {
             setApproving(true);
+
+            // Upload photos to Firebase Storage
+            const uploadedPhotos: PhotoWithUrl[] = await uploadPhotosToStorage(
+                id,
+                auth.currentUser.uid,
+                false, // isProvider = false (user is approving, not provider completing)
+                photos,
+            );
+
+            // Call Cloud Function to update order status with photo URLs
             const updateOrderStatus = httpsCallable(functions, "updateOrderStatus");
-            await updateOrderStatus({ orderId: id, newStatus: "approved" });
+            await updateOrderStatus({
+                orderId: id,
+                newStatus: "approved",
+                userApprovalPhotos: uploadedPhotos.map((photo) => ({
+                    url: photo.url,
+                    timestamp: photo.timestamp,
+                    deviceSource: photo.deviceSource,
+                    location: photo.location,
+                    sequenceNumber: photo.sequenceNumber,
+                })),
+            });
+
             toast.success("Service approved. Thank you!");
+            setShowPhotoModal(false);
         } catch (err: any) {
             console.error("Failed to approve order:", err);
             toast.error(err?.message || "Could not approve the order. Please try again.");
@@ -1203,25 +1235,41 @@ function OrderDetailsPage() {
             </div>
 
             {/* In-App Chat Drawer (Bolt/inDrive style) */}
-            <OrderChatDrawer
-                open={chatDrawerOpen && !isOrderLocked}
-                onOpenChange={setChatDrawerOpen}
-                orderId={order.id}
-                locked={isOrderLocked}
-                currentUser={{
-                    uid: currentUserId,
-                    displayName: currentUserName,
-                    photoURL: currentUserPhoto,
-                }}
-                peer={peer}
-                onStartCall={() => {
-                    setChatDrawerOpen(false);
-                    if (!peer.phone) {
-                        toast.error("No phone number available for this contact.");
-                        return;
-                    }
-                    window.location.href = `tel:${peer.phone}`;
-                }}
+            {isServiceResolved(order.orderStatus) ? (
+                <div className="mx-4 mb-4 p-4 bg-gray-50 rounded-lg border border-gray-200 text-center">
+                    <p className="text-sm text-gray-600">
+                        Service {getResolutionMessage(order as any)}. Messaging is no longer available.
+                    </p>
+                </div>
+            ) : (
+                <OrderChatDrawer
+                    open={chatDrawerOpen && !isOrderLocked}
+                    onOpenChange={setChatDrawerOpen}
+                    orderId={order.id}
+                    locked={isOrderLocked}
+                    currentUser={{
+                        uid: currentUserId,
+                        displayName: currentUserName,
+                        photoURL: currentUserPhoto,
+                    }}
+                    peer={peer}
+                    onStartCall={() => {
+                        setChatDrawerOpen(false);
+                        if (!peer.phone) {
+                            toast.error("No phone number available for this contact.");
+                            return;
+                        }
+                        window.location.href = `tel:${peer.phone}`;
+                    }}
+                />
+            )}
+
+            {/* Photo Capture Modal for Service Approval */}
+            <PhotoCaptureModal
+                isOpen={showPhotoModal}
+                isProvider={false}
+                onPhotosCapture={handlePhotosCapture}
+                onClose={() => setShowPhotoModal(false)}
             />
         </div>
     );

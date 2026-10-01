@@ -20,6 +20,7 @@ import {
 import { useNotifications, type InAppNotification, type NotificationCategory } from "@/hooks/use-notifications";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
+import { isServiceResolved } from "@/lib/messaging-utils";
 
 export default function NotificationsPage() {
     const navigate = useNavigate();
@@ -61,6 +62,12 @@ export default function NotificationsPage() {
         }
         if (notif.link) {
             navigate(notif.link);
+        } else if (notif.data?.orderId) {
+            navigate(`/order/${notif.data.orderId}`);
+        } else if (notif.data?.requestId) {
+            navigate(`/services/match-result/${notif.data.requestId}`);
+        } else {
+            navigate('/dashboard');
         }
     };
 
@@ -81,6 +88,17 @@ export default function NotificationsPage() {
             return <AlertCircle className="w-4 h-4 text-red-500" />;
         }
         return <Sparkles className="w-4 h-4 text-amber-500" />;
+    };
+
+    const getCategoryBadge = (category: string) => {
+        const badges: Record<string, { bg: string; text: string; label: string }> = {
+            order: { bg: "bg-amber-100", text: "text-amber-700", label: "Order" },
+            consultation: { bg: "bg-purple-100", text: "text-purple-700", label: "Consultation" },
+            message: { bg: "bg-blue-100", text: "text-blue-700", label: "Message" },
+            wallet: { bg: "bg-emerald-100", text: "text-emerald-700", label: "Wallet" },
+            system: { bg: "bg-slate-100", text: "text-slate-700", label: "Update" },
+        };
+        return badges[category] || badges.system;
     };
 
     const getIconWrap = (category: string) => {
@@ -224,14 +242,19 @@ export default function NotificationsPage() {
                 <div className="space-y-2.5">
                     {filteredNotifications.map((notif) => {
                         const isUnread = !notif.read;
+                        const isResolved = notif.data?.orderStatus ? isServiceResolved(notif.data.orderStatus) : false;
                         return (
                             <div
                                 key={notif.id}
-                                onClick={() => handleItemClick(notif)}
-                                className={`group relative flex items-start sm:items-center justify-between gap-4 p-4 sm:p-5 rounded-2xl border transition-all cursor-pointer ${
-                                    isUnread
-                                        ? "bg-amber-50/50 hover:bg-amber-50/80 border-amber-200 shadow-2xs"
-                                        : "bg-white hover:bg-slate-50/90 border-slate-200/80"
+                                onClick={() => !isResolved && handleItemClick(notif)}
+                                className={`group relative flex items-start sm:items-center justify-between gap-4 p-4 sm:p-5 rounded-2xl border transition-all ${
+                                    isResolved
+                                        ? "opacity-60 bg-gray-50 border-gray-200 pointer-events-none"
+                                        : `cursor-pointer ${
+                                            isUnread
+                                                ? "bg-amber-50/50 hover:bg-amber-50/80 border-amber-200 shadow-2xs"
+                                                : "bg-white hover:bg-slate-50/90 border-slate-200/80"
+                                        }`
                                 }`}
                             >
                                 <div className="flex items-start gap-3.5 min-w-0">
@@ -243,8 +266,8 @@ export default function NotificationsPage() {
                                         {getIcon(notif.category, notif.type)}
                                     </div>
 
-                                    <div className="min-w-0">
-                                        <div className="flex items-center gap-2 mb-1">
+                                    <div className="min-w-0 flex-1">
+                                        <div className="flex items-center gap-2 mb-1 flex-wrap">
                                             <h4
                                                 className={`text-sm truncate ${
                                                     isUnread ? "font-black text-gray-950" : "font-bold text-gray-800"
@@ -252,16 +275,24 @@ export default function NotificationsPage() {
                                             >
                                                 {notif.title}
                                             </h4>
+                                            <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${getCategoryBadge(notif.category).bg} ${getCategoryBadge(notif.category).text}`}>
+                                                {getCategoryBadge(notif.category).label}
+                                            </span>
                                             {isUnread && (
                                                 <span className="w-2 h-2 rounded-full bg-amber-500 shrink-0" />
                                             )}
-                                            <span className="text-[10px] text-gray-400 font-medium whitespace-nowrap">
-                                                · {formatTimestamp(notif.createdAt)}
+                                            <span className="text-[10px] text-gray-400 font-medium whitespace-nowrap ml-auto">
+                                                {formatTimestamp(notif.createdAt)}
                                             </span>
                                         </div>
                                         <p className="text-xs text-gray-600 line-clamp-2 leading-relaxed">
                                             {notif.body}
                                         </p>
+                                        {isResolved && (
+                                            <p className="text-xs text-gray-500 font-medium mt-1">
+                                                Conversation ended
+                                            </p>
+                                        )}
                                     </div>
                                 </div>
 
