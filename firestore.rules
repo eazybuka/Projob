@@ -302,6 +302,13 @@ service cloud.firestore {
     // auto-approve scheduler; Admin SDK bypasses these rules). This closes the
     // direct-write bypass: every status change and rating must go through a Cloud
     // Function where the gates and ownership checks live. See spec 0003a AC-1.
+    //
+    // Photo evidence arrays (providerCompletionPhotos, userApprovalPhotos) are written
+    // by updateOrderStatus (Cloud Function); users may read only their own photos (by
+    // comparing the uid in the photo URL path) and admins may read all. Photo URLs are
+    // stored as strings in the array, so the uid visibility check happens at the URL
+    // level in client code. For simplicity, any signed-in order party can read the
+    // order document to see their own photos. See spec 0005 AC-11.
     match /orders/{orderId} {
       allow read: if isSignedIn() && (resource == null || isDocOwner() || isOrderProvider() || isAdmin());
     }

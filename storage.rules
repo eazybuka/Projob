@@ -52,5 +52,30 @@ service firebase.storage {
       );
       allow write: if request.auth != null && request.auth.uid == providerId;
     }
+
+    // Service completion and approval evidence photos: proactive photo capture
+    // during service completion (provider) and approval (user). Each photo is
+    // stored in orders/{orderId}/provider/{uid}/ or orders/{orderId}/user/{uid}/
+    // so the ownership is clear from the path. Photos are uploaded by the user
+    // who captured them. Read access is limited to the capturing user and admins.
+    match /orders/{orderId}/provider/{userId}/{allPaths=**} {
+      allow read: if request.auth != null && (
+        request.auth.uid == userId ||
+        request.auth.token.admin == true
+      );
+      allow write: if request.auth != null && request.auth.uid == userId &&
+        resource.size < 10485760; // 10 MB max per photo
+      allow delete: if request.auth != null && request.auth.token.admin == true;
+    }
+
+    match /orders/{orderId}/user/{userId}/{allPaths=**} {
+      allow read: if request.auth != null && (
+        request.auth.uid == userId ||
+        request.auth.token.admin == true
+      );
+      allow write: if request.auth != null && request.auth.uid == userId &&
+        resource.size < 10485760; // 10 MB max per photo
+      allow delete: if request.auth != null && request.auth.token.admin == true;
+    }
   }
 }
