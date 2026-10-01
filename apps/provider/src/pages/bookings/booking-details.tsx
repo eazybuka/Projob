@@ -1091,34 +1091,26 @@ function OrderDetailsPage() {
             </div>
 
             {/* In-App Slide-over Chat Drawer with Quick Reply Chips */}
-            {isServiceResolved(order.orderStatus) ? (
-                <div className="mx-4 mb-4 p-4 bg-gray-50 rounded-lg border border-gray-200 text-center">
-                    <p className="text-sm text-gray-600">
-                        Service {getResolutionMessage(order as any)}. Messaging is no longer available.
-                    </p>
-                </div>
-            ) : (
-                <OrderChatDrawer
-                    open={chatDrawerOpen && !isOrderLocked}
-                    onOpenChange={setChatDrawerOpen}
-                    orderId={order.id}
-                    locked={isOrderLocked}
-                    currentUser={{
-                        uid: currentUserId,
-                        displayName: currentUserName,
-                        photoURL: currentUserPhoto,
-                    }}
-                    peer={peer}
-                    onStartCall={() => {
-                        setChatDrawerOpen(false);
-                        if (!peer.phone) {
-                            toast.error("No phone number available for this contact.");
-                            return;
-                        }
-                        window.location.href = `tel:${peer.phone}`;
-                    }}
-                />
-            )}
+            <OrderChatDrawer
+                open={chatDrawerOpen && !isOrderLocked && !isServiceResolved(order.orderStatus)}
+                onOpenChange={setChatDrawerOpen}
+                orderId={order.id}
+                locked={isOrderLocked || isServiceResolved(order.orderStatus)}
+                currentUser={{
+                    uid: currentUserId,
+                    displayName: currentUserName,
+                    photoURL: currentUserPhoto,
+                }}
+                peer={peer}
+                onStartCall={() => {
+                    setChatDrawerOpen(false);
+                    if (!peer.phone) {
+                        toast.error("No phone number available for this contact.");
+                        return;
+                    }
+                    window.location.href = `tel:${peer.phone}`;
+                }}
+            />
 
             {/* Doorstep Start-OTP Verification Dialog */}
             <Dialog open={otpModalOpen} onOpenChange={setOtpModalOpen}>

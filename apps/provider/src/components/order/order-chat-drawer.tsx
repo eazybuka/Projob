@@ -288,10 +288,14 @@ export function OrderChatDrawer({
                 </SheetHeader>
 
                 {/* Privacy and Escrow Security Notice */}
-                <div className="px-4 py-2 bg-emerald-50/70 border-b border-emerald-100 flex items-center gap-2 text-[11px] text-emerald-900 shrink-0">
-                    <Lock className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+                <div className={`px-4 py-2 border-b flex items-center gap-2 text-[11px] shrink-0 ${
+                    locked
+                        ? "bg-gray-50 border-gray-200 text-gray-600"
+                        : "bg-emerald-50/70 border-emerald-100 text-emerald-900"
+                }`}>
+                    <Lock className={`w-3.5 h-3.5 shrink-0 ${locked ? "text-gray-500" : "text-emerald-700"}`} />
                     {locked ? (
-                        <span>This order is closed. Calling and messaging are no longer available.</span>
+                        <span>This service is resolved. Calling and messaging are no longer available.</span>
                     ) : (
                         <span>In-app chat is monitored for safety. Never request direct cash outside escrow.</span>
                     )}
