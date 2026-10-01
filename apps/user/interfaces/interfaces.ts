@@ -89,3 +89,70 @@ export interface ConsultationProps {
     time: string;
     orderStatus?: any;
 }
+
+export interface Booking {
+    id: string;
+    requestId: string;
+    clientName: string;
+    clientImage: string;
+    serviceRequired: string;
+    date: string;
+    time: string;
+    duration: string;
+    userId: string;
+    userPhone: string;
+    userEmail: string;
+    services: [];
+    totalAmount: string;
+    distance: number;
+    userLocation: object;
+    userAddress: string;
+    additionalNotes: string;
+    expiresAt: Timestamp;
+    status: 'pending' | 'accepted' | 'declined' | 'completed';
+    createdAt: Timestamp;
+    resolvedAt?: Timestamp;
+    resolutionStatus?: string;
+}
+
+export interface ConsultationBooking {
+    id: string;
+    requestId?: string;
+    userId: string;
+    userName: string;
+    userEmail: string;
+    userProfileImage?: string;
+    expertiseType: string;
+    category: string;
+    preferences?: {
+        reason?: string;
+        experience?: string;
+        hours?: number;
+        sessionType?: "online" | "physical";
+    };
+    additionalNotes?: string;
+    status: string;
+    paymentStatus: string;
+    createdAt: Timestamp;
+    expiresAt: Timestamp;
+    resolvedAt?: Timestamp;
+    resolutionStatus?: string;
+}
+
+export interface ConversationDoc {
+    requestId: string;
+    orderId: string | null;
+    participants: string[];
+    userId: string;
+    userName: string;
+    userProfileImage?: string;
+    expertId: string;
+    expertName: string;
+    expertProfileImage?: string;
+    title: string;
+    lastMessage?: string;
+    lastMessageAt?: Timestamp | null;
+    lastSenderId?: string;
+    isResolved?: boolean;
+    resolvedAt?: Timestamp;
+}

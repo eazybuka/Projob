@@ -62,6 +62,19 @@ const PROVIDER_LATE_WINDOW_MS = 25 * 60 * 1000; // 25-minute late window (incurs
 const PROVIDER_AUTO_CANCEL_MS = 30 * 60 * 1000; // Services automatically cancelled if providers fail to arrive within 30 min
 const PROVIDER_LATE_FINE_PERCENTAGE = 0.10; // Providers arriving within late window incur a 10% fine deducted from fee
 
+// Messaging access control: terminal service states where messaging is disabled
+const RESOLVED_SERVICE_STATUSES = [
+  'completed',
+  'approved',
+  'cancelled_client_no_show',
+  'cancelled_provider_no_show',
+  'cancelled_by_client',
+  'cancelled',
+  'refunded',
+  'disputed',
+];
+
+const isServiceResolved = (status: string): boolean => RESOLVED_SERVICE_STATUSES.includes(status);
 
 // Frontend origins Paystack is allowed to redirect back to after payment.
 // localhost (any port) is always accepted for local development; production
@@ -2624,9 +2637,17 @@ export const updateOrderStatus = onCall(
       if (!request.auth) throw new HttpsError("unauthenticated", "User must be authenticated");
 
       const callerId = request.auth.uid;
-      const {orderId, newStatus, disputeReason} = request.data;
+      const {orderId, newStatus, disputeReason, providerCompletionPhotos, userApprovalPhotos} = request.data;
 
       if (!orderId || !newStatus) throw new HttpsError("invalid-argument", "orderId and newStatus are required");
+
+      // Photo evidence validation: both 'completed' (provider) and 'approved' (user) require photos
+      if (newStatus === "completed" && (!providerCompletionPhotos || !Array.isArray(providerCompletionPhotos) || providerCompletionPhotos.length === 0)) {
+        throw new HttpsError("invalid-argument", "Photos required for this operation.");
+      }
+      if (newStatus === "approved" && (!userApprovalPhotos || !Array.isArray(userApprovalPhotos) || userApprovalPhotos.length === 0)) {
+        throw new HttpsError("invalid-argument", "Photos required for this operation.");
+      }
 
       const PROVIDER_STATUSES = [
         "provider_en_route",
@@ -2707,6 +2728,14 @@ export const updateOrderStatus = onCall(
         [`statusHistory.${newStatus}`]: admin.firestore.FieldValue.serverTimestamp(),
         updatedAt: admin.firestore.FieldValue.serverTimestamp(),
       };
+
+      // Add photo evidence arrays if provided
+      if (newStatus === "completed" && providerCompletionPhotos && Array.isArray(providerCompletionPhotos)) {
+        updatePayload.providerCompletionPhotos = providerCompletionPhotos;
+      }
+      if (newStatus === "approved" && userApprovalPhotos && Array.isArray(userApprovalPhotos)) {
+        updatePayload.userApprovalPhotos = userApprovalPhotos;
+      }
 
       const dueMs = orderData.dueDate?.toMillis?.();
       const servicesSubtotal = Number(orderData.pricing?.servicesSubtotal) || Number(orderData.totalAmount) || 0;
@@ -2850,6 +2879,25 @@ export const updateOrderStatus = onCall(
         // Read fresh orderData with lateness adjustments
         const freshSnap = await firestore.collection("orders").doc(orderId).get();
         await settleOrderEscrow(orderId, freshSnap.data() || orderData, "user_approved");
+      }
+
+      // Messaging access control: if order becomes resolved, sync conversation doc
+      if (isServiceResolved(newStatus)) {
+        try {
+          const convoSnap = await firestore
+            .collection("conversations")
+            .where("orderId", "==", orderId)
+            .limit(1)
+            .get();
+          if (!convoSnap.empty) {
+            await convoSnap.docs[0].ref.update({
+              isResolved: true,
+              resolvedAt: admin.firestore.FieldValue.serverTimestamp(),
+            });
+          }
+        } catch (e) {
+          logger.warn(`⚠️ Failed to update conversation for resolved order ${orderId}:`, e);
+        }
       }
 
       // Status notification matrix
@@ -7148,6 +7196,62 @@ export const getStreamVideoToken = onCall(
     } catch (error: any) {
       logger.error("❌ getStreamVideoToken error:", error);
       throw new Error(error?.message || "Could not start the video call");
+    }
+  }
+);
+
+/**
+ * Check if a user can send a message in a conversation.
+ * Rejects if the linked booking/consultation has been resolved (messaging is disabled).
+ * Called by the client before attempting to send a message; backend permission gate.
+ */
+export const checkMessagePermission = onCall(
+  {region: "us-central1"},
+  async (request) => {
+    try {
+      if (!request.auth) throw new HttpsError("unauthenticated", "User must be authenticated");
+      const {requestId} = request.data;
+      if (!requestId) throw new HttpsError("invalid-argument", "requestId is required");
+
+      // Fetch the conversation to find the linked order
+      const convoSnap = await firestore.doc(`conversations/${requestId}`).get();
+      if (!convoSnap.exists) {
+        throw new HttpsError("not-found", "Conversation not found");
+      }
+
+      const convoData = convoSnap.data()!;
+      const orderId = convoData.orderId;
+
+      // If no linked order, messaging is always allowed
+      if (!orderId) {
+        return {allowed: true};
+      }
+
+      // Fetch the booking to check its status
+      const bookingSnap = await firestore.doc(`bookings/${orderId}`).get();
+      if (!bookingSnap.exists) {
+        // Booking missing: allow messaging (may be deleted or legacy)
+        return {allowed: true};
+      }
+
+      const bookingData = bookingSnap.data()!;
+      const bookingStatus = bookingData.status;
+
+      // Check if the booking is resolved
+      if (isServiceResolved(bookingStatus)) {
+        throw new HttpsError(
+          "failed-precondition",
+          "This conversation has ended. The service is resolved and messaging is no longer available."
+        );
+      }
+
+      return {allowed: true};
+    } catch (error: any) {
+      logger.error("❌ checkMessagePermission error:", error);
+      if (error instanceof HttpsError) {
+        throw error;
+      }
+      throw new HttpsError("internal", error.message || "Failed to check message permission");
     }
   }
 );

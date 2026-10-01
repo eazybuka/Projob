@@ -135,6 +135,8 @@ userAddress: string,
     expiresAt: Timestamp,
     status: 'pending' | 'accepted' | 'declined' | 'completed';
     createdAt: Timestamp;
+    resolvedAt?: Timestamp;
+    resolutionStatus?: string;
 }
 
 export interface ConsultationBooking {
@@ -157,6 +159,8 @@ export interface ConsultationBooking {
     paymentStatus: string;
     createdAt: Timestamp;
     expiresAt: Timestamp;
+    resolvedAt?: Timestamp;
+    resolutionStatus?: string;
 }
 
 export interface VerifiedService {

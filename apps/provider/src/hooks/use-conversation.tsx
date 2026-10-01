@@ -37,6 +37,8 @@ export interface ConversationDoc {
     lastMessage?: string;
     lastMessageAt?: Timestamp | null;
     lastSenderId?: string;
+    isResolved?: boolean;
+    resolvedAt?: Timestamp;
 }
 
 export interface ConversationSeed {
