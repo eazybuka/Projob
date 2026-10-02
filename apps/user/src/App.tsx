@@ -73,6 +73,16 @@ import { ShoppingCart, MessageSquare } from "lucide-react";
 import { CallProvider } from "@/context/call-context.tsx";
 
 import { syncClientLocation } from "@/lib/location-sync.ts";
+import { useInstallPrompt } from "@/hooks/use-install-prompt";
+import { usePwaUpdate } from "@/hooks/use-pwa-update";
+import { useNotificationPermission } from "@/hooks/use-notification-permission";
+import { useForegroundNotifications } from "@/hooks/use-foreground-notifications";
+import { useNetworkStatus } from "@/hooks/use-network-status";
+import { InstallPromptSheet } from "@/components/pwa/install-prompt-sheet";
+import { UpdatePrompt } from "@/components/pwa/update-prompt";
+import { NotificationPermissionCard } from "@/components/pwa/notification-permission-card";
+import { NotificationToast } from "@/components/pwa/notification-toast";
+import { OfflineIndicator } from "@/components/pwa/offline-indicator";
 
 function DashboardHeader() {
     const { user, signOut } = useAuth();
@@ -391,11 +401,58 @@ function AuthLayout() {
     );
 }
 
-function App() {
+function PwaOverlayManager() {
+    const installPrompt = useInstallPrompt();
+    const pwaUpdate = usePwaUpdate();
+    const notificationPermission = useNotificationPermission();
+    const foregroundNotifications = useForegroundNotifications();
+    const networkStatus = useNetworkStatus();
+
     return (
         <>
             <Toaster />
             <NetworkStatusBar />
+            <OfflineIndicator isOnline={networkStatus.isOnline} />
+
+            <InstallPromptSheet
+                open={installPrompt.open && installPrompt.canPrompt}
+                onDismiss={installPrompt.dismiss}
+                onDismiss30Days={installPrompt.dismiss30Days}
+                onInstall={installPrompt.prompt}
+                isIOS={installPrompt.isIOS}
+            />
+
+            <UpdatePrompt
+                visible={pwaUpdate.needsRefresh}
+                onUpdate={pwaUpdate.updateServiceWorker}
+                onDismiss={pwaUpdate.dismissUpdate}
+            />
+
+            <NotificationPermissionCard
+                visible={notificationPermission.showPermissionPrompt}
+                onAllow={notificationPermission.requestPermission}
+                onDismiss={notificationPermission.dismissPermissionRequest}
+                onDismissPermanently={notificationPermission.dismissPromptPermanently}
+            />
+
+            <div className="fixed inset-x-4 top-20 z-40 max-h-96 space-y-3 overflow-y-auto pointer-events-none">
+                {foregroundNotifications.notifications.map((notification, index) => (
+                    <div key={index} className="pointer-events-auto">
+                        <NotificationToast
+                            notification={notification}
+                            onDismiss={() => foregroundNotifications.dismissNotification(index)}
+                        />
+                    </div>
+                ))}
+            </div>
+        </>
+    );
+}
+
+function App() {
+    return (
+        <>
+            <PwaOverlayManager />
             <Suspense fallback={
                 <div className="flex h-screen justify-center items-center bg-[#FAFAFA]">
                     <BrandLoader size="lg" message="Loading Projob Portal..." />

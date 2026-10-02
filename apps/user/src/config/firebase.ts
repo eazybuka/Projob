@@ -4,6 +4,7 @@ import { getFirestore } from 'firebase/firestore';
 import { getStorage } from 'firebase/storage';
 import { getFunctions } from 'firebase/functions';
 import { getMessaging } from 'firebase/messaging';
+import { getAnalytics } from 'firebase/analytics';
 
 const firebaseConfig = {
     apiKey: "AIzaSyDRS7voZsZ8BlR-trdDtY2OGIVERS6kitI",
@@ -25,4 +26,10 @@ export const storage = getStorage(app);
 export const messaging = getMessaging(app);
 export const functions = getFunctions(app, 'us-central1');
 
+// Analytics enabled for PWA events
+if (typeof window !== 'undefined') {
+    getAnalytics(app);
+}
+
+export const firebaseApp = app;
 export default app;

@@ -61,24 +61,52 @@ onBackgroundMessage(messaging, (payload) => {
     self.registration.showNotification(notificationTitle, notificationOptions);
 });
 
-// Focus an existing window on notification click, or open a new one. Order
-// pushes carry { orderId, click_action: "OPEN_ORDER_DETAILS" } so we can deep-link
+// Handle notification clicks with support for deep linking and action buttons
+// Order pushes carry { orderId, click_action: "OPEN_ORDER_DETAILS" } so we can deep link
 // straight to the order the notification is about instead of dumping on the root.
 // Consultation-call rings carry { orderId, mode, click_action: "OPEN_CONSULTATION_CALL" }
-// and deep-link straight into the call instead of the order details.
+// and deep link straight into the call instead of the order details.
 self.addEventListener("notificationclick", (event) => {
+    if (event.action === "close") {
+        event.notification.close();
+        return;
+    }
+
+    if (event.action === "snooze") {
+        event.notification.close();
+        const snoozeDuration = 5 * 60 * 1000;
+        event.waitUntil(
+            new Promise(resolve => {
+                setTimeout(() => {
+                    self.registration.showNotification(event.notification.title, {
+                        body: event.notification.body,
+                        icon: event.notification.icon,
+                        badge: event.notification.badge,
+                        tag: event.notification.tag,
+                        data: event.notification.data,
+                    });
+                    resolve(undefined);
+                }, snoozeDuration);
+            })
+        );
+        return;
+    }
+
     event.notification.close();
 
     const data = (event.notification.data || {}) as {
         orderId?: string;
         click_action?: string;
         mode?: string;
+        actionUrl?: string;
     };
     let target = "/";
     if (data.click_action === "OPEN_CONSULTATION_CALL" && data.orderId) {
         target = `/bookings/consultation-call?orderId=${data.orderId}&mode=${data.mode === "audio" ? "audio" : "video"}`;
     } else if (data.click_action === "OPEN_ORDER_DETAILS" && data.orderId) {
         target = `/bookings/services/${data.orderId}`;
+    } else if (data.actionUrl) {
+        target = data.actionUrl;
     }
 
     event.waitUntil(
@@ -87,7 +115,6 @@ self.addEventListener("notificationclick", (event) => {
             .then((clientList) => {
                 for (const client of clientList) {
                     if (client.url.includes(self.location.origin) && "focus" in client) {
-                        // Route the already-open window to the order, then focus it.
                         return (client as WindowClient).navigate(target).then((c) => c?.focus());
                     }
                 }

@@ -277,6 +277,38 @@ const OrderDetails = () => {
                                 </p>
                             </div>
 
+                            {/* Customer's Dispute Evidence Photos */}
+                            {order.disputePhotos?.length > 0 && (
+                                <div className="mt-3 p-3.5 bg-white border border-red-200 rounded-lg">
+                                    <p className="text-xs font-semibold text-gray-500 uppercase tracking-wider mb-3">
+                                        📸 Customer's Evidence Photos:
+                                    </p>
+                                    <div className="flex flex-wrap gap-2">
+                                        {order.disputePhotos.map((photo) => (
+                                            <a
+                                                key={photo.url}
+                                                href={photo.url}
+                                                target="_blank"
+                                                rel="noopener noreferrer"
+                                                className="group relative w-20 h-20 rounded-lg overflow-hidden border border-red-300 hover:border-red-500 transition flex-shrink-0"
+                                            >
+                                                <img
+                                                    src={photo.url}
+                                                    alt="Dispute evidence"
+                                                    className="w-full h-full object-cover group-hover:scale-110 transition-transform"
+                                                />
+                                                <div className="absolute inset-0 bg-black/0 group-hover:bg-black/20 transition-colors flex items-center justify-center">
+                                                    <ExternalLink className="w-3.5 h-3.5 text-white opacity-0 group-hover:opacity-100 transition-opacity" />
+                                                </div>
+                                            </a>
+                                        ))}
+                                    </div>
+                                    <p className="text-xs text-gray-500 mt-2">
+                                        {order.disputePhotos.length} photo{order.disputePhotos.length !== 1 ? "s" : ""} submitted as evidence
+                                    </p>
+                                </div>
+                            )}
+
                             <div className="mt-3 p-3.5 bg-white border border-red-200 rounded-lg">
                                 <p className="text-xs font-semibold text-gray-500 uppercase tracking-wider">
                                     Provider's Response:
@@ -647,6 +679,78 @@ const OrderDetails = () => {
                     </div>
                 </div>
             </div>
+
+            {/* Service Evidence Photos Section */}
+            {(order.providerCompletionPhotos?.length > 0 || order.userApprovalPhotos?.length > 0) && (
+                <div className="mt-8 bg-white border rounded-xl p-5 shadow-sm">
+                    <h3 className="text-sm font-semibold text-text_1 mb-5">📸 Service Evidence Photos</h3>
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                        {/* Provider Completion Photos */}
+                        {order.providerCompletionPhotos?.length > 0 && (
+                            <div className="p-4 border rounded-lg bg-emerald-50 border-emerald-200">
+                                <h4 className="text-sm font-semibold text-emerald-900 mb-3">
+                                    ✅ Provider Completion Photos
+                                </h4>
+                                <div className="flex flex-wrap gap-2">
+                                    {order.providerCompletionPhotos.map((photo) => (
+                                        <a
+                                            key={photo.url}
+                                            href={photo.url}
+                                            target="_blank"
+                                            rel="noopener noreferrer"
+                                            className="group relative w-24 h-24 rounded-lg overflow-hidden border border-emerald-300 hover:border-emerald-500 transition flex-shrink-0"
+                                        >
+                                            <img
+                                                src={photo.url}
+                                                alt="Provider completion"
+                                                className="w-full h-full object-cover group-hover:scale-110 transition-transform"
+                                            />
+                                            <div className="absolute inset-0 bg-black/0 group-hover:bg-black/20 transition-colors flex items-center justify-center">
+                                                <ExternalLink className="w-4 h-4 text-white opacity-0 group-hover:opacity-100 transition-opacity" />
+                                            </div>
+                                        </a>
+                                    ))}
+                                </div>
+                                <p className="text-xs text-emerald-700 mt-2">
+                                    {order.providerCompletionPhotos.length} photo{order.providerCompletionPhotos.length !== 1 ? "s" : ""} submitted when marking service complete
+                                </p>
+                            </div>
+                        )}
+
+                        {/* User Approval Photos */}
+                        {order.userApprovalPhotos?.length > 0 && (
+                            <div className="p-4 border rounded-lg bg-blue-50 border-blue-200">
+                                <h4 className="text-sm font-semibold text-blue-900 mb-3">
+                                    👍 Customer Approval Photos
+                                </h4>
+                                <div className="flex flex-wrap gap-2">
+                                    {order.userApprovalPhotos.map((photo) => (
+                                        <a
+                                            key={photo.url}
+                                            href={photo.url}
+                                            target="_blank"
+                                            rel="noopener noreferrer"
+                                            className="group relative w-24 h-24 rounded-lg overflow-hidden border border-blue-300 hover:border-blue-500 transition flex-shrink-0"
+                                        >
+                                            <img
+                                                src={photo.url}
+                                                alt="Customer approval"
+                                                className="w-full h-full object-cover group-hover:scale-110 transition-transform"
+                                            />
+                                            <div className="absolute inset-0 bg-black/0 group-hover:bg-black/20 transition-colors flex items-center justify-center">
+                                                <ExternalLink className="w-4 h-4 text-white opacity-0 group-hover:opacity-100 transition-opacity" />
+                                            </div>
+                                        </a>
+                                    ))}
+                                </div>
+                                <p className="text-xs text-blue-700 mt-2">
+                                    {order.userApprovalPhotos.length} photo{order.userApprovalPhotos.length !== 1 ? "s" : ""} submitted when approving service
+                                </p>
+                            </div>
+                        )}
+                    </div>
+                </div>
+            )}
 
             {/* Dispute Resolution Confirmation Modal */}
             {showModal && (

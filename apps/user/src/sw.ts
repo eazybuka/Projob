@@ -58,21 +58,50 @@ onBackgroundMessage(messaging, (payload) => {
     self.registration.showNotification(notificationTitle, notificationOptions);
 });
 
-// Focus an existing window on notification click, or open a new one.
+// Handle notification clicks with support for deep linking and action buttons
 // Consultation-call rings carry { orderId, mode, click_action: "OPEN_CONSULTATION_CALL" }
 // so we can deep-link straight into the call instead of dumping on the root.
 self.addEventListener("notificationclick", (event) => {
+    if (event.action === "close") {
+        event.notification.close();
+        return;
+    }
+
+    if (event.action === "snooze") {
+        event.notification.close();
+        const snoozeDuration = 5 * 60 * 1000;
+        event.waitUntil(
+            new Promise(resolve => {
+                setTimeout(() => {
+                    self.registration.showNotification(event.notification.title, {
+                        body: event.notification.body,
+                        icon: event.notification.icon,
+                        badge: event.notification.badge,
+                        tag: event.notification.tag,
+                        data: event.notification.data,
+                    });
+                    resolve(undefined);
+                }, snoozeDuration);
+            })
+        );
+        return;
+    }
+
     event.notification.close();
 
     const data = (event.notification.data || {}) as {
         orderId?: string;
         click_action?: string;
         mode?: string;
+        actionUrl?: string;
     };
-    const target =
-        data.click_action === "OPEN_CONSULTATION_CALL" && data.orderId
-            ? `/field-experts/consultation-call?orderId=${data.orderId}&mode=${data.mode === "audio" ? "audio" : "video"}`
-            : "/";
+
+    let target = "/";
+    if (data.click_action === "OPEN_CONSULTATION_CALL" && data.orderId) {
+        target = `/field-experts/consultation-call?orderId=${data.orderId}&mode=${data.mode === "audio" ? "audio" : "video"}`;
+    } else if (data.actionUrl) {
+        target = data.actionUrl;
+    }
 
     event.waitUntil(
         self.clients
