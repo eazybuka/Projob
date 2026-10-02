@@ -34,7 +34,7 @@ function setCookie(name: string, value: string, ms: number) {
 }
 
 function detectIOS(): boolean {
-  return /iPad|iPhone|iPod/.test(navigator.userAgent) && !window.MSStream;
+  return /iPad|iPhone|iPod/.test(navigator.userAgent) && !(window as any).MSStream;
 }
 
 export function useInstallPrompt(): UseInstallPromptReturn {
