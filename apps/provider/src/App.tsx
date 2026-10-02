@@ -95,6 +95,7 @@ import { UpdatePrompt } from "@/components/pwa/update-prompt";
 import { NotificationPermissionCard } from "@/components/pwa/notification-permission-card";
 import { NotificationToast } from "@/components/pwa/notification-toast";
 import { OfflineIndicator } from "@/components/pwa/offline-indicator";
+import { PendingCallablesIndicator } from "@/components/pwa/pending-callables-indicator";
 
 function DashboardHeader() {
     const { user, signOut } = useAuth();
@@ -404,6 +405,7 @@ function PwaOverlayManager() {
             <Toaster />
             <NetworkStatusBar />
             <OfflineIndicator isOnline={networkStatus.isOnline} />
+            <PendingCallablesIndicator />
 
             <InstallPromptSheet
                 open={installPrompt.open && installPrompt.canPrompt}

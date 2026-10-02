@@ -27,10 +27,198 @@ declare const self: ServiceWorkerGlobalScope & {
     __WB_MANIFEST: Array<{ url: string; revision: string | null }>;
 };
 
-// Prompt-based update: wait for user confirmation before activating new version.
-self.addEventListener("message", (event) => {
+// --- Offline sync queue for Cloud Functions callables ---
+const QUEUE_DB_NAME = 'easybuka_cache';
+const QUEUE_STORE_NAME = 'sync_queue';
+
+interface SyncQueueItem {
+    id: string;
+    callable: string;
+    payload: any;
+    sync_queue_id: string;
+    userId: string;
+    timestamp: number;
+    status: 'pending' | 'syncing' | 'error';
+    error?: string;
+    errorCode?: string;
+    retries: number;
+    lastAttempt?: number;
+    result?: any;
+}
+
+let currentUserId: string | null = null;
+
+// Open or create the sync queue IndexedDB
+async function openQueue(): Promise<IDBDatabase> {
+    return new Promise((resolve, reject) => {
+        const request = indexedDB.open(QUEUE_DB_NAME, 1);
+        request.onupgradeneeded = (event) => {
+            const db = (event.target as IDBOpenDBRequest).result;
+            if (!db.objectStoreNames.contains(QUEUE_STORE_NAME)) {
+                db.createObjectStore(QUEUE_STORE_NAME, { keyPath: 'id' });
+            }
+        };
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+    });
+}
+
+// Store a callable in the sync queue
+async function storeCallable(item: SyncQueueItem): Promise<void> {
+    const db = await openQueue();
+    return new Promise((resolve, reject) => {
+        const tx = db.transaction(QUEUE_STORE_NAME, 'readwrite');
+        const store = tx.objectStore(QUEUE_STORE_NAME);
+        const request = store.put(item);
+        request.onsuccess = () => resolve();
+        request.onerror = () => reject(request.error);
+    });
+}
+
+// Get all queue items for the current user
+async function getQueue(): Promise<SyncQueueItem[]> {
+    if (!currentUserId) return [];
+    const db = await openQueue();
+    return new Promise((resolve, reject) => {
+        const tx = db.transaction(QUEUE_STORE_NAME, 'readonly');
+        const store = tx.objectStore(QUEUE_STORE_NAME);
+        const request = store.getAll();
+        request.onsuccess = () => {
+            const items = (request.result as SyncQueueItem[]).filter(
+                (item) => item.userId === currentUserId
+            );
+            resolve(items);
+        };
+        request.onerror = () => reject(request.error);
+    });
+}
+
+// Update an item's status
+async function updateStatus(
+    id: string,
+    status: 'pending' | 'syncing' | 'error',
+    error?: string,
+    errorCode?: string,
+    retries?: number,
+    lastAttempt?: number
+): Promise<void> {
+    const db = await openQueue();
+    return new Promise((resolve, reject) => {
+        const tx = db.transaction(QUEUE_STORE_NAME, 'readwrite');
+        const store = tx.objectStore(QUEUE_STORE_NAME);
+        const getRequest = store.get(id);
+        getRequest.onsuccess = () => {
+            const item = getRequest.result as SyncQueueItem | undefined;
+            if (item) {
+                item.status = status;
+                if (error !== undefined) item.error = error;
+                if (errorCode !== undefined) item.errorCode = errorCode;
+                if (retries !== undefined) item.retries = retries;
+                if (lastAttempt !== undefined) item.lastAttempt = lastAttempt;
+                const updateRequest = store.put(item);
+                updateRequest.onsuccess = () => resolve();
+                updateRequest.onerror = () => reject(updateRequest.error);
+            } else {
+                resolve();
+            }
+        };
+        getRequest.onerror = () => reject(getRequest.error);
+    });
+}
+
+// Remove an item from the queue
+async function removeItem(id: string): Promise<void> {
+    const db = await openQueue();
+    return new Promise((resolve, reject) => {
+        const tx = db.transaction(QUEUE_STORE_NAME, 'readwrite');
+        const store = tx.objectStore(QUEUE_STORE_NAME);
+        const request = store.delete(id);
+        request.onsuccess = () => resolve();
+        request.onerror = () => reject(request.error);
+    });
+}
+
+// Clear all queue items
+async function clearQueue(): Promise<void> {
+    const db = await openQueue();
+    return new Promise((resolve, reject) => {
+        const tx = db.transaction(QUEUE_STORE_NAME, 'readwrite');
+        const store = tx.objectStore(QUEUE_STORE_NAME);
+        const request = store.clear();
+        request.onsuccess = () => resolve();
+        request.onerror = () => reject(request.error);
+    });
+}
+
+// Sync the queue: notify all clients to sync (they have auth context)
+async function syncQueue(): Promise<void> {
+    const items = await getQueue();
+    const pendingItems = items.filter((item) => item.status === 'pending');
+
+    if (pendingItems.length === 0) {
+        console.log('[sw] Background sync triggered, but no pending items.');
+        return;
+    }
+
+    console.log(
+        `[sw] Background sync triggered. ${pendingItems.length} items to sync.`
+    );
+
+    const clients = await self.clients.matchAll({ type: 'window' });
+    for (const client of clients) {
+        client.postMessage({
+            type: 'triggerOfflineSync',
+            count: pendingItems.length,
+        });
+    }
+
+    for (const item of pendingItems) {
+        await updateStatus(item.id, 'syncing');
+    }
+}
+
+// Prompt-based update & message handling
+self.addEventListener("message", async (event) => {
     if (event.data?.type === "SKIP_WAITING") {
         self.skipWaiting();
+        return;
+    }
+
+    const { type, callable, payload, sync_queue_id, userId, uid } = event.data || {};
+
+    if (type === 'queueCallable') {
+        const item: SyncQueueItem = {
+            id: sync_queue_id,
+            callable,
+            payload,
+            sync_queue_id,
+            userId,
+            timestamp: Date.now(),
+            status: 'pending',
+            retries: 0,
+        };
+        try {
+            await storeCallable(item);
+            event.ports[0]?.postMessage({ success: true, id: sync_queue_id });
+        } catch (error) {
+            console.error('[sw] Failed to queue callable:', error);
+            event.ports[0]?.postMessage({ success: false, error: String(error) });
+        }
+    } else if (type === 'authStateChanged') {
+        currentUserId = uid;
+        if (!uid) {
+            await clearQueue();
+        }
+        event.ports[0]?.postMessage({ acknowledged: true });
+    } else if (type === 'triggerSync') {
+        event.ports[0]?.postMessage({ acknowledged: true });
+    }
+});
+
+// Register background sync event
+self.addEventListener('sync' as any, (event: any) => {
+    if (event.tag === 'offline-sync') {
+        event.waitUntil(syncQueue());
     }
 });
 

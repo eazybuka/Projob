@@ -1,6 +1,6 @@
 import { initializeApp } from 'firebase/app';
 import { getAuth } from 'firebase/auth';
-import { getFirestore } from 'firebase/firestore';
+import { initializeFirestore, getFirestore, persistentLocalCache, persistentMultipleTabManager } from 'firebase/firestore';
 import { getStorage } from 'firebase/storage';
 import { getFunctions } from 'firebase/functions';
 import { getMessaging } from 'firebase/messaging';
@@ -21,7 +21,20 @@ const app = initializeApp(firebaseConfig);
 
 // Initialize services
 export const auth = getAuth(app);
-export const db = getFirestore(app);
+
+// Enable persistent local cache for offline support
+// persistentLocalCache caches all Firestore reads and queues writes automatically
+// persistentMultipleTabManager coordinates cache across tabs to prevent conflicts
+let firestoreDb;
+try {
+  firestoreDb = initializeFirestore(app, {
+    localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() })
+  });
+} catch (e) {
+  // If Firestore is already initialized (e.g. during HMR), fall back to getFirestore
+  firestoreDb = getFirestore(app);
+}
+export const db = firestoreDb;
 export const storage = getStorage(app);
 export const messaging = getMessaging(app);
 export const functions = getFunctions(app, 'us-central1');

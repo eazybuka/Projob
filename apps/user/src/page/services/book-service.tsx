@@ -17,6 +17,8 @@ import {
     DAY_START_MIN,
 } from "@/lib/curfew.ts";
 import { useAuth } from "@/context/auth-context";
+import { useOfflineSync } from "@/hooks/use-offline-sync";
+import { callOfflineAware, isOfflineQueuedResult } from "@/lib/offline-callable";
 import { toast } from "sonner";
 import { Card, CardContent } from "@/components/ui/card";
 import {
@@ -66,6 +68,7 @@ function BookServicePage() {
     const [searchParams] = useSearchParams();
     const navigate = useNavigate();
     const { user } = useAuth();
+    const { queueCallable } = useOfflineSync();
 
     const [cartItems, setCartItems] = useState<CartItem[]>([]);
     const [loading, setLoading] = useState(true);
@@ -278,12 +281,7 @@ function BookServicePage() {
 
         try {
             const startMin = timeStrToMinutes(preferredTime);
-            const createServiceRequest = httpsCallable<
-                Record<string, unknown>,
-                { success: boolean; requestId: string }
-            >(functions, 'createServiceRequest');
-
-            const result = await createServiceRequest({
+            const requestPayload = {
                 userName: userData?.name || userData?.fullName || user.displayName || 'User',
                 userPhone: phone,
                 userEmail: userData?.email || user.email || '',
@@ -313,10 +311,25 @@ function BookServicePage() {
                 scheduledEndTime: minutesToTimeStr(startMin + durationMin),
                 additionalNotes: additionalNotes,
                 promoCode: promoCode,
-            });
+            };
+
+            const result = await callOfflineAware<
+                Record<string, unknown>,
+                { success: boolean; requestId: string }
+            >('createServiceRequest', requestPayload, queueCallable);
+
+            if (isOfflineQueuedResult(result)) {
+                toast.success('Offline Booking Saved!', {
+                    description: 'You are currently offline. Your booking has been saved securely on your device and will submit automatically once you reconnect.',
+                    duration: 6000,
+                });
+                setSubmitting(false);
+                navigate('/order');
+                return;
+            }
 
             // Hand off to dedicated match result page
-            navigate(`/services/match-result/${result.data.requestId}`);
+            navigate(`/services/match-result/${result.requestId}`);
         } catch (error) {
             console.error('BookService:', error);
             const message = error instanceof Error ? error.message : 'Failed to submit service request. Please try again.';

@@ -298,9 +298,40 @@ export function useOfflineSync(): UseOfflineSyncReturn {
 
             const id = uuidv4();
 
-            // Post message to Service Worker
+            // Post message to Service Worker, or fallback to IndexedDB directly
             if (!navigator.serviceWorker?.controller) {
-                throw new Error('Service Worker is not active');
+                const item = {
+                    id,
+                    callable,
+                    payload,
+                    sync_queue_id: id,
+                    userId: user.uid,
+                    timestamp: Date.now(),
+                    status: 'pending',
+                    retries: 0,
+                };
+                const db = await new Promise<IDBDatabase>((resolve, reject) => {
+                    const request = indexedDB.open('easybuka_cache', 1);
+                    request.onupgradeneeded = (event) => {
+                        const d = (event.target as IDBOpenDBRequest).result;
+                        if (!d.objectStoreNames.contains('sync_queue')) {
+                            d.createObjectStore('sync_queue', { keyPath: 'id' });
+                        }
+                    };
+                    request.onsuccess = () => resolve(request.result);
+                    request.onerror = () => reject(request.error);
+                });
+
+                await new Promise<void>((resolve, reject) => {
+                    const tx = db.transaction('sync_queue', 'readwrite');
+                    const store = tx.objectStore('sync_queue');
+                    const putRequest = store.put(item);
+                    putRequest.onsuccess = () => resolve();
+                    putRequest.onerror = () => reject(putRequest.error);
+                });
+
+                loadQueueState();
+                return id;
             }
 
             return new Promise((resolve, reject) => {
@@ -383,7 +414,7 @@ export function useOfflineSync(): UseOfflineSyncReturn {
     // Retry failed items periodically (if delay has passed)
     useEffect(() => {
         const interval = setInterval(async () => {
-            if (!user?.uid) return;
+            if (!user?.uid || (typeof navigator !== 'undefined' && !navigator.onLine)) return;
 
             const queue = await getQueueFromDB(user.uid);
             const errorItems = queue.filter(

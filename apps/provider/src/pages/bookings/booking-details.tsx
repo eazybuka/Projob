@@ -3,6 +3,8 @@ import { useParams } from "react-router-dom";
 import { doc, onSnapshot, Timestamp, getDoc } from "firebase/firestore";
 import { db, auth } from "@/config/firebase.ts";
 import { getFunctions, httpsCallable } from "firebase/functions";
+import { useOfflineSync } from "@/hooks/use-offline-sync";
+import { callOfflineAware, isOfflineQueuedResult } from "@/lib/offline-callable";
 import {
     Breadcrumb,
     BreadcrumbItem,
@@ -164,6 +166,7 @@ const ADVANCE_TOAST: Partial<Record<Order["orderStatus"], string>> = {
 
 function OrderDetailsPage() {
     const { id } = useParams<{ id: string }>();
+    const { queueCallable } = useOfflineSync();
     const [order, setOrder] = useState<(Order & { statusHistory?: Record<string, Timestamp> }) | null>(null);
     const [loading, setLoading] = useState(true);
     const [updating, setUpdating] = useState(false);
@@ -251,10 +254,16 @@ function OrderDetailsPage() {
 
         try {
             setUpdating(true);
-            const functions = getFunctions();
-            const updateOrderStatus = httpsCallable(functions, "updateOrderStatus");
-            await updateOrderStatus({ orderId: id, newStatus: nextStatus });
-            toast.success(ADVANCE_TOAST[nextStatus] ?? "Order updated.");
+            const res = await callOfflineAware(
+                "updateOrderStatus",
+                { orderId: id, newStatus: nextStatus },
+                queueCallable
+            );
+            if (isOfflineQueuedResult(res)) {
+                toast.success(`Action saved offline! Status will update to "${STATUS_LABEL[nextStatus] || nextStatus}" once reconnected.`);
+            } else {
+                toast.success(ADVANCE_TOAST[nextStatus] ?? "Order updated.");
+            }
         } catch (err: unknown) {
             const message = err instanceof Error ? err.message : "";
             console.error("Failed to update order status:", message);
