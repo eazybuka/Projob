@@ -7,7 +7,6 @@ export interface NotificationData {
   title: string;
   body: string;
   icon?: string;
-  badge?: string;
   tag?: string;
   data?: Record<string, any>;
 }
@@ -40,7 +39,6 @@ export function useForegroundNotifications(): UseForegroundNotificationsReturn {
             title: payload.notification?.title || 'Notification',
             body: payload.notification?.body || '',
             icon: payload.notification?.icon || '/icons/pwa-192x192.png',
-            badge: payload.notification?.badge || '/icons/pwa-192x192.png',
             tag: payload.data?.type || 'default',
             data: payload.data,
           };

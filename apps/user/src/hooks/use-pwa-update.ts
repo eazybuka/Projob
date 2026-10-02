@@ -1,4 +1,4 @@
-import { useEffect, useState, useCallback } from 'react';
+import { useEffect, useState, useCallback, useRef } from 'react';
 import { logAnalyticsEvent } from '@/lib/analytics';
 
 interface RegisterSWOptions {
@@ -23,6 +23,7 @@ export function usePwaUpdate(): UsePwaUpdateReturn {
   const [offlineReady, setOfflineReady] = useState(false);
   const [registration, setRegistration] = useState<ServiceWorkerRegistration | null>(null);
   const [updateDismissedUntil, setUpdateDismissedUntil] = useState<number | null>(null);
+  const shouldReloadRef = useRef(false);
 
   useEffect(() => {
     const handleVisibilityChange = () => {
@@ -64,8 +65,9 @@ export function usePwaUpdate(): UsePwaUpdateReturn {
       onRegistered?.(reg);
 
       let refreshing = false;
+
       const onControllerChange = () => {
-        if (refreshing) return;
+        if (!shouldReloadRef.current || refreshing) return;
         refreshing = true;
         logAnalyticsEvent('pwa_update_applied', {
           timestamp: new Date().toISOString(),
@@ -141,6 +143,7 @@ export function usePwaUpdate(): UsePwaUpdateReturn {
       timestamp: new Date().toISOString(),
     });
 
+    shouldReloadRef.current = true;
     registration.waiting.postMessage({ type: 'SKIP_WAITING' });
     setNeedsRefresh(false);
   }, [registration]);

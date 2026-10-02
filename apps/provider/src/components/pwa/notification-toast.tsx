@@ -37,8 +37,11 @@ export function NotificationToast({
               variant="ghost"
               className="mt-2 h-8 text-amber-500 hover:text-amber-600 hover:bg-amber-50 dark:hover:bg-amber-950/30 px-2 text-xs"
               onClick={() => {
-                window.location.href = notification.data.actionUrl;
-                onDismiss();
+                const actionUrl = notification.data?.actionUrl;
+                if (actionUrl) {
+                  window.location.href = actionUrl;
+                  onDismiss();
+                }
               }}
             >
               {notification.data?.actionLabel || 'View'}
