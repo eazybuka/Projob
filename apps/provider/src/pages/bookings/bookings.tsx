@@ -57,6 +57,9 @@ export interface Order {
     };
     // Set by the auto-approve scheduler when the client never acted in the window.
     autoApproved?: boolean;
+    // Messaging access control: set when order reaches terminal status (completed, cancelled, refunded, etc.)
+    resolvedAt?: Timestamp;
+    resolutionStatus?: string;
     statusHistory?: Record<string, Timestamp>;
     service?: {
         serviceName: string;

@@ -192,7 +192,13 @@ function OrderDetailsPage() {
 
         const unsub = onSnapshot(doc(db, "orders", id), (snap) => {
             if (snap.exists()) {
-                setOrder({ id: snap.id, ...snap.data() } as Order & { statusHistory?: Record<string, Timestamp> });
+                const orderData = { id: snap.id, ...snap.data() } as Order & { statusHistory?: Record<string, Timestamp> };
+                console.log('📦 Order updated:', {
+                    orderStatus: orderData.orderStatus,
+                    resolvedAt: orderData.resolvedAt,
+                    isResolved: isServiceResolved(orderData.orderStatus),
+                });
+                setOrder(orderData);
             }
             setLoading(false);
         });
@@ -1091,11 +1097,17 @@ function OrderDetailsPage() {
             </div>
 
             {/* In-App Slide-over Chat Drawer with Quick Reply Chips */}
+            {console.log('🔒 OrderChatDrawer locked state:', {
+                isOrderLocked,
+                isServiceResolved: isServiceResolved(order.orderStatus),
+                hasResolvedAt: !!order.resolvedAt,
+                finalLocked: isOrderLocked || isServiceResolved(order.orderStatus) || !!order.resolvedAt,
+            }) ?? null}
             <OrderChatDrawer
-                open={chatDrawerOpen && !isOrderLocked && !isServiceResolved(order.orderStatus)}
+                open={chatDrawerOpen && !isOrderLocked && !isServiceResolved(order.orderStatus) && !order.resolvedAt}
                 onOpenChange={setChatDrawerOpen}
                 orderId={order.id}
-                locked={isOrderLocked || isServiceResolved(order.orderStatus)}
+                locked={isOrderLocked || isServiceResolved(order.orderStatus) || !!order.resolvedAt}
                 currentUser={{
                     uid: currentUserId,
                     displayName: currentUserName,

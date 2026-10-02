@@ -1236,10 +1236,10 @@ function OrderDetailsPage() {
 
             {/* In-App Chat Drawer (Bolt/inDrive style) */}
             <OrderChatDrawer
-                open={chatDrawerOpen && !isOrderLocked && !isServiceResolved(order.orderStatus)}
+                open={chatDrawerOpen && !isOrderLocked && !isServiceResolved(order.orderStatus) && !order.resolvedAt}
                 onOpenChange={setChatDrawerOpen}
                 orderId={order.id}
-                locked={isOrderLocked || isServiceResolved(order.orderStatus)}
+                locked={isOrderLocked || isServiceResolved(order.orderStatus) || !!order.resolvedAt}
                 currentUser={{
                     uid: currentUserId,
                     displayName: currentUserName,

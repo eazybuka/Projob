@@ -65,6 +65,9 @@ export interface Order {
         resolvedAt: Timestamp | any;
         resolvedBy: string;
     };
+    // Messaging access control: set when order reaches terminal status
+    resolvedAt?: Timestamp;
+    resolutionStatus?: string;
     startOtp?: string;
     startOtpVerified?: boolean;
     services?: Array<{
