@@ -2293,7 +2293,7 @@ export const verifyPayment = onCall(
             body: `${requestData.userName} has completed payment. Your order is confirmed!`,
             category: "order",
             type: "payment_confirmed",
-            link: `/order/${orderId}`,
+            link: `/bookings/services/${orderId}`,
             data: {requestId, orderId, type: "payment_confirmed", click_action: "OPEN_ORDER_DETAILS"},
           });
         }
@@ -3009,12 +3009,15 @@ export const updateOrderStatus = onCall(
         orderData.providerId;
 
       if (statusMessages[newStatus]) {
+        const notificationLink = notifyUserId === orderData.providerId ?
+          `/bookings/services/${orderId}` :
+          `/order/${orderId}`;
         await sendInAppNotificationAndPush(notifyUserId, {
           title: statusMessages[newStatus].title,
           body: statusMessages[newStatus].body,
           category: "order",
           type: "order_status_update",
-          link: `/order/${orderId}`,
+          link: notificationLink,
           data: {orderId, type: "order_status_update", newStatus, click_action: "OPEN_ORDER_DETAILS"},
         });
       }
@@ -10738,7 +10741,7 @@ export const payWithWallet = onCall(
           body: `${requestData.userName || "A client"} has completed payment with wallet. Your order is confirmed!`,
           category: "order",
           type: "payment_confirmed",
-          link: `/order/${orderId}`,
+          link: `/bookings/services/${orderId}`,
           data: {requestId, orderId, type: "payment_confirmed", click_action: "OPEN_ORDER_DETAILS"},
         }).catch((e) => logger.warn("Provider order notification error:", e));
       }

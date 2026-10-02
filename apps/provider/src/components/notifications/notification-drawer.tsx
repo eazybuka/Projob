@@ -50,20 +50,38 @@ export function NotificationDrawer() {
         return notifications.filter((n) => n.category === selectedTab);
     }, [notifications, selectedTab]);
 
+    const resolveNotificationRoute = (notif: InAppNotification): string => {
+        const link = notif.link;
+        const orderId = notif.data?.orderId;
+
+        if (link) {
+            if (link.startsWith('/order/') || link.startsWith('/orders/')) {
+                const idFromLink = link.split('/')[2];
+                return idFromLink ? `/bookings/services/${idFromLink}` : '/bookings';
+            }
+            if (link === '/order' || link === '/orders') {
+                return '/bookings';
+            }
+            return link;
+        }
+
+        if (orderId) {
+            return `/bookings/services/${orderId}`;
+        }
+
+        if (notif.data?.requestId) {
+            return '/bookings';
+        }
+
+        return '/dashboard';
+    };
+
     const handleItemClick = async (notif: InAppNotification) => {
         if (!notif.read) {
             await markAsRead(notif.id);
         }
         setOpen(false);
-        if (notif.link) {
-            navigate(notif.link);
-        } else if (notif.data?.orderId) {
-            navigate(`/bookings/services/${notif.data.orderId}`);
-        } else if (notif.data?.requestId) {
-            navigate('/bookings');
-        } else {
-            navigate('/dashboard');
-        }
+        navigate(resolveNotificationRoute(notif));
     };
 
     const getIcon = (category: string, type: string) => {

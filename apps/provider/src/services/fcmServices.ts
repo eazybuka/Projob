@@ -85,17 +85,50 @@ export const listenToForegroundMessages = (navigate?: (path: string) => void) =>
             return;
         }
 
-        toast.success(payload.notification?.title || 'New Notification', {
-            description: payload.notification?.body,
-            duration: 5000,
-        });
+        const orderId = payload.data?.orderId;
+        const link = payload.data?.link;
+        let resolvedOrderUrl: string | null = null;
+        if (orderId) {
+            resolvedOrderUrl = `/bookings/services/${orderId}`;
+        } else if (link?.startsWith('/order/') || link?.startsWith('/orders/')) {
+            const id = link.split('/')[2];
+            if (id) resolvedOrderUrl = `/bookings/services/${id}`;
+        }
+
+        if (resolvedOrderUrl && navigate) {
+            const targetUrl = resolvedOrderUrl;
+            toast.success(payload.notification?.title || 'New Confirmed Order!', {
+                description: payload.notification?.body,
+                duration: 8000,
+                action: {
+                    label: 'View Order',
+                    onClick: () => {
+                        navigate(targetUrl);
+                    },
+                },
+            });
+        } else {
+            toast.success(payload.notification?.title || 'New Notification', {
+                description: payload.notification?.body,
+                duration: 5000,
+            });
+        }
 
         // Show browser notification
         if (Notification.permission === 'granted') {
-            new Notification(payload.notification?.title || 'Notification', {
+            const notif = new Notification(payload.notification?.title || 'Notification', {
                 body: payload.notification?.body,
-                icon: '/icons/pwa-192x192.png'
+                icon: '/icons/pwa-192x192.png',
+                data: payload.data
             });
+            if (resolvedOrderUrl && navigate) {
+                const targetUrl = resolvedOrderUrl;
+                notif.onclick = () => {
+                    window.focus();
+                    navigate(targetUrl);
+                    notif.close();
+                };
+            }
         }
     });
 };

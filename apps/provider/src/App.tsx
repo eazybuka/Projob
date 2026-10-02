@@ -1,4 +1,4 @@
-import { BrowserRouter as Router, Outlet, Route, Routes, useNavigate } from "react-router-dom";
+import { BrowserRouter as Router, Outlet, Route, Routes, useNavigate, Navigate } from "react-router-dom";
 import {
     Bell,
     ShieldCheck,
@@ -549,6 +549,16 @@ function App() {
                             <Route path={'grade-candidate'} element={<GradeCandidatePage/>}/>
                             <Route path={'message-client'} element={<MessageClientPage/>}/>
                             <Route path={'consultation-call'} element={<ConsultationCallPage/>}/>
+                        </Route>
+
+                        {/* Order aliases so deep-links, notifications, and client URLs never 404 */}
+                        <Route path={'/order'} element={<DashboardLayout />}>
+                            <Route index element={<Navigate to="/bookings" replace />}/>
+                            <Route path={':id'} element={<BookingDetailsPage/>}/>
+                        </Route>
+                        <Route path={'/orders'} element={<DashboardLayout />}>
+                            <Route index element={<Navigate to="/bookings" replace />}/>
+                            <Route path={':id'} element={<BookingDetailsPage/>}/>
                         </Route>
 
                         {/*messages inbox route*/}

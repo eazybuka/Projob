@@ -352,6 +352,7 @@ self.addEventListener("notificationclick", (event) => {
         click_action?: string;
         mode?: string;
         actionUrl?: string;
+        link?: string;
     };
     let target = "/";
     if (data.click_action === "OPEN_CONSULTATION_CALL" && data.orderId) {
@@ -360,6 +361,16 @@ self.addEventListener("notificationclick", (event) => {
         target = `/bookings/services/${data.orderId}`;
     } else if (data.actionUrl) {
         target = data.actionUrl;
+    } else if (data.link) {
+        target = data.link;
+    } else if (data.orderId) {
+        target = `/bookings/services/${data.orderId}`;
+    }
+
+    // Normalize /order/:id or /orders/:id into canonical provider route
+    if (target.startsWith("/order/") || target.startsWith("/orders/")) {
+        const parts = target.split("/");
+        target = parts[2] ? `/bookings/services/${parts[2]}` : "/bookings";
     }
 
     event.waitUntil(
