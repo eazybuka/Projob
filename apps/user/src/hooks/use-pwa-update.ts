@@ -15,21 +15,51 @@ interface UsePwaUpdateReturn {
   dismissUpdate: () => void;
 }
 
-const UPDATE_PROMPT_TIMEOUT = 6 * 60 * 60 * 1000;
+const DISMISSED_KEY = 'pwa_update_dismissed_until';
+const LAST_CHECK_KEY = 'pwa_last_update_check';
+const CHECK_INTERVAL = 60 * 60 * 1000; // 60 minutes
+const DISMISS_DURATION = 24 * 60 * 60 * 1000; // 24 hours
+
+// Helper to check if current route is a critical flow where prompting or reloading is dangerous
+function isSensitiveRoute(): boolean {
+  if (typeof window === 'undefined') return false;
+  const path = window.location.pathname.toLowerCase();
+  return (
+    path.includes('consultation-call') ||
+    path.includes('course-exam') ||
+    path.includes('grade-candidate') ||
+    path.includes('payment')
+  );
+}
+
+function isDismissed(): boolean {
+  try {
+    const until = Number(localStorage.getItem(DISMISSED_KEY) || '0');
+    return Date.now() < until;
+  } catch {
+    return false;
+  }
+}
 
 export function usePwaUpdate(): UsePwaUpdateReturn {
   const [needsRefresh, setNeedsRefresh] = useState(false);
   const [offlineReady, setOfflineReady] = useState(false);
   const [registration, setRegistration] = useState<ServiceWorkerRegistration | null>(null);
-  const [updateDismissedUntil, setUpdateDismissedUntil] = useState<number | null>(null);
   const shouldReloadRef = useRef(false);
 
+  // Throttled background update check on tab visibility change
   useEffect(() => {
     const handleVisibilityChange = () => {
-      if (document.visibilityState === 'visible') {
-        registration?.update().catch(err => {
-          console.error('Service worker update check failed:', err);
-        });
+      if (document.visibilityState === 'visible' && registration) {
+        const now = Date.now();
+        const lastCheck = Number(sessionStorage.getItem(LAST_CHECK_KEY) || '0');
+        // Only check if at least 60 minutes have elapsed since last check
+        if (now - lastCheck >= CHECK_INTERVAL) {
+          sessionStorage.setItem(LAST_CHECK_KEY, String(now));
+          registration.update().catch(err => {
+            console.warn('[PWA] Service worker update check failed:', err);
+          });
+        }
       }
     };
 
@@ -45,14 +75,6 @@ export function usePwaUpdate(): UsePwaUpdateReturn {
     if (!('serviceWorker' in navigator)) {
       return;
     }
-
-    const showSkipPrompt = () => {
-      const now = Date.now();
-      if (updateDismissedUntil && now < updateDismissedUntil) {
-        return false;
-      }
-      return true;
-    };
 
     try {
       const reg = await navigator.serviceWorker.register('/sw.js', {
@@ -80,6 +102,11 @@ export function usePwaUpdate(): UsePwaUpdateReturn {
         }
         sessionStorage.setItem(RELOAD_KEY, String(now));
 
+        // Clear dismissed flag upon successful upgrade
+        try {
+          localStorage.removeItem(DISMISSED_KEY);
+        } catch {}
+
         logAnalyticsEvent('pwa_update_applied', {
           timestamp: new Date().toISOString(),
         });
@@ -88,7 +115,7 @@ export function usePwaUpdate(): UsePwaUpdateReturn {
 
       // Check if there is already a waiting worker from a previous background download
       if (reg.waiting && navigator.serviceWorker.controller) {
-        if (showSkipPrompt()) {
+        if (!isDismissed() && !isSensitiveRoute()) {
           setNeedsRefresh(true);
           onNeedRefresh?.();
           logAnalyticsEvent('pwa_update_available', {
@@ -104,7 +131,7 @@ export function usePwaUpdate(): UsePwaUpdateReturn {
 
         newWorker.addEventListener('statechange', () => {
           if (newWorker.state === 'installed' && navigator.serviceWorker.controller) {
-            if (showSkipPrompt()) {
+            if (!isDismissed() && !isSensitiveRoute()) {
               setNeedsRefresh(true);
               onNeedRefresh?.();
               logAnalyticsEvent('pwa_update_available', {
@@ -131,10 +158,12 @@ export function usePwaUpdate(): UsePwaUpdateReturn {
       console.error('Service worker registration failed:', error);
       onRegisterError?.(error);
     }
-  }, [updateDismissedUntil]);
+  }, []);
 
   const updateServiceWorker = useCallback(() => {
     if (!registration?.waiting) {
+      // If waiting is null but refresh was triggered, do a clean reload
+      window.location.reload();
       return;
     }
 
@@ -148,8 +177,10 @@ export function usePwaUpdate(): UsePwaUpdateReturn {
   }, [registration]);
 
   const dismissUpdate = useCallback(() => {
-    const until = Date.now() + UPDATE_PROMPT_TIMEOUT;
-    setUpdateDismissedUntil(until);
+    const until = Date.now() + DISMISS_DURATION;
+    try {
+      localStorage.setItem(DISMISSED_KEY, String(until));
+    } catch {}
     setNeedsRefresh(false);
     logAnalyticsEvent('pwa_update_dismissed', {
       timestamp: new Date().toISOString(),
