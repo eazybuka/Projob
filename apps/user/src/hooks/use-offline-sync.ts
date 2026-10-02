@@ -89,8 +89,9 @@ export function useOfflineSync(): UseOfflineSyncReturn {
                     return [];
                 }
 
+                const database = db;
                 return await new Promise((resolve, reject) => {
-                    const tx = db.transaction(STORE_NAME, 'readonly');
+                    const tx = database.transaction(STORE_NAME, 'readonly');
                     const store = tx.objectStore(STORE_NAME);
                     const request = store.getAll();
                     request.onsuccess = () => {
@@ -138,8 +139,9 @@ export function useOfflineSync(): UseOfflineSyncReturn {
                 const db = await openDB();
                 if (!db || !db.objectStoreNames.contains(STORE_NAME)) return;
 
+                const database = db;
                 await new Promise<void>((resolve, reject) => {
-                    const tx = db.transaction(STORE_NAME, 'readwrite');
+                    const tx = database.transaction(STORE_NAME, 'readwrite');
                     const store = tx.objectStore(STORE_NAME);
                     const getRequest = store.get(id);
 
@@ -175,8 +177,9 @@ export function useOfflineSync(): UseOfflineSyncReturn {
             const db = await openDB();
             if (!db || !db.objectStoreNames.contains(STORE_NAME)) return;
 
+            const database = db;
             await new Promise<void>((resolve, reject) => {
-                const tx = db.transaction(STORE_NAME, 'readwrite');
+                const tx = database.transaction(STORE_NAME, 'readwrite');
                 const store = tx.objectStore(STORE_NAME);
                 const request = store.delete(id);
                 request.onsuccess = () => resolve();
@@ -319,9 +322,10 @@ export function useOfflineSync(): UseOfflineSyncReturn {
                 };
                 try {
                     const db = await openDB();
-                    if (db.objectStoreNames.contains(STORE_NAME)) {
+                    if (db && db.objectStoreNames.contains(STORE_NAME)) {
+                        const database = db;
                         await new Promise<void>((resolve, reject) => {
-                            const tx = db.transaction(STORE_NAME, 'readwrite');
+                            const tx = database.transaction(STORE_NAME, 'readwrite');
                             const store = tx.objectStore(STORE_NAME);
                             const putRequest = store.put(item);
                             putRequest.onsuccess = () => resolve();
@@ -377,9 +381,10 @@ export function useOfflineSync(): UseOfflineSyncReturn {
     const clearQueue = useCallback(async (): Promise<void> => {
         try {
             const db = await openDB();
-            if (db.objectStoreNames.contains(STORE_NAME)) {
+            if (db && db.objectStoreNames.contains(STORE_NAME)) {
+                const database = db;
                 await new Promise<void>((resolve, reject) => {
-                    const tx = db.transaction(STORE_NAME, 'readwrite');
+                    const tx = database.transaction(STORE_NAME, 'readwrite');
                     const store = tx.objectStore(STORE_NAME);
                     const request = store.clear();
                     request.onsuccess = () => resolve();
