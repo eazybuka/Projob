@@ -409,6 +409,18 @@ function PwaOverlayManager() {
     const foregroundNotifications = useForegroundNotifications();
     const networkStatus = useNetworkStatus();
 
+    // Clear home screen icon badge when app is opened or focused
+    useEffect(() => {
+        const clearBadge = () => {
+            if ("clearAppBadge" in navigator) {
+                (navigator as any).clearAppBadge().catch(() => {});
+            }
+        };
+        clearBadge();
+        window.addEventListener("focus", clearBadge);
+        return () => window.removeEventListener("focus", clearBadge);
+    }, []);
+
     return (
         <>
             <Toaster />

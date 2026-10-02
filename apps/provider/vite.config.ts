@@ -21,17 +21,19 @@ export default defineConfig({
         'icons/favicon-64x64.png',
       ],
       manifest: {
+        id: '/',
         name: 'Projob Provider',
         short_name: 'Projob Provider',
         description: 'Projob for service providers — manage bookings, events, courses and payouts.',
-        // Navy, deliberately different from the yellow (#FFDB58) client app so
-        // the two installed icons are easy to tell apart on a home screen.
         theme_color: '#233047',
         background_color: '#233047',
         display: 'standalone',
-        orientation: 'portrait',
+        display_override: ['window-controls-overlay', 'standalone', 'minimal-ui'],
+        orientation: 'any',
         start_url: '/',
         scope: '/',
+        categories: ['business', 'productivity', 'utilities'],
+        prefer_related_applications: false,
         icons: [
           {
             src: '/icons/pwa-192x192.png',
@@ -50,6 +52,36 @@ export default defineConfig({
             sizes: '512x512',
             type: 'image/png',
             purpose: 'maskable',
+          },
+        ],
+        shortcuts: [
+          {
+            name: 'Active Bookings',
+            short_name: 'Bookings',
+            description: 'View and manage client bookings',
+            url: '/bookings',
+            icons: [{ src: '/icons/pwa-192x192.png', sizes: '192x192' }],
+          },
+          {
+            name: 'My Courses',
+            short_name: 'Courses',
+            description: 'Manage enrolled courses and students',
+            url: '/courses',
+            icons: [{ src: '/icons/pwa-192x192.png', sizes: '192x192' }],
+          },
+          {
+            name: 'Events',
+            short_name: 'Events',
+            description: 'Manage ticketed events and attendees',
+            url: '/events',
+            icons: [{ src: '/icons/pwa-192x192.png', sizes: '192x192' }],
+          },
+          {
+            name: 'Earnings & Payouts',
+            short_name: 'Earnings',
+            description: 'Check earnings and payout balance',
+            url: '/wallet',
+            icons: [{ src: '/icons/pwa-192x192.png', sizes: '192x192' }],
           },
         ],
       },

@@ -16,6 +16,10 @@
 // `self.__WB_MANIFEST` with the list of precached files.
 
 import { precacheAndRoute, cleanupOutdatedCaches } from "workbox-precaching";
+import { registerRoute } from "workbox-routing";
+import { StaleWhileRevalidate, CacheFirst } from "workbox-strategies";
+import { ExpirationPlugin } from "workbox-expiration";
+import { CacheableResponsePlugin } from "workbox-cacheable-response";
 import { initializeApp } from "firebase/app";
 import { getMessaging, onBackgroundMessage } from "firebase/messaging/sw";
 
@@ -38,6 +42,51 @@ self.addEventListener("activate", (event) => {
 cleanupOutdatedCaches();
 precacheAndRoute(self.__WB_MANIFEST);
 
+// --- Workbox: Runtime caching for Google Fonts ---
+registerRoute(
+    ({ url }) => url.origin === "https://fonts.googleapis.com",
+    new StaleWhileRevalidate({
+        cacheName: "google-fonts-stylesheets",
+    })
+);
+
+registerRoute(
+    ({ url }) => url.origin === "https://fonts.gstatic.com",
+    new CacheFirst({
+        cacheName: "google-fonts-webfonts",
+        plugins: [
+            new CacheableResponsePlugin({
+                statuses: [0, 200],
+            }),
+            new ExpirationPlugin({
+                maxAgeSeconds: 60 * 60 * 24 * 365, // 1 year
+                maxEntries: 30,
+            }),
+        ],
+    })
+);
+
+// --- Workbox: Runtime caching for remote images (Unsplash, Firebase Storage, etc.) ---
+registerRoute(
+    ({ request, url }) =>
+        request.destination === "image" ||
+        url.hostname.includes("unsplash.com") ||
+        url.hostname.includes("firebasestorage.googleapis.com"),
+    new StaleWhileRevalidate({
+        cacheName: "remote-images-cache",
+        plugins: [
+            new CacheableResponsePlugin({
+                statuses: [0, 200],
+            }),
+            new ExpirationPlugin({
+                maxEntries: 100,
+                maxAgeSeconds: 30 * 24 * 60 * 60, // 30 days
+                purgeOnQuotaError: true,
+            }),
+        ],
+    })
+);
+
 // --- Firebase Cloud Messaging: background notifications ---
 const firebaseApp = initializeApp({
     apiKey: "AIzaSyDRS7voZsZ8BlR-trdDtY2OGIVERS6kitI",
@@ -54,6 +103,11 @@ const messaging = getMessaging(firebaseApp);
 onBackgroundMessage(messaging, (payload) => {
     console.log("[sw] Received background message:", payload);
 
+    // Update app icon badge if supported
+    if ("setAppBadge" in self.navigator) {
+        (self.navigator as any).setAppBadge().catch(() => {});
+    }
+
     const notificationTitle = payload.notification?.title || "New Notification";
     const notificationOptions: NotificationOptions = {
         body: payload.notification?.body || "",
@@ -61,6 +115,7 @@ onBackgroundMessage(messaging, (payload) => {
         badge: "/icons/pwa-192x192.png",
         tag: payload.data?.type || "default",
         data: payload.data,
+        vibrate: [100, 50, 100] as any,
     };
 
     self.registration.showNotification(notificationTitle, notificationOptions);
@@ -98,6 +153,10 @@ self.addEventListener("notificationclick", (event) => {
     }
 
     event.notification.close();
+
+    if ("clearAppBadge" in self.navigator) {
+        (self.navigator as any).clearAppBadge().catch(() => {});
+    }
 
     const data = (event.notification.data || {}) as {
         orderId?: string;
