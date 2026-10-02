@@ -200,6 +200,7 @@ function OrderDetailsPage() {
     const [disputeReason, setDisputeReason] = useState("");
     const [showDispute, setShowDispute] = useState(false);
     const [showPhotoModal, setShowPhotoModal] = useState(false);
+    const [photoMode, setPhotoMode] = useState<"approve" | "dispute">("approve");
 
     // Review prompt.
     const [providerStars, setProviderStars] = useState(0);
@@ -256,37 +257,59 @@ function OrderDetailsPage() {
         if (!id || !auth.currentUser) return;
 
         try {
-            setApproving(true);
+            if (photoMode === "approve") {
+                setApproving(true);
+            } else {
+                setDisputing(true);
+            }
 
             // Upload photos to Firebase Storage
             const uploadedPhotos: PhotoWithUrl[] = await uploadPhotosToStorage(
                 id,
                 auth.currentUser.uid,
-                false, // isProvider = false (user is approving, not provider completing)
+                false, // isProvider = false (user is approving/disputing, not provider completing)
                 photos,
             );
 
             // Call Cloud Function to update order status with photo URLs
             const updateOrderStatus = httpsCallable(functions, "updateOrderStatus");
-            await updateOrderStatus({
-                orderId: id,
-                newStatus: "approved",
-                userApprovalPhotos: uploadedPhotos.map((photo) => ({
-                    url: photo.url,
-                    timestamp: photo.timestamp,
-                    deviceSource: photo.deviceSource,
-                    location: photo.location,
-                    sequenceNumber: photo.sequenceNumber,
-                })),
-            });
 
-            toast.success("Service approved. Thank you!");
+            if (photoMode === "approve") {
+                await updateOrderStatus({
+                    orderId: id,
+                    newStatus: "approved",
+                    userApprovalPhotos: uploadedPhotos.map((photo) => ({
+                        url: photo.url,
+                        timestamp: photo.timestamp,
+                        deviceSource: photo.deviceSource,
+                        location: photo.location,
+                        sequenceNumber: photo.sequenceNumber,
+                    })),
+                });
+                toast.success("Service approved. Thank you!");
+            } else {
+                await updateOrderStatus({
+                    orderId: id,
+                    newStatus: "disputed",
+                    disputeReason: disputeReason.trim(),
+                    disputePhotos: uploadedPhotos.map((photo) => ({
+                        url: photo.url,
+                        timestamp: photo.timestamp,
+                        deviceSource: photo.deviceSource,
+                        location: photo.location,
+                        sequenceNumber: photo.sequenceNumber,
+                    })),
+                });
+                toast.success("Problem reported. Our team will look into it.");
+                setShowDispute(false);
+            }
             setShowPhotoModal(false);
         } catch (err: any) {
-            console.error("Failed to approve order:", err);
-            toast.error(err?.message || "Could not approve the order. Please try again.");
+            console.error("Failed to process photos:", err);
+            toast.error(err?.message || "Could not process your request. Please try again.");
         } finally {
             setApproving(false);
+            setDisputing(false);
         }
     };
 
@@ -296,18 +319,8 @@ function OrderDetailsPage() {
             toast.error("Please tell us what went wrong.");
             return;
         }
-        try {
-            setDisputing(true);
-            const updateOrderStatus = httpsCallable(functions, "updateOrderStatus");
-            await updateOrderStatus({ orderId: id, newStatus: "disputed", disputeReason: disputeReason.trim() });
-            toast.success("Problem reported. Our team will look into it.");
-            setShowDispute(false);
-        } catch (err: any) {
-            console.error("Failed to dispute order:", err);
-            toast.error(err?.message || "Could not report the problem. Please try again.");
-        } finally {
-            setDisputing(false);
-        }
+        setPhotoMode("dispute");
+        setShowPhotoModal(true);
     };
 
     const handleSubmitReview = async () => {
@@ -872,7 +885,10 @@ function OrderDetailsPage() {
                                 <div className="flex flex-col sm:flex-row gap-3">
                                     <Button
                                         className="flex-1 h-12 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-black text-sm shadow-md cursor-pointer"
-                                        onClick={handleApprove}
+                                        onClick={() => {
+                                            setPhotoMode("approve");
+                                            setShowPhotoModal(true);
+                                        }}
                                         disabled={approving || disputing}
                                     >
                                         {approving ? "Approving…" : "Approve Service"}
@@ -895,6 +911,7 @@ function OrderDetailsPage() {
                                         rows={3}
                                         className="rounded-xl border-rose-300 bg-white"
                                     />
+                                    <p className="text-xs text-rose-700 font-semibold">📸 Photos are required to support your claim</p>
                                     <div className="flex gap-3">
                                         <Button
                                             variant="outline"
@@ -909,7 +926,7 @@ function OrderDetailsPage() {
                                             onClick={handleDispute}
                                             disabled={disputing}
                                         >
-                                            {disputing ? "Submitting…" : "Submit report"}
+                                            {disputing ? "Adding photos…" : "Next: Add evidence"}
                                         </Button>
                                     </div>
                                 </div>

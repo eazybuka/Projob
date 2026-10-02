@@ -2637,16 +2637,19 @@ export const updateOrderStatus = onCall(
       if (!request.auth) throw new HttpsError("unauthenticated", "User must be authenticated");
 
       const callerId = request.auth.uid;
-      const {orderId, newStatus, disputeReason, providerCompletionPhotos, userApprovalPhotos} = request.data;
+      const {orderId, newStatus, disputeReason, providerCompletionPhotos, userApprovalPhotos, disputePhotos} = request.data;
 
       if (!orderId || !newStatus) throw new HttpsError("invalid-argument", "orderId and newStatus are required");
 
-      // Photo evidence validation: both 'completed' (provider) and 'approved' (user) require photos
+      // Photo evidence validation: 'completed' (provider), 'approved' (user), and 'disputed' (user) require photos
       if (newStatus === "completed" && (!providerCompletionPhotos || !Array.isArray(providerCompletionPhotos) || providerCompletionPhotos.length === 0)) {
         throw new HttpsError("invalid-argument", "Photos required for this operation.");
       }
       if (newStatus === "approved" && (!userApprovalPhotos || !Array.isArray(userApprovalPhotos) || userApprovalPhotos.length === 0)) {
         throw new HttpsError("invalid-argument", "Photos required for this operation.");
+      }
+      if (newStatus === "disputed" && (!disputePhotos || !Array.isArray(disputePhotos) || disputePhotos.length === 0)) {
+        throw new HttpsError("invalid-argument", "Photos required when reporting a service problem.");
       }
 
       const PROVIDER_STATUSES = [
@@ -2735,6 +2738,9 @@ export const updateOrderStatus = onCall(
       }
       if (newStatus === "approved" && userApprovalPhotos && Array.isArray(userApprovalPhotos)) {
         updatePayload.userApprovalPhotos = userApprovalPhotos;
+      }
+      if (newStatus === "disputed" && disputePhotos && Array.isArray(disputePhotos)) {
+        updatePayload.disputePhotos = disputePhotos;
       }
 
       const dueMs = orderData.dueDate?.toMillis?.();
