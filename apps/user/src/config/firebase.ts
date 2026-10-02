@@ -1,6 +1,6 @@
 import { initializeApp } from 'firebase/app';
 import { getAuth } from 'firebase/auth';
-import { getFirestore } from 'firebase/firestore';
+import { getFirestore, persistentLocalCache, persistentMultipleTabManager } from 'firebase/firestore';
 import { getStorage } from 'firebase/storage';
 import { getFunctions } from 'firebase/functions';
 import { getMessaging } from 'firebase/messaging';
@@ -22,6 +22,18 @@ const app = initializeApp(firebaseConfig);
 // Initialize services
 export const auth = getAuth(app);
 export const db = getFirestore(app);
+
+// Enable persistent local cache for offline support
+// persistentLocalCache caches all Firestore reads and queues writes automatically
+// persistentMultipleTabManager coordinates cache across tabs to prevent conflicts
+try {
+  persistentLocalCache(
+    { tabManager: persistentMultipleTabManager() }
+  );
+} catch (e) {
+  console.warn('Firestore offline persistence already enabled or unsupported in this environment', e);
+}
+
 export const storage = getStorage(app);
 export const messaging = getMessaging(app);
 export const functions = getFunctions(app, 'us-central1');

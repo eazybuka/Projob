@@ -54,6 +54,14 @@ export const AuthProvider = ({ children }: AuthProviderProps) => {
         const unsubscribe = onAuthStateChanged(auth, async (firebaseUser) => {
             setUser(firebaseUser);
 
+            // Notify Service Worker of auth state change
+            if (navigator.serviceWorker?.controller) {
+                navigator.serviceWorker.controller.postMessage(
+                    { type: 'authStateChanged', uid: firebaseUser?.uid || null },
+                    [new MessageChannel().port2]
+                );
+            }
+
             if (firebaseUser) {
                 try {
                     const snap = await getDoc(doc(db, "users", firebaseUser.uid));

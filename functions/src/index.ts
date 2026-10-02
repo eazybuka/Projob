@@ -46,6 +46,66 @@ function generateStartOtp(): string {
   return crypto.randomInt(100000, 1000000).toString();
 }
 
+/**
+ * Check and record an idempotency key to prevent duplicate processing of offline sync queue items.
+ * Each Cloud Functions callable that can be queued offline MUST check this before processing.
+ * On duplicate calls (same idempotency_key), returns the cached result from the prior execution.
+ * @param {string} idempotencyKey UUID from the offline sync queue (sync_queue_id)
+ * @param {any} callableData The payload containing the idempotency_key field
+ * @return {Promise<{isDuplicate: boolean, cachedResult?: any}>} Whether this is a duplicate call
+ */
+async function checkIdempotency(
+  idempotencyKey: string,
+  callableData: any
+): Promise<{isDuplicate: boolean; cachedResult?: any}> {
+  if (!idempotencyKey) {
+    return {isDuplicate: false};
+  }
+
+  const idempotencyDoc = firestore.collection("idempotencyKeys").doc(idempotencyKey);
+  const snap = await idempotencyDoc.get();
+
+  if (snap.exists) {
+    // Duplicate: return cached result from prior execution
+    logger.log(`[idempotency] Duplicate call detected for key: ${idempotencyKey}`);
+    return {
+      isDuplicate: true,
+      cachedResult: snap.data()?.result,
+    };
+  }
+
+  // First call: record the key with a TTL (24 hours)
+  await idempotencyDoc.set({
+    idempotencyKey,
+    createdAt: admin.firestore.FieldValue.serverTimestamp(),
+    expiresAt: admin.firestore.Timestamp.now().toMillis() + 24 * 60 * 60 * 1000,
+    result: null, // Will be updated after successful execution
+  });
+
+  return {isDuplicate: false};
+}
+
+/**
+ * Store the result of an idempotent call for future duplicate checks.
+ * MUST be called after successful execution of a callable that uses checkIdempotency.
+ * @param {string} idempotencyKey UUID from the offline sync queue
+ * @param {any} result The result/return value to cache
+ */
+async function storeIdempotencyResult(
+  idempotencyKey: string,
+  result: any
+): Promise<void> {
+  if (!idempotencyKey) return;
+
+  const idempotencyDoc = firestore.collection("idempotencyKeys").doc(idempotencyKey);
+  await idempotencyDoc.update({
+    result,
+    completedAt: admin.firestore.FieldValue.serverTimestamp(),
+  });
+
+  logger.log(`[idempotency] Stored result for key: ${idempotencyKey}`);
+}
+
 // Search radius progressive expansion logic:
 // Initial discovery radius is 10km. If not found or unaccepted, automatically extends to 15km.
 const INITIAL_SEARCH_RADIUS_KM = 10;
@@ -1793,7 +1853,15 @@ export const createServiceRequest = onCall(
         cartIds, services, totalAmount,
         preferredDate, preferredTime,
         additionalNotes, promoCode,
+        idempotency_key,
       } = request.data || {};
+
+      // Check idempotency: if this is a duplicate offline sync call, return cached result
+      const {isDuplicate, cachedResult} = await checkIdempotency(idempotency_key, request.data);
+      if (isDuplicate) {
+        logger.log(`[idempotency] Returning cached result for createServiceRequest: ${idempotency_key}`);
+        return cachedResult;
+      }
 
       // Minimal shape validation (matches the client's required fields).
       if (!Array.isArray(services) || services.length === 0) {
@@ -1870,7 +1938,9 @@ export const createServiceRequest = onCall(
       }).catch((e) => logger.warn("User service request notification error:", e));
 
       logger.log(`✅ Service request created: ${requestId} by user ${userId}`);
-      return {success: true, requestId};
+      const result = {success: true, requestId};
+      await storeIdempotencyResult(idempotency_key, result);
+      return result;
     } catch (error: any) {
       logger.error("❌ createServiceRequest error:", error);
       throw new Error(error.message || "Failed to create service request.");
@@ -5928,8 +5998,15 @@ export const createConsultationRequest = onCall(
       if (!request.auth) throw new Error("User must be authenticated");
 
       const userId = request.auth.uid;
-      const {fieldId, userName, userEmail, expertiseType, preferences, additionalNotes, userProfileImage} =
+      const {fieldId, userName, userEmail, expertiseType, preferences, additionalNotes, userProfileImage, idempotency_key} =
                 request.data;
+
+      // Check idempotency: if this is a duplicate offline sync call, return cached result
+      const {isDuplicate, cachedResult} = await checkIdempotency(idempotency_key, request.data);
+      if (isDuplicate) {
+        logger.log(`[idempotency] Returning cached result for createConsultationRequest: ${idempotency_key}`);
+        return cachedResult;
+      }
 
       if (!expertiseType) throw new Error("expertiseType is required");
       if (!fieldId) throw new Error("fieldId is required");
@@ -6041,7 +6118,9 @@ export const createConsultationRequest = onCall(
 
       logger.log(`✅ Consultation request created: ${requestId} by user ${userId}`);
 
-      return {success: true, requestId};
+      const result = {success: true, requestId};
+      await storeIdempotencyResult(idempotency_key, result);
+      return result;
     } catch (error: any) {
       logger.error("❌ createConsultationRequest error:", error);
       throw new Error(error.message || "Failed to create consultation request");
