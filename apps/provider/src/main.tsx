@@ -8,9 +8,8 @@ import { AppErrorBoundary, GlobalErrorListener } from "@/components/error/error-
 
 // Register the combined PWA + FCM service worker (src/sw.ts). vite-plugin-pwa
 // is configured with injectRegister:null, so we register it ourselves here.
-// autoUpdate strategy: the SW calls skipWaiting()/clients.claim(), so a new
-// version takes over on the next load without a manual prompt.
-registerSW({ immediate: true })
+// immediate: false prevents auto-update; our usePwaUpdate hook manages updates manually
+registerSW({ immediate: false })
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

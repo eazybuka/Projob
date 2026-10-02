@@ -7,8 +7,8 @@ import { AuthProvider } from "@/context/auth-context.tsx"
 import { AppErrorBoundary, GlobalErrorListener } from "@/components/error/error-boundary.tsx"
 
 // Register the PWA service worker (also powers FCM background push).
-// autoUpdate: silently activate new versions on the next load.
-registerSW({ immediate: true });
+// immediate: false prevents auto-update; our usePwaUpdate hook manages updates manually
+registerSW({ immediate: false });
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
