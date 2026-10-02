@@ -29,6 +29,7 @@ declare const self: ServiceWorkerGlobalScope & {
 
 // --- Offline sync queue for Cloud Functions callables ---
 const QUEUE_DB_NAME = 'easybuka_cache';
+const QUEUE_DB_VERSION = 2;
 const QUEUE_STORE_NAME = 'sync_queue';
 
 interface SyncQueueItem {
@@ -51,7 +52,7 @@ let currentUserId: string | null = null;
 // Open or create the sync queue IndexedDB
 async function openQueue(): Promise<IDBDatabase> {
     return new Promise((resolve, reject) => {
-        const request = indexedDB.open(QUEUE_DB_NAME, 1);
+        const request = indexedDB.open(QUEUE_DB_NAME, QUEUE_DB_VERSION);
         request.onupgradeneeded = (event) => {
             const db = (event.target as IDBOpenDBRequest).result;
             if (!db.objectStoreNames.contains(QUEUE_STORE_NAME)) {

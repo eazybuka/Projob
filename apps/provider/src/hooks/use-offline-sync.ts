@@ -28,6 +28,28 @@ export interface UseOfflineSyncReturn {
     performSync: () => Promise<void>;
 }
 
+const DB_NAME = 'easybuka_cache';
+const DB_VERSION = 2;
+const STORE_NAME = 'sync_queue';
+
+function openDB(): Promise<IDBDatabase | null> {
+    return new Promise((resolve) => {
+        if (typeof window === 'undefined' || !window.indexedDB) {
+            resolve(null);
+            return;
+        }
+        const request = indexedDB.open(DB_NAME, DB_VERSION);
+        request.onupgradeneeded = (event) => {
+            const db = (event.target as IDBOpenDBRequest).result;
+            if (!db.objectStoreNames.contains(STORE_NAME)) {
+                db.createObjectStore(STORE_NAME, { keyPath: 'id' });
+            }
+        };
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => resolve(null);
+    });
+}
+
 function generateUUID(): string {
     if (typeof crypto !== 'undefined' && crypto.randomUUID) {
         return crypto.randomUUID();
@@ -58,66 +80,50 @@ export function useOfflineSync(): UseOfflineSyncReturn {
         );
     }, [user?.uid]);
 
+    // Helper: get queue items from IndexedDB for a specific user
+    const getQueueFromDB = useCallback(
+        async (userId: string): Promise<QueuedCallable[]> => {
+            try {
+                const db = await openDB();
+                if (!db || !db.objectStoreNames.contains(STORE_NAME)) {
+                    return [];
+                }
+
+                return await new Promise((resolve, reject) => {
+                    const tx = db.transaction(STORE_NAME, 'readonly');
+                    const store = tx.objectStore(STORE_NAME);
+                    const request = store.getAll();
+                    request.onsuccess = () => {
+                        const items = (request.result as QueuedCallable[]).filter(
+                            (item) => item.userId === userId
+                        );
+                        resolve(items);
+                    };
+                    request.onerror = () => reject(request.error);
+                });
+            } catch (err) {
+                console.warn('[useOfflineSync] Error reading queue from DB:', err);
+                return [];
+            }
+        },
+        []
+    );
+
     // Load queue state from IndexedDB
     const loadQueueState = useCallback(async () => {
-        if (!user?.uid || typeof window === 'undefined' || !window.indexedDB) return;
-
+        if (!user?.uid) return;
         try {
-            const db = await new Promise<IDBDatabase>((resolve, reject) => {
-                const request = indexedDB.open('easybuka_cache', 1);
-                request.onsuccess = () => resolve(request.result);
-                request.onerror = () => reject(request.error);
-            });
-
-            const items = await new Promise<QueuedCallable[]>((resolve, reject) => {
-                const tx = db.transaction('sync_queue', 'readonly');
-                const store = tx.objectStore('sync_queue');
-                const request = store.getAll();
-                request.onsuccess = () => {
-                    const allItems = request.result as QueuedCallable[];
-                    const userItems = allItems.filter((item) => item.userId === user.uid);
-                    resolve(userItems);
-                };
-                request.onerror = () => reject(request.error);
-            });
-
+            const items = await getQueueFromDB(user.uid);
             setPendingActions(items);
         } catch (error) {
             console.error('[useOfflineSync] Failed to load queue state:', error);
         }
-    }, [user?.uid]);
+    }, [user?.uid, getQueueFromDB]);
 
     // Load queue state on mount and when user changes
     useEffect(() => {
         loadQueueState();
     }, [loadQueueState]);
-
-    // Helper: get queue items from IndexedDB for a specific user
-    const getQueueFromDB = useCallback(
-        async (userId: string): Promise<QueuedCallable[]> => {
-            if (typeof window === 'undefined' || !window.indexedDB) return [];
-
-            const db = await new Promise<IDBDatabase>((resolve, reject) => {
-                const request = indexedDB.open('easybuka_cache', 1);
-                request.onsuccess = () => resolve(request.result);
-                request.onerror = () => reject(request.error);
-            });
-
-            return new Promise((resolve, reject) => {
-                const tx = db.transaction('sync_queue', 'readonly');
-                const store = tx.objectStore('sync_queue');
-                const request = store.getAll();
-                request.onsuccess = () => {
-                    const items = (request.result as QueuedCallable[]).filter(
-                        (item) => item.userId === userId
-                    );
-                    resolve(items);
-                };
-                request.onerror = () => reject(request.error);
-            });
-        },
-        []
-    );
 
     // Helper: update item in IndexedDB
     const updateItemInDB = useCallback(
@@ -129,59 +135,57 @@ export function useOfflineSync(): UseOfflineSyncReturn {
             retries?: number,
             lastAttempt?: number
         ): Promise<void> => {
-            if (typeof window === 'undefined' || !window.indexedDB) return;
+            try {
+                const db = await openDB();
+                if (!db || !db.objectStoreNames.contains(STORE_NAME)) return;
 
-            const db = await new Promise<IDBDatabase>((resolve, reject) => {
-                const request = indexedDB.open('easybuka_cache', 1);
-                request.onsuccess = () => resolve(request.result);
-                request.onerror = () => reject(request.error);
-            });
+                await new Promise<void>((resolve, reject) => {
+                    const tx = db.transaction(STORE_NAME, 'readwrite');
+                    const store = tx.objectStore(STORE_NAME);
+                    const getRequest = store.get(id);
 
-            return new Promise((resolve, reject) => {
-                const tx = db.transaction('sync_queue', 'readwrite');
-                const store = tx.objectStore('sync_queue');
-                const getRequest = store.get(id);
+                    getRequest.onsuccess = () => {
+                        const item = getRequest.result as QueuedCallable | undefined;
+                        if (item) {
+                            item.status = status;
+                            if (error !== undefined) item.error = error;
+                            if (errorCode !== undefined) item.errorCode = errorCode;
+                            if (retries !== undefined) item.retries = retries;
+                            if (lastAttempt !== undefined) item.lastAttempt = lastAttempt;
 
-                getRequest.onsuccess = () => {
-                    const item = getRequest.result as QueuedCallable | undefined;
-                    if (item) {
-                        item.status = status;
-                        if (error !== undefined) item.error = error;
-                        if (errorCode !== undefined) item.errorCode = errorCode;
-                        if (retries !== undefined) item.retries = retries;
-                        if (lastAttempt !== undefined) item.lastAttempt = lastAttempt;
+                            const updateRequest = store.put(item);
+                            updateRequest.onsuccess = () => resolve();
+                            updateRequest.onerror = () => reject(updateRequest.error);
+                        } else {
+                            resolve();
+                        }
+                    };
 
-                        const updateRequest = store.put(item);
-                        updateRequest.onsuccess = () => resolve();
-                        updateRequest.onerror = () => reject(updateRequest.error);
-                    } else {
-                        resolve();
-                    }
-                };
-
-                getRequest.onerror = () => reject(getRequest.error);
-            });
+                    getRequest.onerror = () => reject(getRequest.error);
+                });
+            } catch (err) {
+                console.warn('[useOfflineSync] Error updating item in DB:', err);
+            }
         },
         []
     );
 
     // Helper: remove item from IndexedDB
     const removeItemFromDB = useCallback(async (id: string): Promise<void> => {
-        if (typeof window === 'undefined' || !window.indexedDB) return;
+        try {
+            const db = await openDB();
+            if (!db || !db.objectStoreNames.contains(STORE_NAME)) return;
 
-        const db = await new Promise<IDBDatabase>((resolve, reject) => {
-            const request = indexedDB.open('easybuka_cache', 1);
-            request.onsuccess = () => resolve(request.result);
-            request.onerror = () => reject(request.error);
-        });
-
-        return new Promise((resolve, reject) => {
-            const tx = db.transaction('sync_queue', 'readwrite');
-            const store = tx.objectStore('sync_queue');
-            const request = store.delete(id);
-            request.onsuccess = () => resolve();
-            request.onerror = () => reject(request.error);
-        });
+            await new Promise<void>((resolve, reject) => {
+                const tx = db.transaction(STORE_NAME, 'readwrite');
+                const store = tx.objectStore(STORE_NAME);
+                const request = store.delete(id);
+                request.onsuccess = () => resolve();
+                request.onerror = () => reject(request.error);
+            });
+        } catch (err) {
+            console.warn('[useOfflineSync] Error removing item from DB:', err);
+        }
     }, []);
 
     // Sync the queue (execute all pending callables)
@@ -315,28 +319,23 @@ export function useOfflineSync(): UseOfflineSyncReturn {
                     status: 'pending',
                     retries: 0,
                 };
-                const db = await new Promise<IDBDatabase>((resolve, reject) => {
-                    const request = indexedDB.open('easybuka_cache', 1);
-                    request.onupgradeneeded = (event) => {
-                        const d = (event.target as IDBOpenDBRequest).result;
-                        if (!d.objectStoreNames.contains('sync_queue')) {
-                            d.createObjectStore('sync_queue', { keyPath: 'id' });
-                        }
-                    };
-                    request.onsuccess = () => resolve(request.result);
-                    request.onerror = () => reject(request.error);
-                });
-
-                await new Promise<void>((resolve, reject) => {
-                    const tx = db.transaction('sync_queue', 'readwrite');
-                    const store = tx.objectStore('sync_queue');
-                    const putRequest = store.put(item);
-                    putRequest.onsuccess = () => resolve();
-                    putRequest.onerror = () => reject(putRequest.error);
-                });
-
-                loadQueueState();
-                return id;
+                try {
+                    const db = await openDB();
+                    if (db.objectStoreNames.contains(STORE_NAME)) {
+                        await new Promise<void>((resolve, reject) => {
+                            const tx = db.transaction(STORE_NAME, 'readwrite');
+                            const store = tx.objectStore(STORE_NAME);
+                            const putRequest = store.put(item);
+                            putRequest.onsuccess = () => resolve();
+                            putRequest.onerror = () => reject(putRequest.error);
+                        });
+                    }
+                    loadQueueState();
+                    return id;
+                } catch (err) {
+                    console.error('[useOfflineSync] Failed to store directly in IndexedDB:', err);
+                    throw err;
+                }
             }
 
             return new Promise((resolve, reject) => {
@@ -368,8 +367,6 @@ export function useOfflineSync(): UseOfflineSyncReturn {
 
     // Discard a queued action
     const discardAction = useCallback(async (id: string): Promise<void> => {
-        if (typeof window === 'undefined' || !window.indexedDB) return;
-
         try {
             await removeItemFromDB(id);
             loadQueueState();
@@ -380,23 +377,17 @@ export function useOfflineSync(): UseOfflineSyncReturn {
 
     // Clear all queued actions
     const clearQueue = useCallback(async (): Promise<void> => {
-        if (typeof window === 'undefined' || !window.indexedDB) return;
-
         try {
-            const db = await new Promise<IDBDatabase>((resolve, reject) => {
-                const request = indexedDB.open('easybuka_cache', 1);
-                request.onsuccess = () => resolve(request.result);
-                request.onerror = () => reject(request.error);
-            });
-
-            await new Promise<void>((resolve, reject) => {
-                const tx = db.transaction('sync_queue', 'readwrite');
-                const store = tx.objectStore('sync_queue');
-                const request = store.clear();
-                request.onsuccess = () => resolve();
-                request.onerror = () => reject(request.error);
-            });
-
+            const db = await openDB();
+            if (db.objectStoreNames.contains(STORE_NAME)) {
+                await new Promise<void>((resolve, reject) => {
+                    const tx = db.transaction(STORE_NAME, 'readwrite');
+                    const store = tx.objectStore(STORE_NAME);
+                    const request = store.clear();
+                    request.onsuccess = () => resolve();
+                    request.onerror = () => reject(request.error);
+                });
+            }
             setPendingActions([]);
         } catch (error) {
             console.error('[useOfflineSync] Failed to clear queue:', error);
@@ -406,23 +397,27 @@ export function useOfflineSync(): UseOfflineSyncReturn {
     // Retry failed items periodically (if delay has passed)
     useEffect(() => {
         const interval = setInterval(async () => {
-            if (!user?.uid || !navigator.onLine) return;
+            try {
+                if (!user?.uid || (typeof navigator !== 'undefined' && !navigator.onLine)) return;
 
-            const queue = await getQueueFromDB(user.uid);
-            const errorItems = queue.filter(
-                (item) =>
-                    item.status === 'error' &&
-                    item.retries < 3 &&
-                    item.lastAttempt &&
-                    Date.now() >= item.lastAttempt
-            );
+                const queue = await getQueueFromDB(user.uid);
+                const errorItems = queue.filter(
+                    (item) =>
+                        item.status === 'error' &&
+                        item.retries < 3 &&
+                        item.lastAttempt &&
+                        Date.now() >= item.lastAttempt
+                );
 
-            if (errorItems.length > 0) {
-                console.log(`[useOfflineSync] Retrying ${errorItems.length} failed items`);
-                for (const item of errorItems) {
-                    await updateItemInDB(item.id, 'pending');
+                if (errorItems.length > 0) {
+                    console.log(`[useOfflineSync] Retrying ${errorItems.length} failed items`);
+                    for (const item of errorItems) {
+                        await updateItemInDB(item.id, 'pending');
+                    }
+                    await performSync();
                 }
-                await performSync();
+            } catch (err) {
+                console.warn('[useOfflineSync] Interval sync check failed:', err);
             }
         }, 5000);
 
