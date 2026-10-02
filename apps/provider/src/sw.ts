@@ -23,10 +23,15 @@ declare const self: ServiceWorkerGlobalScope & {
     __WB_MANIFEST: Array<{ url: string; revision: string | null }>;
 };
 
-// Activate a new worker immediately so autoUpdate takes effect on next load.
-self.skipWaiting();
-self.addEventListener("activate", () => {
-    self.clients.claim();
+// Prompt-based update: wait for user confirmation before activating new version.
+self.addEventListener("message", (event) => {
+    if (event.data?.type === "SKIP_WAITING") {
+        self.skipWaiting();
+    }
+});
+
+self.addEventListener("activate", (event) => {
+    event.waitUntil(self.clients.claim());
 });
 
 // --- Workbox: precache the app shell ---

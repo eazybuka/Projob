@@ -20,10 +20,9 @@ declare const self: ServiceWorkerGlobalScope & {
     __WB_MANIFEST: Array<{ url: string; revision: string | null }>;
 };
 
-// Activate a new worker immediately so autoUpdate takes effect on next load.
-self.skipWaiting();
-self.addEventListener("activate", () => {
-    self.clients.claim();
+// In prompt mode, updates wait until user accepts in UpdatePrompt.
+self.addEventListener("activate", (event) => {
+    event.waitUntil(self.clients.claim());
 });
 
 // --- Workbox: precache the app shell ---
@@ -244,7 +243,12 @@ async function clearQueue(): Promise<void> {
 
 // Listen for messages from the app
 self.addEventListener('message', async (event) => {
-    const { type, callable, payload, sync_queue_id, userId, uid } = event.data;
+    if (event.data?.type === 'SKIP_WAITING') {
+        self.skipWaiting();
+        return;
+    }
+
+    const { type, callable, payload, sync_queue_id, userId, uid } = event.data || {};
 
     if (type === 'queueCallable') {
         // Queue a Cloud Functions callable

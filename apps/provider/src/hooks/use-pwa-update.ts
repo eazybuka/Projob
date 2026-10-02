@@ -1,8 +1,7 @@
-import { useEffect, useState, useCallback } from 'react';
+import { useEffect, useState, useCallback, useRef } from 'react';
 import { logAnalyticsEvent } from '@/lib/analytics';
 
 interface RegisterSWOptions {
-  immediate?: boolean;
   onNeedRefresh?: () => void;
   onOfflineReady?: () => void;
   onRegistered?: (registration: ServiceWorkerRegistration) => void;
@@ -23,6 +22,7 @@ export function usePwaUpdate(): UsePwaUpdateReturn {
   const [offlineReady, setOfflineReady] = useState(false);
   const [registration, setRegistration] = useState<ServiceWorkerRegistration | null>(null);
   const [updateDismissedUntil, setUpdateDismissedUntil] = useState<number | null>(null);
+  const shouldReloadRef = useRef(false);
 
   useEffect(() => {
     const handleVisibilityChange = () => {
@@ -40,7 +40,7 @@ export function usePwaUpdate(): UsePwaUpdateReturn {
   }, [registration]);
 
   const registerServiceWorker = useCallback(async (options: RegisterSWOptions = {}) => {
-    const { immediate = false, onNeedRefresh, onOfflineReady, onRegistered, onRegisterError } = options;
+    const { onNeedRefresh, onOfflineReady, onRegistered, onRegisterError } = options;
 
     if (!('serviceWorker' in navigator)) {
       return;
@@ -57,74 +57,75 @@ export function usePwaUpdate(): UsePwaUpdateReturn {
     try {
       const reg = await navigator.serviceWorker.register('/sw.js', {
         scope: '/',
-        type: 'module',
+        type: import.meta.env.DEV ? 'module' : 'classic',
       });
 
       setRegistration(reg);
       onRegistered?.(reg);
 
       let refreshing = false;
+
       const onControllerChange = () => {
-        if (refreshing) return;
+        // Only reload if the user explicitly clicked the update button
+        if (!shouldReloadRef.current || refreshing) return;
         refreshing = true;
+
+        // Circuit breaker: max 1 reload every 10 seconds to strictly prevent infinite reload loops
+        const RELOAD_KEY = 'pwa_last_reload_time';
+        const now = Date.now();
+        const lastReload = Number(sessionStorage.getItem(RELOAD_KEY) || '0');
+        if (now - lastReload < 10000) {
+          console.warn('[PWA] Suppressed reload to prevent infinite loop');
+          return;
+        }
+        sessionStorage.setItem(RELOAD_KEY, String(now));
+
         logAnalyticsEvent('pwa_update_applied', {
           timestamp: new Date().toISOString(),
         });
         window.location.reload();
       };
 
-      let waitingSW = reg.waiting;
-
-      if (waitingSW) {
-        onNeedRefresh?.();
-        setNeedsRefresh(true);
-        logAnalyticsEvent('pwa_update_available', {
-          timestamp: new Date().toISOString(),
-        });
+      // Check if there is already a waiting worker from a previous background download
+      if (reg.waiting && navigator.serviceWorker.controller) {
         if (showSkipPrompt()) {
-          setTimeout(() => {
-            setNeedsRefresh(true);
-          }, UPDATE_PROMPT_TIMEOUT);
-        }
-      }
-
-      const onStateChange = () => {
-        waitingSW = reg.waiting;
-        if (waitingSW) {
-          onNeedRefresh?.();
           setNeedsRefresh(true);
+          onNeedRefresh?.();
           logAnalyticsEvent('pwa_update_available', {
             timestamp: new Date().toISOString(),
           });
         }
-      };
+      }
 
-      reg.addEventListener('updatefound', () => {
+      // Listen for new workers installing and becoming ready to activate
+      const onUpdateFound = () => {
         const newWorker = reg.installing;
         if (!newWorker) return;
 
         newWorker.addEventListener('statechange', () => {
           if (newWorker.state === 'installed' && navigator.serviceWorker.controller) {
-            onNeedRefresh?.();
-            setNeedsRefresh(true);
-            logAnalyticsEvent('pwa_update_available', {
-              timestamp: new Date().toISOString(),
-            });
+            if (showSkipPrompt()) {
+              setNeedsRefresh(true);
+              onNeedRefresh?.();
+              logAnalyticsEvent('pwa_update_available', {
+                timestamp: new Date().toISOString(),
+              });
+            }
           }
         });
-      });
+      };
 
+      reg.addEventListener('updatefound', onUpdateFound);
       navigator.serviceWorker.addEventListener('controllerchange', onControllerChange);
-      reg.addEventListener('updatefound', onStateChange);
 
-      if (reg.active && !waitingSW) {
+      if (reg.active && !reg.waiting) {
         onOfflineReady?.();
         setOfflineReady(true);
       }
 
       return () => {
         navigator.serviceWorker.removeEventListener('controllerchange', onControllerChange);
-        reg.removeEventListener('updatefound', onStateChange);
+        reg.removeEventListener('updatefound', onUpdateFound);
       };
     } catch (error) {
       console.error('Service worker registration failed:', error);
@@ -141,6 +142,7 @@ export function usePwaUpdate(): UsePwaUpdateReturn {
       timestamp: new Date().toISOString(),
     });
 
+    shouldReloadRef.current = true;
     registration.waiting.postMessage({ type: 'SKIP_WAITING' });
     setNeedsRefresh(false);
   }, [registration]);
@@ -155,7 +157,7 @@ export function usePwaUpdate(): UsePwaUpdateReturn {
   }, []);
 
   useEffect(() => {
-    registerServiceWorker({ immediate: true });
+    registerServiceWorker();
   }, [registerServiceWorker]);
 
   return {
