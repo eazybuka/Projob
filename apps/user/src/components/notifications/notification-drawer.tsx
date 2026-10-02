@@ -22,6 +22,7 @@ import {
     SheetTrigger,
 } from "@/components/ui/sheet";
 import { useNotifications, type InAppNotification, type NotificationCategory } from "@/hooks/use-notifications";
+import { resolveUserNotificationRoute } from "@/lib/notification-routes";
 import { Button } from "@/components/ui/button";
 import { isServiceResolved } from "@/lib/messaging-utils";
 
@@ -52,15 +53,7 @@ export function NotificationDrawer() {
             await markAsRead(notif.id);
         }
         setOpen(false);
-        if (notif.link) {
-            navigate(notif.link);
-        } else if (notif.data?.orderId) {
-            navigate(`/order/${notif.data.orderId}`);
-        } else if (notif.data?.requestId) {
-            navigate(`/services/match-result/${notif.data.requestId}`);
-        } else {
-            navigate('/dashboard');
-        }
+        navigate(resolveUserNotificationRoute(notif));
     };
 
     const getIcon = (category: string, type: string) => {

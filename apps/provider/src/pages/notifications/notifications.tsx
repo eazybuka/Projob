@@ -19,6 +19,7 @@ import {
 } from "lucide-react";
 import { Header } from "@/components/ui/header.tsx";
 import { useNotifications, type InAppNotification, type NotificationCategory } from "@/hooks/use-notifications";
+import { resolveProviderNotificationRoute } from "@/lib/notification-routes";
 import { useAuth } from "@/context/auth-context.tsx";
 import { useFieldExpert } from "@/hooks/use-field-expert.tsx";
 import { useServiceProvider } from "@/hooks/use-service-provider.tsx";
@@ -112,37 +113,11 @@ export default function NotificationsPage() {
         return result;
     }, [combinedNotifications, selectedTab, searchQuery]);
 
-    const resolveNotificationRoute = (notif: InAppNotification): string => {
-        const link = notif.link;
-        const orderId = notif.data?.orderId;
-
-        if (link) {
-            if (link.startsWith('/order/') || link.startsWith('/orders/')) {
-                const idFromLink = link.split('/')[2];
-                return idFromLink ? `/bookings/services/${idFromLink}` : '/bookings';
-            }
-            if (link === '/order' || link === '/orders') {
-                return '/bookings';
-            }
-            return link;
-        }
-
-        if (orderId) {
-            return `/bookings/services/${orderId}`;
-        }
-
-        if (notif.data?.requestId) {
-            return '/bookings';
-        }
-
-        return '/dashboard';
-    };
-
     const handleItemClick = async (notif: InAppNotification) => {
         if (!notif.read && !notif.id.startsWith("req-")) {
             await markAsRead(notif.id);
         }
-        navigate(resolveNotificationRoute(notif));
+        navigate(resolveProviderNotificationRoute(notif));
     };
 
     const getIcon = (category: string, type: string) => {

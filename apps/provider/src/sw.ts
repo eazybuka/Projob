@@ -349,6 +349,9 @@ self.addEventListener("notificationclick", (event) => {
 
     const data = (event.notification.data || {}) as {
         orderId?: string;
+        enrollmentId?: string;
+        conversationId?: string;
+        courseId?: string;
         click_action?: string;
         mode?: string;
         actionUrl?: string;
@@ -359,18 +362,31 @@ self.addEventListener("notificationclick", (event) => {
         target = `/bookings/consultation-call?orderId=${data.orderId}&mode=${data.mode === "audio" ? "audio" : "video"}`;
     } else if (data.click_action === "OPEN_ORDER_DETAILS" && data.orderId) {
         target = `/bookings/services/${data.orderId}`;
+    } else if (data.click_action === "OPEN_WALLET") {
+        target = `/wallet`;
     } else if (data.actionUrl) {
         target = data.actionUrl;
     } else if (data.link) {
         target = data.link;
     } else if (data.orderId) {
         target = `/bookings/services/${data.orderId}`;
+    } else if (data.enrollmentId) {
+        target = `/bookings/grade-candidate?enrollmentId=${data.enrollmentId}`;
+    } else if (data.conversationId) {
+        target = `/messages?conversationId=${data.conversationId}`;
+    } else if (data.courseId) {
+        target = `/field-experts/course-details/${data.courseId}`;
     }
 
     // Normalize /order/:id or /orders/:id into canonical provider route
     if (target.startsWith("/order/") || target.startsWith("/orders/")) {
         const parts = target.split("/");
-        target = parts[2] ? `/bookings/services/${parts[2]}` : "/bookings";
+        const sub = parts[2];
+        if (sub === "consultation" && parts[3]) {
+            target = `/bookings/consultations/${parts[3]}`;
+        } else {
+            target = sub ? `/bookings/services/${sub}` : "/bookings";
+        }
     }
 
     event.waitUntil(

@@ -2,6 +2,7 @@ import { X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import type { NotificationData } from '@/hooks/use-foreground-notifications';
+import { resolveProviderNotificationRoute } from '@/lib/notification-routes';
 
 interface NotificationToastProps {
   notification: NotificationData;
@@ -31,29 +32,38 @@ export function NotificationToast({
             {notification.body}
           </p>
 
-          {(notification.data?.actionUrl || notification.data?.link || notification.data?.orderId) && (
-            <Button
-              size="sm"
-              variant="ghost"
-              className="mt-2 h-8 text-amber-500 hover:text-amber-600 hover:bg-amber-50 dark:hover:bg-amber-950/30 px-2 text-xs"
-              onClick={() => {
-                let target = notification.data?.actionUrl || notification.data?.link;
-                if (!target && notification.data?.orderId) {
-                  target = `/bookings/services/${notification.data.orderId}`;
-                }
-                if (target?.startsWith('/order/') || target?.startsWith('/orders/')) {
-                  const parts = target.split('/');
-                  target = parts[2] ? `/bookings/services/${parts[2]}` : '/bookings';
-                }
-                if (target) {
-                  window.location.href = target;
+          {(() => {
+            const targetUrl = resolveProviderNotificationRoute({
+              link: notification.data?.actionUrl || notification.data?.link,
+              category: notification.data?.category,
+              type: notification.data?.type || notification.tag,
+              data: notification.data,
+            });
+            const hasAction = targetUrl && targetUrl !== '/dashboard';
+            if (!hasAction) return null;
+
+            const actionLabel = notification.data?.actionLabel || (
+              notification.data?.orderId ? 'View Booking' :
+              notification.data?.enrollmentId ? 'Grade Candidate' :
+              notification.data?.courseId ? 'View Course' :
+              notification.data?.conversationId ? 'View Message' :
+              notification.data?.category === 'wallet' ? 'View Wallet' : 'View'
+            );
+
+            return (
+              <Button
+                size="sm"
+                variant="ghost"
+                className="mt-2 h-8 text-amber-500 hover:text-amber-600 hover:bg-amber-50 dark:hover:bg-amber-950/30 px-2 text-xs"
+                onClick={() => {
+                  window.location.href = targetUrl;
                   onDismiss();
-                }
-              }}
-            >
-              {notification.data?.actionLabel || (notification.data?.orderId ? 'View Order' : 'View')}
-            </Button>
-          )}
+                }}
+              >
+                {actionLabel}
+              </Button>
+            );
+          })()}
         </div>
 
         <button

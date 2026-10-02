@@ -1,5 +1,5 @@
 import { useState, useEffect } from "react";
-import { useNavigate, useSearchParams } from "react-router-dom";
+import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { httpsCallable } from "firebase/functions";
 import { doc, getDoc, onSnapshot } from "firebase/firestore";
 import { db, functions } from "@/config/firebase";
@@ -81,10 +81,11 @@ interface PaymentInitResult {
 
 function PaymentSummary() {
     const navigate = useNavigate();
+    const { id } = useParams<{ id?: string }>();
     const [searchParams] = useSearchParams();
     const { user } = useAuth();
 
-    const requestId = searchParams.get("requestId");
+    const requestId = searchParams.get("requestId") || id;
 
     const [loadState, setLoadState] = useState<LoadState>("loading");
     const [request, setRequest] = useState<PaymentRequest | null>(null);

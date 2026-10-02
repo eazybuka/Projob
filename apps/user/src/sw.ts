@@ -149,16 +149,42 @@ self.addEventListener("notificationclick", (event) => {
 
     const data = (event.notification.data || {}) as {
         orderId?: string;
+        requestId?: string;
         click_action?: string;
         mode?: string;
         actionUrl?: string;
+        link?: string;
+        category?: string;
+        type?: string;
     };
 
     let target = "/";
     if (data.click_action === "OPEN_CONSULTATION_CALL" && data.orderId) {
         target = `/field-experts/consultation-call?orderId=${data.orderId}&mode=${data.mode === "audio" ? "audio" : "video"}`;
+    } else if (data.click_action === "OPEN_ORDER_DETAILS" && data.orderId) {
+        target = `/order/${data.orderId}`;
+    } else if (data.click_action === "OPEN_WALLET") {
+        target = `/wallet`;
     } else if (data.actionUrl) {
         target = data.actionUrl;
+    } else if (data.link) {
+        target = data.link;
+    } else if (data.orderId) {
+        target = `/order/${data.orderId}`;
+    } else if (data.requestId) {
+        target = `/services/match-result/${data.requestId}`;
+    }
+
+    // Normalizations for user app routes:
+    if (target.startsWith("/bookings/services/")) {
+        const id = target.split("/")[3];
+        target = id ? `/order/${id}` : "/order";
+    } else if (target.startsWith("/orders/")) {
+        const id = target.split("/")[2];
+        target = id ? `/order/${id}` : "/order";
+    } else if (target.startsWith("/services/payment-summary/")) {
+        const id = target.split("/")[3];
+        target = id ? `/services/payment-summary?requestId=${id}` : "/services/payment-summary";
     }
 
     event.waitUntil(

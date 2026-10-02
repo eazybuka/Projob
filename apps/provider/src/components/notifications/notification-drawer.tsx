@@ -23,6 +23,7 @@ import {
     SheetTrigger,
 } from "@/components/ui/sheet";
 import { useNotifications, type InAppNotification, type NotificationCategory } from "@/hooks/use-notifications";
+import { resolveProviderNotificationRoute } from "@/lib/notification-routes";
 import { useProviderBadges } from "@/hooks/use-provider-badges";
 import { Button } from "@/components/ui/button";
 import { isServiceResolved } from "@/lib/messaging-utils";
@@ -50,38 +51,12 @@ export function NotificationDrawer() {
         return notifications.filter((n) => n.category === selectedTab);
     }, [notifications, selectedTab]);
 
-    const resolveNotificationRoute = (notif: InAppNotification): string => {
-        const link = notif.link;
-        const orderId = notif.data?.orderId;
-
-        if (link) {
-            if (link.startsWith('/order/') || link.startsWith('/orders/')) {
-                const idFromLink = link.split('/')[2];
-                return idFromLink ? `/bookings/services/${idFromLink}` : '/bookings';
-            }
-            if (link === '/order' || link === '/orders') {
-                return '/bookings';
-            }
-            return link;
-        }
-
-        if (orderId) {
-            return `/bookings/services/${orderId}`;
-        }
-
-        if (notif.data?.requestId) {
-            return '/bookings';
-        }
-
-        return '/dashboard';
-    };
-
     const handleItemClick = async (notif: InAppNotification) => {
         if (!notif.read) {
             await markAsRead(notif.id);
         }
         setOpen(false);
-        navigate(resolveNotificationRoute(notif));
+        navigate(resolveProviderNotificationRoute(notif));
     };
 
     const getIcon = (category: string, type: string) => {

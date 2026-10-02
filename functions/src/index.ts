@@ -5167,7 +5167,8 @@ export const revokeCertificate = onCall(
           body: `Your certificate for "${courseTitle}" has been revoked: ${reason || "Revoked by administrator"}`,
           category: "system",
           type: "certificate_revoked",
-          link: `/courses/${certificateId}`,
+          link: `/verify-certificate/${certificateId}`,
+          data: {certificateId, type: "certificate_revoked"},
         });
       }
 

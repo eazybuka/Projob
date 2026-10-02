@@ -502,6 +502,7 @@ function App() {
                                         <Route index element={<Services/>} />
                                         <Route path={'book-service'} element={<BookServicePage/>}/>
                                         <Route path={'payment-summary'} element={<PaymentSummary/>}/>
+                                        <Route path={'payment-summary/:id'} element={<PaymentSummary/>}/>
                                         <Route path={'match-result/:id'} element={<ServiceMatchResult/>}/>
                                         <Route path={'service/:id'} element={<ServiceDetails/>}/>
                                     </Route>
@@ -537,6 +538,18 @@ function App() {
                                         <Route path={':id'} element={<OrderDetailsPage/>}/>
                                         <Route path={'event/:id'} element={<EventDetailPage/>}/>
                                         <Route path={'consultation/:id'} element={<ConsultationDetails/>}/>
+                                    </Route>
+
+                                    {/* Order aliases for plural /orders and provider-compatible /bookings */}
+                                    <Route path={'/orders'} element={<DashboardLayout />}>
+                                        <Route index element={<OrderPage/>} />
+                                        <Route path={':id'} element={<OrderDetailsPage/>}/>
+                                        <Route path={'event/:id'} element={<EventDetailPage/>}/>
+                                        <Route path={'consultation/:id'} element={<ConsultationDetails/>}/>
+                                    </Route>
+                                    <Route path={'/bookings'} element={<DashboardLayout />}>
+                                        <Route path={'services/:id'} element={<OrderDetailsPage/>}/>
+                                        <Route path={'consultations/:id'} element={<ConsultationDetails/>}/>
                                     </Route>
 
                                     <Route path={'/notifications'} element={<DashboardLayout />}>

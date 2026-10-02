@@ -18,6 +18,7 @@ import {
     Check,
 } from "lucide-react";
 import { useNotifications, type InAppNotification, type NotificationCategory } from "@/hooks/use-notifications";
+import { resolveUserNotificationRoute } from "@/lib/notification-routes";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { isServiceResolved } from "@/lib/messaging-utils";
@@ -60,15 +61,7 @@ export default function NotificationsPage() {
         if (!notif.read) {
             await markAsRead(notif.id);
         }
-        if (notif.link) {
-            navigate(notif.link);
-        } else if (notif.data?.orderId) {
-            navigate(`/order/${notif.data.orderId}`);
-        } else if (notif.data?.requestId) {
-            navigate(`/services/match-result/${notif.data.requestId}`);
-        } else {
-            navigate('/dashboard');
-        }
+        navigate(resolveUserNotificationRoute(notif));
     };
 
     const getIcon = (category: string, type: string) => {

@@ -57,6 +57,7 @@ export const requestNotificationPermission = async (userId: string) => {
 };
 
 import { ringtoneManager } from '@/lib/audio-ringtone';
+import { resolveProviderNotificationRoute } from '@/lib/notification-routes';
 
 export const listenToForegroundMessages = (navigate?: (path: string) => void) => {
     onMessage(messaging, (payload) => {
@@ -85,23 +86,30 @@ export const listenToForegroundMessages = (navigate?: (path: string) => void) =>
             return;
         }
 
-        const orderId = payload.data?.orderId;
-        const link = payload.data?.link;
-        let resolvedOrderUrl: string | null = null;
-        if (orderId) {
-            resolvedOrderUrl = `/bookings/services/${orderId}`;
-        } else if (link?.startsWith('/order/') || link?.startsWith('/orders/')) {
-            const id = link.split('/')[2];
-            if (id) resolvedOrderUrl = `/bookings/services/${id}`;
-        }
+        const targetUrl = resolveProviderNotificationRoute({
+            link: payload.data?.link,
+            category: payload.data?.category,
+            type: payload.data?.type,
+            data: payload.data,
+        });
 
-        if (resolvedOrderUrl && navigate) {
-            const targetUrl = resolvedOrderUrl;
-            toast.success(payload.notification?.title || 'New Confirmed Order!', {
+        const isActionable = targetUrl && targetUrl !== '/dashboard' && navigate;
+
+        if (isActionable) {
+            const getActionLabel = () => {
+                if (payload.data?.orderId) return 'View Booking';
+                if (payload.data?.enrollmentId) return 'Grade Candidate';
+                if (payload.data?.courseId) return 'View Course';
+                if (payload.data?.conversationId) return 'View Message';
+                if (payload.data?.category === 'wallet') return 'View Wallet';
+                return 'View';
+            };
+
+            toast.success(payload.notification?.title || 'New Notification', {
                 description: payload.notification?.body,
                 duration: 8000,
                 action: {
-                    label: 'View Order',
+                    label: getActionLabel(),
                     onClick: () => {
                         navigate(targetUrl);
                     },
@@ -121,8 +129,7 @@ export const listenToForegroundMessages = (navigate?: (path: string) => void) =>
                 icon: '/icons/pwa-192x192.png',
                 data: payload.data
             });
-            if (resolvedOrderUrl && navigate) {
-                const targetUrl = resolvedOrderUrl;
+            if (isActionable) {
                 notif.onclick = () => {
                     window.focus();
                     navigate(targetUrl);

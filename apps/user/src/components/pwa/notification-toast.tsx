@@ -2,6 +2,7 @@ import { X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import type { NotificationData } from '@/hooks/use-foreground-notifications';
+import { resolveUserNotificationRoute } from '@/lib/notification-routes';
 
 interface NotificationToastProps {
   notification: NotificationData;
@@ -31,19 +32,38 @@ export function NotificationToast({
             {notification.body}
           </p>
 
-          {notification.data?.actionUrl && (
-            <Button
-              size="sm"
-              variant="ghost"
-              className="mt-2 h-8 text-amber-500 hover:text-amber-600 hover:bg-amber-50 dark:hover:bg-amber-950/30 px-2 text-xs"
-              onClick={() => {
-                window.location.href = notification.data?.actionUrl ?? '';
-                onDismiss();
-              }}
-            >
-              {notification.data?.actionLabel || 'View'}
-            </Button>
-          )}
+          {(() => {
+            const targetUrl = resolveUserNotificationRoute({
+              link: notification.data?.actionUrl || notification.data?.link,
+              category: notification.data?.category,
+              type: notification.data?.type || notification.tag,
+              data: notification.data,
+            });
+            const hasAction = targetUrl && targetUrl !== '/dashboard';
+            if (!hasAction) return null;
+
+            const actionLabel = notification.data?.actionLabel || (
+              notification.data?.orderId ? 'View Order' :
+              notification.data?.requestId ? 'View Booking' :
+              notification.data?.conversationId ? 'View Message' :
+              notification.data?.courseId ? 'View Course' :
+              notification.data?.category === 'wallet' ? 'View Wallet' : 'View'
+            );
+
+            return (
+              <Button
+                size="sm"
+                variant="ghost"
+                className="mt-2 h-8 text-amber-500 hover:text-amber-600 hover:bg-amber-50 dark:hover:bg-amber-950/30 px-2 text-xs"
+                onClick={() => {
+                  window.location.href = targetUrl;
+                  onDismiss();
+                }}
+              >
+                {actionLabel}
+              </Button>
+            );
+          })()}
         </div>
 
         <button

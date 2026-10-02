@@ -58,6 +58,8 @@ export const requestNotificationPermission = async (userId: string) => {
 
 import { ringtoneManager } from '@/lib/audio-ringtone';
 
+import { resolveUserNotificationRoute } from '@/lib/notification-routes';
+
 export const listenToForegroundMessages = (navigate?: (path: string) => void) => {
     onMessage(messaging, (payload) => {
         console.log('📬 Foreground message:', payload);
@@ -85,17 +87,56 @@ export const listenToForegroundMessages = (navigate?: (path: string) => void) =>
             return;
         }
 
-        toast.success(payload.notification?.title || 'New Notification', {
-            description: payload.notification?.body,
-            duration: 5000,
+        const targetUrl = resolveUserNotificationRoute({
+            link: payload.data?.link,
+            category: payload.data?.category,
+            type: payload.data?.type,
+            data: payload.data,
         });
+
+        const isActionable = targetUrl && targetUrl !== '/dashboard' && navigate;
+
+        if (isActionable) {
+            const getActionLabel = () => {
+                if (payload.data?.orderId) return 'View Order';
+                if (payload.data?.requestId) return 'View Booking';
+                if (payload.data?.conversationId) return 'View Message';
+                if (payload.data?.courseId) return 'View Course';
+                if (payload.data?.category === 'wallet') return 'View Wallet';
+                return 'View';
+            };
+
+            toast.success(payload.notification?.title || 'New Notification', {
+                description: payload.notification?.body,
+                duration: 8000,
+                action: {
+                    label: getActionLabel(),
+                    onClick: () => {
+                        navigate(targetUrl);
+                    },
+                },
+            });
+        } else {
+            toast.success(payload.notification?.title || 'New Notification', {
+                description: payload.notification?.body,
+                duration: 5000,
+            });
+        }
 
         // Show browser notification
         if (Notification.permission === 'granted') {
-            new Notification(payload.notification?.title || 'Notification', {
+            const notif = new Notification(payload.notification?.title || 'Notification', {
                 body: payload.notification?.body,
-                icon: '/vite.svg'
+                icon: '/icons/pwa-192x192.png',
+                data: payload.data,
             });
+            if (isActionable) {
+                notif.onclick = () => {
+                    window.focus();
+                    navigate(targetUrl);
+                    notif.close();
+                };
+            }
         }
     });
 };
