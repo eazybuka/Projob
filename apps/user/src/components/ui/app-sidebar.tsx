@@ -1,4 +1,4 @@
-import { Home, LogOut, BriefcaseBusiness, GraduationCap, CalendarDays, Wallet, Book, ReceiptText, Settings, Sparkles, ShoppingCart, MessageSquare, Bell } from "lucide-react";
+import { Home, LogOut, BriefcaseBusiness, GraduationCap, CalendarDays, Wallet, Book, ReceiptText, Settings, Sparkles, ShoppingCart, MessageSquare, Bell, Store, Heart } from "lucide-react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { useState } from "react";
 import { toast } from "sonner";
@@ -32,6 +32,16 @@ const items = [
         title: "Services",
         url: "/services",
         icon: BriefcaseBusiness,
+    },
+    {
+        title: "Marketplace",
+        url: "/marketplace",
+        icon: Store,
+    },
+    {
+        title: "Saved Items",
+        url: "/marketplace/wishlist",
+        icon: Heart,
     },
     {
         title: "Field Experts",

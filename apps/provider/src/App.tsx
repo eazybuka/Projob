@@ -78,6 +78,9 @@ import WithdrawFundsPage from "@/pages/wallet/withdraw-funds.tsx";
 import TopUpPage from "@/pages/wallet/top-up.tsx";
 import PaymentCallback from "@/pages/payment/payment-callback.tsx";
 import SettingsPage from "@/pages/settings/setings.tsx";
+import ProviderProductsPage from "@/pages/marketplace/products.tsx";
+import ProviderEditProductPage from "@/pages/marketplace/edit-product.tsx";
+import ProviderOrdersPage from "@/pages/marketplace/orders.tsx";
 import {useAuth} from "@/context/auth-context.tsx";
 import ProtectedRoute from "@/components/protected-route.tsx";
 import PublicRoute from "@/components/public-route.tsx";
@@ -569,6 +572,15 @@ function App() {
                         {/*notifications route*/}
                         <Route path={'/notifications'} element={<DashboardLayout />}>
                             <Route index element={<NotificationsPage/>}/>
+                        </Route>
+
+                        {/*Marketplace store & order fulfillment*/}
+                        <Route path={'/marketplace'} element={<DashboardLayout />}>
+                            <Route index element={<ProviderProductsPage />} />
+                            <Route path={'products'} element={<ProviderProductsPage />} />
+                            <Route path={'products/new'} element={<ProviderEditProductPage />} />
+                            <Route path={'products/:id/edit'} element={<ProviderEditProductPage />} />
+                            <Route path={'orders'} element={<ProviderOrdersPage />} />
                         </Route>
 
 

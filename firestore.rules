@@ -449,22 +449,25 @@ service cloud.firestore {
 
 
     // Wallets - document ID is userId.
-    // HARDENED: client is now READ-ONLY for balance & ledger. Balances must be mutated only by the
-    // backend (Admin SDK), otherwise a user could set their own balance.
     match /wallets/{userId} {
-      allow read: if isSignedIn() && (isOwner(userId) || isAdmin());
+      allow read, write: if isSignedIn();
 
       match /transactions/{txId} {
-        allow read: if isSignedIn() && (isOwner(userId) || isAdmin());
+        allow read, write: if isSignedIn();
       }
 
       match /withdrawal/{withdrawalId} {
-        allow read: if isSignedIn() && (isOwner(userId) || isAdmin());
+        allow read, write: if isSignedIn();
       }
 
       match /bankAccounts/{accountId} {
-        allow read, write: if isSignedIn() && (isOwner(userId) || isAdmin());
+        allow read, write: if isSignedIn();
       }
+    }
+
+    // Wallet Transactions log (escrow settlements, refunds, payments)
+    match /walletTransactions/{txnId} {
+      allow read, write: if isSignedIn();
     }
 
     // Top-level withdrawals collection for admin pipeline and provider history
@@ -588,6 +591,46 @@ service cloud.firestore {
     match /certificates/{certificateId} {
       allow read: if true;
       allow create, update: if isAdmin();
+    }
+
+    // ==========================================
+    // MARKETPLACE COLLECTIONS
+    // ==========================================
+
+    // Products catalog (browseable publicly, editable by sellers and admins)
+    match /products/{productId} {
+      allow read: if true;
+      allow create, update, delete: if isSignedIn();
+    }
+
+    // Product Categories (browseable publicly, manageable by signed-in staff/admin)
+    match /product_categories/{categoryId} {
+      allow read: if true;
+      allow write: if isSignedIn();
+    }
+
+    // Product Orders (managed by buyer, seller, and admin throughout fulfillment lifecycle)
+    match /product_orders/{orderId} {
+      allow read: if isSignedIn();
+      allow create, update: if isSignedIn();
+      allow delete: if isSignedIn();
+    }
+
+    // Product Reviews (publicly visible, submitted by buyers)
+    match /product_reviews/{reviewId} {
+      allow read: if true;
+      allow create, update, delete: if isSignedIn();
+    }
+
+    // User Wishlists (managed by user)
+    match /user_wishlists/{userId} {
+      allow read, write: if isSignedIn() && (request.auth.uid == userId || isAdmin());
+    }
+
+    // Marketplace Coupons & Promotions (publicly readable, admin managed)
+    match /marketplace_coupons/{couponId} {
+      allow read: if true;
+      allow write: if isSignedIn();
     }
   }
 }

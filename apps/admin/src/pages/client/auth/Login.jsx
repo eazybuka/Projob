@@ -1,111 +1,131 @@
+import React, { useState } from "react";
 import { useNavigate } from "react-router-dom";
-import AuthHeader from "../../../components/common/AuthHeader";
 import { useAuthContext } from "../../../context/ContextExport";
-import { useState } from "react";
 import toast from "react-hot-toast";
-import { FaEye, FaEyeSlash } from "react-icons/fa";
-import CustomButton from "../../../components/common/CustomButton";
+import { Mail, Lock, Eye, EyeOff, ArrowRight, Loader2, KeyRound } from "lucide-react";
 
 const Login = () => {
-
     const navigate = useNavigate();
     const { signIn } = useAuthContext();
     const [email, setEmail] = useState("");
-    const [show, setShow] = useState(false);
     const [password, setPassword] = useState("");
-    const [isLaoding, setIsLaoding] = useState(false);
+    const [showPassword, setShowPassword] = useState(false);
+    const [isLoading, setIsLoading] = useState(false);
+    const [errorMessage, setErrorMessage] = useState("");
 
     const handleSignIn = async (e) => {
         e.preventDefault();
+        setErrorMessage("");
+
+        if (!email.trim() || !password) {
+            toast.error("Please enter both email and password");
+            return;
+        }
+
         try {
-            setIsLaoding(true);
-            await signIn(email, password);
-            toast.success("Sign-in successful!");
+            setIsLoading(true);
+            await signIn(email.trim(), password);
+            toast.success("Welcome back! Redirecting to Dashboard...");
             navigate("/");
         } catch (err) {
-            toast.error(err.message);
+            console.error("Admin sign-in error:", err);
+            const msg = err.message || "Failed to sign in. Please verify your credentials.";
+            setErrorMessage(msg);
+            toast.error(msg);
         } finally {
-            setIsLaoding(false);
+            setIsLoading(false);
         }
     };
 
-
-
-
-
     return (
-        <div className="mt-10 sm:mx-auto sm:w-full sm:max-w-sm">
-            <AuthHeader title={"Welcome back "} des={"Login to continue"}>
-                <form onSubmit={handleSignIn} className="space-y-6">
-                    <div>
-                        <label
-                            htmlFor="email"
-                            className="block text-sm/6 font-medium text-gray-900"
-                        >
-                            Email address
+        <div className="w-full bg-white rounded-3xl shadow-2xl p-6 sm:p-8 border border-slate-100 text-gray-900 space-y-6">
+            <div className="space-y-1">
+                <div className="flex items-center gap-2">
+                    <KeyRound className="w-5 h-5 text-amber-500" />
+                    <h2 className="text-xl sm:text-2xl font-black text-gray-950 tracking-tight">
+                        Admin Sign In
+                    </h2>
+                </div>
+                <p className="text-xs text-gray-500">
+                    Enter your administrative email and password to access the ProJob dashboard.
+                </p>
+            </div>
+
+            {errorMessage && (
+                <div className="p-3.5 rounded-2xl bg-rose-50 border border-rose-200/80 text-rose-700 text-xs font-semibold">
+                    {errorMessage}
+                </div>
+            )}
+
+            <form onSubmit={handleSignIn} className="space-y-4">
+                {/* Email Address */}
+                <div className="space-y-1.5">
+                    <label className="text-xs font-bold text-gray-700 block">
+                        Admin Email Address
+                    </label>
+                    <div className="relative">
+                        <Mail className="w-4 h-4 text-gray-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                        <input
+                            id="email"
+                            type="email"
+                            required
+                            autoComplete="email"
+                            value={email}
+                            onChange={(e) => setEmail(e.target.value)}
+                            placeholder="admin@projob.ng"
+                            className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-xs text-gray-900 placeholder:text-gray-400 focus:outline-hidden focus:ring-2 focus:ring-amber-400/30 focus:border-amber-400 transition-all font-medium"
+                        />
+                    </div>
+                </div>
+
+                {/* Password */}
+                <div className="space-y-1.5">
+                    <div className="flex items-center justify-between">
+                        <label className="text-xs font-bold text-gray-700 block">
+                            Password
                         </label>
-                        <div className="mt-2">
-                            <input
-                                id="email"
-                                name="email"
-                                value={email}
-                                onChange={(e) => setEmail(e.target.value)}
-                                type="email"
-                                required
-                                autoComplete="email"
-                                className="block w-full rounded-md bg-white px-3 py-1.5 text-base text-gray-900 outline outline-1 -outline-offset-1 outline-gray-300 placeholder:text-gray-400 focus:outline focus:outline-2 focus:-outline-offset-2 focus:outline-indigo-600 sm:text-sm/6"
-                            />
-                        </div>
                     </div>
-
-                    <div>
-                        <div className="flex items-center justify-between">
-                            <label
-                                htmlFor="password"
-                                className="block text-sm/6 font-medium text-gray-900"
-                            >
-                                Password
-                            </label>
-                        </div>
-                        <div className="mt-2 relative">
-                            <input
-                                id="password"
-                                name="password"
-                                type={show ? "text" : "password"}
-                                required
-                                autoComplete="current-password"
-                                className="input"
-                                value={password}
-                                onChange={(e) => setPassword(e.target.value)}
-                            />
-                            <button
-                                type="button"
-                                onClick={() => setShow(!show)}
-                                className="absolute top-1/2 -translate-y-1/2 right-4 "
-                            >
-                                {show ? (
-                                    <FaEyeSlash className="" />
-                                ) : (
-                                    <FaEye className="" />
-                                )}
-                            </button>
-                        </div>
-                    </div>
-
-                    <div>
-                        <CustomButton
-                            showAnimation={isLaoding}
-                            disabled={isLaoding}
-                            animationColor={"text-white"}
-
-                            type="submit"
-                            className="flex w-full justify-center rounded-md bg-indigo-600 px-3 py-1.5 text-sm/6 font-semibold text-white shadow-sm hover:bg-indigo-500 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-600"
+                    <div className="relative">
+                        <Lock className="w-4 h-4 text-gray-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                        <input
+                            id="password"
+                            type={showPassword ? "text" : "password"}
+                            required
+                            autoComplete="current-password"
+                            value={password}
+                            onChange={(e) => setPassword(e.target.value)}
+                            placeholder="••••••••••••"
+                            className="w-full pl-10 pr-10 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-xs text-gray-900 placeholder:text-gray-400 focus:outline-hidden focus:ring-2 focus:ring-amber-400/30 focus:border-amber-400 transition-all font-medium"
+                        />
+                        <button
+                            type="button"
+                            onClick={() => setShowPassword(!showPassword)}
+                            className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-700 p-1 cursor-pointer transition-colors"
                         >
-                            Sign in
-                        </CustomButton>
+                            {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                        </button>
                     </div>
-                </form>
-            </AuthHeader>
+                </div>
+
+                {/* Submit Button */}
+                <button
+                    type="submit"
+                    disabled={isLoading}
+                    className="w-full h-11 rounded-xl bg-[#FFDB58] hover:bg-[#ffd13d] text-gray-950 font-black text-xs shadow-md shadow-amber-500/10 transition-all flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed mt-2"
+                >
+                    {isLoading ? (
+                        <>
+                            <Loader2 className="w-4 h-4 animate-spin text-gray-950" />
+                            <span>Authenticating...</span>
+                        </>
+                    ) : (
+                        <>
+                            <span>Sign In to Dashboard</span>
+                            <ArrowRight className="w-4 h-4" />
+                        </>
+                    )}
+                </button>
+            </form>
         </div>
     );
 };

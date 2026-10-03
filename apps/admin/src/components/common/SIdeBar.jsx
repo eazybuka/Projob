@@ -1,14 +1,29 @@
 import { useState } from "react";
-
 import { Link, Outlet, useLocation } from "react-router-dom";
 import { Header } from "./Header";
 import { useAuthContext } from "../../context/ContextExport";
+import {
+    LayoutDashboard,
+    Users,
+    ShieldCheck,
+    Briefcase,
+    Wallet,
+    Calendar,
+    Package,
+    GraduationCap,
+    UserCheck,
+    Store,
+    LogOut,
+    X,
+} from "lucide-react";
+
+import { BrandLogo } from "./BrandLogo";
 
 export default function Sidebar() {
-    const { logOut } = useAuthContext()
+    const { logOut } = useAuthContext();
     const [isOpen, setIsOpen] = useState(false);
     const { pathname } = useLocation();
-    // console.log("location", location);
+
     const toggleSidebar = () => {
         setIsOpen(!isOpen);
     };
@@ -18,135 +33,183 @@ export default function Sidebar() {
             id: 1,
             label: "Dashboard",
             url: "",
+            icon: LayoutDashboard,
         },
         {
             id: 2,
             label: "Users",
             url: "users",
+            icon: Users,
         },
         {
             id: 3,
             label: "Verification",
             url: "verify",
+            icon: ShieldCheck,
         },
         {
             id: 4,
             label: "Services",
             url: "services",
+            icon: Briefcase,
         },
         {
             id: 5,
             label: "Wallet",
             url: "wallets",
+            icon: Wallet,
         },
         {
             id: 6,
             label: "Events",
             url: "events",
+            icon: Calendar,
         },
         {
             id: 7,
             label: "Orders",
             url: "orders",
+            icon: Package,
         },
         {
             id: 8,
             label: "Courses",
             url: "courses",
+            icon: GraduationCap,
         },
         {
             id: 9,
             label: "Field Experts",
             url: "field-experts",
-        }
+            icon: UserCheck,
+        },
+        {
+            id: 10,
+            label: "Marketplace",
+            url: "marketplace",
+            icon: Store,
+        },
     ];
 
     return (
-        <div className="flex h-screen">
-            {/* Sidebar for large screens */}
-            <div className="hidden lg:block w-64 bg-primary_b text-white fixed top-0 left-0 bottom-0 ">
-                <div className="p-4 text-xl font-bold border-b border-gray-700">
-                    ProJob Admin
+        <div className="flex min-h-screen bg-slate-50">
+            {/* Desktop Sidebar (Fixed & Scrollable) */}
+            <aside className="hidden lg:flex flex-col w-64 bg-primary_b text-white fixed top-0 left-0 bottom-0 h-screen z-30 shadow-2xl border-r border-gray-800">
+                {/* Brand Header */}
+                <div className="shrink-0 h-[64px] px-5 border-b border-gray-800/80 flex items-center justify-between">
+                    <BrandLogo variant="admin" size="sm" light={true} />
+                    <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-400/10 text-amber-400 border border-amber-400/20">
+                        v2.0
+                    </span>
                 </div>
-                <ul className="mt-4 flex flex-col">
-                    {sideBarData?.map(({ id, url, label }) => {
+
+                {/* Scrollable Nav Items */}
+                <nav className="flex-1 overflow-y-auto py-3 px-3 space-y-1 scrollbar-thin scrollbar-thumb-gray-700 hover:scrollbar-thumb-gray-600">
+                    <div className="px-3 pb-1 pt-1 text-[10px] font-bold tracking-wider uppercase text-gray-500">
+                        Management
+                    </div>
+                    {sideBarData.map(({ id, url, label, icon: Icon }) => {
+                        const isActive =
+                            url === ""
+                                ? pathname === "/" || pathname === ""
+                                : pathname === `/${url}` || pathname.startsWith(`/${url}/`);
                         return (
                             <Link
                                 key={id}
                                 to={`/${url}`}
-                                className={`p-4 hover:bg-gray-700 ${pathname.includes(url)
-                                    ? "bg-primary_b_100"
-                                    : ""
-                                    } `}
+                                className={`flex items-center gap-3 px-3 py-2.5 rounded-xl text-xs font-bold transition-all ${
+                                    isActive
+                                        ? "bg-amber-400 text-gray-950 shadow-sm font-black"
+                                        : "text-gray-300 hover:bg-white/10 hover:text-white"
+                                }`}
                             >
-                                {label}
+                                <Icon className={`w-4 h-4 shrink-0 ${isActive ? "text-gray-950" : "text-gray-400"}`} />
+                                <span className="truncate">{label}</span>
                             </Link>
                         );
                     })}
-                </ul>
-                <div>
+                </nav>
+
+                {/* Pinned Bottom Footer */}
+                <div className="shrink-0 p-3 border-t border-gray-800/80 bg-primary_b">
                     <button
-                        className={`p-4  bg-red-600 w-full text-left `}
                         onClick={logOut}
+                        className="flex items-center gap-2.5 w-full px-3 py-2.5 rounded-xl text-xs font-bold text-rose-300 hover:bg-rose-500/15 hover:text-rose-200 transition-colors cursor-pointer"
                     >
-                        Log out
+                        <LogOut className="w-4 h-4 text-rose-400 shrink-0" />
+                        <span>Sign Out</span>
                     </button>
                 </div>
-            </div>
+            </aside>
 
-            {/* Drawer for mobile */}
-            <div className="lg:hidden absolute">
+            {/* Mobile Drawer */}
+            <div className="lg:hidden">
                 {/* Overlay */}
                 <div
-                    className={`fixed inset-0 bg-black bg-opacity-50 z-40 transition-opacity ${isOpen ? "opacity-100" : "opacity-0 pointer-events-none"
-                        }`}
+                    className={`fixed inset-0 bg-black/60 backdrop-blur-xs z-50 transition-opacity ${
+                        isOpen ? "opacity-100" : "opacity-0 pointer-events-none"
+                    }`}
                     onClick={toggleSidebar}
-                ></div>
+                />
 
                 {/* Drawer */}
                 <div
-                    className={`fixed left-0 top-0 w-64 h-full bg-gray-800 text-white z-50 transform transition-transform ${isOpen ? "translate-x-0" : "-translate-x-full"
-                        }`}
+                    className={`fixed left-0 top-0 w-64 h-full bg-primary_b text-white z-50 transform transition-transform duration-200 flex flex-col ${
+                        isOpen ? "translate-x-0 shadow-2xl" : "-translate-x-full"
+                    }`}
                 >
-                    <div className="p-4 text-xl font-bold border-b border-gray-700">
-                        ProJob Admin
+                    <div className="shrink-0 h-[64px] px-5 border-b border-gray-800 flex items-center justify-between">
+                        <BrandLogo variant="admin" size="sm" light={true} />
+                        <button onClick={toggleSidebar} className="p-1 rounded-lg text-gray-400 hover:text-white cursor-pointer">
+                            <X className="w-5 h-5" />
+                        </button>
                     </div>
-                    <ul className="mt-4 flex flex-col">
-                        {sideBarData?.map(({ id, url, label }) => {
+
+                    <nav className="flex-1 overflow-y-auto py-3 px-3 space-y-1">
+                        {sideBarData.map(({ id, url, label, icon: Icon }) => {
+                            const isActive =
+                                url === ""
+                                    ? pathname === "/" || pathname === ""
+                                    : pathname === `/${url}` || pathname.startsWith(`/${url}/`);
                             return (
                                 <Link
                                     key={id}
-                                    to={url}
-                                    className={`p-4 hover:bg-gray-700 ${pathname === url ? "bg-primary_b" : ""
-                                        } `}
+                                    to={`/${url}`}
+                                    onClick={toggleSidebar}
+                                    className={`flex items-center gap-3 px-3 py-2.5 rounded-xl text-xs font-bold transition-all ${
+                                        isActive
+                                            ? "bg-amber-400 text-gray-950 font-black shadow-sm"
+                                            : "text-gray-300 hover:bg-white/10 hover:text-white"
+                                    }`}
                                 >
-                                    {label}
+                                    <Icon className={`w-4 h-4 shrink-0 ${isActive ? "text-gray-950" : "text-gray-400"}`} />
+                                    <span>{label}</span>
                                 </Link>
                             );
                         })}
-                    </ul>
-                    <div>
+                    </nav>
+
+                    <div className="shrink-0 p-3 border-t border-gray-800 bg-primary_b">
                         <button
-                            className={`p-4  bg-red-600 w-full text-left `}
                             onClick={logOut}
+                            className="flex items-center gap-2.5 w-full px-3 py-2.5 rounded-xl text-xs font-bold text-rose-300 hover:bg-rose-500/15 hover:text-rose-200 transition-colors cursor-pointer"
                         >
-                            Log out
+                            <LogOut className="w-4 h-4 text-rose-400 shrink-0" />
+                            <span>Sign Out</span>
                         </button>
                     </div>
                 </div>
             </div>
 
-            {/* Main Content */}
-            <div className="px-4 w-full lg:ml-64">
-                {/* header section */}
+            {/* Main Content Area */}
+            <div className="flex-1 w-full lg:ml-64 flex flex-col min-h-screen">
+                {/* Header */}
                 <Header isOpen={isOpen} toggleSidebar={toggleSidebar} />
-                {/* content section */}
-                <div className="mt-20">
+                {/* Page Content */}
+                <main className="flex-1 mt-[60px] p-4 sm:p-6 pb-20">
                     <Outlet />
-                </div>
+                </main>
             </div>
         </div>
     );
-
-
 }

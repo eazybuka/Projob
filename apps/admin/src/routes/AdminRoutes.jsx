@@ -23,6 +23,7 @@ import AdminEditServicePage from "@/pages/client/services/editSevice.jsx";
 import FieldExpertsPage from "../pages/client/FieldExperts.jsx";
 import ConsultationTrackingDetails from "../components/consultations/ConsultationTrackingDetails.jsx";
 import RouteErrorBoundary from "../components/common/RouteErrorBoundary.jsx";
+import MarketplaceAdminPage from "../pages/client/Marketplace.jsx";
 export const adminRoutes = [
     {
         path: "/",
@@ -169,6 +170,14 @@ export const adminRoutes = [
                 element: (
                     <ProtectedRoute>
                         <ConsultationTrackingDetails />
+                    </ProtectedRoute>
+                ),
+            },
+            {
+                path: "marketplace",
+                element: (
+                    <ProtectedRoute>
+                        <MarketplaceAdminPage />
                     </ProtectedRoute>
                 ),
             },

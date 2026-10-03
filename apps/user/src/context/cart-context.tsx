@@ -17,7 +17,7 @@ import { toast } from "sonner";
 export interface CartItem {
     id: string;
     userId: string;
-    type?: "service" | "course";
+    type?: "service" | "course" | "product";
     // Service fields
     serviceId?: string;
     serviceName?: string;
@@ -33,6 +33,16 @@ export interface CartItem {
     courseTitle?: string;
     thumbnailUrl?: string;
     instructorName?: string;
+    // Product fields
+    productId?: string;
+    productTitle?: string;
+    variantId?: string;
+    variantTitle?: string;
+    quantity?: number;
+    providerId?: string;
+    providerName?: string;
+    shippingFee?: number;
+    stock?: number;
     madePayment: boolean;
     createdAt?: any;
 }
@@ -81,6 +91,13 @@ export interface PendingCoursePayment {
 
 interface CartContextType {
     cartItems: CartItem[];
+    selectedItemIds: string[];
+    toggleSelectItem: (id: string) => void;
+    selectAllItems: () => void;
+    deselectAllItems: () => void;
+    isItemSelected: (id: string) => boolean;
+    selectedCartItems: CartItem[];
+    selectedTotalAmount: number;
     pendingRequests: PendingServiceRequest[];
     pendingCourses: PendingCoursePayment[];
     loadingCart: boolean;
@@ -94,10 +111,11 @@ interface CartContextType {
     openCart: () => void;
     closeCart: () => void;
     addToCart: (item: Omit<CartItem, "id" | "userId" | "madePayment" | "createdAt">) => Promise<string | null>;
+    updateQuantity: (cartItemId: string, newQty: number) => Promise<boolean>;
     removeFromCart: (cartItemId: string) => Promise<boolean>;
     clearCart: () => Promise<void>;
     cancelPendingRequest: (requestId: string) => Promise<boolean>;
-    isItemInCart: (identifier: { serviceId?: string; subServiceId?: string; courseId?: string }) => boolean;
+    isItemInCart: (identifier: { serviceId?: string; subServiceId?: string; courseId?: string; productId?: string }) => boolean;
 }
 
 const CartContext = createContext<CartContextType | undefined>(undefined);
@@ -105,11 +123,59 @@ const CartContext = createContext<CartContextType | undefined>(undefined);
 export function CartProvider({ children }: { children: React.ReactNode }) {
     const { user } = useAuth();
     const [cartItems, setCartItems] = useState<CartItem[]>([]);
+    const [selectedItemIds, setSelectedItemIds] = useState<string[]>([]);
     const [pendingRequests, setPendingRequests] = useState<PendingServiceRequest[]>([]);
     const [pendingCourses, setPendingCourses] = useState<PendingCoursePayment[]>([]);
     const [loadingCart, setLoadingCart] = useState(true);
     const [loadingPending, setLoadingPending] = useState(true);
     const [isCartOpen, setIsCartOpen] = useState(false);
+
+    // Auto-sync selection when cartItems update
+    useEffect(() => {
+        setSelectedItemIds((prev) => {
+            const currentIds = new Set(cartItems.map((i) => i.id));
+            const stillExisting = prev.filter((id) => currentIds.has(id));
+
+            // Select all by default if no selection exists yet
+            if (prev.length === 0 && cartItems.length > 0) {
+                return cartItems.map((i) => i.id);
+            }
+
+            // Auto-include any brand new item added to the cart
+            const brandNewItems = cartItems.filter((i) => !prev.includes(i.id) && !stillExisting.includes(i.id));
+            if (brandNewItems.length > 0) {
+                return Array.from(new Set([...stillExisting, ...brandNewItems.map((i) => i.id)]));
+            }
+
+            return stillExisting;
+        });
+    }, [cartItems]);
+
+    const toggleSelectItem = (id: string) => {
+        setSelectedItemIds((prev) =>
+            prev.includes(id) ? prev.filter((itemId) => itemId !== id) : [...prev, id]
+        );
+    };
+
+    const selectAllItems = () => {
+        setSelectedItemIds(cartItems.map((i) => i.id));
+    };
+
+    const deselectAllItems = () => {
+        setSelectedItemIds([]);
+    };
+
+    const isItemSelected = (id: string) => selectedItemIds.includes(id);
+
+    const selectedCartItems = useMemo(
+        () => cartItems.filter((item) => selectedItemIds.includes(item.id)),
+        [cartItems, selectedItemIds]
+    );
+
+    const selectedTotalAmount = useMemo(
+        () => selectedCartItems.reduce((sum, item) => sum + (item.price || 0) * (item.quantity || 1), 0),
+        [selectedCartItems]
+    );
 
     // 1. Listen to active cart items in Firestore
     useEffect(() => {
@@ -233,14 +299,34 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
     const openCart = () => setIsCartOpen(true);
     const closeCart = () => setIsCartOpen(false);
 
-    const isItemInCart = (identifier: { serviceId?: string; subServiceId?: string; courseId?: string }) => {
+    const isItemInCart = (identifier: { serviceId?: string; subServiceId?: string; courseId?: string; productId?: string }) => {
         if (identifier.courseId) {
             return cartItems.some((item) => item.courseId === identifier.courseId);
         }
         if (identifier.subServiceId) {
             return cartItems.some((item) => item.subServiceId === identifier.subServiceId);
         }
+        if (identifier.productId) {
+            return cartItems.some((item) => item.productId === identifier.productId);
+        }
         return false;
+    };
+
+    const updateQuantity = async (cartItemId: string, newQty: number): Promise<boolean> => {
+        if (newQty <= 0) {
+            return removeFromCart(cartItemId);
+        }
+        try {
+            await updateDoc(doc(db, "cart", cartItemId), {
+                quantity: newQty,
+                updatedAt: serverTimestamp(),
+            });
+            return true;
+        } catch (error: any) {
+            console.error("CartContext: error updating quantity:", error);
+            toast.error("Failed to update item quantity");
+            return false;
+        }
     };
 
     const addToCart = async (
@@ -260,6 +346,18 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
                     setIsCartOpen(true);
                     return null;
                 }
+            } else if (item.type === "product" && item.productId) {
+                // If product with same variant exists in cart, increment quantity
+                const existingProduct = cartItems.find(
+                    (ci) => ci.productId === item.productId && ci.variantId === item.variantId
+                );
+                if (existingProduct) {
+                    const nextQty = (existingProduct.quantity || 1) + (item.quantity || 1);
+                    await updateQuantity(existingProduct.id, nextQty);
+                    toast.success("Updated product quantity in cart!");
+                    setIsCartOpen(true);
+                    return existingProduct.id;
+                }
             } else if (item.subServiceId) {
                 const alreadyInCart = cartItems.some((ci) => ci.subServiceId === item.subServiceId);
                 if (alreadyInCart) {
@@ -273,12 +371,19 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
                 userId: user.uid,
                 madePayment: false,
                 type: item.type || "service",
+                quantity: item.quantity || 1,
                 createdAt: serverTimestamp(),
                 ...item,
             };
 
             const docRef = await addDoc(collection(db, "cart"), docData);
-            toast.success(item.type === "course" ? "Course added to cart!" : "Service added to cart!");
+            const successMsg =
+                item.type === "course"
+                    ? "Course added to cart!"
+                    : item.type === "product"
+                    ? "Product added to cart!"
+                    : "Service added to cart!";
+            toast.success(successMsg);
             return docRef.id;
         } catch (error: any) {
             console.error("CartContext: error adding to cart:", error);
@@ -340,6 +445,13 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
         <CartContext.Provider
             value={{
                 cartItems,
+                selectedItemIds,
+                toggleSelectItem,
+                selectAllItems,
+                deselectAllItems,
+                isItemSelected,
+                selectedCartItems,
+                selectedTotalAmount,
                 pendingRequests,
                 pendingCourses,
                 loadingCart,
@@ -353,6 +465,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
                 openCart,
                 closeCart,
                 addToCart,
+                updateQuantity,
                 removeFromCart,
                 clearCart,
                 cancelPendingRequest,
@@ -366,6 +479,13 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
 
 const defaultCartContext: CartContextType = {
     cartItems: [],
+    selectedItemIds: [],
+    toggleSelectItem: () => {},
+    selectAllItems: () => {},
+    deselectAllItems: () => {},
+    isItemSelected: () => false,
+    selectedCartItems: [],
+    selectedTotalAmount: 0,
     pendingRequests: [],
     pendingCourses: [],
     loadingCart: false,
@@ -379,6 +499,7 @@ const defaultCartContext: CartContextType = {
     openCart: () => {},
     closeCart: () => {},
     addToCart: async () => null,
+    updateQuantity: async () => true,
     removeFromCart: async () => true,
     clearCart: async () => {},
     cancelPendingRequest: async () => true,

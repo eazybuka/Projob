@@ -1,5 +1,5 @@
-import { useState, useMemo } from "react";
-import { useNavigate } from "react-router-dom";
+import { useState, useMemo, useEffect } from "react";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { formatDistanceToNow } from "date-fns";
 import {
     MessageSquare,
@@ -17,9 +17,28 @@ import { Button } from "@/components/ui/button";
 
 export default function MessagesInboxPage() {
     const navigate = useNavigate();
+    const [searchParams] = useSearchParams();
     const { user } = useAuth();
     const myId = user?.uid;
     const { conversations, unreadCount, loading, markAsRead } = useUserConversations();
+
+    const recipientId = searchParams.get("recipientId") || searchParams.get("providerId") || searchParams.get("sellerId");
+
+    // Automatically transition to message instance if recipientId was passed
+    useEffect(() => {
+        if (!recipientId || !myId || loading) return;
+
+        const match = conversations.find(
+            (c) => c.expertId === recipientId || c.userId === recipientId || (c as any).participants?.includes(recipientId)
+        );
+
+        if (match) {
+            navigate(`/field-experts/message-expert?requestId=${match.requestId || match.id}`, { replace: true });
+        } else {
+            const convId = `market_${[myId, recipientId].sort().join("_")}`;
+            navigate(`/field-experts/message-expert?requestId=${convId}&providerId=${recipientId}`, { replace: true });
+        }
+    }, [recipientId, myId, loading, conversations, navigate]);
 
     const [filter, setFilter] = useState<"all" | "unread">("all");
     const [searchQuery, setSearchQuery] = useState("");

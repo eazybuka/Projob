@@ -56,6 +56,13 @@ import CoursePlayerPage from "@/page/courses/course-player.tsx";
 import CourseExamPage from "@/page/courses/course-exam.tsx";
 import ExamResultPage from "@/page/courses/exam-result.tsx";
 import CertificateViewPage from "@/page/courses/certificate-view.tsx";
+import MarketplaceHomePage from "@/page/marketplace/marketplace-home.tsx";
+import ProductDetailsPage from "@/page/marketplace/product-details.tsx";
+import MarketplaceSearchPage from "@/page/marketplace/marketplace-search.tsx";
+import MarketplaceCheckoutPage from "@/page/marketplace/marketplace-checkout.tsx";
+import ProviderStorefrontPage from "@/page/marketplace/provider-storefront.tsx";
+import WishlistPage from "@/page/marketplace/wishlist-page.tsx";
+import ProductOrderDetailsPage from "@/page/order/product-order-details.tsx";
 import { requestNotificationPermission, listenToForegroundMessages } from '@/services/fcmServices.ts';
 import { useAuth } from '@/context/auth-context';
 import PaymentCallback from "@/payment/payment.tsx";
@@ -63,13 +70,14 @@ import ConsultationMatchResult from "@/page/field-expert/consultation-match-resu
 import WalletPage from "@/page/wallet/wallet.tsx";
 import SettingsPage from "@/page/settings/settings.tsx";
 import { CartProvider, useCart } from "@/context/cart-context.tsx";
+import { WishlistProvider, useWishlist } from "@/context/wishlist-context.tsx";
 import { CartDrawer } from "@/components/cart/CartDrawer.tsx";
 import CartPage from "@/page/cart/cart-page.tsx";
 import { NotificationDrawer } from "@/components/notifications/notification-drawer.tsx";
 import NotificationsPage from "@/page/notifications/notifications.tsx";
 import MessagesInboxPage from "@/page/messages/inbox.tsx";
 import { useUserConversations } from "@/hooks/use-user-conversations";
-import { ShoppingCart, MessageSquare } from "lucide-react";
+import { ShoppingCart, MessageSquare, Heart } from "lucide-react";
 import { CallProvider } from "@/context/call-context.tsx";
 
 import { syncClientLocation } from "@/lib/location-sync.ts";
@@ -88,6 +96,7 @@ import { PendingCallablesIndicator } from "@/components/pwa/pending-callables-in
 function DashboardHeader() {
     const { user, signOut } = useAuth();
     const { totalActiveCount, hasAcceptedUnpaid, openCart } = useCart();
+    const { wishlistCount } = useWishlist();
     const { unreadCount: unreadMessagesCount } = useUserConversations();
     const navigate = useNavigate();
 
@@ -259,6 +268,21 @@ function DashboardHeader() {
                                 }`}
                             >
                                 {totalActiveCount}
+                            </span>
+                        )}
+                    </button>
+
+                    {/* Wishlist / Saved Items Trigger */}
+                    <button
+                        onClick={() => navigate("/marketplace/wishlist")}
+                        className="relative flex items-center justify-center w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-rose-50/90 hover:bg-rose-100 border border-rose-200/90 text-rose-600 transition-all cursor-pointer shadow-2xs hover:scale-105 active:scale-95 shrink-0"
+                        title="Saved Items / Wishlist"
+                        aria-label="Saved Items"
+                    >
+                        <Heart className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-rose-600" />
+                        {wishlistCount > 0 && (
+                            <span className="absolute -top-1 -right-1 flex items-center justify-center min-w-[16px] sm:min-w-[18px] h-[16px] sm:h-[18px] px-1 text-[9px] sm:text-[10px] font-black rounded-full text-white bg-rose-500 shadow-xs">
+                                {wishlistCount}
                             </span>
                         )}
                     </button>
@@ -474,68 +498,79 @@ function App() {
                 </div>
             }>
                 <CartProvider>
-                    <Router>
-                        <CallProvider>
-                            <Routes>
-                                {/* Public auth routes — a signed-in user is sent to the app instead */}
-                                <Route element={<PublicRoute />}>
-                                    <Route path={'/'} element={<AuthLayout />}>
-                                        <Route index element={<SignIn />} />
-                                        <Route path={'/sign-up'} element={<SignUp />} />
-                                        <Route path={'/forgot-password'} element={<ForgotPassword />} />
-                                    </Route>
-                                </Route>
-
-
-                                {/* Protected routes — require an authenticated Firebase user */}
-                                <Route element={<ProtectedRoute />}>
-                                    <Route path={'/dashboard'} element={<DashboardLayout />}>
-                                        <Route index element={<HomePage/>} />
-                                    </Route>
-
-                                    <Route path={'/cart'} element={<DashboardLayout />}>
-                                        <Route index element={<CartPage />} />
+                    <WishlistProvider>
+                        <Router>
+                            <CallProvider>
+                                <Routes>
+                                    {/* Public auth routes — a signed-in user is sent to the app instead */}
+                                    <Route element={<PublicRoute />}>
+                                        <Route path={'/'} element={<AuthLayout />}>
+                                            <Route index element={<SignIn />} />
+                                            <Route path={'/sign-up'} element={<SignUp />} />
+                                            <Route path={'/forgot-password'} element={<ForgotPassword />} />
+                                        </Route>
                                     </Route>
 
 
-                                    <Route path={'/services'} element={<DashboardLayout />}>
-                                        <Route index element={<Services/>} />
-                                        <Route path={'book-service'} element={<BookServicePage/>}/>
-                                        <Route path={'payment-summary'} element={<PaymentSummary/>}/>
-                                        <Route path={'payment-summary/:id'} element={<PaymentSummary/>}/>
-                                        <Route path={'match-result/:id'} element={<ServiceMatchResult/>}/>
-                                        <Route path={'service/:id'} element={<ServiceDetails/>}/>
-                                    </Route>
+                                    {/* Protected routes — require an authenticated Firebase user */}
+                                    <Route element={<ProtectedRoute />}>
+                                        <Route path={'/dashboard'} element={<DashboardLayout />}>
+                                            <Route index element={<HomePage/>} />
+                                        </Route>
+
+                                        <Route path={'/cart'} element={<DashboardLayout />}>
+                                            <Route index element={<CartPage />} />
+                                        </Route>
 
 
-                                    <Route path={'/events'} element={<DashboardLayout />}>
-                                        <Route index element={<EventPage/>} />
-                                        <Route path={':id'} element={<EventDetailsPage/>}/>
-                                        <Route path={'checkout/:id'} element={<EventCheckoutPage/>}/>
-                                    </Route>
+                                        <Route path={'/services'} element={<DashboardLayout />}>
+                                            <Route index element={<Services/>} />
+                                            <Route path={'book-service'} element={<BookServicePage/>}/>
+                                            <Route path={'payment-summary'} element={<PaymentSummary/>}/>
+                                            <Route path={'payment-summary/:id'} element={<PaymentSummary/>}/>
+                                            <Route path={'match-result/:id'} element={<ServiceMatchResult/>}/>
+                                            <Route path={'service/:id'} element={<ServiceDetails/>}/>
+                                        </Route>
 
 
-                                    <Route path= {'/payment/callback'} element={<DashboardLayout />}>
-                                        <Route index element={<PaymentCallback/>} />
-                                    </Route>
+                                        <Route path={'/events'} element={<DashboardLayout />}>
+                                            <Route index element={<EventPage/>} />
+                                            <Route path={':id'} element={<EventDetailsPage/>}/>
+                                            <Route path={'checkout/:id'} element={<EventCheckoutPage/>}/>
+                                        </Route>
 
 
-                                    <Route path={'/field-experts'} element={<DashboardLayout />}>
-                                        <Route index element={<FieldExpertPage/>} />
-                                        <Route path={':id'} element={<FieldExpertDetails/>}/>
-                                        <Route path={'book-consultation'} element={<BookConsultationPage/>}/>
-                                        <Route path={'message-expert'} element={<MessageExpert/>}/>
-                                        <Route path={'match-result/:id'} element={<ConsultationMatchResult/>}/>
-                                    </Route>
+                                        <Route path= {'/payment/callback'} element={<DashboardLayout />}>
+                                            <Route index element={<PaymentCallback/>} />
+                                        </Route>
 
-                                    {/* Bare full-screen route (no DashboardLayout chrome) so the
-                                        Stream video call renders edge-to-edge like the provider app. */}
-                                    <Route path={'/field-experts/consultation-call'} element={<ConsultationCall/>}/>
 
+                                        <Route path={'/field-experts'} element={<DashboardLayout />}>
+                                            <Route index element={<FieldExpertPage/>} />
+                                            <Route path={':id'} element={<FieldExpertDetails/>}/>
+                                            <Route path={'book-consultation'} element={<BookConsultationPage/>}/>
+                                            <Route path={'message-expert'} element={<MessageExpert/>}/>
+                                            <Route path={'match-result/:id'} element={<ConsultationMatchResult/>}/>
+                                        </Route>
+
+                                        {/* Bare full-screen route (no DashboardLayout chrome) so the
+                                            Stream video call renders edge-to-edge like the provider app. */}
+                                        <Route path={'/field-experts/consultation-call'} element={<ConsultationCall/>}/>
+
+
+                                        <Route path={'/marketplace'} element={<DashboardLayout />}>
+                                            <Route index element={<MarketplaceHomePage />} />
+                                            <Route path={'search'} element={<MarketplaceSearchPage />} />
+                                            <Route path={'product/:id'} element={<ProductDetailsPage />} />
+                                            <Route path={'checkout'} element={<MarketplaceCheckoutPage />} />
+                                            <Route path={'store/:providerId'} element={<ProviderStorefrontPage />} />
+                                            <Route path={'wishlist'} element={<WishlistPage />} />
+                                        </Route>
 
                                     <Route path={'/order'} element={<DashboardLayout />}>
                                         <Route index element={<OrderPage/>} />
                                         <Route path={':id'} element={<OrderDetailsPage/>}/>
+                                        <Route path={'product/:id'} element={<ProductOrderDetailsPage/>}/>
                                         <Route path={'event/:id'} element={<EventDetailPage/>}/>
                                         <Route path={'consultation/:id'} element={<ConsultationDetails/>}/>
                                     </Route>
@@ -544,6 +579,7 @@ function App() {
                                     <Route path={'/orders'} element={<DashboardLayout />}>
                                         <Route index element={<OrderPage/>} />
                                         <Route path={':id'} element={<OrderDetailsPage/>}/>
+                                        <Route path={'product/:id'} element={<ProductOrderDetailsPage/>}/>
                                         <Route path={'event/:id'} element={<EventDetailPage/>}/>
                                         <Route path={'consultation/:id'} element={<ConsultationDetails/>}/>
                                     </Route>
@@ -591,8 +627,9 @@ function App() {
                             </Routes>
                         </CallProvider>
                     </Router>
-                </CartProvider>
-            </Suspense>
+                </WishlistProvider>
+            </CartProvider>
+        </Suspense>
         </>
     )
 }

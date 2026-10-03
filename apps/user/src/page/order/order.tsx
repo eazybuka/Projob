@@ -10,7 +10,9 @@ import type { ServicesProps, EventProps, ConsultationProps } from "../../../inte
 import { useCart } from "@/context/cart-context.tsx";
 import { Button } from "@/components/ui/button.tsx";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar.tsx";
-import { ArrowRight, Clock, Star, Sparkles, MapPin } from "lucide-react";
+import { ArrowRight, Clock, Star, Sparkles, MapPin, ShoppingBag, Truck, CheckCircle2, ChevronRight, Package, ShieldCheck } from "lucide-react";
+import { Badge } from "@/components/ui/badge";
+import type { ProductOrder } from "@easybuka/shared";
 
 export interface Order {
     id: string;
@@ -106,6 +108,7 @@ function OrderPage() {
 
     const [orders, setOrders] = useState<Order[]>([]);
     const [realEventOrders, setRealEventOrders] = useState<EventProps[]>([]);
+    const [productOrders, setProductOrders] = useState<ProductOrder[]>([]);
     const [loading, setLoading] = useState(true);
 
     // Realtime listener on orders where userId matches current user
@@ -121,6 +124,34 @@ function OrderPage() {
             const data = snap.docs.map((d) => ({ id: d.id, ...d.data() } as Order));
             setOrders(data);
             setLoading(false);
+        });
+
+        return () => unsub();
+    }, [userId]);
+
+    // Realtime listener on product_orders where buyerId matches current user
+    useEffect(() => {
+        if (!userId) return;
+
+        const q = query(
+            collection(db, "product_orders"),
+            where("buyerId", "==", userId)
+        );
+
+        const unsub = onSnapshot(q, (snap) => {
+            const data = snap.docs.map((d) => ({
+                id: d.id,
+                ...(d.data() as Omit<ProductOrder, "id">),
+            }));
+            // Sort newest first
+            data.sort((a, b) => {
+                const timeA = a.createdAt?.toMillis ? a.createdAt.toMillis() : 0;
+                const timeB = b.createdAt?.toMillis ? b.createdAt.toMillis() : 0;
+                return timeB - timeA;
+            });
+            setProductOrders(data);
+        }, (err) => {
+            console.warn("Could not listen to product_orders:", err);
         });
 
         return () => unsub();
@@ -213,16 +244,16 @@ function OrderPage() {
                 </div>
             )}
 
-            {/* 3 Metric Summary Cards */}
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            {/* 4 Metric Summary Cards */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
                 <div className="card-modern rounded-2xl p-5 bg-white flex items-center justify-between">
                     <div>
-                        <span className="text-xs font-semibold text-gray-500">Upcoming Active Services</span>
+                        <span className="text-xs font-semibold text-gray-500">Active Services</span>
                         <p className="text-2xl font-black text-gray-900 mt-1">
                             {loading ? "—" : upcoming.length}
                         </p>
                         <span className="text-[11px] font-bold text-emerald-600">
-                            {upcoming.length > 0 ? "Requires your attention" : "All current orders complete"}
+                            {upcoming.length > 0 ? "Requires attention" : "All services complete"}
                         </span>
                     </div>
                     <div className="w-12 h-12 rounded-2xl bg-emerald-50 border border-emerald-200 flex items-center justify-center text-emerald-600">
@@ -232,27 +263,42 @@ function OrderPage() {
 
                 <div className="card-modern rounded-2xl p-5 bg-white flex items-center justify-between">
                     <div>
-                        <span className="text-xs font-semibold text-gray-500">All Service Bookings</span>
+                        <span className="text-xs font-semibold text-gray-500">Marketplace Goods</span>
+                        <p className="text-2xl font-black text-gray-900 mt-1">
+                            {loading ? "—" : productOrders.length}
+                        </p>
+                        <span className="text-[11px] font-bold text-amber-600">
+                            Hardware, tools & parts
+                        </span>
+                    </div>
+                    <div className="w-12 h-12 rounded-2xl bg-amber-50 border border-amber-200 flex items-center justify-center text-amber-700">
+                        <ShoppingBag className="w-5 h-5" />
+                    </div>
+                </div>
+
+                <div className="card-modern rounded-2xl p-5 bg-white flex items-center justify-between">
+                    <div>
+                        <span className="text-xs font-semibold text-gray-500">Service Bookings</span>
                         <p className="text-2xl font-black text-gray-900 mt-1">
                             {loading ? "—" : serviceOrders.length}
                         </p>
-                        <span className="text-[11px] font-bold text-amber-600">
-                            On-demand home & business
+                        <span className="text-[11px] font-bold text-slate-600">
+                            On-demand artisan jobs
                         </span>
                     </div>
-                    <div className="w-12 h-12 rounded-2xl bg-amber-50 border border-amber-200 flex items-center justify-center text-amber-600">
+                    <div className="w-12 h-12 rounded-2xl bg-slate-50 border border-slate-200 flex items-center justify-center text-slate-700">
                         <span className="text-lg font-black">🛠️</span>
                     </div>
                 </div>
 
                 <div className="card-modern rounded-2xl p-5 bg-white flex items-center justify-between">
                     <div>
-                        <span className="text-xs font-semibold text-gray-500">Events & Consultations</span>
+                        <span className="text-xs font-semibold text-gray-500">Events & Sessions</span>
                         <p className="text-2xl font-black text-gray-900 mt-1">
                             {loading ? "—" : combinedEventOrders.length + consultationOrders.length}
                         </p>
                         <span className="text-[11px] font-bold text-indigo-600">
-                            Tickets & mentorship passes
+                            Tickets & consultations
                         </span>
                     </div>
                     <div className="w-12 h-12 rounded-2xl bg-indigo-50 border border-indigo-200 flex items-center justify-center text-indigo-600">
@@ -267,6 +313,10 @@ function OrderPage() {
                     <TabsList className="bg-slate-100/90 p-1 rounded-xl mb-6 flex flex-wrap gap-1">
                         <TabsTrigger value="services" className="rounded-lg text-xs font-bold px-4 py-2">
                             Services ({serviceOrders.length})
+                        </TabsTrigger>
+                        <TabsTrigger value="products" className="rounded-lg text-xs font-bold px-4 py-2 flex items-center gap-1.5">
+                            <ShoppingBag className="w-3.5 h-3.5" />
+                            <span>Marketplace Goods ({productOrders.length})</span>
                         </TabsTrigger>
                         <TabsTrigger value="pending" className="rounded-lg text-xs font-bold px-4 py-2 relative">
                             {hasAcceptedUnpaid && (
@@ -292,6 +342,135 @@ function OrderPage() {
                             onView={(row) => handleView(row, "order")}
                             className="w-full"
                         />
+                    </TabsContent>
+
+                    <TabsContent value="products">
+                        {productOrders.length === 0 ? (
+                            <div className="py-16 text-center space-y-4">
+                                <div className="w-14 h-14 rounded-2xl bg-amber-50 border border-amber-200 flex items-center justify-center text-amber-600 mx-auto">
+                                    <ShoppingBag className="w-7 h-7" />
+                                </div>
+                                <h3 className="font-extrabold text-base text-gray-900">
+                                    No Marketplace Purchases Yet
+                                </h3>
+                                <p className="text-xs text-gray-500 max-w-sm mx-auto">
+                                    Shop genuine hardware, spare parts, and tools with guaranteed Projob Escrow protection.
+                                </p>
+                                <Button
+                                    onClick={() => navigate("/marketplace")}
+                                    className="bg-[#FFDB58] hover:bg-[#ffd13d] text-gray-950 font-bold text-xs rounded-xl cursor-pointer"
+                                >
+                                    Browse Marketplace
+                                </Button>
+                            </div>
+                        ) : (
+                            <div className="space-y-4">
+                                {productOrders.map((ord) => {
+                                    const dateStr = ord.createdAt?.toDate
+                                        ? ord.createdAt.toDate().toLocaleDateString("en-NG", { day: "numeric", month: "short", year: "numeric" })
+                                        : "Recent Order";
+
+                                    return (
+                                        <div
+                                            key={ord.id}
+                                            className="p-5 rounded-2xl bg-white border border-slate-200/90 shadow-2xs hover:border-amber-300 transition-all space-y-4"
+                                        >
+                                            {/* Header */}
+                                            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-slate-100">
+                                                <div className="flex items-center gap-3">
+                                                    <div className="w-9 h-9 rounded-xl bg-amber-50 border border-amber-200 flex items-center justify-center text-amber-800 font-bold shrink-0">
+                                                        <ShoppingBag className="w-4 h-4" />
+                                                    </div>
+                                                    <div>
+                                                        <div className="flex items-center gap-2">
+                                                            <h4 className="font-black text-xs sm:text-sm text-gray-950">
+                                                                Order #{ord.orderNumber || ord.id.slice(-6).toUpperCase()}
+                                                            </h4>
+                                                            <span className="text-[11px] text-gray-400">•</span>
+                                                            <span className="text-[11px] text-gray-500">{dateStr}</span>
+                                                        </div>
+                                                        <p className="text-[11px] text-gray-500">
+                                                            Sold by <strong className="text-gray-800 font-bold">{ord.providerName}</strong>
+                                                        </p>
+                                                    </div>
+                                                </div>
+
+                                                <div className="flex items-center gap-2">
+                                                    <Badge
+                                                        className={`text-[10px] font-black uppercase tracking-wider ${
+                                                            ord.deliveryStatus === "completed"
+                                                                ? "bg-emerald-100 text-emerald-800 border-emerald-300"
+                                                                : ord.deliveryStatus === "dispatched"
+                                                                ? "bg-blue-100 text-blue-800 border-blue-300 animate-pulse"
+                                                                : ord.deliveryStatus === "disputed"
+                                                                ? "bg-rose-100 text-rose-800 border-rose-300"
+                                                                : "bg-amber-100 text-amber-900 border-amber-300"
+                                                        }`}
+                                                    >
+                                                        {ord.deliveryStatus === "dispatched"
+                                                            ? "In Transit"
+                                                            : ord.deliveryStatus.replace("_", " ").toUpperCase()}
+                                                    </Badge>
+
+                                                    <span className="text-xs sm:text-sm font-black text-gray-950">
+                                                        ₦{ord.totalAmount.toLocaleString("en-NG")}
+                                                    </span>
+                                                </div>
+                                            </div>
+
+                                            {/* Items List */}
+                                            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
+                                                {ord.items.map((it, idx) => (
+                                                    <div key={idx} className="flex items-center gap-2.5 p-2 rounded-xl bg-slate-50/70 border border-slate-200/60">
+                                                        <img
+                                                            src={it.thumbnailUrl || "/placeholder-product.png"}
+                                                            alt={it.title}
+                                                            className="w-11 h-11 rounded-lg object-cover border border-slate-200 shrink-0"
+                                                        />
+                                                        <div className="min-w-0 flex-1">
+                                                            <p className="text-xs font-bold text-gray-900 truncate">{it.title}</p>
+                                                            <p className="text-[10px] text-gray-500">
+                                                                Qty: {it.quantity} • ₦{Number(it.unitPrice).toLocaleString("en-NG")}
+                                                            </p>
+                                                        </div>
+                                                    </div>
+                                                ))}
+                                            </div>
+
+                                            {/* Delivery Destination & Courier Footer */}
+                                            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-3 border-t border-slate-100 text-xs">
+                                                <div className="flex items-center gap-2 text-gray-600">
+                                                    <MapPin className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                                                    <span className="text-[11px] truncate max-w-sm">
+                                                        {ord.shippingAddress?.street}, {ord.shippingAddress?.city}, {ord.shippingAddress?.state}
+                                                    </span>
+                                                </div>
+
+                                                <div className="flex items-center gap-2">
+                                                    <Button
+                                                        size="sm"
+                                                        variant="outline"
+                                                        onClick={() => navigate(`/messages?recipientId=${ord.providerId}&orderId=${ord.id}`)}
+                                                        className="text-xs font-bold rounded-xl h-9 cursor-pointer"
+                                                    >
+                                                        Message Seller
+                                                    </Button>
+                                                    <Button
+                                                        size="sm"
+                                                        onClick={() => navigate(`/order/product/${ord.id}`)}
+                                                        className="bg-[#FFDB58] hover:bg-[#ffd13d] text-gray-950 font-black text-xs rounded-xl h-9 shadow-2xs flex items-center gap-1.5 cursor-pointer"
+                                                    >
+                                                        <Truck className="w-3.5 h-3.5" />
+                                                        <span>Track & Details</span>
+                                                        <ChevronRight className="w-3.5 h-3.5" />
+                                                    </Button>
+                                                </div>
+                                            </div>
+                                        </div>
+                                    );
+                                })}
+                            </div>
+                        )}
                     </TabsContent>
 
                     <TabsContent value="pending">

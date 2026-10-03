@@ -9,7 +9,8 @@ import {
     Settings,
     MessageSquare,
     Bell,
-    Sparkles
+    Sparkles,
+    Store,
 } from "lucide-react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { useState } from "react";
@@ -57,6 +58,11 @@ const items = [
         title: "Bookings",
         url: "/bookings",
         icon: CalendarCheck,
+    },
+    {
+        title: "Marketplace Store",
+        url: "/marketplace",
+        icon: Store,
     },
     {
         title: "Messages",

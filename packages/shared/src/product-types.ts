@@ -1,0 +1,326 @@
+export type ProductCondition = "new" | "refurbished" | "used_like_new" | "used_good" | "used_fair";
+export type ProductStatus = "draft" | "active" | "out_of_stock" | "suspended" | "archived";
+
+export interface ProductVariant {
+    id: string;
+    sku?: string;
+    title: string; // e.g. "XL / Black"
+    price: number;
+    compareAtPrice?: number;
+    stock: number;
+    attributes: Record<string, string>;
+    imageUrl?: string;
+}
+
+export interface ProductShippingInfo {
+    freeShipping: boolean;
+    shippingFee: number;
+    estimatedDeliveryDays: string;
+    pickupAvailable: boolean;
+    pickupAddress?: string;
+    nationwideDelivery: boolean;
+}
+
+export interface ProductLocation {
+    state: string;
+    city: string;
+    lga?: string;
+    address?: string;
+    coordinates?: { lat: number; lng: number };
+}
+
+export interface Product {
+    id: string;
+    providerId: string;
+    providerName: string;
+    providerPhone?: string;
+    providerEmail?: string;
+    providerProfileImage?: string;
+    providerVerified: boolean;
+    providerRating?: number;
+
+    title: string;
+    slug: string;
+    description: string;
+    shortDescription?: string;
+    categoryId: string;
+    categoryName: string;
+    subcategoryId?: string;
+    subcategoryName?: string;
+    brand?: string;
+    condition: ProductCondition;
+    tags: string[];
+
+    price: number;
+    compareAtPrice?: number; // for discount badges (e.g. -25% OFF)
+    costPrice?: number;
+    stock: number;
+    lowStockThreshold?: number;
+    soldCount: number;
+
+    images: string[];
+    thumbnailUrl: string;
+
+    hasVariants: boolean;
+    variants?: ProductVariant[];
+    shipping: ProductShippingInfo;
+    location?: ProductLocation;
+
+    rating: number; // 0.0 - 5.0
+    reviewCount: number;
+
+    status: ProductStatus;
+    featured?: boolean;
+    verifiedByAdmin?: boolean;
+
+    createdAt?: any;
+    updatedAt?: any;
+}
+
+export type ProductPaymentStatus = "unpaid" | "escrow_held" | "escrow_released" | "refunded";
+export type ProductDeliveryStatus =
+    | "order_placed"
+    | "confirmed"
+    | "processing"
+    | "dispatched"
+    | "delivered"
+    | "completed"
+    | "disputed"
+    | "cancelled";
+
+export interface ProductOrderItem {
+    productId: string;
+    title: string;
+    thumbnailUrl: string;
+    variantId?: string;
+    variantTitle?: string;
+    quantity: number;
+    unitPrice: number;
+    totalPrice: number;
+    providerId: string;
+    providerName?: string;
+}
+
+export interface ProductShippingAddress {
+    fullName: string;
+    phone: string;
+    alternatePhone?: string;
+    street: string;
+    city: string;
+    state: string;
+    postalCode?: string;
+    deliveryInstructions?: string;
+}
+
+export interface ProductOrder {
+    id: string;
+    orderNumber: string;
+    buyerId: string;
+    buyerName: string;
+    buyerEmail: string;
+    buyerPhone: string;
+
+    providerId: string;
+    providerName: string;
+
+    items: ProductOrderItem[];
+    subtotal: number;
+    shippingFee: number;
+    platformFee: number;
+    totalAmount: number;
+
+    shippingAddress: ProductShippingAddress;
+    deliveryOption: "standard_delivery" | "express_delivery" | "pickup";
+    trackingInfo?: {
+        courierName?: string;
+        trackingNumber?: string;
+        riderName?: string;
+        riderPhone?: string;
+        dispatchDate?: any;
+        estimatedDeliveryDate?: any;
+        pickupAddress?: string;
+        dispatchNotes?: string;
+        deliveredAt?: any;
+    };
+
+    paymentMethod: "paystack" | "wallet";
+    paymentReference: string;
+    paymentStatus: ProductPaymentStatus;
+    deliveryStatus: ProductDeliveryStatus;
+
+    deliveryPin?: string;
+    disputeReason?: string;
+
+    createdAt?: any;
+    updatedAt?: any;
+}
+
+export interface ProductCategory {
+    id: string;
+    name: string;
+    slug: string;
+    icon: string;
+    imageUrl?: string;
+    description?: string;
+    subcategories: Array<{
+        id: string;
+        name: string;
+        slug: string;
+    }>;
+    order: number;
+    isActive: boolean;
+}
+
+export interface ProductReview {
+    id: string;
+    productId: string;
+    orderId?: string;
+    buyerId: string;
+    buyerName: string;
+    buyerAvatar?: string;
+    rating: number;
+    title?: string;
+    comment: string;
+    images?: string[];
+    sellerReply?: {
+        comment: string;
+        repliedAt: any;
+    };
+    helpfulCount: number;
+    createdAt?: any;
+}
+
+export const DEFAULT_PRODUCT_CATEGORIES: ProductCategory[] = [
+    {
+        id: "cat_tools_hardware",
+        name: "Tools & Hardware",
+        slug: "tools-hardware",
+        icon: "Wrench",
+        description: "Power tools, hand tools, plumbing and electrical repair kits",
+        subcategories: [
+            { id: "sub_power_tools", name: "Power Tools", slug: "power-tools" },
+            { id: "sub_hand_tools", name: "Hand Tools", slug: "hand-tools" },
+            { id: "sub_plumbing_tools", name: "Plumbing Equipment", slug: "plumbing-equipment" },
+            { id: "sub_fasteners_fixings", name: "Fasteners & Fixings", slug: "fasteners-fixings" },
+            { id: "sub_safety_workwear", name: "Safety & Workwear", slug: "safety-workwear" },
+        ],
+        order: 1,
+        isActive: true,
+    },
+    {
+        id: "cat_electronics_testing",
+        name: "Electronics & Testing",
+        slug: "electronics-testing",
+        icon: "Cpu",
+        description: "Multimeters, diagnostic scanners, soldering gear and testing meters",
+        subcategories: [
+            { id: "sub_testing_meters", name: "Diagnostic & Multimeters", slug: "diagnostic-multimeters" },
+            { id: "sub_soldering_gear", name: "Soldering & Circuit Tools", slug: "soldering-circuit-tools" },
+            { id: "sub_cables_wiring", name: "Cables, Adapters & Wiring", slug: "cables-wiring" },
+            { id: "sub_solar_inverters", name: "Solar & Power Inverters", slug: "solar-inverters" },
+        ],
+        order: 2,
+        isActive: true,
+    },
+    {
+        id: "cat_beauty_salon",
+        name: "Beauty & Salon Equipment",
+        slug: "beauty-salon",
+        icon: "Sparkles",
+        description: "Hair steamers, barber clippers, dryer hoods and aesthetic devices",
+        subcategories: [
+            { id: "sub_hair_equipment", name: "Hair Styling & Steamers", slug: "hair-styling-steamers" },
+            { id: "sub_barber_gear", name: "Pro Clippers & Trimmers", slug: "pro-clippers-trimmers" },
+            { id: "sub_nail_care", name: "Nail Care & UV Dryers", slug: "nail-care" },
+            { id: "sub_spa_treatment", name: "Spa & Treatment Beds", slug: "spa-treatment" },
+        ],
+        order: 3,
+        isActive: true,
+    },
+    {
+        id: "cat_home_cleaning",
+        name: "Home, Cleaning & Garden",
+        slug: "home-cleaning",
+        icon: "SprayCan",
+        description: "Pressure washers, industrial vacuums, sprayers and cleaning machines",
+        subcategories: [
+            { id: "sub_pressure_washers", name: "Pressure Washers", slug: "pressure-washers" },
+            { id: "sub_industrial_vacuums", name: "Industrial Vacuums", slug: "industrial-vacuums" },
+            { id: "sub_floor_polishers", name: "Floor Polishers & Steam Mops", slug: "floor-polishers" },
+            { id: "sub_garden_lawn", name: "Garden & Lawn Equipment", slug: "garden-lawn" },
+        ],
+        order: 4,
+        isActive: true,
+    },
+    {
+        id: "cat_catering_kitchen",
+        name: "Catering & Commercial Kitchen",
+        slug: "catering-kitchen",
+        icon: "Utensils",
+        description: "Heavy duty blenders, fryers, food processors and warmer displays",
+        subcategories: [
+            { id: "sub_commercial_blenders", name: "Commercial Blenders", slug: "commercial-blenders" },
+            { id: "sub_bakery_fryers", name: "Fryers & Warmers", slug: "fryers-warmers" },
+            { id: "sub_commercial_ovens", name: "Commercial Ovens & Cookers", slug: "commercial-ovens" },
+            { id: "sub_food_prep", name: "Food Prep & Slicers", slug: "food-prep" },
+        ],
+        order: 5,
+        isActive: true,
+    },
+    {
+        id: "cat_automotive",
+        name: "Automotive Parts & Tools",
+        slug: "automotive",
+        icon: "Car",
+        description: "Diagnostic scanners, car jacks, battery chargers and detailing gear",
+        subcategories: [
+            { id: "sub_auto_scanners", name: "OBD Diagnostic Scanners", slug: "obd-scanners" },
+            { id: "sub_auto_jacks", name: "Hydraulic Jacks & Stands", slug: "hydraulic-jacks" },
+            { id: "sub_auto_battery", name: "Battery Chargers & Jump Starters", slug: "battery-chargers" },
+            { id: "sub_auto_detailing", name: "Car Polishers & Detailing", slug: "car-detailing" },
+        ],
+        order: 6,
+        isActive: true,
+    },
+    {
+        id: "cat_construction",
+        name: "Building & Construction Materials",
+        slug: "building-construction",
+        icon: "Hammer",
+        description: "Paints, sealants, plumbing fittings, electrical fixtures and safety gear",
+        subcategories: [
+            { id: "sub_paint_sealants", name: "Paints, Sealants & Adhesives", slug: "paints-sealants" },
+            { id: "sub_electrical_fixtures", name: "Electrical Breakers & Fixtures", slug: "electrical-fixtures" },
+            { id: "sub_plumbing_pipes", name: "Plumbing Pipes & Valves", slug: "plumbing-pipes" },
+            { id: "sub_tiles_materials", name: "Tiles, Adhesives & Grouts", slug: "tiles-materials" },
+        ],
+        order: 7,
+        isActive: true,
+    },
+];
+
+export interface MarketplaceCoupon {
+    id: string;
+    code: string;
+    title: string;
+    description?: string;
+    discountType: "percentage" | "fixed";
+    discountValue: number; // e.g. 10 for 10% or 1000 for ₦1000
+    minOrderAmount?: number;
+    maxDiscountAmount?: number;
+    validUntil?: any;
+    isActive: boolean;
+}
+
+export interface WishlistItem {
+    productId: string;
+    productTitle: string;
+    thumbnailUrl: string;
+    price: number;
+    compareAtPrice?: number;
+    categoryName: string;
+    providerId: string;
+    providerName: string;
+    stock: number;
+    addedAt: any;
+}

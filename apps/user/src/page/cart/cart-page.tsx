@@ -26,14 +26,27 @@ import {
     Wallet,
     ArrowUpRight,
     MapPin,
+    ShoppingBag,
+    Minus,
+    Plus,
+    Check,
 } from "lucide-react";
+import { toast } from "sonner";
 
 export default function CartPage() {
     const navigate = useNavigate();
     const {
         cartItems,
+        selectedItemIds,
+        toggleSelectItem,
+        selectAllItems,
+        deselectAllItems,
+        isItemSelected,
+        selectedCartItems,
+        selectedTotalAmount,
         pendingRequests,
         removeFromCart,
+        updateQuantity,
         clearCart,
         cancelPendingRequest,
         hasAcceptedUnpaid,
@@ -43,16 +56,26 @@ export default function CartPage() {
 
     const [cancellingId, setCancellingId] = useState<string | null>(null);
 
-    const serviceCartItems = cartItems.filter((i) => i.type !== "course");
+    const serviceCartItems = cartItems.filter((i) => i.type === "service" || (!i.type && !i.courseId && !i.productId));
     const courseCartItems = cartItems.filter((i) => i.type === "course");
+    const productCartItems = cartItems.filter((i) => i.type === "product");
 
-    const cartSubtotal = cartItems.reduce((sum, item) => sum + (item.price || 0), 0);
+    const selectedProductItems = selectedCartItems.filter((i) => i.type === "product");
+    const selectedServiceItems = selectedCartItems.filter((i) => i.type === "service" || (!i.type && !i.courseId && !i.productId));
+    const selectedCourseItems = selectedCartItems.filter((i) => i.type === "course");
+
+    const cartSubtotal = selectedTotalAmount;
     const vatEstimate = cartSubtotal * 0.075;
     const estimatedTotal = cartSubtotal + vatEstimate;
 
+    const isAllSelected = cartItems.length > 0 && selectedItemIds.length === cartItems.length;
+
     const handleBookServices = () => {
-        if (serviceCartItems.length === 0) return;
-        const cartIds = serviceCartItems.map((item) => item.id).join(",");
+        if (selectedServiceItems.length === 0) {
+            toast.info("Please select at least 1 service to book");
+            return;
+        }
+        const cartIds = selectedServiceItems.map((item) => item.id).join(",");
         navigate(`/services/book-service?cartIds=${cartIds}`);
     };
 
@@ -188,22 +211,63 @@ export default function CartPage() {
 
                     {/* SECTION 2: ACTIVE CART ITEMS */}
                     <div className="space-y-4">
-                        <div className="flex items-center justify-between">
-                            <div className="flex items-center gap-2">
-                                <h2 className="text-lg font-black text-gray-900 tracking-tight">
-                                    Active Cart
-                                </h2>
-                                <span className="px-2 py-0.5 rounded-full text-xs font-extrabold bg-amber-100 text-amber-900 border border-amber-200">
-                                    {cartCount}
-                                </span>
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white p-3.5 sm:p-4 rounded-2xl border border-slate-200/90 shadow-2xs">
+                            <div className="flex items-center gap-3">
+                                {cartItems.length > 0 && (
+                                    <button
+                                        type="button"
+                                        onClick={isAllSelected ? deselectAllItems : selectAllItems}
+                                        className="flex items-center gap-2.5 text-xs font-bold text-gray-800 hover:text-gray-950 transition-colors cursor-pointer group"
+                                        title={isAllSelected ? "Deselect all items" : "Select all items"}
+                                    >
+                                        <div
+                                            className={`w-5 h-5 rounded-md flex items-center justify-center transition-all cursor-pointer ${
+                                                isAllSelected
+                                                    ? "bg-[#FFDB58] border border-amber-500 text-gray-950 shadow-2xs ring-2 ring-amber-300/40"
+                                                    : selectedItemIds.length > 0
+                                                    ? "bg-amber-100 border border-amber-400 text-amber-900"
+                                                    : "border-2 border-slate-300 bg-white group-hover:border-amber-400"
+                                            }`}
+                                        >
+                                            {isAllSelected ? (
+                                                <Check className="w-3.5 h-3.5 stroke-[3]" />
+                                            ) : selectedItemIds.length > 0 ? (
+                                                <span className="w-2 h-0.5 bg-amber-900 rounded-full" />
+                                            ) : null}
+                                        </div>
+                                        <span>Select All ({selectedCartItems.length}/{cartCount})</span>
+                                    </button>
+                                )}
+
+                                <div className="h-4 w-px bg-slate-200 hidden sm:block" />
+
+                                <div className="flex items-center gap-2">
+                                    <h2 className="text-base font-black text-gray-900 tracking-tight">
+                                        Cart Items
+                                    </h2>
+                                    <span className="px-2 py-0.5 rounded-full text-[11px] font-extrabold bg-amber-100 text-amber-900 border border-amber-200">
+                                        {selectedCartItems.length} selected
+                                    </span>
+                                </div>
                             </div>
+
                             {cartItems.length > 0 && (
-                                <button
-                                    onClick={clearCart}
-                                    className="text-xs font-semibold text-red-600 hover:text-red-700 hover:underline cursor-pointer"
-                                >
-                                    Clear Cart
-                                </button>
+                                <div className="flex items-center gap-3 text-xs">
+                                    {selectedItemIds.length > 0 && selectedItemIds.length < cartItems.length && (
+                                        <button
+                                            onClick={deselectAllItems}
+                                            className="font-semibold text-gray-500 hover:text-gray-800 underline cursor-pointer"
+                                        >
+                                            Deselect All
+                                        </button>
+                                    )}
+                                    <button
+                                        onClick={clearCart}
+                                        className="font-semibold text-red-600 hover:text-red-700 hover:underline cursor-pointer"
+                                    >
+                                        Clear Cart
+                                    </button>
+                                </div>
                             )}
                         </div>
 
@@ -236,78 +300,143 @@ export default function CartPage() {
                             </div>
                         ) : (
                             <div className="space-y-3">
-                                {cartItems.map((item) => (
-                                    <div
-                                        key={item.id}
-                                        className={`p-4 rounded-2xl bg-white border border-slate-200/90 shadow-2xs hover:border-amber-300 transition-all flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 ${
-                                            item.type === "course" ? "cursor-pointer" : ""
-                                        }`}
-                                        onClick={
-                                            item.type === "course" && item.courseId
-                                                ? () => navigate(`/courses/${item.courseId}`)
-                                                : undefined
-                                        }
-                                    >
-                                        <div className="flex items-center gap-3.5 min-w-0">
-                                            <div className="w-12 h-12 rounded-xl bg-amber-50 border border-amber-200 flex items-center justify-center text-amber-700 shrink-0">
-                                                {item.type === "course" ? (
-                                                    <BookOpen className="w-6 h-6" />
-                                                ) : (
-                                                    <Wrench className="w-6 h-6" />
-                                                )}
-                                            </div>
-                                            <div className="min-w-0">
-                                                <div className="flex items-center gap-2">
-                                                    <Badge
-                                                        variant="secondary"
-                                                        className={`text-[9px] font-extrabold uppercase tracking-wider py-0 px-1.5 ${
-                                                            item.type === "course"
-                                                                ? "bg-indigo-50 text-indigo-700 border-indigo-200"
-                                                                : "bg-emerald-50 text-emerald-700 border-emerald-200"
-                                                        }`}
-                                                    >
-                                                        {item.type === "course" ? "Course" : "Service"}
-                                                    </Badge>
-                                                    {item.subcategoryName && (
-                                                        <span className="text-[11px] text-gray-500 truncate">
-                                                            {item.subcategoryName}
-                                                        </span>
+                                {cartItems.map((item) => {
+                                    const selected = isItemSelected(item.id);
+                                    return (
+                                        <div
+                                            key={item.id}
+                                            className={`p-4 rounded-2xl border transition-all flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 ${
+                                                selected
+                                                    ? "bg-white border-slate-200/90 shadow-2xs hover:border-amber-300 ring-1 ring-amber-400/20"
+                                                    : "bg-slate-50/70 border-slate-200/60 opacity-60 hover:opacity-90"
+                                            } ${item.type === "course" ? "cursor-pointer" : ""}`}
+                                            onClick={
+                                                item.type === "course" && item.courseId
+                                                    ? () => navigate(`/courses/${item.courseId}`)
+                                                    : undefined
+                                            }
+                                        >
+                                            <div className="flex items-center gap-3.5 min-w-0 flex-1">
+                                                {/* Aesthetic Checkbox Button */}
+                                                <button
+                                                    type="button"
+                                                    onClick={(e) => {
+                                                        e.stopPropagation();
+                                                        toggleSelectItem(item.id);
+                                                    }}
+                                                    className={`w-5 h-5 rounded-md flex items-center justify-center transition-all cursor-pointer shrink-0 ${
+                                                        selected
+                                                            ? "bg-[#FFDB58] border border-amber-500 text-gray-950 shadow-2xs ring-2 ring-amber-300/40"
+                                                            : "border-2 border-slate-300 bg-white hover:border-amber-400"
+                                                    }`}
+                                                    aria-label={selected ? "Deselect item from checkout" : "Select item for checkout"}
+                                                    title={selected ? "Item selected for checkout" : "Click to select item for checkout"}
+                                                >
+                                                    {selected && <Check className="w-3.5 h-3.5 stroke-[3]" />}
+                                                </button>
+
+                                                <div className="w-12 h-12 rounded-xl bg-amber-50 border border-amber-200 flex items-center justify-center text-amber-700 shrink-0 overflow-hidden">
+                                                    {item.type === "course" ? (
+                                                        <BookOpen className="w-6 h-6" />
+                                                    ) : item.type === "product" ? (
+                                                        item.thumbnailUrl ? (
+                                                            <img src={item.thumbnailUrl} alt={item.productTitle} className="w-full h-full object-cover" />
+                                                        ) : (
+                                                            <ShoppingBag className="w-6 h-6" />
+                                                        )
+                                                    ) : (
+                                                        <Wrench className="w-6 h-6" />
                                                     )}
                                                 </div>
 
-                                                <h4 className="text-sm font-bold text-gray-900 mt-1 truncate">
-                                                    {item.type === "course"
-                                                        ? item.courseTitle
-                                                        : item.subServiceName || item.serviceName}
-                                                </h4>
+                                                <div className="min-w-0">
+                                                    <div className="flex items-center gap-2">
+                                                        <Badge
+                                                            variant="secondary"
+                                                            className={`text-[9px] font-extrabold uppercase tracking-wider py-0 px-1.5 ${
+                                                                item.type === "course"
+                                                                    ? "bg-indigo-50 text-indigo-700 border-indigo-200"
+                                                                    : item.type === "product"
+                                                                    ? "bg-amber-100 text-amber-900 border-amber-300"
+                                                                    : "bg-emerald-50 text-emerald-700 border-emerald-200"
+                                                            }`}
+                                                        >
+                                                            {item.type === "course" ? "Course" : item.type === "product" ? "Product" : "Service"}
+                                                        </Badge>
+                                                        {item.subcategoryName && (
+                                                            <span className="text-[11px] text-gray-500 truncate">
+                                                                {item.subcategoryName}
+                                                            </span>
+                                                        )}
+                                                    </div>
 
-                                                {item.duration && (
-                                                    <div className="flex items-center gap-1 text-xs text-gray-500 mt-1">
-                                                        <Clock className="w-3.5 h-3.5 text-gray-400" />
-                                                        <span>{item.duration}</span>
+                                                    <h4 className="text-sm font-bold text-gray-900 mt-1 truncate">
+                                                        {item.type === "course"
+                                                            ? item.courseTitle
+                                                            : item.type === "product"
+                                                            ? item.productTitle
+                                                            : item.subServiceName || item.serviceName}
+                                                    </h4>
+                                                    {item.variantTitle && (
+                                                        <span className="text-[11px] text-gray-500 block truncate">
+                                                            Variant: {item.variantTitle}
+                                                        </span>
+                                                    )}
+
+                                                    {item.duration && (
+                                                        <div className="flex items-center gap-1 text-xs text-gray-500 mt-1">
+                                                            <Clock className="w-3.5 h-3.5 text-gray-400" />
+                                                            <span>{item.duration}</span>
+                                                        </div>
+                                                    )}
+                                                </div>
+                                            </div>
+
+                                            <div className="flex items-center justify-between sm:justify-end w-full sm:w-auto gap-4 pt-2 sm:pt-0 border-t sm:border-t-0 border-gray-100">
+                                                {item.type === "product" && (
+                                                    <div className="flex items-center rounded-xl border border-slate-200 bg-slate-50 p-0.5">
+                                                        <button
+                                                            onClick={(e) => {
+                                                                e.stopPropagation();
+                                                                updateQuantity(item.id, (item.quantity || 1) - 1);
+                                                            }}
+                                                            className="w-7 h-7 rounded-lg flex items-center justify-center text-gray-600 hover:bg-white cursor-pointer"
+                                                        >
+                                                            <Minus className="w-3 h-3" />
+                                                        </button>
+                                                        <span className="w-7 text-center font-bold text-xs text-gray-900">
+                                                            {item.quantity || 1}
+                                                        </span>
+                                                        <button
+                                                            onClick={(e) => {
+                                                                e.stopPropagation();
+                                                                updateQuantity(item.id, (item.quantity || 1) + 1);
+                                                            }}
+                                                            className="w-7 h-7 rounded-lg flex items-center justify-center text-gray-600 hover:bg-white cursor-pointer"
+                                                        >
+                                                            <Plus className="w-3 h-3" />
+                                                        </button>
                                                     </div>
                                                 )}
+
+                                                <span className="text-base font-black text-gray-950">
+                                                    ₦{((item.price || 0) * (item.quantity || 1)).toLocaleString("en-NG")}
+                                                </span>
+
+                                                <button
+                                                    onClick={(e) => {
+                                                        e.stopPropagation();
+                                                        removeFromCart(item.id);
+                                                    }}
+                                                    className="p-2 text-gray-400 hover:text-red-600 hover:bg-red-50 rounded-xl transition-colors cursor-pointer"
+                                                    title="Remove item"
+                                                >
+                                                    <Trash2 className="w-4 h-4" />
+                                                </button>
                                             </div>
                                         </div>
-
-                                        <div className="flex items-center justify-between sm:justify-end w-full sm:w-auto gap-4 pt-2 sm:pt-0 border-t sm:border-t-0 border-gray-100">
-                                            <span className="text-base font-black text-gray-950">
-                                                ₦{(item.price || 0).toLocaleString("en-NG")}
-                                            </span>
-
-                                            <button
-                                                onClick={(e) => {
-                                                    e.stopPropagation();
-                                                    removeFromCart(item.id);
-                                                }}
-                                                className="p-2 text-gray-400 hover:text-red-600 hover:bg-red-50 rounded-xl transition-colors cursor-pointer"
-                                                title="Remove item"
-                                            >
-                                                <Trash2 className="w-4 h-4" />
-                                            </button>
-                                        </div>
-                                    </div>
-                                ))}
+                                    );
+                                })}
                             </div>
                         )}
                     </div>
@@ -316,13 +445,18 @@ export default function CartPage() {
                 {/* Right 1 Col: Summary & Checkout Card */}
                 <div className="space-y-6">
                     <div className="card-modern rounded-2xl p-6 bg-white border border-slate-200/90 shadow-sm sticky top-24 space-y-5">
-                        <h3 className="text-base font-black text-gray-900 tracking-tight">
-                            Order Summary
-                        </h3>
+                        <div className="flex items-center justify-between border-b border-gray-100 pb-3">
+                            <h3 className="text-base font-black text-gray-900 tracking-tight">
+                                Order Summary
+                            </h3>
+                            <span className="text-xs font-bold text-gray-500">
+                                {selectedCartItems.length} of {cartCount} selected
+                            </span>
+                        </div>
 
                         <div className="space-y-3 text-xs border-b border-gray-100 pb-4">
                             <div className="flex justify-between text-gray-600">
-                                <span>Cart Items Subtotal</span>
+                                <span>Selected Items Subtotal</span>
                                 <span className="font-bold text-gray-900">
                                     ₦{cartSubtotal.toLocaleString("en-NG")}
                                 </span>
@@ -350,12 +484,38 @@ export default function CartPage() {
 
                         {/* CTAs */}
                         <div className="space-y-2.5 pt-2">
+                            {productCartItems.length > 0 && (
+                                <Button
+                                    onClick={() => {
+                                        if (selectedProductItems.length === 0) {
+                                            toast.info("Please select at least 1 marketplace product to checkout");
+                                            return;
+                                        }
+                                        navigate(`/marketplace/checkout?items=${selectedProductItems.map((i) => i.id).join(",")}`);
+                                    }}
+                                    disabled={selectedProductItems.length === 0}
+                                    className="w-full bg-[#FFDB58] hover:bg-[#ffd13d] text-gray-950 font-black py-3 text-xs rounded-xl shadow-xs cursor-pointer flex items-center justify-center gap-2 disabled:opacity-40 disabled:cursor-not-allowed"
+                                >
+                                    <span>
+                                        {selectedProductItems.length === 0
+                                            ? "Select Products to Checkout"
+                                            : `Checkout Marketplace Products (${selectedProductItems.length})`}
+                                    </span>
+                                    <ArrowRight className="w-4 h-4" />
+                                </Button>
+                            )}
+
                             {serviceCartItems.length > 0 && (
                                 <Button
                                     onClick={handleBookServices}
-                                    className="w-full bg-[#FFDB58] hover:bg-[#ffd13d] text-gray-950 font-extrabold py-3 text-xs rounded-xl shadow-xs cursor-pointer flex items-center justify-center gap-2"
+                                    disabled={selectedServiceItems.length === 0}
+                                    className="w-full bg-[#FFDB58] hover:bg-[#ffd13d] text-gray-950 font-extrabold py-3 text-xs rounded-xl shadow-xs cursor-pointer flex items-center justify-center gap-2 disabled:opacity-40 disabled:cursor-not-allowed"
                                 >
-                                    <span>Book Selected Services ({serviceCartItems.length})</span>
+                                    <span>
+                                        {selectedServiceItems.length === 0
+                                            ? "Select Services to Book"
+                                            : `Book Selected Services (${selectedServiceItems.length})`}
+                                    </span>
                                     <ArrowRight className="w-4 h-4" />
                                 </Button>
                             )}
@@ -377,6 +537,12 @@ export default function CartPage() {
                                         Courses are purchased one at a time — tap a course above to open its enrollment page.
                                     </p>
                                 </>
+                            )}
+
+                            {cartItems.length > 0 && selectedCartItems.length === 0 && (
+                                <p className="text-xs text-center text-amber-700 bg-amber-50 p-2.5 rounded-xl border border-amber-200">
+                                    All items are unchecked. Tick the checkbox on any item to checkout.
+                                </p>
                             )}
 
                             {cartItems.length === 0 && pendingRequests.length > 0 && (
