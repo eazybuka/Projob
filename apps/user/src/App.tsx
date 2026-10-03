@@ -181,7 +181,7 @@ function DashboardHeader() {
         <header className="fixed top-0 right-0 left-0 z-40 w-full border-b border-slate-200/80 bg-white/90 backdrop-blur-md supports-[backdrop-filter]:bg-white/75 shadow-xs transition-all">
             <div className="flex h-14 sm:h-16 items-center justify-between px-2.5 sm:px-4 md:px-6">
                 {/* Left side - Hamburger & Logo */}
-                <div className="flex items-center gap-1.5 sm:gap-3">
+                <div className="flex items-center gap-1.5 sm:gap-3 shrink-0">
                     <Button
                         variant="ghost"
                         size="icon"
@@ -222,13 +222,13 @@ function DashboardHeader() {
                     {/* App Title & Logo */}
                     <div
                         onClick={() => navigate("/dashboard")}
-                        className="flex items-center gap-2 cursor-pointer group select-none"
+                        className="flex items-center gap-1.5 sm:gap-2 cursor-pointer group select-none shrink-0"
                     >
                         <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-xl bg-gradient-to-br from-[#FFDB58] via-amber-400 to-yellow-500 flex items-center justify-center shadow-xs group-hover:scale-105 transition-transform duration-200 shrink-0">
                             <RiSparklingFill className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-gray-950" />
                         </div>
                         <div className="flex items-center gap-1.5 sm:gap-2">
-                            <span className="text-base sm:text-lg font-black tracking-tight text-gray-900 group-hover:text-amber-600 transition-colors">
+                            <span className="text-sm sm:text-lg font-black tracking-tight text-gray-900 group-hover:text-amber-600 transition-colors">
                                 Projob
                             </span>
                             <span className="hidden sm:inline-block text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-amber-100/80 text-amber-900 border border-amber-200">
@@ -239,16 +239,16 @@ function DashboardHeader() {
                 </div>
 
                 {/* Right side - Live Wallet pill & User Profile Dropdown */}
-                <div className="flex items-center gap-1.5 sm:gap-3">
+                <div className="flex items-center gap-1 sm:gap-2 md:gap-2.5 shrink-0">
                     {/* Live Wallet Chip */}
                     <button
                         onClick={handleWalletClick}
-                        className="flex items-center gap-1 sm:gap-2 px-2 sm:px-3.5 py-1 sm:py-1.5 rounded-full bg-amber-50/90 hover:bg-amber-100 border border-amber-200/90 text-gray-950 transition-all text-[11px] sm:text-sm font-semibold cursor-pointer shadow-2xs hover:shadow-xs hover:scale-[1.02] active:scale-[0.98]"
+                        className="flex items-center gap-1 sm:gap-1.5 px-2 sm:px-3 py-1 sm:py-1.5 rounded-full bg-amber-50/90 hover:bg-amber-100 border border-amber-200/90 text-gray-950 transition-all text-[11px] sm:text-xs font-semibold cursor-pointer shadow-2xs hover:shadow-xs hover:scale-[1.02] active:scale-[0.98] shrink-0"
                         title="View wallet & balance"
                     >
-                        <span className="hidden xs:inline-block w-1.5 h-1.5 sm:w-2 sm:h-2 rounded-full bg-emerald-500 animate-pulse shrink-0" />
+                        <span className="hidden sm:inline-block w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse shrink-0" />
                         <FaWallet className="text-amber-600 w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0" />
-                        <span className="font-bold whitespace-nowrap">
+                        <span className="font-bold whitespace-nowrap text-[11px] sm:text-xs max-w-[75px] sm:max-w-none truncate">
                             {walletBalance === null ? "..." : `₦${walletBalance.toLocaleString("en-NG")}`}
                         </span>
                     </button>
@@ -272,10 +272,10 @@ function DashboardHeader() {
                         )}
                     </button>
 
-                    {/* Wishlist / Saved Items Trigger */}
+                    {/* Wishlist / Saved Items Trigger - visible on md+ screens to preserve mobile header space and prevent pushing profile icon out */}
                     <button
                         onClick={() => navigate("/marketplace/wishlist")}
-                        className="relative flex items-center justify-center w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-rose-50/90 hover:bg-rose-100 border border-rose-200/90 text-rose-600 transition-all cursor-pointer shadow-2xs hover:scale-105 active:scale-95 shrink-0"
+                        className="relative hidden md:flex items-center justify-center w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-rose-50/90 hover:bg-rose-100 border border-rose-200/90 text-rose-600 transition-all cursor-pointer shadow-2xs hover:scale-105 active:scale-95 shrink-0"
                         title="Saved Items / Wishlist"
                         aria-label="Saved Items"
                     >
@@ -317,10 +317,10 @@ function DashboardHeader() {
                     <DropdownMenu>
                         <DropdownMenuTrigger asChild>
                             <button
-                                className="flex items-center gap-1 sm:gap-2 p-0.5 sm:px-2.5 sm:py-1.5 rounded-full hover:bg-gray-100 border border-transparent hover:border-gray-200 transition-all cursor-pointer focus:outline-hidden shrink-0"
+                                className="flex items-center gap-1 sm:gap-2 p-0.5 sm:px-2 sm:py-1 rounded-full hover:bg-gray-100 border border-transparent hover:border-gray-200 transition-all cursor-pointer focus:outline-hidden shrink-0"
                                 aria-label="User menu"
                             >
-                                <div className="relative">
+                                <div className="relative shrink-0">
                                     <img
                                         src={avatarSrc}
                                         alt={displayName}
@@ -328,7 +328,7 @@ function DashboardHeader() {
                                     />
                                     <span className="absolute bottom-0 right-0 w-2 h-2 sm:w-2.5 sm:h-2.5 bg-emerald-500 rounded-full border-2 border-white" />
                                 </div>
-                                <span className="hidden sm:inline text-xs font-bold text-gray-800 max-w-[100px] truncate">
+                                <span className="hidden lg:inline text-xs font-bold text-gray-800 max-w-[90px] truncate">
                                     {displayName}
                                 </span>
                             </button>
@@ -345,6 +345,20 @@ function DashboardHeader() {
                             >
                                 <FaUserCircle className="mr-2.5 h-4 w-4 text-blue-600" />
                                 <span>Profile & Identity</span>
+                            </DropdownMenuItem>
+
+                            {/* Wishlist option in dropdown for easy mobile access */}
+                            <DropdownMenuItem
+                                onClick={() => navigate("/marketplace/wishlist")}
+                                className="cursor-pointer rounded-xl hover:bg-rose-50/80 py-2.5 text-xs font-medium text-gray-800"
+                            >
+                                <Heart className="mr-2.5 h-4 w-4 text-rose-500" />
+                                <span className="flex-1">Saved Items (Wishlist)</span>
+                                {wishlistCount > 0 && (
+                                    <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-rose-100 text-rose-600">
+                                        {wishlistCount}
+                                    </span>
+                                )}
                             </DropdownMenuItem>
 
                             <DropdownMenuItem
