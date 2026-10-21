@@ -11,3 +11,6 @@ node_modules/
 
 
 .env
+
+# Compiled ledger tests
+lib-test/

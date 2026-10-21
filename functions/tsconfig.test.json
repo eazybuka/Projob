@@ -1,0 +1,11 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "outDir": "lib-test",
+    "rootDir": "."
+  },
+  "include": [
+    "src/payments/**/*.ts",
+    "test/**/*.ts"
+  ]
+}
