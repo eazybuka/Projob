@@ -13,7 +13,6 @@ import {
   getAccountBalanceKobo,
   nairaToKobo,
   postJournal,
-  providerAvailableAccount,
   providerPendingAccount,
   recomputeAccountBalanceKobo,
   reverseJournal,
@@ -170,7 +169,7 @@ describe("postJournal", () => {
       actor: SYSTEM,
       entries: [
         {accountId: providerPendingAccount(seller), direction: "debit", amountKobo: 800_000},
-        {accountId: providerAvailableAccount(seller), direction: "credit", amountKobo: 800_000},
+        {accountId: userWalletAccount(seller), direction: "credit", amountKobo: 800_000},
       ],
     });
     await post({
@@ -179,7 +178,7 @@ describe("postJournal", () => {
       description: "Withdrawal to bank",
       actor: {type: "user", id: seller},
       entries: [
-        {accountId: providerAvailableAccount(seller), direction: "debit", amountKobo: 800_000},
+        {accountId: userWalletAccount(seller), direction: "debit", amountKobo: 800_000},
         {accountId: payoutsInTransit.accountId, direction: "credit", amountKobo: 800_000},
       ],
     });
@@ -195,7 +194,7 @@ describe("postJournal", () => {
     });
 
     assert.equal(await getAccountBalanceKobo(db, providerPendingAccount(seller)), 0);
-    assert.equal(await getAccountBalanceKobo(db, providerAvailableAccount(seller)), 0);
+    assert.equal(await getAccountBalanceKobo(db, userWalletAccount(seller)), 0);
     assert.equal(await getAccountBalanceKobo(db, commissionRevenue.accountId), 125_000);
     assert.equal(await getAccountBalanceKobo(db, vatPayable.accountId), 75_000);
 

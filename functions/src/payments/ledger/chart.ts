@@ -14,7 +14,6 @@ export type Direction = "debit" | "credit";
 export type AccountKind =
   | "user_wallet"
   | "provider_pending"
-  | "provider_available"
   | "platform";
 
 export interface AccountInfo {
@@ -68,8 +67,10 @@ function assertOwnerId(ownerId: string): void {
 }
 
 /**
- * A customer's spendable wallet (closed-loop: top-ups, payments, refunds).
- * @param {string} uid The customer's uid.
+ * A user's spendable wallet — the balance the apps show. Every user has one,
+ * providers included: released earnings land here and withdrawals leave from
+ * here (withdrawal is a provider-only action; customer wallets are closed-loop).
+ * @param {string} uid The user's uid.
  * @return {string} The account id.
  */
 export function userWalletAccount(uid: string): string {
@@ -87,16 +88,6 @@ export function providerPendingAccount(uid: string): string {
   return `provider:${uid}:pending`;
 }
 
-/**
- * A provider's withdrawable earnings.
- * @param {string} uid The provider's uid.
- * @return {string} The account id.
- */
-export function providerAvailableAccount(uid: string): string {
-  assertOwnerId(uid);
-  return `provider:${uid}:available`;
-}
-
 const PLATFORM_BY_ID = new Map<string, Direction>(
   Object.values(PLATFORM_ACCOUNTS).map((a) => [a.accountId, a.normalSide])
 );
@@ -112,7 +103,7 @@ export function describeAccount(accountId: string): AccountInfo {
     return {accountId, kind: "platform", normalSide: platformSide, mustStayNonNegative: false, sharded: true};
   }
 
-  const match = /^(user|provider):([^:]+):(wallet|pending|available)$/.exec(accountId);
+  const match = /^(user|provider):([^:]+):(wallet|pending)$/.exec(accountId);
   if (match) {
     const [, owner, ownerId, bucket] = match;
     if (OWNER_ID_PATTERN.test(ownerId)) {
@@ -121,9 +112,6 @@ export function describeAccount(accountId: string): AccountInfo {
       }
       if (owner === "provider" && bucket === "pending") {
         return {accountId, kind: "provider_pending", normalSide: "credit", ownerId, mustStayNonNegative: true, sharded: false};
-      }
-      if (owner === "provider" && bucket === "available") {
-        return {accountId, kind: "provider_available", normalSide: "credit", ownerId, mustStayNonNegative: true, sharded: false};
       }
     }
   }

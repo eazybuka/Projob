@@ -1,6 +1,14 @@
 {
   "indexes": [
     {
+      "collectionGroup": "earning_holds",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "status", "order": "ASCENDING" },
+        { "fieldPath": "releaseAt", "order": "ASCENDING" }
+      ]
+    },
+    {
       "collectionGroup": "serviceRequests",
       "queryScope": "COLLECTION",
       "fields": [
