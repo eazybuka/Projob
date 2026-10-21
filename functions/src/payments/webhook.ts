@@ -58,7 +58,7 @@ function sanitizeEventData(data: unknown): Record<string, unknown> {
 }
 
 export const paystackWebhook = onRequest(
-  {region: REGION, secrets: ["PAYSTACK_SECRET_KEY"], maxInstances: 2, cors: false},
+  {region: REGION, secrets: ["PAYSTACK_SECRET_KEY"], maxInstances: 10, cors: false},
   async (req, res) => {
     if (req.method !== "POST") {
       res.status(405).send("Method not allowed");
@@ -109,7 +109,7 @@ export const paystackWebhook = onRequest(
 );
 
 export const processPaystackEvent = onDocumentCreated(
-  {document: `${EVENTS}/{eventId}`, region: REGION, secrets: ["PAYSTACK_SECRET_KEY"], maxInstances: 2, retry: true},
+  {document: `${EVENTS}/{eventId}`, region: REGION, secrets: ["PAYSTACK_SECRET_KEY"], maxInstances: 5, retry: true},
   async (event) => {
     const snap = event.data;
     if (!snap) return;
