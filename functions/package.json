@@ -9,7 +9,7 @@
     "start": "npm run shell",
     "deploy": "firebase deploy --only functions",
     "logs": "firebase functions:log",
-    "test:ledger": "tsc -p tsconfig.test.json && firebase emulators:exec --config firebase.test.json --only firestore --project demo-easybuka-ledger \"node --test lib-test/test/ledger.test.js\""
+    "test:ledger": "tsc -p tsconfig.test.json && firebase emulators:exec --config firebase.test.json --only firestore --project demo-easybuka-ledger \"node --test --test-concurrency=1 lib-test/test/ledger.test.js lib-test/test/fulfillment.test.js\""
   },
   "engines": {
     "node": "24"

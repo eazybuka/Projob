@@ -10,6 +10,20 @@ import {StreamClient} from "@stream-io/node-sdk";
 import axios from "axios";
 import * as nodemailer from "nodemailer";
 import {ImageAnnotatorClient} from "@google-cloud/vision";
+import {PLATFORM_ACCOUNTS, postJournal} from "./payments/ledger/index.js";
+import {
+  PaymentFlaggedError,
+  PurposeHandler,
+  chargeLedgerEntries,
+  fulfillPayment,
+  purposeOf,
+  registerPurposeHandler,
+} from "./payments/fulfillment.js";
+import {makeWalletTopUpHandler} from "./payments/handlers/wallet-topup.js";
+import {newPaymentReference} from "./payments/paystack/client.js";
+
+// Paystack webhook, its event processor and the pending-payment reconciler.
+export {paystackWebhook, processPaystackEvent, reconcilePendingPayments} from "./payments/webhook.js";
 
 // Cap max instances across every function. 2nd-gen functions reserve CPU on Cloud
 // Run, and the region's "total allowable CPU" quota = sum of (maxInstances × cpu)
@@ -2064,6 +2078,7 @@ export const initializePayment = onCall(
       const authoritativeTotal = pricing.grossTotal;
 
       const paystackSecretKey = process.env.PAYSTACK_SECRET_KEY || "";
+      const paymentReference = newPaymentReference("svc");
 
       const response = await axios.post(
         "https://api.paystack.co/transaction/initialize",
@@ -2071,7 +2086,7 @@ export const initializePayment = onCall(
           email,
           amount: authoritativeTotal * 100, // In kobo
           currency: "NGN",
-          reference: `${requestId}_${Date.now()}`,
+          reference: paymentReference,
           callback_url: resolveCallbackUrl(origin),
           // Client metadata goes first so it can never override the server's own fields.
           metadata: {
@@ -2098,6 +2113,8 @@ export const initializePayment = onCall(
           access_code: response.data.data.access_code,
           status: "pending",
           paymentType: "service",
+          purpose: "service",
+          amountKobo: Math.round(authoritativeTotal * 100),
           createdAt: admin.firestore.FieldValue.serverTimestamp(),
         });
 
@@ -2166,6 +2183,214 @@ export const initializePayment = onCall(
 //  createdAt        Timestamp
 //  updatedAt        Timestamp
 // =============================================================================
+/**
+ * Fulfil a paid service booking: confirm the request, create the order and
+ * its doorstep code, and hold the customer's money in escrow on the ledger.
+ * Runs inside fulfillPayment's transaction, whichever of the webhook, the
+ * /payment/callback page or the reconciler gets there first.
+ * @param {FirebaseFirestore.Transaction} t The fulfilment transaction.
+ * @param {HandlerContext} ctx The payment, the Paystack charge and who is fulfilling it.
+ * @return {Promise<HandlerOutcome>} The order created, plus post-commit side effects.
+ */
+const fulfillServicePayment: PurposeHandler = async (t, {db, reference, payment, transaction, source}) => {
+  const requestId = String(payment.requestId || "");
+  const payerId = String(payment.userId || "");
+  if (!requestId || !payerId) throw new PaymentFlaggedError("Service payment is missing its requestId or userId");
+
+  // Booked by the pre-webhook verifyPayment: return that order, post nothing.
+  if (payment.orderId) {
+    return {result: {requestId, orderId: payment.orderId}};
+  }
+
+  const requestRef = db.collection("serviceRequests").doc(requestId);
+  // Before the Phase 0 fix, verifyWalletTopUp could credit a service reference to a wallet.
+  const legacyWalletTxRef = db.collection("wallets").doc(payerId).collection("transactions").doc(reference);
+
+  // ---- reads ----
+  const [requestSnap, legacyWalletTxSnap] = await Promise.all([t.get(requestRef), t.get(legacyWalletTxRef)]);
+  const requestData = requestSnap.data();
+  if (legacyWalletTxSnap.exists) throw new PaymentFlaggedError("This payment was already credited to a wallet by the old top-up flow");
+  if (!requestData) throw new PaymentFlaggedError(`Service request ${requestId} not found`);
+  if (requestData.userId !== payerId) throw new PaymentFlaggedError("The service request belongs to someone other than the payer");
+  if (requestData.paymentStatus === "paid" && requestData.paymentReference && requestData.paymentReference !== reference) {
+    throw new PaymentFlaggedError(`Request ${requestId} was already paid with ${requestData.paymentReference}; this second charge needs a refund`);
+  }
+  if (requestData.status !== "accepted" && requestData.status !== "confirmed") {
+    throw new PaymentFlaggedError(`Request ${requestId} is '${requestData.status}', so it can't be booked; refund or rebook manually`);
+  }
+  const incomingRef = requestData.acceptedBy ?
+    db.collection("users").doc(requestData.acceptedBy).collection("incomingBookings").doc(requestId) :
+    null;
+  const incomingSnap = incomingRef ? await t.get(incomingRef) : null;
+
+  await postJournal(db, t, {
+    journalId: `paystack:charge:${reference}`,
+    type: "service_payment",
+    description: `Card payment for service request ${requestId}`,
+    entries: chargeLedgerEntries(transaction, PLATFORM_ACCOUNTS.escrow.accountId),
+    actor: {type: "system", id: `paystack:${source}`},
+    refs: {paystackReference: reference, requestId, userId: payerId},
+  });
+
+  // Build service object from first service (backward compatibility)
+  const pricing = computeServicePricing(requestData);
+  const servicesList = pricing.servicesList;
+  const firstService = servicesList[0] || {};
+  const serviceObject = {
+    serviceName: firstService.serviceName || "",
+    subcategoryName: firstService.subcategoryName || "",
+    subServiceName: firstService.subServiceName || "",
+    price: firstService.price || requestData.totalAmount || 0,
+    duration: firstService.duration || "",
+    serviceId: firstService.serviceId || "",
+    subcategoryId: firstService.subcategoryId || "",
+    subServiceId: firstService.subServiceId || "",
+  };
+
+  // Generate the doorstep start code (stored separately in
+  // orderSecrets, not on the order doc — see below).
+  const startOtp = generateStartOtp();
+  const dueDateTime = parseServiceDateTime(requestData.preferredDate, requestData.preferredTime);
+
+  // The auto-generated orderId IS the trackOrderId.
+  // On your client, after payment verifies, navigate to /orders/:orderId
+  // and call onSnapshot(doc(db, 'orders', orderId), ...) for realtime tracking.
+  const orderRef = db.collection("orders").doc();
+  const orderId = orderRef.id;
+
+  // ---- writes ----
+  t.update(requestRef, {
+    status: "confirmed",
+    paymentStatus: "paid",
+    paymentReference: reference,
+    paymentCompletedAt: admin.firestore.FieldValue.serverTimestamp(),
+    providerReminderSent: false,
+    updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+  });
+
+  if (incomingRef && incomingSnap?.exists) {
+    t.update(incomingRef, {
+      status: "confirmed",
+      paymentStatus: "paid",
+      paymentReference: reference,
+      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+    });
+  }
+
+  t.set(orderRef, {
+    bookingId: requestId,
+    trackOrderId: orderId,
+    orderType: "service",
+    orderStatus: "confirmed",
+    paymentStatus: "paid",
+    services: servicesList,
+    service: serviceObject,
+    pricing: {
+      servicesSubtotal: pricing.servicesSubtotal,
+      transportFee: pricing.transportFee,
+      vatAmount: pricing.vatAmount,
+      maintenanceFee: pricing.maintenanceFee,
+      grossTotal: pricing.grossTotal,
+      platformCommissionRate: SERVICE_MAINTENANCE_FEE,
+      platformCommissionAmount: pricing.platformCommission,
+      providerServiceEarnings: pricing.providerServiceEarnings,
+      providerTransportEarnings: pricing.transportFee,
+      providerTotalPayout: pricing.providerTotalPayout,
+    },
+    startOtpVerified: false,
+    duration: firstService.duration || "",
+    totalAmount: pricing.grossTotal,
+    dueDate: dueDateTime ? admin.firestore.Timestamp.fromDate(dueDateTime) : null,
+    preferredDate: requestData.preferredDate || null,
+    preferredTime: requestData.preferredTime || null,
+    userId: requestData.userId,
+    userName: requestData.userName || "",
+    userPhone: requestData.userPhone || "",
+    userEmail: requestData.userEmail || "",
+    userProfileImage: requestData.userProfileImage || "",
+    providerId: requestData.acceptedBy || "",
+    providerName: requestData.acceptedByName || "",
+    providerPhone: requestData.acceptedByPhone || "",
+    providerEmail: requestData.acceptedByEmail || "",
+    providerProfileImage: requestData.acceptedByProfileImage || "",
+    providerRating: requestData.acceptedByRating || 0,
+    location: requestData.userAddress || "",
+    userLocation: requestData.userLocation || null,
+    paymentReference: reference,
+    ledgerJournalId: `paystack:charge:${reference}`,
+    additionalNotes: requestData.additionalNotes || "",
+    rating: null,
+    review: null,
+    statusHistory: {
+      confirmed: admin.firestore.FieldValue.serverTimestamp(),
+    },
+    createdAt: admin.firestore.FieldValue.serverTimestamp(),
+    updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+  });
+
+  // Doorstep code lives in its own collection, readable only by the
+  // customer (see firestore.rules) — the order doc itself is readable
+  // by the assigned provider too, so the code can't live there.
+  t.set(db.collection("orderSecrets").doc(orderId), {
+    startOtp,
+    startOtpExpiresAt: admin.firestore.Timestamp.fromMillis(Date.now() + START_OTP_TTL_MS),
+    startOtpAttempts: 0,
+    userId: requestData.userId,
+  });
+
+  const afterCommit = async () => {
+    logger.log(`✅ Order created: ${orderId} for request ${requestId}`);
+
+    // Seed shared conversation thread so it appears in Inbox immediately
+    if (requestData.acceptedBy) {
+      await db.collection("conversations").doc(orderId).set({
+        orderId,
+        participants: [requestData.userId, requestData.acceptedBy],
+        userId: requestData.userId,
+        userName: requestData.userName || "Client",
+        userProfileImage: requestData.userProfileImage || "",
+        expertId: requestData.acceptedBy,
+        expertName: requestData.acceptedByName || "Service Specialist",
+        expertProfileImage: requestData.acceptedByProfileImage || "",
+        title: firstService.serviceName || "Service Booking",
+        lastMessage: "",
+        lastMessageAt: null,
+        lastSenderId: "",
+        readBy: [],
+        createdAt: admin.firestore.FieldValue.serverTimestamp(),
+        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+      }, {merge: true}).catch((e) => logger.warn("Conversation seeding error:", e));
+
+      await sendInAppNotificationAndPush(requestData.acceptedBy, {
+        title: "💰 New Confirmed Order!",
+        body: `${requestData.userName} has completed payment. Your order is confirmed!`,
+        category: "order",
+        type: "payment_confirmed",
+        link: `/bookings/services/${orderId}`,
+        data: {requestId, orderId, type: "payment_confirmed", click_action: "OPEN_ORDER_DETAILS"},
+      }).catch((e) => logger.warn("Provider order notification error:", e));
+    }
+
+    await sendInAppNotificationAndPush(requestData.userId, {
+      title: "🎉 Payment Successful!",
+      body: "Your booking payment has been confirmed. You can now track your order live.",
+      category: "order",
+      type: "order_confirmed",
+      link: `/order/${orderId}`,
+      data: {requestId, orderId, type: "order_confirmed", click_action: "OPEN_ORDER_DETAILS"},
+    }).catch((e) => logger.warn("Client order notification error:", e));
+
+    // Delete cart items
+    const cartIds = payment.cartIds;
+    const cartIdsArray: string[] = Array.isArray(cartIds) ? cartIds : (cartIds ? String(cartIds).split(",") : []);
+    await Promise.all(cartIdsArray.map((id: string) => db.collection("cart").doc(id.trim()).delete()));
+  };
+
+  return {result: {requestId, orderId}, paymentFields: {orderId}, afterCommit};
+};
+
+registerPurposeHandler("service", fulfillServicePayment);
+
 export const verifyPayment = onCall(
   {region: "us-central1", secrets: ["PAYSTACK_SECRET_KEY"]},
   async (request) => {
@@ -2175,257 +2400,35 @@ export const verifyPayment = onCall(
       const {reference} = request.data;
       if (!reference) throw new Error("Payment reference is required");
 
-      const paystackSecretKey = process.env.PAYSTACK_SECRET_KEY || "";
+      // Only the payer can redeem their reference, and only as a service
+      // booking — one Paystack charge must never be redeemable through two
+      // different verify functions.
+      const paymentDoc = await firestore.collection("payments").doc(reference).get();
+      if (!paymentDoc.exists) throw new Error("Payment record not found");
+      const paymentData = paymentDoc.data()!;
+      if (paymentData.userId !== request.auth.uid) {
+        throw new Error("Unauthorized: this payment belongs to another user");
+      }
+      if (purposeOf(paymentData) !== "service") {
+        throw new Error("This reference is not a service payment");
+      }
 
-      const response = await axios.get(
-        `https://api.paystack.co/transaction/verify/${reference}`,
-        {headers: {Authorization: `Bearer ${paystackSecretKey}`}}
-      );
-
-      if (response.data.status && response.data.data.status === "success") {
-        const paymentRef = firestore.collection("payments").doc(reference);
-        const paymentDoc = await paymentRef.get();
-        if (!paymentDoc.exists) throw new Error("Payment record not found");
-
-        const paymentData = paymentDoc.data()!;
-        const {requestId, cartIds} = paymentData;
-
-        // Only the payer can redeem their reference, and only as a service
-        // booking — one Paystack charge must never be redeemable through two
-        // different verify functions.
-        if (paymentData.userId !== request.auth.uid) {
-          throw new Error("Unauthorized: this payment belongs to another user");
-        }
-        if (!requestId || (paymentData.paymentType && paymentData.paymentType !== "service")) {
-          throw new Error("This reference is not a service payment");
-        }
-
-        if (paymentData.status === "success" && paymentData.orderId) {
-          logger.log(`⚠️ Payment ${reference} already verified — returning existing order ${paymentData.orderId}`);
-          return {
-            success: true,
-            message: "Payment already verified",
-            requestId,
-            orderId: paymentData.orderId,
-            trackOrderId: paymentData.orderId,
-          };
-        }
-
-        // Before the top-up fix, verifyWalletTopUp could consume a service
-        // reference and credit a wallet. Such a reference must not also book.
-        if (paymentData.status === "success") {
-          const walletTx = await firestore.collection("wallets").doc(paymentData.userId)
-            .collection("transactions").doc(reference).get();
-          if (walletTx.exists) throw new Error("This payment has already been credited to a wallet");
-        }
-
-        assertPaystackChargeMatches(response.data.data, paymentData.amount);
-
-        const requestRef = firestore.collection("serviceRequests").doc(requestId);
-        const requestSnap = await requestRef.get();
-        const requestData = requestSnap.data();
-        if (!requestData) throw new Error("Service request not found");
-
-        // Build service object from first service (backward compatibility)
-        const pricing = computeServicePricing(requestData);
-        const servicesList = pricing.servicesList;
-        const firstService = servicesList[0] || {};
-        const serviceObject = {
-          serviceName: firstService.serviceName || "",
-          subcategoryName: firstService.subcategoryName || "",
-          subServiceName: firstService.subServiceName || "",
-          price: firstService.price || requestData.totalAmount || 0,
-          duration: firstService.duration || "",
-          serviceId: firstService.serviceId || "",
-          subcategoryId: firstService.subcategoryId || "",
-          subServiceId: firstService.subServiceId || "",
-        };
-
-        // Generate the doorstep start code (stored separately in
-        // orderSecrets, not on the order doc — see below).
-        const startOtp = generateStartOtp();
-        const dueDateTime = parseServiceDateTime(requestData.preferredDate, requestData.preferredTime);
-
-        // The auto-generated orderId IS the trackOrderId.
-        // On your client, after payment verifies, navigate to /orders/:orderId
-        // and call onSnapshot(doc(db, 'orders', orderId), ...) for realtime tracking.
-        const orderRef = firestore.collection("orders").doc();
-        let orderId = orderRef.id;
-        let alreadyBooked = false;
-
-        // Everything that books the order commits together, keyed on the
-        // payment record: two concurrent verify calls can never create two
-        // orders, and a crash can never leave a paid payment with no order.
-        await firestore.runTransaction(async (t) => {
-          const freshPayment = await t.get(paymentRef);
-          const existingOrderId = freshPayment.data()?.orderId;
-          if (existingOrderId) {
-            orderId = existingOrderId;
-            alreadyBooked = true;
-            return;
-          }
-
-          t.update(paymentRef, {
-            status: "success",
-            orderId,
-            verifiedAt: admin.firestore.FieldValue.serverTimestamp(),
-            paystackResponse: response.data.data,
-          });
-
-          t.update(requestRef, {
-            status: "confirmed",
-            paymentStatus: "paid",
-            paymentReference: reference,
-            paymentCompletedAt: admin.firestore.FieldValue.serverTimestamp(),
-            providerReminderSent: false,
-            updatedAt: admin.firestore.FieldValue.serverTimestamp(),
-          });
-
-          if (requestData.acceptedBy) {
-            t.update(
-              firestore.collection("users").doc(requestData.acceptedBy).collection("incomingBookings").doc(requestId),
-              {
-                status: "confirmed",
-                paymentStatus: "paid",
-                paymentReference: reference,
-                updatedAt: admin.firestore.FieldValue.serverTimestamp(),
-              }
-            );
-          }
-
-          t.set(orderRef, {
-            bookingId: requestId,
-            trackOrderId: orderId,
-            orderType: "service",
-            orderStatus: "confirmed",
-            paymentStatus: "paid",
-            services: servicesList,
-            service: serviceObject,
-            pricing: {
-              servicesSubtotal: pricing.servicesSubtotal,
-              transportFee: pricing.transportFee,
-              vatAmount: pricing.vatAmount,
-              maintenanceFee: pricing.maintenanceFee,
-              grossTotal: pricing.grossTotal,
-              platformCommissionRate: SERVICE_MAINTENANCE_FEE,
-              platformCommissionAmount: pricing.platformCommission,
-              providerServiceEarnings: pricing.providerServiceEarnings,
-              providerTransportEarnings: pricing.transportFee,
-              providerTotalPayout: pricing.providerTotalPayout,
-            },
-            startOtpVerified: false,
-            duration: firstService.duration || "",
-            totalAmount: pricing.grossTotal,
-            dueDate: dueDateTime ? admin.firestore.Timestamp.fromDate(dueDateTime) : null,
-            preferredDate: requestData.preferredDate || null,
-            preferredTime: requestData.preferredTime || null,
-            userId: requestData.userId,
-            userName: requestData.userName || "",
-            userPhone: requestData.userPhone || "",
-            userEmail: requestData.userEmail || "",
-            userProfileImage: requestData.userProfileImage || "",
-            providerId: requestData.acceptedBy || "",
-            providerName: requestData.acceptedByName || "",
-            providerPhone: requestData.acceptedByPhone || "",
-            providerEmail: requestData.acceptedByEmail || "",
-            providerProfileImage: requestData.acceptedByProfileImage || "",
-            providerRating: requestData.acceptedByRating || 0,
-            location: requestData.userAddress || "",
-            userLocation: requestData.userLocation || null,
-            paymentReference: reference,
-            additionalNotes: requestData.additionalNotes || "",
-            rating: null,
-            review: null,
-            statusHistory: {
-              confirmed: admin.firestore.FieldValue.serverTimestamp(),
-            },
-            createdAt: admin.firestore.FieldValue.serverTimestamp(),
-            updatedAt: admin.firestore.FieldValue.serverTimestamp(),
-          });
-
-          // Doorstep code lives in its own collection, readable only by the
-          // customer (see firestore.rules) — the order doc itself is readable
-          // by the assigned provider too, so the code can't live there.
-          t.set(firestore.collection("orderSecrets").doc(orderId), {
-            startOtp,
-            startOtpExpiresAt: admin.firestore.Timestamp.fromMillis(Date.now() + START_OTP_TTL_MS),
-            startOtpAttempts: 0,
-            userId: requestData.userId,
-          });
-        });
-
-        if (alreadyBooked) {
-          logger.log(`⚠️ Payment ${reference} booked by a concurrent call — returning order ${orderId}`);
-          return {
-            success: true,
-            message: "Payment already verified",
-            requestId,
-            orderId,
-            trackOrderId: orderId,
-          };
-        }
-
-        // Seed shared conversation thread so it appears in Inbox immediately
-        if (requestData.acceptedBy) {
-          await firestore.collection("conversations").doc(orderId).set({
-            orderId,
-            participants: [requestData.userId, requestData.acceptedBy],
-            userId: requestData.userId,
-            userName: requestData.userName || "Client",
-            userProfileImage: requestData.userProfileImage || "",
-            expertId: requestData.acceptedBy,
-            expertName: requestData.acceptedByName || "Service Specialist",
-            expertProfileImage: requestData.acceptedByProfileImage || "",
-            title: firstService.serviceName || "Service Booking",
-            lastMessage: "",
-            lastMessageAt: null,
-            lastSenderId: "",
-            readBy: [],
-            createdAt: admin.firestore.FieldValue.serverTimestamp(),
-            updatedAt: admin.firestore.FieldValue.serverTimestamp(),
-          }, {merge: true});
-        }
-
-        logger.log(`✅ Order created: ${orderId} for request ${requestId}`);
-
-        // 8. In-app & push notification to provider and client
-        if (requestData.acceptedBy) {
-          await sendInAppNotificationAndPush(requestData.acceptedBy, {
-            title: "💰 New Confirmed Order!",
-            body: `${requestData.userName} has completed payment. Your order is confirmed!`,
-            category: "order",
-            type: "payment_confirmed",
-            link: `/bookings/services/${orderId}`,
-            data: {requestId, orderId, type: "payment_confirmed", click_action: "OPEN_ORDER_DETAILS"},
-          });
-        }
-        await sendInAppNotificationAndPush(requestData.userId, {
-          title: "🎉 Payment Successful!",
-          body: "Your booking payment has been confirmed. You can now track your order live.",
-          category: "order",
-          type: "order_confirmed",
-          link: `/order/${orderId}`,
-          data: {requestId, orderId, type: "order_confirmed", click_action: "OPEN_ORDER_DETAILS"},
-        });
-
-        // 9. Delete cart items
-        const cartIdsArray: string[] = Array.isArray(cartIds) ? cartIds : (cartIds ? String(cartIds).split(",") : []);
-        await Promise.all(
-          cartIdsArray.map((id: string) =>
-            firestore.collection("cart").doc(id.trim()).delete()
-          )
-        );
-
+      // The webhook usually got here first; this is the browser's fallback.
+      const outcome = await fulfillPayment(firestore, reference, "callback");
+      if (outcome.status === "fulfilled" || outcome.status === "already_fulfilled") {
+        const {requestId, orderId} = outcome.result as {requestId: string; orderId: string};
         return {
           success: true,
-          message: "Payment verified successfully",
+          message: outcome.status === "fulfilled" ? "Payment verified successfully" : "Payment already verified",
           requestId,
           orderId, // ← use this to navigate: navigate(`/orders/${orderId}`)
           trackOrderId: orderId,
         };
-      } else {
-        throw new Error("Payment verification failed");
       }
+      if (outcome.status === "flagged") {
+        throw new Error("We received your payment but couldn't confirm the booking automatically. Our team has been alerted and will contact you.");
+      }
+      throw new Error("Payment verification failed");
     } catch (error: any) {
       logger.error("❌ verifyPayment error:", error);
       throw new Error(error.message || "Failed to verify payment");
@@ -10244,7 +10247,7 @@ export const initializeWalletTopUp = onCall(
       throw new HttpsError("failed-precondition", "Paystack secret key is not configured");
     }
 
-    const reference = `topup_${userId}_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
+    const reference = newPaymentReference("topup");
     const callbackUrl = resolveCallbackUrl(origin);
 
     try {
@@ -10276,8 +10279,10 @@ export const initializeWalletTopUp = onCall(
           reference,
           userId,
           amount: parsedAmount,
+          amountKobo: Math.round(parsedAmount * 100),
           type: "wallet_topup",
           paymentType: "wallet_topup",
+          purpose: "wallet_topup",
           status: "pending",
           createdAt: admin.firestore.FieldValue.serverTimestamp(),
         });
@@ -10300,6 +10305,24 @@ export const initializeWalletTopUp = onCall(
 /**
  * Verify Wallet Top-up with Paystack and credit the user/provider wallet.
  */
+registerPurposeHandler("wallet_topup", makeWalletTopUpHandler({
+  onCredited: async (userId, amount, balance, reference) => {
+    logger.log(`💰 Wallet top-up ${reference}: +₦${amount} for ${userId} (balance ₦${balance})`);
+    await sendInAppNotificationAndPush(userId, {
+      title: "💳 Wallet Credited!",
+      body: `Your wallet has been credited with ₦${amount.toLocaleString("en-NG")}. New balance: ₦${balance.toLocaleString("en-NG")}.`,
+      category: "wallet",
+      type: "wallet_topup",
+      link: "/wallet",
+      data: {type: "wallet_topup", reference, amount: String(amount)},
+    }).catch((e) => logger.warn("Wallet topup notification error:", e));
+  },
+}));
+
+/**
+ * Browser fallback after Paystack redirects back from a top-up. The signed
+ * webhook normally credits the wallet first; this returns the same result.
+ */
 export const verifyWalletTopUp = onCall(
   {region: "us-central1", secrets: ["PAYSTACK_SECRET_KEY"], cors: true},
   async (request) => {
@@ -10308,124 +10331,28 @@ export const verifyWalletTopUp = onCall(
     const {reference} = request.data || {};
     if (!reference) throw new HttpsError("invalid-argument", "Payment reference is required");
 
-    const paystackSecret = process.env.PAYSTACK_SECRET_KEY || "";
-    if (!paystackSecret) throw new HttpsError("failed-precondition", "Paystack key missing");
+    // The reference must be the caller's own wallet top-up. Without this, a
+    // service/course/ticket reference could be credited to the wallet AND
+    // redeemed for the booking — one charge spent twice.
+    const paymentSnap = await firestore.collection("payments").doc(reference).get();
+    const paymentRecord = paymentSnap.data();
+    if (!paymentRecord || purposeOf(paymentRecord) !== "wallet_topup") {
+      throw new HttpsError("invalid-argument", "This reference is not a wallet top-up");
+    }
+    if (paymentRecord.userId !== request.auth.uid) {
+      throw new HttpsError("permission-denied", "Unauthorized: this payment belongs to another user");
+    }
 
     try {
-      const verifyRes = await axios.get(`https://api.paystack.co/transaction/verify/${reference}`, {
-        headers: {Authorization: `Bearer ${paystackSecret}`},
-      });
-
-      if (!verifyRes.data?.status || verifyRes.data?.data?.status !== "success") {
-        throw new Error("Payment verification failed or transaction was not successful");
+      const outcome = await fulfillPayment(firestore, reference, "callback");
+      if (outcome.status === "fulfilled" || outcome.status === "already_fulfilled") {
+        const {amount, balance} = outcome.result as {amount: number; balance: number};
+        return {success: true, message: "Wallet topped up successfully", amount, balance};
       }
-
-      const paystackData = verifyRes.data.data;
-      const paymentRef = firestore.collection("payments").doc(reference);
-
-      // The reference must be the caller's own wallet top-up. Without this, a
-      // service/course/ticket reference could be credited to the wallet AND
-      // redeemed for the booking — one charge spent twice.
-      const paymentSnap = await paymentRef.get();
-      const paymentRecord = paymentSnap.data();
-      if (!paymentRecord || paymentRecord.type !== "wallet_topup") {
-        throw new Error("This reference is not a wallet top-up");
+      if (outcome.status === "flagged") {
+        throw new Error("We received your payment but couldn't credit it automatically. Our team has been alerted.");
       }
-      if (paymentRecord.userId !== request.auth.uid) {
-        throw new Error("Unauthorized: this payment belongs to another user");
-      }
-      assertPaystackChargeMatches(paystackData, paymentRecord.amount);
-
-      const amountInNaira = Number(paymentRecord.amount);
-      const userId = paymentRecord.userId;
-
-      const walletRef = firestore.collection("wallets").doc(userId);
-      const txRef = walletRef.collection("transactions").doc(reference);
-
-      let newBalance = 0;
-
-      await firestore.runTransaction(async (t) => {
-        const payDoc = await t.get(paymentRef);
-        if (payDoc.exists && payDoc.data()?.status === "success") {
-          // Already processed idempotently
-          const wSnap = await t.get(walletRef);
-          newBalance = Number(wSnap.data()?.balance) || 0;
-          return;
-        }
-
-        const walletSnap = await t.get(walletRef);
-        const currentBalance = Number(walletSnap.data()?.balance) || 0;
-        newBalance = currentBalance + amountInNaira;
-
-        if (!walletSnap.exists) {
-          t.set(walletRef, {
-            userId,
-            balance: newBalance,
-            pendingBalance: 0,
-            totalEarnings: 0,
-            totalSpending: 0,
-            totalWithdrawn: 0,
-            currency: "NGN",
-            createdAt: admin.firestore.FieldValue.serverTimestamp(),
-            updatedAt: admin.firestore.FieldValue.serverTimestamp(),
-          });
-        } else {
-          t.update(walletRef, {
-            balance: newBalance,
-            updatedAt: admin.firestore.FieldValue.serverTimestamp(),
-          });
-        }
-
-        t.set(txRef, {
-          id: reference,
-          userId,
-          type: "top_up",
-          direction: "credit",
-          amount: amountInNaira,
-          balanceBefore: currentBalance,
-          balanceAfter: newBalance,
-          currency: "NGN",
-          status: "completed",
-          title: "Wallet Top-up",
-          description: `Funded ₦${amountInNaira.toLocaleString()} via Paystack`,
-          reference,
-          createdAt: admin.firestore.FieldValue.serverTimestamp(),
-        });
-
-        t.set(
-          paymentRef,
-          {
-            status: "success",
-            verifiedAt: admin.firestore.FieldValue.serverTimestamp(),
-            paystackResponse: paystackData,
-            userId,
-            amount: amountInNaira,
-          },
-          {merge: true}
-        );
-      });
-
-      logger.log(`💰 Wallet Top-Up verified for user ${userId}: +₦${amountInNaira} (new balance: ₦${newBalance})`);
-
-      await sendInAppNotificationAndPush(userId, {
-        title: "💳 Wallet Credited!",
-        body: `Your wallet has been credited with ₦${amountInNaira.toLocaleString("en-NG")}. New balance: ₦${newBalance.toLocaleString("en-NG")}.`,
-        category: "wallet",
-        type: "wallet_topup",
-        link: "/wallet",
-        data: {
-          type: "wallet_topup",
-          reference,
-          amount: String(amountInNaira),
-        },
-      }).catch((e) => logger.warn("Wallet topup notification error:", e));
-
-      return {
-        success: true,
-        message: "Wallet topped up successfully",
-        amount: amountInNaira,
-        balance: newBalance,
-      };
+      throw new Error("Payment verification failed or transaction was not successful");
     } catch (error: any) {
       logger.error("❌ verifyWalletTopUp error:", error);
       throw new HttpsError("internal", error.message || "Failed to verify wallet top-up");
