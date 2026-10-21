@@ -1,105 +1,145 @@
-
+import React, { useEffect, useState } from "react";
 import { useParams } from "react-router-dom";
-
-import { useEffect, useState } from "react";
+import { useGlobalContext } from "../../context/ContextExport";
 import Document from "./Document";
 import WorkProofDetails from "./WorkProofDetails";
 import Professions from "./Professions";
-import { useGlobalContext } from "../../context/ContextExport";
-import Loader from "../common/Loader";
+import {
+    FileText,
+    Video,
+    Award,
+    ShieldCheck,
+    CheckCircle2,
+    Clock,
+    AlertCircle,
+} from "lucide-react";
 
+const VerificationDetailsPanel = ({ userId: propUserId, providerProfile, activeDossier }) => {
+    const routeParams = useParams();
+    const userId = propUserId || routeParams.userId;
 
-const VerificationDetailsPanel = () => {
-    const { userId } = useParams()
-    const { isGettingCurrentProvider, getProviderDoc, subscribeToWorkProof,
-        unsubscribeFromWorkProof, isGettingCurrentProviderWorkProof, isGettingUserCert, getProviderCertificate } = useGlobalContext()
+    const {
+        isGettingCurrentProvider,
+        getProviderDoc,
+        subscribeToWorkProof,
+        unsubscribeFromWorkProof,
+        currentProviderWorkProof,
+        isGettingCurrentProviderWorkProof,
+        getProviderCertificate,
+    } = useGlobalContext();
+
+    const [activeTab, setActiveTab] = useState(1);
 
     useEffect(() => {
-        getProviderDoc("" ,userId)
-        subscribeToWorkProof(userId)
-        getProviderCertificate("" , userId)
+        if (userId) {
+            subscribeToWorkProof(userId);
+        }
         return () => {
-            unsubscribeFromWorkProof();
+            if (unsubscribeFromWorkProof) {
+                unsubscribeFromWorkProof();
+            }
         };
     }, [userId]);
 
-    // console.log("currentProvider", currentProvider)
+    const submission = (currentProviderWorkProof && currentProviderWorkProof[0]) || activeDossier || null;
+    const isExpert = submission?.type === "expert" || providerProfile?.userType === "expert";
 
+    // Dynamic counts
+    const docs = submission?.documents || {};
+    const totalDocs =
+        (docs.governmentId ? 1 : 0) +
+        (docs.passport ? 1 : 0) +
+        (docs.utilityBill ? 1 : 0);
 
+    const hasVideo = Boolean(submission?.videoUrl);
+    const totalCerts = (submission?.certifications || []).length;
 
-
-    const [activeTab, setActiveTab] = useState(1);
-    const verifyTab = [
-        { id: 1, title: "Documents", value: 1 },
-        { id: 4, title: "Work Proof", value: 2 },
-        { id: 5, title: "Cerfitied Professions", value: 3 },
+    const tabs = [
+        {
+            id: 1,
+            title: "Identity & Legal Documents",
+            shortTitle: "Documents",
+            icon: FileText,
+            badge: totalDocs > 0 ? `${totalDocs} docs` : "None",
+            badgeColor: totalDocs > 0 ? "bg-blue-100 text-blue-800" : "bg-gray-100 text-gray-500",
+        },
+        {
+            id: 2,
+            title: "Work Proof Video",
+            shortTitle: "Work Proof",
+            icon: Video,
+            badge: hasVideo ? (submission?.videoStatus === "approved" ? "Approved" : "Uploaded") : "None",
+            badgeColor: hasVideo
+                ? submission?.videoStatus === "approved"
+                    ? "bg-emerald-100 text-emerald-800"
+                    : "bg-amber-100 text-amber-800"
+                : "bg-gray-100 text-gray-500",
+        },
+        {
+            id: 3,
+            title: "Certified Professions & Licenses",
+            shortTitle: "Accreditations",
+            icon: Award,
+            badge: isExpert ? `${totalCerts} certs` : "General Provider",
+            badgeColor: isExpert ? "bg-purple-100 text-purple-800" : "bg-gray-100 text-gray-500",
+        },
     ];
 
+    const isLoading = isGettingCurrentProviderWorkProof && (!currentProviderWorkProof || currentProviderWorkProof.length === 0);
+
     return (
-        <div>
+        <div className="space-y-6">
+            {/* Segmented Tab Navigation Header */}
+            <div className="bg-white rounded-2xl border border-gray-200/80 p-2 shadow-xs">
+                <div className="flex items-center gap-1.5 overflow-x-auto scrollbar-none">
+                    {tabs.map((tab) => {
+                        const Icon = tab.icon;
+                        const active = activeTab === tab.id;
 
-            <div className="mt-5 bg-white ">
-                {verifyTab?.map(({ id, value, title }) => {
-                    return (
-                        <button
-                            key={id}
-                            className={` py-2 px-3 w-full sm:max-w-[190px] text-sm border-b-[3px]   focus:outline-none capitalize ${activeTab === value
-                                ? "text-orange font-semibold border-b-orange "
-                                : "text-text_4 border-b-transparent"
+                        return (
+                            <button
+                                key={tab.id}
+                                onClick={() => setActiveTab(tab.id)}
+                                className={`flex items-center gap-2.5 px-4 py-2.5 rounded-xl text-xs font-bold shrink-0 transition-all ${
+                                    active
+                                        ? "bg-primary_b text-white shadow-xs"
+                                        : "text-gray-600 hover:bg-gray-100 hover:text-gray-900"
                                 }`}
-                            onClick={() => setActiveTab(value)}
-                        >
-                            {title}
-                        </button>
-                    );
-                })}
+                            >
+                                <Icon className={`w-4 h-4 ${active ? "text-white" : "text-gray-400"}`} />
+                                <span className="hidden sm:inline">{tab.title}</span>
+                                <span className="sm:hidden">{tab.shortTitle}</span>
+                                <span
+                                    className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${
+                                        active ? "bg-white/20 text-white" : tab.badgeColor
+                                    }`}
+                                >
+                                    {tab.badge}
+                                </span>
+                            </button>
+                        );
+                    })}
+                </div>
             </div>
-            {activeTab === 1 && (
-                <div className="mt-5  py-5 px-3 md:px-6  ">
-                    <h3 className="text-[#393F4D] text-lg md:text-2xl font-semibold">
-                        Provider Documents
-                    </h3>
 
-                    {isGettingCurrentProvider ?
-
-                        <div className=" h-[40vh] flex_center" >
-                            <Loader />
-                        </div>
-                        :
-
-                        <Document activeTab={activeTab} />}
+            {/* Tab Body */}
+            {isLoading ? (
+                <div className="bg-white rounded-2xl border border-gray-200/80 p-12 text-center shadow-xs">
+                    <div className="w-10 h-10 border-3 border-primary_b border-t-transparent rounded-full animate-spin mx-auto mb-4" />
+                    <p className="text-sm font-semibold text-gray-700">Loading applicant dossier...</p>
+                    <p className="text-xs text-gray-400 mt-1">Retrieving verified documents and media</p>
                 </div>
-            )}
-            {activeTab === 2 && (
-                <div className="mt-5  py-5 px-3 md:px-6  ">
-                    <h3 className="text-[#393F4D] text-lg md:text-2xl font-semibold">
-                        Work Proof
-                    </h3>
-                    {isGettingCurrentProviderWorkProof ?
-
-                        <div className=" h-[40vh] flex_center" >
-                            <Loader />
-                        </div>
-                        :
-
-                        <WorkProofDetails activeTab={activeTab} userId={userId}  />
-                    }
-                </div>
-            )}{" "}
-            {activeTab === 3 && (
-                <div className="mt-5  py-5 px-3 md:px-6  ">
-                    <h3 className="text-[#393F4D] text-lg md:text-2xl font-semibold">
-                        Cerfitied Professions
-                    </h3>
-                    {isGettingUserCert ?
-
-                        <div className=" h-[40vh] flex_center" >
-                            <Loader />
-                        </div>
-                        :
-
-                        <Professions activeTab={activeTab} />
-                    }
+            ) : (
+                <div>
+                    <div className={activeTab === 1 ? "block" : "hidden"}>
+                        <Document />
+                    </div>
+                    <div className={activeTab === 2 ? "block" : "hidden"}>
+                        <WorkProofDetails userId={userId} />
+                    </div>
+                    <div className={activeTab === 3 ? "block" : "hidden"}>
+                        <Professions />
+                    </div>
                 </div>
             )}
         </div>

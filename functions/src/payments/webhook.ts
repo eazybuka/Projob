@@ -22,6 +22,7 @@ import {onRequest} from "firebase-functions/v2/https";
 import {onSchedule} from "firebase-functions/v2/scheduler";
 import {fulfillPayment, isFulfillablePurpose, purposeOf} from "./fulfillment.js";
 import {isValidPaystackSignature} from "./paystack/signature.js";
+import {settleTransfer} from "./payouts.js";
 
 const REGION = "us-central1";
 const EVENTS = "paystack_events";
@@ -57,7 +58,7 @@ function sanitizeEventData(data: unknown): Record<string, unknown> {
 }
 
 export const paystackWebhook = onRequest(
-  {region: REGION, secrets: ["PAYSTACK_SECRET_KEY"], maxInstances: 2, cors: false},
+  {region: REGION, secrets: ["PAYSTACK_SECRET_KEY"], maxInstances: 10, cors: false},
   async (req, res) => {
     if (req.method !== "POST") {
       res.status(405).send("Method not allowed");
@@ -108,7 +109,7 @@ export const paystackWebhook = onRequest(
 );
 
 export const processPaystackEvent = onDocumentCreated(
-  {document: `${EVENTS}/{eventId}`, region: REGION, secrets: ["PAYSTACK_SECRET_KEY"], maxInstances: 2, retry: true},
+  {document: `${EVENTS}/{eventId}`, region: REGION, secrets: ["PAYSTACK_SECRET_KEY"], maxInstances: 5, retry: true},
   async (event) => {
     const snap = event.data;
     if (!snap) return;
@@ -136,8 +137,13 @@ export const processPaystackEvent = onDocumentCreated(
           unsupported: "deferred",
           unknown_reference: "ignored",
         }[result.status];
+      } else if (String(data.event).startsWith("transfer.") && data.reference) {
+        // Withdrawal payouts: settleTransfer re-checks the transfer with Paystack.
+        const withdrawalStatus = await settleTransfer(getFirestore(), data.reference);
+        detail = {withdrawalStatus};
+        status = withdrawalStatus === "unknown" ? "ignored" : "processed";
       } else {
-        // transfer.* and refund.* are handled from Phase 4.
+        // refund.* events are recorded but not acted on yet.
         detail = {note: "event type not handled yet"};
       }
       await snap.ref.update({status, detail, attempts: FieldValue.increment(1), processedAt: FieldValue.serverTimestamp()});

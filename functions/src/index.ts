@@ -10,7 +10,16 @@ import {StreamClient} from "@stream-io/node-sdk";
 import axios from "axios";
 import * as nodemailer from "nodemailer";
 import {ImageAnnotatorClient} from "@google-cloud/vision";
-import {PLATFORM_ACCOUNTS, postJournal} from "./payments/ledger/index.js";
+import {PLATFORM_ACCOUNTS, postJournal, providerPendingAccount, userWalletAccount} from "./payments/ledger/index.js";
+import {EntryBuilder, WalletLeg, escrowAccountFor, historyRowId, moveMoney, toKobo, vatOnRetainedKobo} from "./payments/wallets.js";
+import {
+  decidePayoutApproval,
+  ensureTransferRecipient,
+  loadPayoutPolicy,
+  setPayoutNotifier,
+  startTransfer,
+} from "./payments/payouts.js";
+import {recordEarningsHold} from "./payments/holds.js";
 import {
   PaymentFlaggedError,
   PurposeHandler,
@@ -24,6 +33,12 @@ import {newPaymentReference} from "./payments/paystack/client.js";
 
 // Paystack webhook, its event processor and the pending-payment reconciler.
 export {paystackWebhook, processPaystackEvent, reconcilePendingPayments} from "./payments/webhook.js";
+// Moves provider earnings out of the 48-hour hold into their wallets.
+export {releaseProviderEarnings} from "./payments/holds.js";
+// Re-checks withdrawals whose Paystack transfer result hasn't arrived.
+export {reconcilePayouts} from "./payments/payouts.js";
+// Pays event organisers for ticket sales once their event has ended.
+export {settleEventPayouts} from "./payments/event-payouts.js";
 
 // Cap max instances across every function. 2nd-gen functions reserve CPU on Cloud
 // Run, and the region's "total allowable CPU" quota = sum of (maxInstances × cpu)
@@ -33,7 +48,14 @@ export {paystackWebhook, processPaystackEvent, reconcilePendingPayments} from ".
 // doubling demand — and initializeConsultationPayment / notifyUserOnExpertAcceptance
 // / submitReview failed to update. 2 keeps total vCPU well under quota and is
 // still plenty here (each 2nd-gen instance serves ~80 concurrent requests).
-setGlobalOptions({maxInstances: 2});
+// The project's Cloud Run CPU quota in us-central1 is only 20 vCPU, counted
+// across every running instance (and every deploy's health-check instance).
+// With ~85 functions at the default 1 vCPU each, ~20 warm instances used it
+// all up and deploys failed with "Quota exceeded for total allowable CPU per
+// project per region". "gcf_gen1" gives each instance a fraction of a vCPU
+// (~0.17 at 256 MB), as 1st-gen functions had, with one request per instance;
+// 10 instances per function keeps throughput up within the same quota.
+setGlobalOptions({cpu: "gcf_gen1", maxInstances: 10});
 
 admin.initializeApp();
 
@@ -535,6 +557,10 @@ function computeServicePricing(requestData: any): {
     providerTotalPayout,
   };
 }
+
+// Course sales: the provider keeps 95%, the platform 5% (as before), with the
+// provider's share held 48 hours like every other payout.
+const COURSE_PROVIDER_SHARE = 0.95;
 
 /**
  * Loose-but-not-trivial name comparison between a user's registered name and
@@ -2417,11 +2443,13 @@ export const verifyPayment = onCall(
 
 
 /**
- * Settles escrow payout to the provider's wallet when an order is approved.
- * Guaranteed idempotent via the `escrowSettled` flag on the order doc.
+ * Settles an approved order on the ledger: escrow pays the provider (held 48
+ * hours before it can be withdrawn), refunds any lateness fine to the client,
+ * and books VAT and commission. Idempotent via the `escrowSettled` flag and a
+ * deterministic journal id.
  * @param {string} orderId The order's document ID.
  * @param {any} orderData The order's current document data.
- * @param {string} [reason] Why settlement is happening (audit trail on the wallet transaction).
+ * @param {string} [reason] Why settlement is happening (audit trail on the journal).
  * @return {Promise<Object>} The settlement outcome (success, payoutAmount, alreadySettled).
  */
 async function settleOrderEscrow(
@@ -2440,6 +2468,7 @@ async function settleOrderEscrow(
   }
 
   const providerId = orderData.providerId;
+  const clientId = orderData.userId || "";
   const totalAmount = Number(orderData.totalAmount) || 0;
 
   // Use full itemized services list if available, or fall back to single serviceObject
@@ -2449,6 +2478,7 @@ async function settleOrderEscrow(
   const servicesSubtotal = servicesList.reduce((acc: number, s: any) => acc + (Number(s?.price) || 0), 0);
   const pricing = orderData.pricing || {};
   const transportFee = Number(pricing.transportFee) || Number(orderData.transportFee) || 0;
+  const vatAmount = Number(pricing.vatAmount) || Number(orderData.vat) || 0;
 
   // Fair Payout: Provider receives 85% of services subtotal + 100% of transport fee
   let payoutAmount = Number(pricing.providerTotalPayout);
@@ -2467,95 +2497,88 @@ async function settleOrderEscrow(
   const clientLateFee = Number(orderData.clientLateFee) || 0;
   const finalPayoutAmount = Math.max(0, payoutAmount - providerLateFine + clientLateFee);
   const platformFee = Math.max(0, totalAmount - finalPayoutAmount - providerLateFine);
+  const compensation = clientId ? providerLateFine : 0;
 
-  const walletRef = firestore.collection("wallets").doc(providerId);
   const orderRef = firestore.collection("orders").doc(orderId);
-  const txRef = walletRef.collection("transactions").doc();
+  const journalId = `order:${orderId}:settle`;
+  let settledNow = false;
 
   try {
     await firestore.runTransaction(async (t) => {
+      settledNow = false;
       const freshOrder = await t.get(orderRef);
       if (!freshOrder.exists) throw new Error("Order not found");
-      if (freshOrder.data()?.escrowSettled) {
+      const fresh = freshOrder.data()!;
+      if (fresh.escrowSettled) {
         logger.log(`ℹ️ Escrow for order ${orderId} already settled during transaction.`);
         return;
       }
 
-      const walletSnap = await t.get(walletRef);
-      const currentBalance = Number(walletSnap.data()?.balance) || 0;
-      const currentEarnings = Number(walletSnap.data()?.totalEarnings) || 0;
+      // Escrow → provider (held 48h) + client's lateness compensation + VAT + commission (the rest).
+      const totalKobo = toKobo(totalAmount);
+      const payoutKobo = toKobo(finalPayoutAmount);
+      const compensationKobo = toKobo(compensation);
+      const vatKobo = Math.min(toKobo(vatAmount), Math.max(0, totalKobo - payoutKobo - compensationKobo));
+      const builder = new EntryBuilder()
+        .debit(escrowAccountFor(fresh), totalKobo)
+        .credit(providerPendingAccount(providerId), payoutKobo)
+        .credit(PLATFORM_ACCOUNTS.vatPayable.accountId, vatKobo)
+        .credit(PLATFORM_ACCOUNTS.commissionRevenue.accountId, totalKobo - payoutKobo - compensationKobo - vatKobo);
+      if (compensationKobo > 0) builder.credit(userWalletAccount(clientId), compensationKobo);
 
-      if (!walletSnap.exists) {
-        t.set(walletRef, {
-          userId: providerId,
-          balance: finalPayoutAmount,
-          currency: "NGN",
-          totalEarnings: finalPayoutAmount,
-          totalSpending: 0,
-          createdAt: admin.firestore.FieldValue.serverTimestamp(),
-          updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+      const wallets: WalletLeg[] = [];
+      if (payoutKobo > 0) {
+        wallets.push({
+          uid: providerId,
+          counters: {heldEarnings: finalPayoutAmount, totalEarnings: finalPayoutAmount},
+          record: {
+            type: "service_payout",
+            title: `Payout for ${orderData.service?.subServiceName || orderData.service?.serviceName || orderData.consultationName || "Order"}`,
+            description: (providerLateFine > 0 ?
+              `Base payout adjusted: 10% late arrival fine (-₦${providerLateFine.toLocaleString("en-NG")}) deducted.` :
+              "Standard service payout.") + " Held for 48 hours, then available to withdraw.",
+            orderId,
+            amount: finalPayoutAmount,
+            direction: "credit",
+            grossAmount: totalAmount,
+            platformFee,
+            reason,
+          },
         });
-      } else {
-        t.update(walletRef, {
-          balance: currentBalance + finalPayoutAmount,
-          totalEarnings: currentEarnings + finalPayoutAmount,
-          updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+      }
+      if (compensationKobo > 0) {
+        wallets.push({
+          uid: clientId,
+          balanceDelta: compensation,
+          record: {
+            type: "provider_lateness_refund",
+            title: "Provider Lateness Compensation",
+            description: `10% fine (₦${providerLateFine.toLocaleString("en-NG")}) refunded to you because the provider arrived late.`,
+            orderId,
+            grossAmount: totalAmount,
+          },
         });
       }
 
-      t.set(txRef, {
-        id: txRef.id,
-        orderId,
-        type: "service_payout",
-        title: `Payout for ${orderData.service?.subServiceName || orderData.service?.serviceName || orderData.consultationName || "Order"}`,
-        amount: finalPayoutAmount,
-        grossAmount: totalAmount,
-        platformFee,
-        currency: "NGN",
-        status: "completed",
-        reason,
-        description: providerLateFine > 0 ?
-          `Base payout adjusted: 10% late arrival fine (-₦${providerLateFine.toLocaleString("en-NG")}) deducted.` :
-          "Standard service payout.",
-        createdAt: admin.firestore.FieldValue.serverTimestamp(),
-      });
-
-      // If provider incurred 10% late fine, credit it to customer's wallet as compensation refund
-      if (providerLateFine > 0 && orderData.userId) {
-        const clientWalletRef = firestore.collection("wallets").doc(orderData.userId);
-        const clientWalletSnap = await t.get(clientWalletRef);
-        const curClientBal = Number(clientWalletSnap.data()?.balance) || 0;
-
-        if (!clientWalletSnap.exists) {
-          t.set(clientWalletRef, {
-            userId: orderData.userId,
-            balance: providerLateFine,
-            currency: "NGN",
-            totalEarnings: 0,
-            totalSpending: 0,
-            createdAt: admin.firestore.FieldValue.serverTimestamp(),
-            updatedAt: admin.firestore.FieldValue.serverTimestamp(),
-          });
-        } else {
-          t.update(clientWalletRef, {
-            balance: curClientBal + providerLateFine,
-            updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+      if (totalKobo > 0) {
+        await moveMoney(firestore, t, {
+          journalId,
+          type: "order_settlement",
+          description: `Order ${orderId} settled (${reason})`,
+          entries: builder.entries,
+          actor: {type: "system", id: reason},
+          refs: {orderId, providerId},
+          wallets,
+        });
+        if (payoutKobo > 0) {
+          recordEarningsHold(firestore, t, {
+            journalId,
+            providerId,
+            amountNaira: finalPayoutAmount,
+            orderId,
+            description: `Payout for order #${orderId.slice(-6)}`,
           });
         }
-
-        const clientTxRef = clientWalletRef.collection("transactions").doc();
-        t.set(clientTxRef, {
-          id: clientTxRef.id,
-          orderId,
-          type: "provider_lateness_refund",
-          title: "Provider Lateness Compensation",
-          description: `10% fine (₦${providerLateFine.toLocaleString("en-NG")}) refunded to you because the provider arrived late.`,
-          amount: providerLateFine,
-          grossAmount: totalAmount,
-          currency: "NGN",
-          status: "completed",
-          createdAt: admin.firestore.FieldValue.serverTimestamp(),
-        });
       }
 
       t.update(orderRef, {
@@ -2564,22 +2587,26 @@ async function settleOrderEscrow(
         payoutAmount: finalPayoutAmount,
         providerLateFineRefunded: providerLateFine > 0,
         platformFee,
+        settlementJournalId: journalId,
         updatedAt: admin.firestore.FieldValue.serverTimestamp(),
       });
+      settledNow = true;
     });
 
-    logger.log(`💰 Escrow settled for order ${orderId}: ₦${finalPayoutAmount} credited to provider ${providerId}`);
+    if (!settledNow) return {success: true, payoutAmount: orderData.payoutAmount || 0, alreadySettled: true};
+
+    logger.log(`💰 Escrow settled for order ${orderId}: ₦${finalPayoutAmount} held 48h for provider ${providerId}`);
     await sendInAppNotificationAndPush(providerId, {
-      title: "💰 Payout Credited!",
-      body: `₦${finalPayoutAmount.toLocaleString("en-NG")} has been credited to your wallet for order #${orderId.slice(-6)}.`,
+      title: "💰 Payout on its way",
+      body: `₦${finalPayoutAmount.toLocaleString("en-NG")} for order #${orderId.slice(-6)} is held for 48 hours, then you can withdraw it.`,
       category: "wallet",
       type: "wallet_payout",
       link: "/wallet",
       data: {orderId, amount: String(finalPayoutAmount), type: "wallet_payout", click_action: "OPEN_WALLET"},
     }).catch((e) => logger.warn("Escrow notification error:", e));
 
-    if (providerLateFine > 0 && orderData.userId) {
-      await sendInAppNotificationAndPush(orderData.userId, {
+    if (compensation > 0) {
+      await sendInAppNotificationAndPush(clientId, {
         title: "💰 Lateness Compensation Refund",
         body: `₦${providerLateFine.toLocaleString("en-NG")} (10% fine) has been credited to your wallet because the provider arrived late.`,
         category: "wallet",
@@ -2595,6 +2622,7 @@ async function settleOrderEscrow(
     return {success: false, payoutAmount: 0};
   }
 }
+
 
 /**
  * Resolves a service order cancellation under late fee and cancellation policies:
@@ -2640,96 +2668,84 @@ async function resolveServiceOrderCancellation(
 
   const nowTs = admin.firestore.FieldValue.serverTimestamp();
   const orderRef = firestore.collection("orders").doc(orderId);
-  const clientWalletRef = firestore.collection("wallets").doc(orderData.userId);
-  const providerWalletRef = orderData.providerId ? firestore.collection("wallets").doc(orderData.providerId) : null;
+  const journalId = `order:${orderId}:cancel`;
 
   await firestore.runTransaction(async (tx) => {
     const freshOrder = await tx.get(orderRef);
     if (!freshOrder.exists) throw new Error("Order not found");
-    if (freshOrder.data()?.escrowSettled || freshOrder.data()?.escrowRefunded) {
+    const fresh = freshOrder.data()!;
+    if (fresh.escrowSettled || fresh.escrowRefunded) {
       logger.log(`ℹ️ Order ${orderId} escrow already settled/refunded.`);
       return;
     }
 
-    // 1. Client refund
-    if (clientRefund > 0) {
-      const cSnap = await tx.get(clientWalletRef);
-      const curBal = Number(cSnap.data()?.balance) || 0;
-      if (!cSnap.exists) {
-        tx.set(clientWalletRef, {
-          userId: orderData.userId,
-          balance: clientRefund,
-          currency: "NGN",
-          totalEarnings: 0,
-          totalSpending: 0,
-          createdAt: nowTs,
-          updatedAt: nowTs,
-        });
-      } else {
-        tx.update(clientWalletRef, {
-          balance: curBal + clientRefund,
-          updatedAt: nowTs,
-        });
-      }
+    // Escrow → client refund + provider compensation (held 48h); the platform keeps any remainder.
+    const totalKobo = toKobo(totalAmount);
+    const refundKobo = toKobo(clientRefund);
+    const payoutKobo = orderData.providerId ? toKobo(providerPayout) : 0;
+    // VAT the customer paid stays owed on the part of the payment that wasn't refunded.
+    const vatKobo = vatOnRetainedKobo(
+      toKobo(Number(orderData.pricing?.vatAmount) || Number(orderData.vat) || 0),
+      totalKobo, refundKobo, totalKobo - refundKobo - payoutKobo
+    );
+    const builder = new EntryBuilder()
+      .debit(escrowAccountFor(fresh), totalKobo)
+      .credit(PLATFORM_ACCOUNTS.vatPayable.accountId, vatKobo)
+      .credit(PLATFORM_ACCOUNTS.commissionRevenue.accountId, totalKobo - refundKobo - payoutKobo - vatKobo);
+    if (refundKobo > 0) builder.credit(userWalletAccount(orderData.userId), refundKobo);
+    if (payoutKobo > 0) builder.credit(providerPendingAccount(orderData.providerId), payoutKobo);
 
-      const cTxRef = clientWalletRef.collection("transactions").doc();
-      tx.set(cTxRef, {
-        id: cTxRef.id,
-        userId: orderData.userId,
-        orderId,
-        type: "service_refund",
-        direction: "credit",
-        amount: clientRefund,
-        grossAmount: totalAmount,
-        currency: "NGN",
-        status: "completed",
-        reason,
-        title: `Refund: ${orderData.service?.subServiceName || orderData.service?.serviceName || "Service"}`,
-        description: reason,
-        createdAt: nowTs,
+    const wallets: WalletLeg[] = [];
+    if (refundKobo > 0) {
+      wallets.push({
+        uid: orderData.userId,
+        balanceDelta: clientRefund,
+        record: {
+          type: "service_refund",
+          title: `Refund: ${orderData.service?.subServiceName || orderData.service?.serviceName || "Service"}`,
+          description: reason,
+          orderId,
+          grossAmount: totalAmount,
+          reason,
+        },
+      });
+    }
+    if (payoutKobo > 0) {
+      wallets.push({
+        uid: orderData.providerId,
+        counters: {heldEarnings: providerPayout, totalEarnings: providerPayout},
+        record: {
+          type: "service_payout",
+          title: "Payout: Transport & Waiting Fee",
+          description: `${reason} Held for 48 hours, then available to withdraw.`,
+          orderId,
+          amount: providerPayout,
+          direction: "credit",
+          grossAmount: totalAmount,
+          reason,
+        },
       });
     }
 
-    // 2. Provider payout
-    if (providerPayout > 0 && providerWalletRef) {
-      const pSnap = await tx.get(providerWalletRef);
-      const curBal = Number(pSnap.data()?.balance) || 0;
-      const curEarnings = Number(pSnap.data()?.totalEarnings) || 0;
-
-      if (!pSnap.exists) {
-        tx.set(providerWalletRef, {
-          userId: orderData.providerId,
-          balance: providerPayout,
-          currency: "NGN",
-          totalEarnings: providerPayout,
-          totalSpending: 0,
-          createdAt: nowTs,
-          updatedAt: nowTs,
-        });
-      } else {
-        tx.update(providerWalletRef, {
-          balance: curBal + providerPayout,
-          totalEarnings: curEarnings + providerPayout,
-          updatedAt: nowTs,
+    if (totalKobo > 0) {
+      await moveMoney(firestore, tx, {
+        journalId,
+        type: "order_cancellation",
+        description: `Order ${orderId} cancelled (${cancellationType})`,
+        entries: builder.entries,
+        actor: {type: "system", id: cancellationType},
+        refs: {orderId},
+        wallets,
+      });
+      if (payoutKobo > 0) {
+        recordEarningsHold(firestore, tx, {
+          journalId,
+          providerId: orderData.providerId,
+          amountNaira: providerPayout,
+          orderId,
+          description: `Compensation for order #${orderId.slice(-6)}`,
         });
       }
-
-      const pTxRef = providerWalletRef.collection("transactions").doc();
-      tx.set(pTxRef, {
-        id: pTxRef.id,
-        userId: orderData.providerId,
-        orderId,
-        type: "service_payout",
-        direction: "credit",
-        amount: providerPayout,
-        grossAmount: totalAmount,
-        currency: "NGN",
-        status: "completed",
-        reason,
-        title: `Payout: Transport & Waiting Fee`,
-        description: reason,
-        createdAt: nowTs,
-      });
     }
 
     // 3. Update order document
@@ -2744,10 +2760,12 @@ async function resolveServiceOrderCancellation(
       escrowRefunded: clientRefund > 0,
       escrowSettledAt: providerPayout > 0 ? nowTs : null,
       escrowRefundedAt: clientRefund > 0 ? nowTs : null,
+      settlementJournalId: journalId,
       updatedAt: nowTs,
       [`statusHistory.${cancellationType}`]: nowTs,
     });
   });
+
 
   // 4. Strike provider if provider no-show
   if (cancellationType === "cancelled_provider_no_show" && orderData.providerId) {
@@ -3154,9 +3172,8 @@ async function processConsultationAutoResolution(
   const providerId = orderData.expertId || orderData.providerId;
   const userId = orderData.userId;
 
-  const clientWalletRef = firestore.collection("wallets").doc(userId);
-  const providerWalletRef = providerId ? firestore.collection("wallets").doc(providerId) : null;
   const sessionRef = firestore.collection("consultationSessions").doc(orderId);
+  const journalId = `order:${orderId}:resolve`;
 
   await firestore.runTransaction(async (tx) => {
     const freshOrderSnap = await tx.get(orderRef);
@@ -3167,91 +3184,72 @@ async function processConsultationAutoResolution(
       return;
     }
 
-    // 1. Process client refund if > 0
-    if (options.clientRefund > 0) {
-      const clientWalletSnap = await tx.get(clientWalletRef);
-      const curBal = Number(clientWalletSnap.data()?.balance) || 0;
-      const newBal = curBal + options.clientRefund;
-      if (!clientWalletSnap.exists) {
-        tx.set(clientWalletRef, {
-          userId,
-          balance: options.clientRefund,
-          currency: "NGN",
-          totalEarnings: 0,
-          totalSpending: 0,
-          createdAt: nowTs,
-          updatedAt: nowTs,
-        });
-      } else {
-        tx.update(clientWalletRef, {
-          balance: newBal,
-          updatedAt: nowTs,
-        });
-      }
+    // Escrow → client refund + expert payout (held 48h) + VAT on the part not
+    // refunded + commission (the rest).
+    const totalKobo = toKobo(orderData.totalAmount);
+    const refundKobo = toKobo(options.clientRefund);
+    const payoutKobo = providerId ? toKobo(options.providerPayout) : 0;
+    const remainderKobo = totalKobo - refundKobo - payoutKobo;
+    const vatKobo = vatOnRetainedKobo(toKobo(orderData.vat), totalKobo, refundKobo, remainderKobo);
+    const builder = new EntryBuilder()
+      .debit(escrowAccountFor(freshOrder), totalKobo)
+      .credit(PLATFORM_ACCOUNTS.vatPayable.accountId, vatKobo)
+      .credit(PLATFORM_ACCOUNTS.commissionRevenue.accountId, remainderKobo - vatKobo);
+    if (refundKobo > 0) builder.credit(userWalletAccount(userId), refundKobo);
+    if (payoutKobo > 0) builder.credit(providerPendingAccount(providerId), payoutKobo);
 
-      const clientTxRef = clientWalletRef.collection("transactions").doc();
-      tx.set(clientTxRef, {
-        id: clientTxRef.id,
-        userId,
-        orderId,
-        type: "consultation_refund",
-        direction: "credit",
-        amount: options.clientRefund,
-        grossAmount: Number(orderData.totalAmount) || options.clientRefund,
-        balanceBefore: curBal,
-        balanceAfter: newBal,
-        currency: "NGN",
-        status: "completed",
-        reason: options.reason,
-        title: `Refund: ${orderData.consultationName || "Consultation"}`,
-        description: options.note,
-        createdAt: nowTs,
+    const wallets: WalletLeg[] = [];
+    if (refundKobo > 0) {
+      wallets.push({
+        uid: userId,
+        balanceDelta: options.clientRefund,
+        record: {
+          type: "consultation_refund",
+          title: `Refund: ${orderData.consultationName || "Consultation"}`,
+          description: options.note,
+          orderId,
+          grossAmount: Number(orderData.totalAmount) || options.clientRefund,
+          reason: options.reason,
+        },
+      });
+    }
+    if (payoutKobo > 0) {
+      wallets.push({
+        uid: providerId,
+        counters: {heldEarnings: options.providerPayout, totalEarnings: options.providerPayout},
+        record: {
+          type: "service_payout",
+          title: `Payout: ${orderData.consultationName || "Consultation"}`,
+          description: `${options.note} Held for 48 hours, then available to withdraw.`,
+          orderId,
+          amount: options.providerPayout,
+          direction: "credit",
+          grossAmount: Number(orderData.totalAmount) || options.providerPayout,
+          platformFee: options.platformFee,
+          reason: options.reason,
+        },
       });
     }
 
-    // 2. Process provider payout if > 0
-    if (options.providerPayout > 0 && providerWalletRef) {
-      const providerWalletSnap = await tx.get(providerWalletRef);
-      const curBal = Number(providerWalletSnap.data()?.balance) || 0;
-      const curEarnings = Number(providerWalletSnap.data()?.totalEarnings) || 0;
-      const newBal = curBal + options.providerPayout;
-      const newEarnings = curEarnings + options.providerPayout;
-
-      if (!providerWalletSnap.exists) {
-        tx.set(providerWalletRef, {
-          userId: providerId,
-          balance: options.providerPayout,
-          currency: "NGN",
-          totalEarnings: options.providerPayout,
-          totalSpending: 0,
-          createdAt: nowTs,
-          updatedAt: nowTs,
-        });
-      } else {
-        tx.update(providerWalletRef, {
-          balance: newBal,
-          totalEarnings: newEarnings,
-          updatedAt: nowTs,
+    if (totalKobo > 0) {
+      await moveMoney(firestore, tx, {
+        journalId,
+        type: "consultation_resolution",
+        description: `Consultation ${orderId} resolved (${options.reason})`,
+        entries: builder.entries,
+        actor: {type: "system", id: options.reason},
+        refs: {orderId},
+        wallets,
+      });
+      if (payoutKobo > 0) {
+        recordEarningsHold(firestore, tx, {
+          journalId,
+          providerId,
+          amountNaira: options.providerPayout,
+          orderId,
+          description: `Payout for consultation #${orderId.slice(-6)}`,
         });
       }
-
-      const providerTxRef = providerWalletRef.collection("transactions").doc();
-      tx.set(providerTxRef, {
-        id: providerTxRef.id,
-        userId: providerId,
-        orderId,
-        type: "service_payout",
-        direction: "credit",
-        amount: options.providerPayout,
-        grossAmount: Number(orderData.totalAmount) || options.providerPayout,
-        platformFee: options.platformFee,
-        currency: "NGN",
-        status: "completed",
-        reason: options.reason,
-        title: `Payout: ${orderData.consultationName || "Consultation"}`,
-        description: options.note,
-        createdAt: nowTs,
-      });
     }
 
     // 3. Update order document
@@ -3265,6 +3263,7 @@ async function processConsultationAutoResolution(
       refundAmount: options.clientRefund,
       platformFee: options.platformFee,
       resolutionNote: options.note,
+      settlementJournalId: journalId,
       updatedAt: nowTs,
       [`statusHistory.${options.orderStatus}`]: nowTs,
     };
@@ -3294,6 +3293,7 @@ async function processConsultationAutoResolution(
       {merge: true}
     );
   });
+
 
   // 5. Strike provider if needed
   if (options.strikeProvider && providerId) {
@@ -3769,53 +3769,45 @@ export const resolveOrderDispute = onCall(
       } else if (resolution === "refund_customer") {
         // Refund customer -> Execute real wallet refund into customer's wallet
         const refundAmount = Number(orderData.totalAmount) || 0;
-        const customerWalletRef = firestore.collection("wallets").doc(orderData.userId);
-        const txRef = customerWalletRef.collection("transactions").doc();
+        const journalId = `order:${orderId}:dispute_refund`;
 
         await firestore.runTransaction(async (tx) => {
           const freshOrder = await tx.get(orderRef);
           if (!freshOrder.exists) throw new Error("Order not found");
-          if (freshOrder.data()?.orderStatus !== "disputed") {
+          const fresh = freshOrder.data()!;
+          if (fresh.orderStatus !== "disputed") {
             throw new Error("Order is no longer in disputed status");
           }
-
-          const walletSnap = await tx.get(customerWalletRef);
-          const currentBalance = Number(walletSnap.data()?.balance) || 0;
-          const newBalance = currentBalance + refundAmount;
-
-          if (!walletSnap.exists) {
-            tx.set(customerWalletRef, {
-              userId: orderData.userId,
-              balance: refundAmount,
-              currency: "NGN",
-              totalEarnings: 0,
-              totalSpending: 0,
-              createdAt: timestamp,
-              updatedAt: timestamp,
-            });
-          } else {
-            tx.update(customerWalletRef, {
-              balance: newBalance,
-              updatedAt: timestamp,
-            });
+          if (fresh.escrowSettled || fresh.escrowRefunded) {
+            throw new Error("This order's escrow has already been settled or refunded");
           }
 
-          tx.set(txRef, {
-            id: txRef.id,
-            userId: orderData.userId,
-            orderId,
-            type: "dispute_refund",
-            direction: "credit",
-            amount: refundAmount,
-            balanceBefore: currentBalance,
-            balanceAfter: newBalance,
-            currency: "NGN",
-            status: "completed",
-            title: `Dispute Refund: ${orderData.service?.subServiceName || orderData.service?.serviceName || orderData.consultationName || "Order"}`,
-            description: `Admin resolved dispute in your favor: ${adminNotes?.trim() || "Order refunded"}`,
-            reference: `ref_${orderId}`,
-            createdAt: timestamp,
-          });
+          // Escrow → the customer's wallet, in full.
+          if (toKobo(refundAmount) > 0) {
+            await moveMoney(firestore, tx, {
+              journalId,
+              type: "dispute_refund",
+              description: `Dispute on order ${orderId} resolved for the customer`,
+              entries: new EntryBuilder()
+                .debit(escrowAccountFor(fresh), toKobo(refundAmount))
+                .credit(userWalletAccount(orderData.userId), toKobo(refundAmount))
+                .entries,
+              actor: {type: "admin", id: callerId},
+              reason: adminNotes?.trim() || "Dispute resolved in the customer's favour",
+              refs: {orderId},
+              wallets: [{
+                uid: orderData.userId,
+                balanceDelta: refundAmount,
+                record: {
+                  type: "dispute_refund",
+                  title: `Dispute Refund: ${orderData.service?.subServiceName || orderData.service?.serviceName || orderData.consultationName || "Order"}`,
+                  description: `Admin resolved dispute in your favor: ${adminNotes?.trim() || "Order refunded"}`,
+                  orderId,
+                  reference: `ref_${orderId}`,
+                },
+              }],
+            });
+          }
 
           tx.update(orderRef, {
             "orderStatus": "refunded",
@@ -3823,11 +3815,13 @@ export const resolveOrderDispute = onCall(
             "escrowRefundedAt": timestamp,
             refundAmount,
             "refundMethod": "wallet_credit",
+            "settlementJournalId": journalId,
             "disputeResolution": resolutionData,
             "statusHistory.refunded": timestamp,
             "updatedAt": timestamp,
           });
         });
+
 
         // Notify client
         if (orderData.userId) {
@@ -4665,18 +4659,49 @@ const fulfillCoursePayment: PurposeHandler = async (t, {db, reference, payment, 
     );
   }
 
-  await postJournal(db, t, {
-    journalId: `paystack:charge:${reference}`,
-    type: "course_payment",
-    description: `Card payment for course ${courseId}`,
-    entries: chargeLedgerEntries(transaction, PLATFORM_ACCOUNTS.escrow.accountId),
-    actor: {type: "system", id: `paystack:${source}`},
-    refs: {paystackReference: reference, courseId, userId},
-  });
-
   const courseData = courseSnap.data();
   const courseTitle = courseData?.title || payment.courseTitle || "Course";
   const providerId = courseData?.providerId || payment.providerId || "";
+
+  // A course is delivered on payment, so it settles at once: the provider's
+  // share goes into the 48-hour hold, the platform keeps the rest.
+  const journalId = `paystack:charge:${reference}`;
+  const priceKobo = transaction.amountKobo;
+  const payoutKobo = providerId && providerId !== userId ? Math.round(priceKobo * COURSE_PROVIDER_SHARE) : 0;
+  const payoutNaira = payoutKobo / 100;
+  const builder = new EntryBuilder()
+    .debit(PLATFORM_ACCOUNTS.paystackClearing.accountId, priceKobo)
+    .credit(PLATFORM_ACCOUNTS.commissionRevenue.accountId, priceKobo - payoutKobo);
+  if (payoutKobo > 0) builder.credit(providerPendingAccount(providerId), payoutKobo);
+  if (transaction.feesKobo > 0 && transaction.feesKobo < priceKobo) {
+    builder
+      .debit(PLATFORM_ACCOUNTS.paystackFees.accountId, transaction.feesKobo)
+      .credit(PLATFORM_ACCOUNTS.paystackClearing.accountId, transaction.feesKobo);
+  }
+
+  await moveMoney(db, t, {
+    journalId,
+    type: "course_payment",
+    description: `Card payment for course ${courseId}`,
+    entries: builder.entries,
+    actor: {type: "system", id: `paystack:${source}`},
+    refs: {paystackReference: reference, courseId, userId},
+    wallets: payoutKobo > 0 ? [{
+      uid: providerId,
+      counters: {heldEarnings: payoutNaira, totalEarnings: payoutNaira},
+      record: {
+        type: "course_payout",
+        title: `Course Sale: ${courseTitle}`,
+        description: "Student enrollment earnings, held for 48 hours",
+        amount: payoutNaira,
+        direction: "credit",
+      },
+    }] : [],
+  });
+  if (payoutKobo > 0) {
+    recordEarningsHold(db, t, {journalId, providerId, amountNaira: payoutNaira, description: `Course sale: ${courseTitle}`});
+  }
+
   const userData = userSnap.data() || {};
   const studentName = userData.firstName ?
     `${userData.firstName} ${userData.lastName || ""}`.trim() :
@@ -4808,10 +4833,56 @@ export const submitCourseExam = onCall(
       const examConfig = courseData.examConfig || {};
       const questions = examConfig.questions || [];
 
+      const enrollmentId = `${userId}_${courseId}`;
+      const enrollmentRef = firestore.collection("courseEnrollments").doc(enrollmentId);
+      const enrollmentSnap = await enrollmentRef.get();
+      if (!enrollmentSnap.exists) {
+        throw new HttpsError("not-found", "Enrollment record not found for this course. Please ensure you are enrolled.");
+      }
+
+      const enrollmentData = enrollmentSnap.data()!;
+      if (enrollmentData.paymentStatus !== "paid") {
+        throw new HttpsError("permission-denied", "Active paid enrollment is required to take and submit this exam.");
+      }
+
+      // Check 1: Enforce scheduled exam date if required
+      const scheduleType = examConfig.scheduleType || "anytime";
+      if (scheduleType !== "anytime") {
+        const todayStr = new Date().toISOString().split("T")[0];
+        const schedule = enrollmentData.examSchedule;
+        if (schedule?.status !== "scheduled" || schedule.scheduledDate !== todayStr) {
+          throw new HttpsError("failed-precondition", "This exam can only be taken on your scheduled exam date. Please schedule your date from the course dashboard.");
+        }
+      }
+
+      const attempts = enrollmentData.examAttempts || [];
+      const baseMaxAttempts = examConfig.maxAttempts || 3;
+      const additionalAttempts = Number(enrollmentData.additionalMaxAttempts || 0);
+      const maxAttempts = baseMaxAttempts + additionalAttempts;
+
+      // Check 2: Check max attempts
+      if (attempts.length >= maxAttempts) {
+        throw new HttpsError("failed-precondition", `You have reached the maximum allowed attempts (${maxAttempts}) for this exam.`);
+      }
+
+      // Check 3: Enforce cooldown hours between attempts
+      const cooldownHours = Number(examConfig.cooldownHours || 0);
+      if (cooldownHours > 0 && attempts.length > 0) {
+        const lastAttempt = attempts[attempts.length - 1];
+        const lastSubmittedAt = lastAttempt.submittedAt?.toDate ?
+          lastAttempt.submittedAt.toDate() :
+          (lastAttempt.submittedAt ? new Date(lastAttempt.submittedAt) : null);
+        if (lastSubmittedAt) {
+          const hoursElapsed = (Date.now() - lastSubmittedAt.getTime()) / (1000 * 60 * 60);
+          if (hoursElapsed < cooldownHours && !lastAttempt.passed) {
+            const hoursRemaining = Math.max(1, Math.ceil(cooldownHours - hoursElapsed));
+            throw new HttpsError("failed-precondition", `Cooldown in effect. Please wait ${hoursRemaining} hour(s) before attempting again.`);
+          }
+        }
+      }
+
       // The answer key lives in the provider/admin-only courseAnswerKeys
-      // collection, not on the public course doc, so a client can never read
-      // it off the courses collection. Look it up here (Admin SDK, bypasses
-      // rules) to grade objective questions.
+      // collection, not on the public course doc. Look it up securely here.
       const answerKeyDoc = await firestore.collection("courseAnswerKeys").doc(courseId).get();
       const answerKeyMap: Record<string, number> = {};
       (answerKeyDoc.data()?.questions || []).forEach((entry: any) => {
@@ -4838,34 +4909,14 @@ export const submitCourseExam = onCall(
       const passingThreshold = examConfig.passingScorePercentage || 70;
       const objectiveScorePercentage = totalPoints > 0 ? Math.round((earnedPoints / totalPoints) * 100) : 0;
       const passed = !hasSubjectiveQuestions && objectiveScorePercentage >= passingThreshold;
-
-      const enrollmentId = `${userId}_${courseId}`;
-      const enrollmentRef = firestore.collection("courseEnrollments").doc(enrollmentId);
-      const enrollmentSnap = await enrollmentRef.get();
-      if (!enrollmentSnap.exists) {
-        throw new HttpsError("not-found", "Enrollment record not found for this course. Please ensure you are enrolled.");
-      }
-
-      const enrollmentData = enrollmentSnap.data()!;
-      if (enrollmentData.paymentStatus !== "paid") {
-        throw new HttpsError("permission-denied", "Active paid enrollment is required to take and submit this exam.");
-      }
-
-      const attempts = enrollmentData.examAttempts || [];
-      const baseMaxAttempts = examConfig.maxAttempts || 3;
-      const additionalAttempts = Number(enrollmentData.additionalMaxAttempts || 0);
-      const maxAttempts = baseMaxAttempts + additionalAttempts;
-      if (attempts.length >= maxAttempts) {
-        throw new HttpsError("failed-precondition", `You have reached the maximum allowed attempts (${maxAttempts}) for this exam.`);
-      }
-
       const attemptNumber = attempts.length + 1;
 
       let certificateId = enrollmentData.certificateId || null;
+      const certificationEnabled = courseData.certificationEnabled !== false;
 
-      // If passed and no prior certificate, mint certificate
-      if (passed && !certificateId) {
-        const certRandom = Math.floor(1000 + Math.random() * 9000);
+      // If fully objective, passed, certification enabled, and no prior certificate, issue certificate
+      if (passed && certificationEnabled && !certificateId) {
+        const certRandom = `${Date.now().toString(36).toUpperCase()}-${Math.floor(1000 + Math.random() * 9000)}`;
         certificateId = `EB-CERT-${new Date().getFullYear()}-${certRandom}`;
         const certRef = firestore.collection("certificates").doc(certificateId);
 
@@ -4885,7 +4936,7 @@ export const submitCourseExam = onCall(
           isValid: true,
           createdAt: admin.firestore.FieldValue.serverTimestamp(),
         });
-      } else if (certificateId && objectiveScorePercentage > (enrollmentData.finalGradePercentage || 0)) {
+      } else if (passed && certificateId && objectiveScorePercentage > (enrollmentData.finalGradePercentage || 0)) {
         // If student retook and achieved a higher score, update their verified certificate
         try {
           await firestore.collection("certificates").doc(certificateId).update({
@@ -4897,7 +4948,6 @@ export const submitCourseExam = onCall(
         }
       }
 
-      // Important: FieldValue.serverTimestamp() cannot be used inside an array in Firestore
       const now = new Date();
       const newAttempt = {
         attemptNumber,
@@ -4905,28 +4955,30 @@ export const submitCourseExam = onCall(
         submittedAt: now,
         answers,
         objectiveScore: objectiveScorePercentage,
-        totalScorePercentage: objectiveScorePercentage,
+        totalScorePercentage: hasSubjectiveQuestions ? objectiveScorePercentage : objectiveScorePercentage,
         passed,
         gradedBy: hasSubjectiveQuestions ? "pending_instructor" : "auto",
         status: hasSubjectiveQuestions ? "needs_review" : "graded",
         gradedAt: now,
       };
 
-      const bestScore = Math.max(objectiveScorePercentage, Number(enrollmentData.finalGradePercentage) || 0);
-      const overallPassed = Boolean(enrollmentData.passed || passed);
-
       const updatePayload: Record<string, any> = {
         "examSchedule.status": hasSubjectiveQuestions ? "submitted" : "graded",
         "examAttempts": admin.firestore.FieldValue.arrayUnion(newAttempt),
-        "finalGradePercentage": bestScore,
-        "passed": overallPassed,
+        "passed": hasSubjectiveQuestions ? Boolean(enrollmentData.passed) : Boolean(enrollmentData.passed || passed),
         "updatedAt": admin.firestore.FieldValue.serverTimestamp(),
       };
+
+      // Only set finalGradePercentage if completely auto-graded or existing grade was already established
+      if (!hasSubjectiveQuestions) {
+        const bestScore = Math.max(objectiveScorePercentage, Number(enrollmentData.finalGradePercentage) || 0);
+        updatePayload["finalGradePercentage"] = bestScore;
+      }
 
       if (certificateId) {
         updatePayload.certificateId = certificateId;
       }
-      if (overallPassed && !enrollmentData.certificateIssuedAt) {
+      if (passed && !enrollmentData.certificateIssuedAt) {
         updatePayload.certificateIssuedAt = admin.firestore.FieldValue.serverTimestamp();
       }
 
@@ -4999,14 +5051,21 @@ export const gradeStudentCourseExam = onCall(
         throw new HttpsError("permission-denied", "Unauthorized to grade this exam");
       }
 
+      // Check: Candidate must have actually submitted an attempt before grading
+      const attempts = enrollmentData.examAttempts || [];
+      if (!attempts || attempts.length === 0) {
+        throw new HttpsError("failed-precondition", "Cannot grade exam: candidate has not submitted any exam attempts yet.");
+      }
+
       const courseDoc = await firestore.collection("courses").doc(enrollmentData.courseId).get();
       const courseData = courseDoc.data() || {};
       const passingScore = courseData.examConfig?.passingScorePercentage || 70;
-      const passed = finalScorePercentage >= passingScore;
+      const passed = Number(finalScorePercentage) >= passingScore;
+      const certificationEnabled = courseData.certificationEnabled !== false;
 
       let certificateId = enrollmentData.certificateId;
-      if (passed && !certificateId) {
-        const certRandom = Math.floor(1000 + Math.random() * 9000);
+      if (passed && certificationEnabled && !certificateId) {
+        const certRandom = `${Date.now().toString(36).toUpperCase()}-${Math.floor(1000 + Math.random() * 9000)}`;
         certificateId = `EB-CERT-${new Date().getFullYear()}-${certRandom}`;
         await firestore.collection("certificates").doc(certificateId).set({
           id: certificateId,
@@ -5026,10 +5085,24 @@ export const gradeStudentCourseExam = onCall(
         });
       }
 
-      // Record every grading action (including re-grades) so no score is ever
-      // silently overwritten without a trace of who changed it and what the
-      // prior value was. FieldValue.serverTimestamp() can't be used inside an
-      // array element, so a plain Date is used here (matches submitCourseExam).
+      // Update the latest attempt record so examAttempts history reflects the final grade
+      const updatedAttempts = [...attempts];
+      const lastAttemptIdx = updatedAttempts.length - 1;
+      if (lastAttemptIdx >= 0) {
+        const prevObjective = updatedAttempts[lastAttemptIdx].objectiveScore || 0;
+        updatedAttempts[lastAttemptIdx] = {
+          ...updatedAttempts[lastAttemptIdx],
+          totalScorePercentage: finalScorePercentage,
+          subjectiveScore: Math.max(0, finalScorePercentage - prevObjective),
+          passed,
+          gradedBy: providerId,
+          status: "graded",
+          instructorFeedback: feedback || "",
+          gradedAt: new Date(),
+        };
+      }
+
+      // Record every grading action in gradeHistory for complete audit trail
       const gradeHistoryEntry: Record<string, any> = {
         finalScorePercentage,
         passed,
@@ -5047,13 +5120,14 @@ export const gradeStudentCourseExam = onCall(
         "finalGradePercentage": finalScorePercentage,
         passed,
         "instructorFeedback": feedback || "",
+        "examAttempts": updatedAttempts,
         "gradeHistory": admin.firestore.FieldValue.arrayUnion(gradeHistoryEntry),
         "updatedAt": admin.firestore.FieldValue.serverTimestamp(),
       };
       if (certificateId) {
         updatePayload.certificateId = certificateId;
       }
-      if (passed) {
+      if (passed && !enrollmentData.certificateIssuedAt) {
         updatePayload.certificateIssuedAt = admin.firestore.FieldValue.serverTimestamp();
       }
 
@@ -5623,7 +5697,25 @@ export const checkInVideoAnswer = onCall(
 
     try {
       const answerKeyDoc = await firestore.collection("courseAnswerKeys").doc(courseId).get();
-      const inVideoQuestions = answerKeyDoc.data()?.inVideoQuestions || [];
+      let inVideoQuestions = [
+        ...(answerKeyDoc.data()?.inVideoQuestions || []),
+        ...(answerKeyDoc.data()?.moduleQuizQuestions || [])
+      ];
+
+      // Fallback to reading the course document if courseAnswerKeys is missing
+      if (inVideoQuestions.length === 0) {
+        const courseDoc = await firestore.collection("courses").doc(courseId).get();
+        if (courseDoc.exists) {
+          const cData = courseDoc.data() || {};
+          (cData.modules || []).forEach((m: any) => {
+            (m.quizQuestions || []).forEach((q: any) => inVideoQuestions.push(q));
+            (m.lessons || []).forEach((l: any) => {
+              (l.inVideoQuestions || []).forEach((q: any) => inVideoQuestions.push(q));
+            });
+          });
+        }
+      }
+
       const entry = inVideoQuestions.find((q: any) => q.id === questionId);
       if (!entry) throw new HttpsError("not-found", "Checkpoint question not found");
 
@@ -5633,6 +5725,86 @@ export const checkInVideoAnswer = onCall(
       logger.error("❌ checkInVideoAnswer error:", error);
       if (error instanceof HttpsError) throw error;
       throw new HttpsError("internal", error.message || "Failed to check answer");
+    }
+  }
+);
+
+/**
+ * Check student's answers to an End-of-Module Quiz all at once, safely
+ * against courseAnswerKeys collection. Returns results map, score percentage,
+ * and reveals correctOptionIndex for each question so the student can see
+ * the complete answer key after their submission.
+ */
+export const checkModuleQuizAnswers = onCall(
+  {region: "us-central1", cors: true},
+  async (request) => {
+    if (!request.auth) throw new HttpsError("unauthenticated", "User must be authenticated");
+
+    const {courseId, answers} = request.data || {}; // answers: Record<string, number>
+    if (!courseId || !answers || typeof answers !== "object") {
+      throw new HttpsError("invalid-argument", "courseId and answers map are required");
+    }
+
+    try {
+      const answerKeyDoc = await firestore.collection("courseAnswerKeys").doc(courseId).get();
+      const keyData = answerKeyDoc.data() || {};
+      let allEntries = [
+        ...(keyData.moduleQuizQuestions || []),
+        ...(keyData.inVideoQuestions || []),
+        ...(keyData.questions || []),
+      ];
+
+      // Fallback to reading course document if courseAnswerKeys doesn't exist
+      if (allEntries.length === 0) {
+        const courseDoc = await firestore.collection("courses").doc(courseId).get();
+        if (courseDoc.exists) {
+          const cData = courseDoc.data() || {};
+          (cData.modules || []).forEach((m: any) => {
+            (m.quizQuestions || []).forEach((q: any) => allEntries.push(q));
+            (m.lessons || []).forEach((l: any) => {
+              (l.inVideoQuestions || []).forEach((q: any) => allEntries.push(q));
+            });
+          });
+          (cData.examConfig?.questions || []).forEach((q: any) => allEntries.push(q));
+        }
+      }
+
+      const answerMap: Record<string, number> = {};
+      allEntries.forEach((entry: any) => {
+        if (entry && entry.id !== undefined && entry.correctOptionIndex !== undefined) {
+          answerMap[entry.id] = Number(entry.correctOptionIndex);
+        }
+      });
+
+      const results: Record<string, { isCorrect: boolean; correctOptionIndex: number }> = {};
+      let correctCount = 0;
+      const questionIds = Object.keys(answers);
+      const totalCount = questionIds.length;
+
+      questionIds.forEach((qId) => {
+        const studentPick = Number(answers[qId]);
+        const correctIndex = answerMap[qId];
+        const isCorrect = correctIndex !== undefined && studentPick === correctIndex;
+        if (isCorrect) correctCount += 1;
+        results[qId] = {
+          isCorrect,
+          correctOptionIndex: correctIndex ?? -1,
+        };
+      });
+
+      const scorePercentage = totalCount > 0 ? Math.round((correctCount / totalCount) * 100) : 0;
+      return {
+        success: true,
+        results,
+        scorePercentage,
+        totalCount,
+        correctCount,
+        passed: scorePercentage >= 70,
+      };
+    } catch (error: any) {
+      logger.error("❌ checkModuleQuizAnswers error:", error);
+      if (error instanceof HttpsError) throw error;
+      throw new HttpsError("internal", error.message || "Failed to check module answers");
     }
   }
 );
@@ -10451,36 +10623,72 @@ export const requestWithdrawal = onCall(
       accountName: resolvedAccountName,
     };
 
-    const withdrawalId = `wth_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
+    // Register the account with Paystack once, then decide whether this payout
+    // can go out automatically (see payments/payouts.ts for the policy).
+    let recipient: {recipientCode: string; firstSeenAt: number};
+    try {
+      recipient = await ensureTransferRecipient(firestore, userId, verifiedBankDetails);
+    } catch (err: any) {
+      logger.error("❌ requestWithdrawal recipient error:", err.response?.data || err.message);
+      throw new HttpsError("unavailable", "Could not register this bank account for payouts. Please try again.");
+    }
+    const policy = await loadPayoutPolicy(firestore);
+    // Africa/Lagos is UTC+1 all year.
+    const lagosDayStartMs = Math.floor((Date.now() + 3600_000) / 86400_000) * 86400_000 - 3600_000;
+    const [todays, paidBefore] = await Promise.all([
+      firestore.collection("withdrawals").where("userId", "==", userId)
+        .where("createdAt", ">=", admin.firestore.Timestamp.fromMillis(lagosDayStartMs)).get(),
+      firestore.collection("withdrawals").where("userId", "==", userId).where("status", "==", "completed").limit(1).get(),
+    ]);
+    const requestedTodayNaira = todays.docs
+      .filter((d) => !["rejected", "failed", "reversed"].includes(d.data().status))
+      .reduce((sum, d) => sum + (Number(d.data().amount) || 0), 0);
+    const decision = decidePayoutApproval(policy, {
+      amountNaira: parsedAmount,
+      recipientFirstSeenAt: recipient.firstSeenAt,
+      hasPaidWithdrawal: !paidBefore.empty,
+      requestedTodayNaira,
+      nowMs: Date.now(),
+    });
+    if (!decision.allowed) throw new HttpsError("resource-exhausted", decision.reason);
+
+    const withdrawalId = `wth_${Date.now()}_${crypto.randomBytes(3).toString("hex")}`;
     const walletRef = firestore.collection("wallets").doc(userId);
     const topWithdrawalRef = firestore.collection("withdrawals").doc(withdrawalId);
     const userWithdrawalRef = walletRef.collection("withdrawal").doc(withdrawalId);
-    const txRef = walletRef.collection("transactions").doc(withdrawalId);
+    const journalId = `withdrawal:${withdrawalId}:request`;
 
     let remainingBalance = 0;
 
     try {
       await firestore.runTransaction(async (t) => {
-        const walletSnap = await t.get(walletRef);
-        if (!walletSnap.exists) {
-          throw new Error("Wallet not found. Please contact support.");
-        }
-
-        const currentBalance = Number(walletSnap.data()?.balance) || 0;
-        const currentPending = Number(walletSnap.data()?.pendingBalance) || 0;
-
-        if (currentBalance < parsedAmount) {
-          throw new Error(`Insufficient wallet balance. Available: ₦${currentBalance.toLocaleString()}`);
-        }
-
-        remainingBalance = currentBalance - parsedAmount;
-        const newPending = currentPending + parsedAmount;
-
-        t.update(walletRef, {
-          balance: remainingBalance,
-          pendingBalance: newPending,
-          updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+        // Wallet → payouts in transit until the money reaches the bank.
+        const amountKobo = toKobo(parsedAmount);
+        const moved = await moveMoney(firestore, t, {
+          journalId,
+          type: "withdrawal_request",
+          description: `Withdrawal of ₦${parsedAmount.toLocaleString("en-NG")} to ${verifiedBankDetails.bankName}`,
+          entries: new EntryBuilder()
+            .debit(userWalletAccount(userId), amountKobo)
+            .credit(PLATFORM_ACCOUNTS.payoutsInTransit.accountId, amountKobo)
+            .entries,
+          actor: {type: "user", id: userId},
+          refs: {withdrawalId},
+          wallets: [{
+            uid: userId,
+            balanceDelta: -parsedAmount,
+            counters: {pendingBalance: parsedAmount},
+            record: {
+              type: "withdrawal",
+              title: "Withdrawal Request",
+              description: `Transfer to ${verifiedBankDetails.bankName} (${verifiedBankDetails.accountNumber})`,
+              reference: withdrawalId,
+              status: "pending",
+              metadata: {bankDetails: verifiedBankDetails},
+            },
+          }],
         });
+        remainingBalance = moved.balances[userId]?.after ?? 0;
 
         const withdrawalRecord = {
           id: withdrawalId,
@@ -10490,41 +10698,35 @@ export const requestWithdrawal = onCall(
           userEmail,
           amount: parsedAmount,
           bankDetails: verifiedBankDetails,
-          status: "pending",
+          // Auto-approved payouts go straight to Paystack; the rest wait for an admin.
+          status: decision.auto ? "approved" : "pending",
+          approvalReason: decision.reason,
+          autoApproved: decision.auto,
+          recipientCode: recipient.recipientCode,
           reference: withdrawalId,
+          ledgerJournalId: journalId,
+          historyRowId: historyRowId(journalId, userId),
           createdAt: admin.firestore.FieldValue.serverTimestamp(),
           updatedAt: admin.firestore.FieldValue.serverTimestamp(),
         };
 
         t.set(topWithdrawalRef, withdrawalRecord);
         t.set(userWithdrawalRef, withdrawalRecord);
-
-        t.set(txRef, {
-          id: withdrawalId,
-          userId,
-          type: "withdrawal",
-          direction: "debit",
-          amount: parsedAmount,
-          balanceBefore: currentBalance,
-          balanceAfter: remainingBalance,
-          currency: "NGN",
-          status: "pending",
-          title: "Withdrawal Request",
-          description: `Transfer to ${verifiedBankDetails.bankName} (${verifiedBankDetails.accountNumber})`,
-          reference: withdrawalId,
-          metadata: {bankDetails: verifiedBankDetails},
-          createdAt: admin.firestore.FieldValue.serverTimestamp(),
-        });
       });
 
-      logger.log(`🏧 Withdrawal requested: ${withdrawalId} for ₦${parsedAmount} by ${userId}`);
+
+      logger.log(`🏧 Withdrawal requested: ${withdrawalId} for ₦${parsedAmount} by ${userId} (${decision.reason})`);
+      const status = decision.auto ? await startTransfer(firestore, withdrawalId) : "pending";
 
       return {
         success: true,
         withdrawalId,
         amount: parsedAmount,
         remainingBalance,
-        message: "Withdrawal request submitted successfully and is pending admin payout.",
+        status,
+        message: decision.auto ?
+          "Your withdrawal is on its way to your bank account." :
+          `Withdrawal request submitted and waiting for approval: ${decision.reason}.`,
       };
     } catch (error: any) {
       logger.error("❌ requestWithdrawal error:", error);
@@ -10533,20 +10735,91 @@ export const requestWithdrawal = onCall(
   }
 );
 
+setPayoutNotifier(async (uid, outcome, amount, withdrawalId) => {
+  const messages = {
+    paid: {title: "🏦 Withdrawal Paid", body: `₦${amount.toLocaleString("en-NG")} has been sent to your bank account.`},
+    failed: {title: "⚠️ Withdrawal Failed", body: `Your ₦${amount.toLocaleString("en-NG")} withdrawal could not be completed and is back in your wallet.`},
+    reversed: {title: "⚠️ Withdrawal Returned", body: `Your bank returned ₦${amount.toLocaleString("en-NG")}; it is back in your wallet.`},
+  };
+  await sendInAppNotificationAndPush(uid, {
+    ...messages[outcome],
+    category: "wallet",
+    type: `withdrawal_${outcome}`,
+    link: "/wallet",
+    data: {withdrawalId, amount: String(amount), type: `withdrawal_${outcome}`, click_action: "OPEN_WALLET"},
+  });
+});
+
 /**
  * Admin action to approve a pending withdrawal request.
  */
 export const approveWithdrawal = onCall(
-  {region: "us-central1", cors: true},
+  {region: "us-central1", secrets: ["PAYSTACK_SECRET_KEY"], cors: true},
   async (request) => {
     const isAdmin = await verifyAdminAuth(request);
     if (!isAdmin) throw new HttpsError("permission-denied", "Unauthorized: Admin privileges required");
 
-    const {withdrawalId, adminNotes} = request.data || {};
+    const {withdrawalId, adminNotes, manual} = request.data || {};
     if (!withdrawalId) throw new HttpsError("invalid-argument", "withdrawalId is required");
 
     const withdrawalRef = firestore.collection("withdrawals").doc(withdrawalId);
 
+    if (manual !== true) {
+      // Normal path: approve, then send it with Paystack Transfers. The money is
+      // only marked paid when Paystack confirms the transfer (webhook/reconciler).
+      try {
+        const existing = (await withdrawalRef.get()).data();
+        if (!existing) throw new Error("Withdrawal request not found");
+        if (!["pending", "transfer_error"].includes(existing.status)) {
+          throw new Error(`Cannot approve withdrawal in status '${existing.status}'.`);
+        }
+        // Resolve the recipient against the current Paystack account: withdrawals
+        // requested before payouts, or before a Paystack account/mode switch, need one.
+        let recipientCode = existing.recipientCode as string | undefined;
+        const bank = existing.bankDetails || {};
+        if (bank.accountNumber && bank.bankCode) {
+          recipientCode = (await ensureTransferRecipient(firestore, existing.userId, {
+            accountName: String(bank.accountName || existing.userName || ""),
+            accountNumber: String(bank.accountNumber),
+            bankCode: String(bank.bankCode),
+            bankName: String(bank.bankName || ""),
+          })).recipientCode;
+        }
+        if (!recipientCode) throw new Error("This withdrawal has no bank account on file");
+
+        await firestore.runTransaction(async (t) => {
+          const w = (await t.get(withdrawalRef)).data();
+          if (!w || !["pending", "transfer_error"].includes(w.status)) {
+            throw new Error(`Cannot approve withdrawal in status '${w?.status}'.`);
+          }
+          const updates = {
+            status: w.status === "pending" ? "approved" : w.status,
+            recipientCode,
+            adminNotes: adminNotes || "",
+            approvedBy: request.auth?.uid,
+            approvedAt: admin.firestore.FieldValue.serverTimestamp(),
+            updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+          };
+          t.update(withdrawalRef, updates);
+          t.set(firestore.collection("wallets").doc(w.userId).collection("withdrawal").doc(withdrawalId), updates, {merge: true});
+        });
+
+        const status = await startTransfer(firestore, withdrawalId);
+        logger.log(`✅ Withdrawal ${withdrawalId} approved by admin; transfer ${status}`);
+        const messages: Record<string, string> = {
+          processing: "Approved. The transfer is on its way to the provider's bank.",
+          completed: "Approved and paid.",
+          transfer_error: "Approved, but Paystack did not accept the transfer. Check the error and retry.",
+          awaiting_otp: "Approved, but Paystack wants an OTP. Turn off transfer OTP in the Paystack dashboard, then retry.",
+        };
+        return {success: status !== "transfer_error", status, message: messages[status] || `Transfer status: ${status}`};
+      } catch (error: any) {
+        logger.error("❌ approveWithdrawal error:", error);
+        throw new HttpsError("invalid-argument", error.message || "Failed to approve withdrawal");
+      }
+    }
+
+    // manual: true — an admin paid this outside Paystack and records it here.
     try {
       await firestore.runTransaction(async (t) => {
         const wSnap = await t.get(withdrawalRef);
@@ -10561,16 +10834,25 @@ export const approveWithdrawal = onCall(
         const amount = Number(wData.amount) || 0;
         const walletRef = firestore.collection("wallets").doc(userId);
         const userWithdrawalRef = walletRef.collection("withdrawal").doc(withdrawalId);
-        const txRef = walletRef.collection("transactions").doc(withdrawalId);
+        const historyRef = walletRef.collection("transactions").doc(wData.historyRowId || withdrawalId);
 
-        const walletSnap = await t.get(walletRef);
-        const pendingBal = Number(walletSnap.data()?.pendingBalance) || 0;
-        const totalWithdrawn = Number(walletSnap.data()?.totalWithdrawn) || 0;
-
-        t.update(walletRef, {
-          pendingBalance: Math.max(0, pendingBal - amount),
-          totalWithdrawn: totalWithdrawn + amount,
-          updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+        // Payouts in transit → out of our Paystack balance. Withdrawals requested
+        // before the ledger were never moved into transit; they settle against
+        // the opening balance instead.
+        await moveMoney(firestore, t, {
+          journalId: `withdrawal:${withdrawalId}:paid`,
+          type: "withdrawal_paid",
+          description: `Withdrawal ${withdrawalId} paid out`,
+          entries: new EntryBuilder()
+            .debit(wData.ledgerJournalId ?
+              PLATFORM_ACCOUNTS.payoutsInTransit.accountId :
+              PLATFORM_ACCOUNTS.openingBalanceEquity.accountId, toKobo(amount))
+            .credit(PLATFORM_ACCOUNTS.paystackClearing.accountId, toKobo(amount))
+            .entries,
+          actor: {type: "admin", id: request.auth!.uid},
+          reason: adminNotes || "Approved and paid by admin",
+          refs: {withdrawalId},
+          wallets: [{uid: userId, counters: {pendingBalance: -amount, totalWithdrawn: amount}}],
         });
 
         const updates = {
@@ -10583,11 +10865,12 @@ export const approveWithdrawal = onCall(
 
         t.update(withdrawalRef, updates);
         t.update(userWithdrawalRef, updates);
-        t.update(txRef, {
+        t.set(historyRef, {
           status: "completed",
           updatedAt: admin.firestore.FieldValue.serverTimestamp(),
-        });
+        }, {merge: true});
       });
+
 
       logger.log(`✅ Withdrawal ${withdrawalId} approved by admin`);
       return {success: true, message: "Withdrawal approved successfully"};
@@ -10626,17 +10909,24 @@ export const rejectWithdrawal = onCall(
         const amount = Number(wData.amount) || 0;
         const walletRef = firestore.collection("wallets").doc(userId);
         const userWithdrawalRef = walletRef.collection("withdrawal").doc(withdrawalId);
-        const txRef = walletRef.collection("transactions").doc(withdrawalId);
+        const historyRef = walletRef.collection("transactions").doc(wData.historyRowId || withdrawalId);
 
-        const walletSnap = await t.get(walletRef);
-        const currentBal = Number(walletSnap.data()?.balance) || 0;
-        const pendingBal = Number(walletSnap.data()?.pendingBalance) || 0;
-
-        // Refund the amount back to liquid balance
-        t.update(walletRef, {
-          balance: currentBal + amount,
-          pendingBalance: Math.max(0, pendingBal - amount),
-          updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+        // Payouts in transit → back to the wallet (opening balance for
+        // withdrawals requested before the ledger).
+        await moveMoney(firestore, t, {
+          journalId: `withdrawal:${withdrawalId}:rejected`,
+          type: "withdrawal_rejected",
+          description: `Withdrawal ${withdrawalId} rejected; funds returned`,
+          entries: new EntryBuilder()
+            .debit(wData.ledgerJournalId ?
+              PLATFORM_ACCOUNTS.payoutsInTransit.accountId :
+              PLATFORM_ACCOUNTS.openingBalanceEquity.accountId, toKobo(amount))
+            .credit(userWalletAccount(userId), toKobo(amount))
+            .entries,
+          actor: {type: "admin", id: request.auth!.uid},
+          reason: reason || "Declined by administrator",
+          refs: {withdrawalId},
+          wallets: [{uid: userId, balanceDelta: amount, counters: {pendingBalance: -amount}}],
         });
 
         const updates = {
@@ -10649,12 +10939,13 @@ export const rejectWithdrawal = onCall(
 
         t.update(withdrawalRef, updates);
         t.update(userWithdrawalRef, updates);
-        t.update(txRef, {
+        t.set(historyRef, {
           status: "cancelled",
           rejectionReason: reason || "",
           updatedAt: admin.firestore.FieldValue.serverTimestamp(),
-        });
+        }, {merge: true});
       });
+
 
       logger.log(`🚫 Withdrawal ${withdrawalId} rejected by admin. Funds refunded.`);
       return {success: true, message: "Withdrawal rejected and funds refunded to user wallet"};
@@ -10680,8 +10971,6 @@ export const payWithWallet = onCall(
     if (!paymentType || !targetId) {
       throw new HttpsError("invalid-argument", "Missing paymentType or targetId");
     }
-
-    const walletRef = firestore.collection("wallets").doc(userId);
 
     if (paymentType === "service") {
       const requestId = targetId;
@@ -10726,37 +11015,29 @@ export const payWithWallet = onCall(
           throw new Error("This booking has already been paid or is no longer awaiting payment");
         }
 
-        const wSnap = await t.get(walletRef);
-        const currentBal = Number(wSnap.data()?.balance) || 0;
-        const totalSpending = Number(wSnap.data()?.totalSpending) || 0;
-
-        if (currentBal < finalTotal) {
-          throw new Error(`Insufficient wallet balance. Required: ₦${finalTotal.toLocaleString()}, Available: ₦${currentBal.toLocaleString()}`);
-        }
-
-        const newBal = currentBal - finalTotal;
-        t.update(walletRef, {
-          balance: newBal,
-          totalSpending: totalSpending + finalTotal,
-          updatedAt: admin.firestore.FieldValue.serverTimestamp(),
-        });
-
-        const txRef = walletRef.collection("transactions").doc();
-        t.set(txRef, {
-          id: txRef.id,
-          userId,
-          orderId,
-          type: "service_payment",
-          direction: "debit",
-          amount: finalTotal,
-          balanceBefore: currentBal,
-          balanceAfter: newBal,
-          currency: "NGN",
-          status: "completed",
-          title: `Service Payment: ${serviceObject.subServiceName || serviceObject.serviceName || "Service"}`,
-          description: `Paid with Projob Wallet for booking ${requestId}`,
-          reference: `wal_svc_${orderId}`,
-          createdAt: admin.firestore.FieldValue.serverTimestamp(),
+        // Wallet → escrow until the job is approved.
+        await moveMoney(firestore, t, {
+          journalId: `order:${orderId}:wallet_payment`,
+          type: "wallet_payment",
+          description: `Wallet payment for service request ${requestId}`,
+          entries: new EntryBuilder()
+            .debit(userWalletAccount(userId), toKobo(finalTotal))
+            .credit(PLATFORM_ACCOUNTS.escrow.accountId, toKobo(finalTotal))
+            .entries,
+          actor: {type: "user", id: userId},
+          refs: {orderId, requestId},
+          wallets: [{
+            uid: userId,
+            balanceDelta: -finalTotal,
+            counters: {totalSpending: finalTotal},
+            record: {
+              type: "service_payment",
+              title: `Service Payment: ${serviceObject.subServiceName || serviceObject.serviceName || "Service"}`,
+              description: `Paid with Projob Wallet for booking ${requestId}`,
+              orderId,
+              reference: `wal_svc_${orderId}`,
+            },
+          }],
         });
 
         t.update(requestRef, {
@@ -10819,6 +11100,7 @@ export const payWithWallet = onCall(
           location: requestData.userAddress || "",
           userLocation: requestData.userLocation || null,
           paymentReference: `wal_svc_${orderId}`,
+          ledgerJournalId: `order:${orderId}:wallet_payment`,
           additionalNotes: requestData.additionalNotes || "",
           rating: null,
           review: null,
@@ -10895,6 +11177,7 @@ export const payWithWallet = onCall(
       const coursePrice = Number(courseData.price) || 0;
       const providerId = courseData.providerId || "";
       if (!coursePrice || coursePrice <= 0) throw new HttpsError("failed-precondition", "Invalid course price");
+      if (providerId && providerId === userId) throw new HttpsError("failed-precondition", "You cannot buy your own course");
       // Same deterministic id as verifyCoursePayment, so a learner can never be
       // charged twice for one course (wallet double tap, or wallet + card).
       const enrollmentId = `${userId}_${courseId}`;
@@ -10913,42 +11196,62 @@ export const payWithWallet = onCall(
           throw new Error("You are already enrolled in this course");
         }
 
-        // All transaction reads must happen before any write.
-        const providerWalletRef = providerId && providerId !== userId ? firestore.collection("wallets").doc(providerId) : null;
-        const pSnap = providerWalletRef ? await t.get(providerWalletRef) : null;
+        // A course is delivered on payment, so it settles at once: the provider's
+        // share goes into the 48-hour hold, the platform keeps the rest.
+        const journalId = `order:${bookingRef.id}:wallet_payment`;
+        const priceKobo = toKobo(coursePrice);
+        const payoutKobo = providerId ? Math.round(priceKobo * COURSE_PROVIDER_SHARE) : 0;
+        const payoutNaira = payoutKobo / 100;
+        const builder = new EntryBuilder()
+          .debit(userWalletAccount(userId), priceKobo)
+          .credit(PLATFORM_ACCOUNTS.commissionRevenue.accountId, priceKobo - payoutKobo);
+        if (payoutKobo > 0) builder.credit(providerPendingAccount(providerId), payoutKobo);
 
-        const wSnap = await t.get(walletRef);
-        const currentBal = Number(wSnap.data()?.balance) || 0;
-        const totalSpending = Number(wSnap.data()?.totalSpending) || 0;
-
-        if (currentBal < coursePrice) {
-          throw new Error(`Insufficient wallet balance. Required: ₦${coursePrice.toLocaleString()}, Available: ₦${currentBal.toLocaleString()}`);
+        const wallets: WalletLeg[] = [{
+          uid: userId,
+          balanceDelta: -coursePrice,
+          counters: {totalSpending: coursePrice},
+          record: {
+            type: "course_payment",
+            title: `Course Enrollment: ${courseData.title || "Course"}`,
+            description: "Enrolled in course using Projob Wallet",
+            orderId: bookingRef.id,
+            reference: `wal_crs_${bookingRef.id}`,
+          },
+        }];
+        if (payoutKobo > 0) {
+          wallets.push({
+            uid: providerId,
+            counters: {heldEarnings: payoutNaira, totalEarnings: payoutNaira},
+            record: {
+              type: "course_payout",
+              title: `Course Sale: ${courseData.title || "Course"}`,
+              description: "Student enrollment earnings, held for 48 hours",
+              orderId: bookingRef.id,
+              amount: payoutNaira,
+              direction: "credit",
+            },
+          });
         }
 
-        const newBal = currentBal - coursePrice;
-        t.update(walletRef, {
-          balance: newBal,
-          totalSpending: totalSpending + coursePrice,
-          updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+        await moveMoney(firestore, t, {
+          journalId,
+          type: "course_wallet_payment",
+          description: `Wallet payment for course ${courseId}`,
+          entries: builder.entries,
+          actor: {type: "user", id: userId},
+          refs: {courseId, orderId: bookingRef.id},
+          wallets,
         });
-
-        const txRef = walletRef.collection("transactions").doc();
-        t.set(txRef, {
-          id: txRef.id,
-          userId,
-          orderId: bookingRef.id,
-          type: "course_payment",
-          direction: "debit",
-          amount: coursePrice,
-          balanceBefore: currentBal,
-          balanceAfter: newBal,
-          currency: "NGN",
-          status: "completed",
-          title: `Course Enrollment: ${courseData.title || "Course"}`,
-          description: "Enrolled in course using Projob Wallet",
-          reference: `wal_crs_${bookingRef.id}`,
-          createdAt: admin.firestore.FieldValue.serverTimestamp(),
-        });
+        if (payoutKobo > 0) {
+          recordEarningsHold(firestore, t, {
+            journalId,
+            providerId,
+            amountNaira: payoutNaira,
+            orderId: bookingRef.id,
+            description: `Course sale: ${courseData.title || "Course"}`,
+          });
+        }
 
         t.set(enrollmentRef, {
           id: enrollmentId,
@@ -10993,53 +11296,12 @@ export const payWithWallet = onCall(
           userEmail: userData.email || "",
           providerId,
           paymentReference: `wal_crs_${bookingRef.id}`,
+          ledgerJournalId: journalId,
           createdAt: admin.firestore.FieldValue.serverTimestamp(),
           updatedAt: admin.firestore.FieldValue.serverTimestamp(),
         });
-
-        // Credit provider wallet (95% payout, 5% platform cut)
-        if (providerWalletRef && pSnap && coursePrice > 0) {
-          const providerPayout = Math.round(coursePrice * 0.95);
-          const pCurBal = Number(pSnap.data()?.balance) || 0;
-          const pCurEarn = Number(pSnap.data()?.totalEarnings) || 0;
-
-          if (!pSnap.exists) {
-            t.set(providerWalletRef, {
-              userId: providerId,
-              balance: providerPayout,
-              pendingBalance: 0,
-              totalEarnings: providerPayout,
-              totalSpending: 0,
-              totalWithdrawn: 0,
-              currency: "NGN",
-              createdAt: admin.firestore.FieldValue.serverTimestamp(),
-              updatedAt: admin.firestore.FieldValue.serverTimestamp(),
-            });
-          } else {
-            t.update(providerWalletRef, {
-              balance: pCurBal + providerPayout,
-              totalEarnings: pCurEarn + providerPayout,
-              updatedAt: admin.firestore.FieldValue.serverTimestamp(),
-            });
-          }
-
-          const pTxRef = providerWalletRef.collection("transactions").doc();
-          t.set(pTxRef, {
-            id: pTxRef.id,
-            orderId: bookingRef.id,
-            type: "course_payout",
-            direction: "credit",
-            amount: providerPayout,
-            balanceBefore: pCurBal,
-            balanceAfter: pCurBal + providerPayout,
-            currency: "NGN",
-            status: "completed",
-            title: `Course Sale: ${courseData.title || "Course"}`,
-            description: "Student enrollment earnings",
-            createdAt: admin.firestore.FieldValue.serverTimestamp(),
-          });
-        }
       });
+
 
       return {success: true, enrollmentId, courseId};
     }
@@ -11099,37 +11361,29 @@ export const payWithWallet = onCall(
           throw new Error("This consultation has already been paid or is no longer awaiting payment");
         }
 
-        const wSnap = await t.get(walletRef);
-        const currentBal = Number(wSnap.data()?.balance) || 0;
-        const totalSpending = Number(wSnap.data()?.totalSpending) || 0;
-
-        if (currentBal < totalAmount) {
-          throw new Error(`Insufficient wallet balance. Required: ₦${totalAmount.toLocaleString()}, Available: ₦${currentBal.toLocaleString()}`);
-        }
-
-        const newBal = currentBal - totalAmount;
-        t.update(walletRef, {
-          balance: newBal,
-          totalSpending: totalSpending + totalAmount,
-          updatedAt: admin.firestore.FieldValue.serverTimestamp(),
-        });
-
-        const txRef = walletRef.collection("transactions").doc();
-        t.set(txRef, {
-          id: txRef.id,
-          userId,
-          orderId: bookingId,
-          type: "consultation_payment",
-          direction: "debit",
-          amount: totalAmount,
-          balanceBefore: currentBal,
-          balanceAfter: newBal,
-          currency: "NGN",
-          status: "completed",
-          title: `Consultation Payment: ${requestData.expertiseType || "Specialist Advisory"}`,
-          description: `Paid with Projob Wallet for consultation ${requestId}`,
-          reference: `wal_cns_${bookingId}`,
-          createdAt: admin.firestore.FieldValue.serverTimestamp(),
+        // Wallet → escrow until the consultation is resolved.
+        await moveMoney(firestore, t, {
+          journalId: `order:${bookingId}:wallet_payment`,
+          type: "wallet_payment",
+          description: `Wallet payment for consultation ${requestId}`,
+          entries: new EntryBuilder()
+            .debit(userWalletAccount(userId), toKobo(totalAmount))
+            .credit(PLATFORM_ACCOUNTS.escrow.accountId, toKobo(totalAmount))
+            .entries,
+          actor: {type: "user", id: userId},
+          refs: {orderId: bookingId, requestId},
+          wallets: [{
+            uid: userId,
+            balanceDelta: -totalAmount,
+            counters: {totalSpending: totalAmount},
+            record: {
+              type: "consultation_payment",
+              title: `Consultation Payment: ${requestData.expertiseType || "Specialist Advisory"}`,
+              description: `Paid with Projob Wallet for consultation ${requestId}`,
+              orderId: bookingId,
+              reference: `wal_cns_${bookingId}`,
+            },
+          }],
         });
 
         t.set(bookingRef, {
@@ -11141,7 +11395,6 @@ export const payWithWallet = onCall(
           paymentStatus: "paid",
           paymentMethod: "wallet",
           status: "confirmed",
-          startOtp,
           startOtpVerified: false,
 
           consultationName: requestData.expertiseType || "Consultation",
@@ -11187,6 +11440,7 @@ export const payWithWallet = onCall(
           providerLocation: expertData.location || null,
 
           paymentReference: `wal_cns_${bookingId}`,
+          ledgerJournalId: `order:${bookingId}:wallet_payment`,
           rating: null,
           review: null,
           ratedAt: null,
@@ -11298,69 +11552,72 @@ const FALLBACK_MARKETPLACE_COUPONS: Record<string, {discountType: "percentage" |
 };
 
 /**
- * Stage the escrow release of a paid product order inside a transaction.
- * Callers must have already read the order and the provider's wallet in the
- * same transaction (Firestore requires all reads before any write).
+ * Release a paid product order's escrow to the seller: escrow → seller's
+ * pending earnings (held 48 hours) and the platform's fee. Call it inside a
+ * transaction after its reads and before its writes.
  * @param {FirebaseFirestore.Transaction} t The running transaction.
  * @param {FirebaseFirestore.DocumentReference} orderRef The product order.
  * @param {any} order The order data read in this transaction.
- * @param {FirebaseFirestore.DocumentSnapshot} providerWalletSnap The seller's wallet, read in this transaction.
- * @param {string} reason Audit label for who/what released the escrow.
- * @return {number} The amount credited to the seller.
+ * @param {string} reason Who released it: "buyer_confirmed", "delivery_pin_verified" or "admin:<uid>".
+ * @return {Promise<number>} The amount credited to the seller.
  */
-function stageProductEscrowRelease(
+async function stageProductEscrowRelease(
   t: FirebaseFirestore.Transaction,
   orderRef: FirebaseFirestore.DocumentReference,
   order: any,
-  providerWalletSnap: FirebaseFirestore.DocumentSnapshot,
   reason: string
-): number {
+): Promise<number> {
   const payoutAmount = Math.max(0, (Number(order.totalAmount) || 0) - (Number(order.platformFee) || 0));
-  const currentBalance = Number(providerWalletSnap.data()?.balance) || 0;
-  const currentEarnings = Number(providerWalletSnap.data()?.totalEarnings) || 0;
+  const journalId = `product_order:${orderRef.id}:release`;
+  const totalKobo = toKobo(order.totalAmount);
+  const payoutKobo = toKobo(payoutAmount);
+  const adminId = reason.startsWith("admin:") ? reason.slice("admin:".length) : null;
 
-  if (!providerWalletSnap.exists) {
-    t.set(providerWalletSnap.ref, {
-      userId: order.providerId,
-      balance: payoutAmount,
-      pendingBalance: 0,
-      totalEarnings: payoutAmount,
-      totalSpending: 0,
-      totalWithdrawn: 0,
-      currency: "NGN",
-      createdAt: admin.firestore.FieldValue.serverTimestamp(),
-      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+  if (totalKobo > 0) {
+    const builder = new EntryBuilder()
+      .debit(escrowAccountFor(order), totalKobo)
+      .credit(PLATFORM_ACCOUNTS.commissionRevenue.accountId, totalKobo - payoutKobo);
+    if (payoutKobo > 0) builder.credit(providerPendingAccount(order.providerId), payoutKobo);
+
+    await moveMoney(firestore, t, {
+      journalId,
+      type: "marketplace_settlement",
+      description: `Marketplace order ${order.orderNumber || orderRef.id} delivered`,
+      entries: builder.entries,
+      actor: adminId ? {type: "admin", id: adminId} : {type: "system", id: reason},
+      reason: adminId ? "Admin released escrow to the seller" : undefined,
+      refs: {orderId: orderRef.id},
+      wallets: payoutKobo > 0 ? [{
+        uid: order.providerId,
+        counters: {heldEarnings: payoutAmount, totalEarnings: payoutAmount},
+        record: {
+          type: "marketplace_payout",
+          title: `Marketplace Sale #${order.orderNumber || orderRef.id.slice(-6).toUpperCase()}`,
+          description: "Escrow released for completed marketplace order; held for 48 hours",
+          orderId: orderRef.id,
+          amount: payoutAmount,
+          direction: "credit",
+          reason,
+        },
+      }] : [],
     });
-  } else {
-    t.update(providerWalletSnap.ref, {
-      balance: currentBalance + payoutAmount,
-      totalEarnings: currentEarnings + payoutAmount,
-      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
-    });
+    if (payoutKobo > 0) {
+      recordEarningsHold(firestore, t, {
+        journalId,
+        providerId: order.providerId,
+        amountNaira: payoutAmount,
+        orderId: orderRef.id,
+        description: `Marketplace sale #${order.orderNumber || orderRef.id.slice(-6).toUpperCase()}`,
+      });
+    }
   }
-
-  t.set(providerWalletSnap.ref.collection("transactions").doc(`prod_release_${orderRef.id}`), {
-    id: `prod_release_${orderRef.id}`,
-    userId: order.providerId,
-    orderId: orderRef.id,
-    type: "marketplace_payout",
-    direction: "credit",
-    amount: payoutAmount,
-    balanceBefore: currentBalance,
-    balanceAfter: currentBalance + payoutAmount,
-    currency: "NGN",
-    status: "completed",
-    title: `Marketplace Sale #${order.orderNumber || orderRef.id.slice(-6).toUpperCase()}`,
-    description: "Escrow released for completed marketplace order",
-    reason,
-    createdAt: admin.firestore.FieldValue.serverTimestamp(),
-  });
 
   t.update(orderRef, {
     deliveryStatus: "completed",
     paymentStatus: "escrow_released",
     payoutAmount,
     escrowReleasedBy: reason,
+    settlementJournalId: journalId,
     completedAt: admin.firestore.FieldValue.serverTimestamp(),
     updatedAt: admin.firestore.FieldValue.serverTimestamp(),
   });
@@ -11534,6 +11791,37 @@ export const placeProductOrder = onCall(
           `Insufficient wallet balance. Required: ₦${totalAmount.toLocaleString("en-NG")}, Available: ₦${currentBal.toLocaleString("en-NG")}`);
       }
 
+      // Wallet → escrow; each seller's share is released on delivery.
+      const walletJournalId = `checkout:${checkoutId}:wallet_payment`;
+      if (paymentMethod === "wallet") {
+        await moveMoney(firestore, t, {
+          journalId: walletJournalId,
+          type: "marketplace_wallet_payment",
+          description: `Wallet payment for marketplace checkout ${checkoutNumber}`,
+          entries: new EntryBuilder()
+            .debit(userWalletAccount(buyerId), toKobo(totalAmount))
+            .credit(PLATFORM_ACCOUNTS.escrow.accountId, toKobo(totalAmount))
+            .entries,
+          actor: {type: "user", id: buyerId},
+          refs: {checkoutId},
+          wallets: [{
+            uid: buyerId,
+            balanceDelta: -totalAmount,
+            counters: {totalSpending: totalAmount},
+            record: {
+              type: "product_purchase",
+              title: `Marketplace Order #${checkoutNumber}`,
+              description: orders.length > 1 ?
+                `Payment for ${orders.length} seller orders, held in escrow until each delivery is confirmed` :
+                "Payment held in escrow until delivery is confirmed",
+              orderId: orderIds[0],
+              orderIds,
+              reference: `prod_${checkoutId}`,
+            },
+          }],
+        });
+      }
+
       // ---- writes ----
       const paid = paymentMethod === "wallet";
       for (const o of orders) {
@@ -11558,6 +11846,7 @@ export const placeProductOrder = onCall(
           paymentMethod,
           paymentReference,
           paymentStatus: paid ? "escrow_held" : "awaiting_payment",
+          ...(paid ? {ledgerJournalId: walletJournalId} : {}),
           deliveryStatus: "order_placed",
           createdAt: admin.firestore.FieldValue.serverTimestamp(),
           updatedAt: admin.firestore.FieldValue.serverTimestamp(),
@@ -11573,31 +11862,7 @@ export const placeProductOrder = onCall(
         });
       }
 
-      if (paid && walletSnap) {
-        t.update(walletRef, {
-          balance: currentBal - totalAmount,
-          totalSpending: (Number(walletSnap.data()?.totalSpending) || 0) + totalAmount,
-          updatedAt: admin.firestore.FieldValue.serverTimestamp(),
-        });
-        t.set(walletRef.collection("transactions").doc(`prod_pay_${checkoutId}`), {
-          id: `prod_pay_${checkoutId}`,
-          userId: buyerId,
-          orderId: orderIds[0],
-          orderIds,
-          type: "product_purchase",
-          direction: "debit",
-          amount: totalAmount,
-          balanceBefore: currentBal,
-          balanceAfter: currentBal - totalAmount,
-          currency: "NGN",
-          status: "completed",
-          title: `Marketplace Order #${checkoutNumber}`,
-          description: orders.length > 1 ?
-            `Payment for ${orders.length} seller orders, held in escrow until each delivery is confirmed` :
-            "Payment held in escrow until delivery is confirmed",
-          reference: `prod_${checkoutId}`,
-          createdAt: admin.firestore.FieldValue.serverTimestamp(),
-        });
+      if (paid) {
         for (const l of lines) {
           t.update(l.ref, {
             stock: admin.firestore.FieldValue.increment(-l.item.quantity),
@@ -11694,8 +11959,7 @@ export const confirmProductOrderReceived = onCall(
         throw new HttpsError("failed-precondition", `This order is already ${order.deliveryStatus}`);
       }
       providerId = order.providerId;
-      const providerWalletSnap = await t.get(firestore.collection("wallets").doc(providerId));
-      payoutAmount = stageProductEscrowRelease(t, orderRef, order, providerWalletSnap, "buyer_confirmed");
+      payoutAmount = await stageProductEscrowRelease(t, orderRef, order, "buyer_confirmed");
     });
 
     await sendInAppNotificationAndPush(providerId, {
@@ -11759,8 +12023,7 @@ export const verifyProductDeliveryPin = onCall(
         return;
       }
 
-      const providerWalletSnap = await t.get(firestore.collection("wallets").doc(order.providerId));
-      payoutAmount = stageProductEscrowRelease(t, orderRef, order, providerWalletSnap, "delivery_pin_verified");
+      payoutAmount = await stageProductEscrowRelease(t, orderRef, order, "delivery_pin_verified");
       t.update(orderRef, {"trackingInfo.deliveredAt": admin.firestore.FieldValue.serverTimestamp()});
       outcome = "released";
     });
@@ -11800,42 +12063,38 @@ export const adminSettleProductOrder = onCall(
       }
 
       if (resolution === "release") {
-        const providerWalletSnap = await t.get(firestore.collection("wallets").doc(order.providerId));
-        amount = stageProductEscrowRelease(t, orderRef, order, providerWalletSnap, `admin:${request.auth!.uid}`);
+        amount = await stageProductEscrowRelease(t, orderRef, order, `admin:${request.auth!.uid}`);
         t.update(orderRef, {adminSettledAt: admin.firestore.FieldValue.serverTimestamp(), adminNotes: String(notes || "")});
         return;
       }
 
-      const buyerWalletRef = firestore.collection("wallets").doc(order.buyerId);
-      const buyerWalletSnap = await t.get(buyerWalletRef);
+      // Escrow → the buyer's wallet, in full.
       amount = Number(order.totalAmount) || 0;
-      const currentBal = Number(buyerWalletSnap.data()?.balance) || 0;
-      if (!buyerWalletSnap.exists) {
-        t.set(buyerWalletRef, {
-          userId: order.buyerId, balance: amount, pendingBalance: 0, totalEarnings: 0,
-          totalSpending: 0, totalWithdrawn: 0, currency: "NGN",
-          createdAt: admin.firestore.FieldValue.serverTimestamp(),
-          updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+      if (toKobo(amount) > 0) {
+        await moveMoney(firestore, t, {
+          journalId: `product_order:${orderRef.id}:refund`,
+          type: "marketplace_refund",
+          description: `Marketplace order ${order.orderNumber || orderRef.id} refunded`,
+          entries: new EntryBuilder()
+            .debit(escrowAccountFor(order), toKobo(amount))
+            .credit(userWalletAccount(order.buyerId), toKobo(amount))
+            .entries,
+          actor: {type: "admin", id: request.auth!.uid},
+          reason: String(notes || "") || "Refunded by EasyBuka support",
+          refs: {orderId: orderRef.id},
+          wallets: [{
+            uid: order.buyerId,
+            balanceDelta: amount,
+            record: {
+              type: "marketplace_refund",
+              title: `Refund: Marketplace Order #${order.orderNumber || orderRef.id.slice(-6).toUpperCase()}`,
+              description: String(notes || "Refunded by EasyBuka support"),
+              orderId: orderRef.id,
+              reason: `admin:${request.auth!.uid}`,
+            },
+          }],
         });
-      } else {
-        t.update(buyerWalletRef, {balance: currentBal + amount, updatedAt: admin.firestore.FieldValue.serverTimestamp()});
       }
-      t.set(buyerWalletRef.collection("transactions").doc(`prod_refund_${orderRef.id}`), {
-        id: `prod_refund_${orderRef.id}`,
-        userId: order.buyerId,
-        orderId: orderRef.id,
-        type: "marketplace_refund",
-        direction: "credit",
-        amount,
-        balanceBefore: currentBal,
-        balanceAfter: currentBal + amount,
-        currency: "NGN",
-        status: "completed",
-        title: `Refund: Marketplace Order #${order.orderNumber || orderRef.id.slice(-6).toUpperCase()}`,
-        description: String(notes || "Refunded by EasyBuka support"),
-        reason: `admin:${request.auth!.uid}`,
-        createdAt: admin.firestore.FieldValue.serverTimestamp(),
-      });
       t.update(orderRef, {
         deliveryStatus: "cancelled",
         paymentStatus: "refunded",

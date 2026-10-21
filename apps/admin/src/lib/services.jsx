@@ -441,11 +441,15 @@ export const getUserWorkProof = (userId, onUpdate, onError) => {
                 });
 
                 // Call the callback with updated data
-                onUpdate(workProofs);
+                if (typeof onUpdate === "function") {
+                    onUpdate(workProofs);
+                }
             },
             (error) => {
                 // Handle errors
-                if (onError) onError(error);
+                if (typeof onError === "function") {
+                    onError(error);
+                }
             }
         );
 
@@ -456,6 +460,161 @@ export const getUserWorkProof = (userId, onUpdate, onError) => {
         return () => {};
     }
 };
+
+/**
+ * Real-time listener for all verification submissions
+ */
+export const subscribeToAllVerifications = (onUpdate, onError) => {
+    try {
+        const q = query(collection(db, "verification"), orderBy("submittedAt", "desc"));
+        const unsubscribe = onSnapshot(
+            q,
+            (querySnapshot) => {
+                const list = [];
+                querySnapshot.forEach((doc) => {
+                    list.push({ id: doc.id, ...doc.data() });
+                });
+                onUpdate(list);
+            },
+            (error) => {
+                console.warn("Ordered verification query failed, falling back to base collection:", error);
+                const fallbackQ = collection(db, "verification");
+                const fallbackUnsub = onSnapshot(
+                    fallbackQ,
+                    (snap) => {
+                        const list = [];
+                        snap.forEach((doc) => {
+                            list.push({ id: doc.id, ...doc.data() });
+                        });
+                        onUpdate(list);
+                    },
+                    (fbErr) => {
+                        console.error("Base verification subscription failed:", fbErr);
+                        if (onError) onError(fbErr);
+                    }
+                );
+                return fallbackUnsub;
+            }
+        );
+        return unsubscribe;
+    } catch (err) {
+        if (onError) onError(err);
+        return () => {};
+    }
+};
+
+/**
+ * Fetch provider's user profile directly from users collection
+ */
+export const getProviderUserProfile = async (userId) => {
+    if (!userId) return null;
+    try {
+        const userDocRef = doc(db, "users", userId);
+        const userSnap = await getDoc(userDocRef);
+        if (userSnap.exists()) {
+            return { id: userSnap.id, ...userSnap.data() };
+        }
+        return null;
+    } catch (error) {
+        console.error("Error fetching provider user profile:", error);
+        return null;
+    }
+};
+
+/**
+ * Batch approve or reject an entire verification dossier
+ */
+export const batchUpdateEntireVerification = async (
+    verificationDocId,
+    newStatus, // 'approved' | 'rejected'
+    rejectionNotes = '',
+    userId
+) => {
+    try {
+        const verificationDocRef = doc(db, "verification", verificationDocId);
+        const verificationDoc = await getDoc(verificationDocRef);
+
+        if (!verificationDoc.exists()) {
+            throw new Error("Verification record not found.");
+        }
+
+        const verificationData = verificationDoc.data();
+        const isFieldExpert = verificationData.type === "expert";
+        const isApproved = newStatus === "approved";
+
+        const updatePayload = {
+            status: newStatus,
+            verified: isApproved,
+            updatedAt: new Date(),
+        };
+
+        if (newStatus === "rejected") {
+            updatePayload.rejectionNotes = rejectionNotes;
+        }
+
+        // Update document statuses
+        if (verificationData.documents) {
+            const updatedDocs = {};
+            Object.keys(verificationData.documents).forEach((key) => {
+                updatedDocs[`documents.${key}.status`] = newStatus;
+                if (!isApproved && rejectionNotes) {
+                    updatedDocs[`documents.${key}.rejectionNotes`] = rejectionNotes;
+                }
+            });
+            Object.assign(updatePayload, updatedDocs);
+        }
+
+        // Update video status
+        if (verificationData.videoUrl || verificationData.videoStatus) {
+            updatePayload.videoStatus = newStatus;
+            if (!isApproved && rejectionNotes) {
+                updatePayload.videoRejectionNotes = rejectionNotes;
+            }
+        }
+
+        // Update certifications if expert
+        if (isFieldExpert && verificationData.certifications) {
+            updatePayload.certifications = verificationData.certifications.map((cert) => ({
+                ...cert,
+                status: newStatus,
+                reviewedAt: new Date(),
+                ...(!isApproved && rejectionNotes && { rejectionNotes }),
+            }));
+        }
+
+        await updateDoc(verificationDocRef, updatePayload);
+
+        // Sync to users collection
+        if (userId) {
+            const userDocRef = doc(db, "users", userId);
+            await setDoc(
+                userDocRef,
+                {
+                    verified: isApproved,
+                    isCertified: isApproved,
+                    updatedAt: new Date(),
+                },
+                { merge: true }
+            );
+        }
+
+        // If approved, sync to corresponding collection
+        if (isApproved) {
+            if (isFieldExpert) {
+                await moveFieldExpertToMainCollection(userId, { ...verificationData, ...updatePayload }, verificationDocId);
+            } else {
+                await updateServicesOnApproval(userId, { ...verificationData, ...updatePayload });
+            }
+        }
+
+        return { success: true, status: newStatus, verified: isApproved, type: isFieldExpert ? "expert" : "service" };
+    } catch (error) {
+        console.error("Error in batchUpdateEntireVerification:", error);
+        throw error;
+    }
+};
+
+export const updateAllVerifications = batchUpdateEntireVerification;
 
 // update provider document status
 export const updateWorkProofDocument = async (userId, section, name, updates) => {

@@ -1,13 +1,10 @@
 // Wallet top-up: Paystack charge → customer wallet.
 //
-// Shadow mode until Phase 3: the ledger wallet is credited here, and the
-// legacy `wallets/{uid}.balance` the apps read is credited in the same
-// transaction. Other wallet movements (payments, refunds, payouts) still
-// touch only the legacy balance until they move onto the ledger in Phase 3,
-// and Phase 5 posts opening balances for what predates the ledger.
+// Credits the ledger wallet and the balance the apps show in one movement
+// (see payments/wallets.ts), like every other wallet change.
 
-import {FieldValue} from "firebase-admin/firestore";
-import {postJournal, userWalletAccount} from "../ledger/index.js";
+import {userWalletAccount} from "../ledger/index.js";
+import {moveMoney} from "../wallets.js";
 import {PaymentFlaggedError, PurposeHandler, chargeLedgerEntries} from "../fulfillment.js";
 
 export interface WalletTopUpHooks {
@@ -33,54 +30,32 @@ export function makeWalletTopUpHandler(hooks: WalletTopUpHooks = {}): PurposeHan
     const currentBalance = Number(walletSnap.data()?.balance) || 0;
     const amountNaira = transaction.amountKobo / 100;
 
-    // Credited by the pre-ledger verifyWalletTopUp: never credit twice, and
-    // leave it to the Phase 5 opening balance instead of journaling it now.
+    // Credited by the pre-ledger verifyWalletTopUp: never credit twice. The
+    // wallet's opening balance (payments/wallets.ts) already covers it.
     if (legacyTxSnap.exists) {
       return {result: {userId, amount: amountNaira, balance: currentBalance, legacy: true}};
     }
 
-    await postJournal(db, t, {
+    // Paystack clearing → the customer's wallet (ledger and the balance the app shows).
+    const moved = await moveMoney(db, t, {
       journalId: `paystack:charge:${reference}`,
       type: "wallet_topup",
       description: `Wallet top-up of ₦${amountNaira.toLocaleString("en-NG")}`,
       entries: chargeLedgerEntries(transaction, userWalletAccount(userId)),
       actor: {type: "system", id: `paystack:${source}`},
       refs: {paystackReference: reference, userId},
+      wallets: [{
+        uid: userId,
+        balanceDelta: amountNaira,
+        record: {
+          type: "top_up",
+          title: "Wallet Top-up",
+          description: `Funded ₦${amountNaira.toLocaleString("en-NG")} via Paystack`,
+          reference,
+        },
+      }],
     });
-
-    // ---- writes (legacy wallet, still what the apps display) ----
-    const newBalance = currentBalance + amountNaira;
-    const now = FieldValue.serverTimestamp();
-    if (!walletSnap.exists) {
-      t.set(walletRef, {
-        userId,
-        balance: newBalance,
-        pendingBalance: 0,
-        totalEarnings: 0,
-        totalSpending: 0,
-        totalWithdrawn: 0,
-        currency: "NGN",
-        createdAt: now,
-        updatedAt: now,
-      });
-    } else {
-      t.update(walletRef, {balance: newBalance, updatedAt: now});
-    }
-    t.set(legacyTxRef, {
-      id: reference,
-      userId,
-      type: "top_up",
-      direction: "credit",
-      amount: amountNaira,
-      balanceBefore: currentBalance,
-      balanceAfter: newBalance,
-      currency: "NGN",
-      status: "completed",
-      title: "Wallet Top-up",
-      description: `Funded ₦${amountNaira.toLocaleString("en-NG")} via Paystack`,
-      reference,
-      createdAt: now,
-    });
+    const newBalance = moved.balances[userId]?.after ?? currentBalance + amountNaira;
 
     const onCredited = hooks.onCredited;
     return {

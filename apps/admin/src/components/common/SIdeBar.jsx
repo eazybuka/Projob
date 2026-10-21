@@ -15,6 +15,7 @@ import {
     Store,
     LogOut,
     X,
+    Landmark,
 } from "lucide-react";
 
 import { BrandLogo } from "./BrandLogo";
@@ -54,8 +55,14 @@ export default function Sidebar() {
             icon: Briefcase,
         },
         {
+            id: 50,
+            label: "Treasury",
+            url: "treasury",
+            icon: Landmark,
+        },
+        {
             id: 5,
-            label: "Wallet",
+            label: "Provider Wallets",
             url: "wallets",
             icon: Wallet,
         },

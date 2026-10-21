@@ -86,13 +86,24 @@ export default function ExamDisputeDossierModal({
         return new Set(enrollment.disputedQuestionIds || []);
     }, [enrollment.disputedQuestionIds]);
 
-    // In-video quiz stats
-    const inVideoStats = useMemo(() => {
-        const answers = Object.values(enrollment.progress?.inVideoAnswers || {});
-        const total = answers.length;
-        const correct = answers.filter((a) => a?.isCorrect).length;
-        return { total, correct };
-    }, [enrollment.progress?.inVideoAnswers]);
+    // Module assessment & in-video quiz stats
+    const quizStats = useMemo(() => {
+        const inVideoAnswers = Object.values(enrollment.progress?.inVideoAnswers || {});
+        const moduleQuizAnswers = Object.values(enrollment.progress?.moduleQuizAnswers || {});
+
+        const inVideoTotal = inVideoAnswers.length;
+        const inVideoCorrect = inVideoAnswers.filter((a) => a?.isCorrect).length;
+
+        const moduleQuizTotal = moduleQuizAnswers.length;
+        const moduleQuizPassed = moduleQuizAnswers.filter((m) => m?.passed).length;
+
+        return {
+            inVideoTotal,
+            inVideoCorrect,
+            moduleQuizTotal,
+            moduleQuizPassed
+        };
+    }, [enrollment.progress?.inVideoAnswers, enrollment.progress?.moduleQuizAnswers]);
 
     // Filter questions
     const filteredQuestions = useMemo(() => {
@@ -234,17 +245,21 @@ export default function ExamDisputeDossierModal({
                                         </span>
                                     </div>
 
-                                    {/* In-Video Checkpoint Quizzes */}
+                                    {/* Quizzes & Module Assessments */}
                                     <div className="p-3 bg-gray-50 rounded-xl border border-gray-200 space-y-1">
                                         <span className="text-[11px] text-gray-500 flex items-center gap-1">
-                                            <HelpCircle className="w-3.5 h-3.5 text-gray-400" /> In-Video Quizzes
+                                            <HelpCircle className="w-3.5 h-3.5 text-gray-400" /> Module Quizzes
                                         </span>
                                         <p className="text-base font-bold text-gray-900">
-                                            {inVideoStats.correct} / {inVideoStats.total}
+                                            {quizStats.moduleQuizTotal > 0
+                                                ? `${quizStats.moduleQuizPassed} / ${quizStats.moduleQuizTotal} passed`
+                                                : `${quizStats.inVideoCorrect} / ${quizStats.inVideoTotal}`}
                                         </p>
                                         <span className="text-[10px] text-gray-500">
-                                            {inVideoStats.total > 0
-                                                ? `${Math.round((inVideoStats.correct / inVideoStats.total) * 100)}% accuracy`
+                                            {quizStats.moduleQuizTotal > 0
+                                                ? `${Math.round((quizStats.moduleQuizPassed / quizStats.moduleQuizTotal) * 100)}% modules passed`
+                                                : quizStats.inVideoTotal > 0
+                                                ? `${Math.round((quizStats.inVideoCorrect / quizStats.inVideoTotal) * 100)}% accuracy`
                                                 : "No quizzes taken"}
                                         </span>
                                     </div>
