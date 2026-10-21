@@ -85,21 +85,36 @@ export const createCourseDocument = async (
             .filter((q) => q.correctOptionIndex !== undefined)
             .map((q) => ({ id: q.id, correctOptionIndex: q.correctOptionIndex as number }));
 
-        // In-video checkpoint quizzes have the same exposure risk — strip
-        // their answer keys the same way (checked server-side via the
-        // checkInVideoAnswer callable instead of client-side comparison).
+        // End-of-module quiz questions and in-video checkpoint quizzes have the same
+        // exposure risk — strip their answer keys into courseAnswerKeys (checked
+        // server-side via checkModuleQuizAnswers / checkInVideoAnswer callables).
         const inVideoAnswerKeyEntries: { id: string; correctOptionIndex: number }[] = [];
-        const publicModules = (fullCourse.modules || []).map((mod) => ({
-            ...mod,
-            lessons: (mod.lessons || []).map((lesson) => ({
-                ...lesson,
-                inVideoQuestions: (lesson.inVideoQuestions || []).map((q) => {
-                    inVideoAnswerKeyEntries.push({ id: q.id, correctOptionIndex: q.correctOptionIndex });
-                    const { correctOptionIndex, ...rest } = q;
-                    return rest;
-                }),
-            })),
-        }));
+        const moduleQuizAnswerKeyEntries: { id: string; correctOptionIndex: number }[] = [];
+
+        const publicModules = (fullCourse.modules || []).map((mod) => {
+            const publicQuizQuestions = (mod.quizQuestions || []).map((q) => {
+                if (q.correctOptionIndex !== undefined) {
+                    moduleQuizAnswerKeyEntries.push({ id: q.id, correctOptionIndex: q.correctOptionIndex });
+                }
+                const { correctOptionIndex, ...rest } = q;
+                return rest;
+            });
+
+            return {
+                ...mod,
+                quizQuestions: publicQuizQuestions,
+                lessons: (mod.lessons || []).map((lesson) => ({
+                    ...lesson,
+                    inVideoQuestions: (lesson.inVideoQuestions || []).map((q) => {
+                        if (q.correctOptionIndex !== undefined) {
+                            inVideoAnswerKeyEntries.push({ id: q.id, correctOptionIndex: q.correctOptionIndex });
+                        }
+                        const { correctOptionIndex, ...rest } = q;
+                        return rest;
+                    }),
+                })),
+            };
+        });
 
         const publicCourse: CourseDocument = {
             ...fullCourse,
@@ -112,13 +127,14 @@ export const createCourseDocument = async (
 
         await setDoc(courseRef, publicCourse);
 
-        if (answerKeyEntries.length > 0 || inVideoAnswerKeyEntries.length > 0) {
+        if (answerKeyEntries.length > 0 || inVideoAnswerKeyEntries.length > 0 || moduleQuizAnswerKeyEntries.length > 0) {
             const answerKeyRef = doc(db, "courseAnswerKeys", courseId);
             await setDoc(answerKeyRef, {
                 providerId: effectiveProviderId,
                 courseId,
                 questions: answerKeyEntries,
                 inVideoQuestions: inVideoAnswerKeyEntries,
+                moduleQuizQuestions: moduleQuizAnswerKeyEntries,
                 updatedAt: serverTimestamp(),
             });
         }

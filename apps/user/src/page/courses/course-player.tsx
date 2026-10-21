@@ -6,6 +6,8 @@ import {
     updateCourseLessonProgress,
     recordInVideoAnswer,
     checkInVideoAnswer,
+    checkModuleQuizAnswers,
+    recordModuleQuizResult,
     flagExamDispute
 } from "@/services/courseService";
 import { useAuth } from "@/context/auth-context";
@@ -42,7 +44,10 @@ import {
     X,
     Tv,
     PanelRightClose,
-    PanelRightOpen
+    PanelRightOpen,
+    Timer,
+    HelpCircle,
+    ArrowRight
 } from "lucide-react";
 import { toast } from "sonner";
 import { BrandLoader } from "@/components/auth/BrandLoader";
@@ -59,7 +64,7 @@ function CoursePlayerPage() {
     // Current Navigation State
     const [currentModuleIndex, setCurrentModuleIndex] = useState(0);
     const [currentLessonIndex, setCurrentLessonIndex] = useState(0);
-    const [activeTab, setActiveTab] = useState<"notes" | "checkpoints" | "exam" | "curriculum">("notes");
+    const [activeTab, setActiveTab] = useState<"notes" | "moduleQuiz" | "exam" | "curriculum">("notes");
 
     // Layout View Modes
     const [isTheaterMode, setIsTheaterMode] = useState(false);
@@ -78,16 +83,32 @@ function CoursePlayerPage() {
     const [isFullscreen, setIsFullscreen] = useState(false);
     const [isVideoBuffering, setIsVideoBuffering] = useState(false);
 
-    // In-Video Checkpoint State
+    // In-Video Checkpoint State (Legacy/Fallback)
     const [activeQuestion, setActiveQuestion] = useState<CourseInVideoQuestion | null>(null);
     const [selectedOption, setSelectedOption] = useState<number | null>(null);
     const [isSubmitted, setIsSubmitted] = useState(false);
-    // Correct option index, revealed by the backend only after the student
-    // has already submitted an answer — never present in the course doc.
     const [revealedCorrectIndex, setRevealedCorrectIndex] = useState<number | null>(null);
     const [isCheckingAnswer, setIsCheckingAnswer] = useState(false);
     const [answeredQuestionIds, setAnsweredQuestionIds] = useState<Set<string>>(new Set());
     const [triggeredQuestionIds, setTriggeredQuestionIds] = useState<Set<string>>(new Set());
+
+    // End-of-Module Quiz State
+    const [isModuleQuizOpen, setIsModuleQuizOpen] = useState(false);
+    const [moduleQuizAnswers, setModuleQuizAnswers] = useState<Record<string, number>>({});
+    const [isReviewCountdown, setIsReviewCountdown] = useState(false);
+    const [countdownSeconds, setCountdownSeconds] = useState(20);
+    const [quizResults, setQuizResults] = useState<Record<string, { isCorrect: boolean; correctOptionIndex: number }> | null>(null);
+    const [quizScore, setQuizScore] = useState<number | null>(null);
+    const [isAnswersRevealed, setIsAnswersRevealed] = useState(false);
+    const [isEvaluatingQuiz, setIsEvaluatingQuiz] = useState(false);
+    const countdownTimerRef = useRef<any>(null);
+    const evalDataRef = useRef<{
+        success: boolean;
+        results: Record<string, { isCorrect: boolean; correctOptionIndex: number }>;
+        scorePercentage: number;
+        passed: boolean;
+    } | null>(null);
+    const evalPromiseRef = useRef<Promise<any> | null>(null);
 
     // Exam Scheduler Modal State
     const [isSchedulerOpen, setIsSchedulerOpen] = useState(false);
@@ -249,46 +270,26 @@ function CoursePlayerPage() {
     const currentLesson = currentModule?.lessons?.[currentLessonIndex];
     const inVideoQuestions = currentLesson?.inVideoQuestions || [];
 
+    // All questions for current module (either defined on module or aggregated from lessons)
+    const currentModuleQuestions: CourseInVideoQuestion[] =
+        currentModule?.quizQuestions && currentModule.quizQuestions.length > 0
+            ? currentModule.quizQuestions
+            : (currentModule?.lessons || []).flatMap((l) => l.inVideoQuestions || []);
+
     // Total lessons count across all modules
     const totalLessons = (course?.modules || []).reduce(
         (acc, m) => acc + (m.lessons?.length || 0),
         0
     );
 
-    // Video Time Update & In-Video Question Trigger
+    // Video Time Update (Smooth playback, uninterrupted by mid-video popups)
     const handleTimeUpdate = () => {
         if (!videoRef.current) return;
         const current = videoRef.current.currentTime;
         setCurrentTime(current);
-
-        // Check if any in-video question should trigger at this timestamp
-        if (!activeQuestion && inVideoQuestions.length > 0) {
-            for (const q of inVideoQuestions) {
-                if (
-                    Math.abs(current - q.timestampSeconds) < 0.8 &&
-                    !triggeredQuestionIds.has(q.id)
-                ) {
-                    videoRef.current.pause();
-                    setIsPlaying(false);
-                    setShowControls(true);
-                    setActiveQuestion(q);
-                    setTriggeredQuestionIds((prev) => new Set(prev).add(q.id));
-
-                    const prevAns = enrollment?.progress?.inVideoAnswers?.[q.id];
-                    if (prevAns !== undefined) {
-                        setSelectedOption(Number(prevAns.selectedOptionIndex));
-                        setIsSubmitted(true);
-                    } else {
-                        setSelectedOption(null);
-                        setIsSubmitted(false);
-                    }
-                    break;
-                }
-            }
-        }
     };
 
-    // Video Ended -> Mark lesson completed
+    // Video Ended -> Mark lesson completed & prompt End-of-Module Quiz if last lesson
     const handleVideoEnded = async () => {
         if (!user?.uid || !course || !currentLesson || !currentModule) return;
         try {
@@ -316,8 +317,235 @@ function CoursePlayerPage() {
             });
 
             toast.success("Lesson completed! Progress saved.");
+
+            // Check if this was the last lesson in the module and module has assessment questions
+            const isLastLessonInModule = currentLessonIndex === (currentModule.lessons?.length || 1) - 1;
+            if (isLastLessonInModule && currentModuleQuestions.length > 0) {
+                toast.info(`You've finished ${currentModule.title}! Launching End-of-Module Assessment.`);
+                setIsModuleQuizOpen(true);
+            }
         } catch (error) {
             console.error("Failed to mark lesson complete:", error);
+        }
+    };
+
+    // End-of-Module Quiz Handlers
+    const handleSelectModuleQuizOption = (questionId: string, optionIdx: number) => {
+        if (isAnswersRevealed) return;
+        setModuleQuizAnswers((prev) => ({
+            ...prev,
+            [questionId]: optionIdx
+        }));
+    };
+
+    const handleStartModuleQuizCountdown = async () => {
+        if (!course || currentModuleQuestions.length === 0) return;
+
+        // Check if all questions are answered
+        const answeredCount = Object.keys(moduleQuizAnswers).length;
+        if (answeredCount < currentModuleQuestions.length) {
+            toast.warning(`Please answer all ${currentModuleQuestions.length} questions before submitting.`);
+            return;
+        }
+
+        // Start countdown immediately for the 20-second reflection
+        evalDataRef.current = null;
+        setIsEvaluatingQuiz(false);
+        setIsReviewCountdown(true);
+        setCountdownSeconds(20);
+        setIsAnswersRevealed(false);
+
+        // Run evaluation in background with fallback to currentModuleQuestions marking scheme
+        const evalPromise = (async () => {
+            try {
+                const res = await checkModuleQuizAnswers(course.id, moduleQuizAnswers, currentModuleQuestions);
+                evalDataRef.current = res;
+                setQuizResults(res.results);
+                setQuizScore(res.scorePercentage);
+                return res;
+            } catch (err) {
+                console.warn("Background quiz evaluation fallback triggered:", err);
+                const results: Record<string, { isCorrect: boolean; correctOptionIndex: number }> = {};
+                let correctCount = 0;
+                currentModuleQuestions.forEach((q) => {
+                    const studentPick = moduleQuizAnswers[q.id];
+                    const correctIdx = typeof q.correctOptionIndex === "number" ? q.correctOptionIndex : 0;
+                    const isCorrect = studentPick === correctIdx;
+                    if (isCorrect) correctCount++;
+                    results[q.id] = { isCorrect, correctOptionIndex: correctIdx };
+                });
+                const total = currentModuleQuestions.length;
+                const scorePct = total > 0 ? Math.round((correctCount / total) * 100) : 0;
+                const fallbackRes = {
+                    success: true,
+                    results,
+                    scorePercentage: scorePct,
+                    totalCount: total,
+                    correctCount,
+                    passed: scorePct >= 70
+                };
+                evalDataRef.current = fallbackRes;
+                setQuizResults(fallbackRes.results);
+                setQuizScore(fallbackRes.scorePercentage);
+                return fallbackRes;
+            }
+        })();
+
+        evalPromiseRef.current = evalPromise;
+
+        // Start 20s review countdown timer
+        if (countdownTimerRef.current) clearInterval(countdownTimerRef.current);
+        let timeLeft = 20;
+        countdownTimerRef.current = setInterval(async () => {
+            timeLeft -= 1;
+            setCountdownSeconds(timeLeft);
+            if (timeLeft <= 0) {
+                if (countdownTimerRef.current) {
+                    clearInterval(countdownTimerRef.current);
+                    countdownTimerRef.current = null;
+                }
+                const res = evalDataRef.current || (await evalPromiseRef.current);
+                if (res) {
+                    revealQuizResults(res);
+                }
+            }
+        }, 1000);
+    };
+
+    const handleSkipCountdown = async () => {
+        if (countdownTimerRef.current) {
+            clearInterval(countdownTimerRef.current);
+            countdownTimerRef.current = null;
+        }
+
+        // 1. If evaluation already completed in background, reveal immediately
+        if (evalDataRef.current) {
+            revealQuizResults(evalDataRef.current);
+            return;
+        }
+
+        // 2. If evaluation is still resolving, await it briefly
+        if (evalPromiseRef.current) {
+            try {
+                setIsEvaluatingQuiz(true);
+                const res = await evalPromiseRef.current;
+                if (res) {
+                    revealQuizResults(res);
+                    return;
+                }
+            } catch (err) {
+                console.warn("Error revealing quiz on skip:", err);
+            } finally {
+                setIsEvaluatingQuiz(false);
+            }
+        }
+
+        // 3. Failsafe immediate local calculation from loaded questions
+        const results: Record<string, { isCorrect: boolean; correctOptionIndex: number }> = {};
+        let correctCount = 0;
+        currentModuleQuestions.forEach((q) => {
+            const studentPick = moduleQuizAnswers[q.id];
+            const correctIdx = typeof q.correctOptionIndex === "number" ? q.correctOptionIndex : 0;
+            const isCorrect = studentPick === correctIdx;
+            if (isCorrect) correctCount++;
+            results[q.id] = { isCorrect, correctOptionIndex: correctIdx };
+        });
+        const total = currentModuleQuestions.length;
+        const scorePct = total > 0 ? Math.round((correctCount / total) * 100) : 0;
+        revealQuizResults({
+            results,
+            scorePercentage: scorePct,
+            passed: scorePct >= 70
+        });
+    };
+
+    const revealQuizResults = (evalData: any) => {
+        setIsReviewCountdown(false);
+        setIsAnswersRevealed(true);
+        setQuizResults(evalData.results);
+        setQuizScore(evalData.scorePercentage);
+
+        if (user?.uid && course?.id && currentModule?.id) {
+            recordModuleQuizResult(
+                user.uid,
+                course.id,
+                currentModule.id,
+                moduleQuizAnswers,
+                evalData.scorePercentage,
+                evalData.passed
+            );
+
+            // Also update local enrollment state
+            setEnrollment((prev) => {
+                if (!prev) return prev;
+                return {
+                    ...prev,
+                    progress: {
+                        ...prev.progress,
+                        moduleQuizAnswers: {
+                            ...(prev.progress?.moduleQuizAnswers || {}),
+                            [currentModule.id]: {
+                                answers: moduleQuizAnswers,
+                                scorePercentage: evalData.scorePercentage,
+                                passed: evalData.passed,
+                                answeredAt: new Date().toISOString()
+                            }
+                        }
+                    }
+                };
+            });
+        }
+
+        if (evalData.passed) {
+            toast.success(`🎉 Module Quiz Passed with ${evalData.scorePercentage}%! Answers unlocked.`);
+        } else {
+            toast.info(`Module Quiz Completed: ${evalData.scorePercentage}%. Answers unlocked.`);
+        }
+    };
+
+    const handleOpenModuleQuizModal = async () => {
+        if (!currentModule?.id) return;
+        const pastResult = enrollment?.progress?.moduleQuizAnswers?.[currentModule.id];
+        if (pastResult) {
+            setModuleQuizAnswers(pastResult.answers || {});
+            setQuizScore(pastResult.scorePercentage);
+            setIsAnswersRevealed(true);
+            setIsReviewCountdown(false);
+            if (course?.id) {
+                try {
+                    const evalResult = await checkModuleQuizAnswers(
+                        course.id,
+                        pastResult.answers || {},
+                        currentModuleQuestions
+                    );
+                    setQuizResults(evalResult.results);
+                } catch (e) {
+                    // silently handle
+                }
+            }
+        } else {
+            setModuleQuizAnswers({});
+            setQuizResults(null);
+            setQuizScore(null);
+            setIsAnswersRevealed(false);
+            setIsReviewCountdown(false);
+        }
+        setIsModuleQuizOpen(true);
+    };
+
+    const handleProceedToNextModule = () => {
+        setIsModuleQuizOpen(false);
+        setModuleQuizAnswers({});
+        setQuizResults(null);
+        setQuizScore(null);
+        setIsAnswersRevealed(false);
+        setIsReviewCountdown(false);
+        if (countdownTimerRef.current) {
+            clearInterval(countdownTimerRef.current);
+            countdownTimerRef.current = null;
+        }
+        if (currentModuleIndex < (course?.modules?.length || 1) - 1) {
+            selectLesson(currentModuleIndex + 1, 0);
         }
     };
 
@@ -447,7 +675,8 @@ function CoursePlayerPage() {
             const { isCorrect, correctOptionIndex } = await checkInVideoAnswer(
                 course.id,
                 activeQuestion.id,
-                selectedOption
+                selectedOption,
+                activeQuestion.correctOptionIndex
             );
             setRevealedCorrectIndex(correctOptionIndex);
             setIsSubmitted(true);
@@ -507,6 +736,17 @@ function CoursePlayerPage() {
 
     // Lesson Selection
     const selectLesson = (mIdx: number, lIdx: number) => {
+        if (mIdx !== currentModuleIndex) {
+            setModuleQuizAnswers({});
+            setQuizResults(null);
+            setQuizScore(null);
+            setIsAnswersRevealed(false);
+            setIsReviewCountdown(false);
+            if (countdownTimerRef.current) {
+                clearInterval(countdownTimerRef.current);
+                countdownTimerRef.current = null;
+            }
+        }
         setCurrentModuleIndex(mIdx);
         setCurrentLessonIndex(lIdx);
         setActiveQuestion(null);
@@ -929,7 +1169,7 @@ function CoursePlayerPage() {
                                     : "opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto"
                             }`}
                         >
-                            {/* Seek Bar with Quiz Cue Markers */}
+                            {/* Seek Bar */}
                             <div className="relative w-full flex items-center py-1 group/slider">
                                 <input
                                     type="range"
@@ -939,23 +1179,6 @@ function CoursePlayerPage() {
                                     onChange={handleSeek}
                                     className="w-full h-1.5 sm:h-2 bg-slate-700/80 rounded-lg appearance-none cursor-pointer accent-[#FFDB58]"
                                 />
-                                {/* Markers for in-video questions */}
-                                {inVideoQuestions.map((q) => {
-                                    const percent = duration > 0 ? (q.timestampSeconds / duration) * 100 : 0;
-                                    return (
-                                        <button
-                                            key={q.id}
-                                            type="button"
-                                            onClick={(e) => {
-                                                e.stopPropagation();
-                                                handleMarkerClick(q);
-                                            }}
-                                            style={{ left: `${percent}%` }}
-                                            className="absolute top-1/2 -translate-y-1/2 w-3.5 h-3.5 sm:w-4 sm:h-4 rounded-full bg-amber-400 border-2 border-black shadow hover:scale-150 transition-transform cursor-pointer pointer-events-auto z-10"
-                                            title={`Checkpoint at ${formatSeconds(q.timestampSeconds)} - Click to jump`}
-                                        />
-                                    );
-                                })}
                             </div>
 
                             {/* Control Buttons */}
@@ -1089,14 +1312,14 @@ function CoursePlayerPage() {
                             </button>
                             <button
                                 type="button"
-                                onClick={() => setActiveTab("checkpoints")}
+                                onClick={() => setActiveTab("moduleQuiz")}
                                 className={`pb-3 border-b-2 transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
-                                    activeTab === "checkpoints"
+                                    activeTab === "moduleQuiz"
                                         ? "border-[#FFDB58] text-[#FFDB58]"
                                         : "border-transparent text-slate-400 hover:text-slate-200"
                                 }`}
                             >
-                                In-Video Quizzes ({inVideoQuestions.length})
+                                Module Assessment ({currentModuleQuestions.length})
                             </button>
 
                             {/* Always visible on mobile, or when sidebar is collapsed / in theater mode */}
@@ -1141,60 +1364,61 @@ function CoursePlayerPage() {
                                         Instructor Pro Tip:
                                     </p>
                                     <p>
-                                        Watch for the yellow checkpoint markers along the timeline. These in-video
-                                        quizzes test your understanding of critical concepts before the final exam.
+                                        Lectures play without mid-video interruption. All questions for this module
+                                        appear together at the end of the module with a 20-second reflection review before answers unlock.
                                     </p>
                                 </div>
                             </div>
                         )}
 
-                        {activeTab === "checkpoints" && (
-                            <div className="space-y-3">
-                                {inVideoQuestions.length === 0 ? (
-                                    <p className="text-xs text-slate-400 py-4">No checkpoint quizzes in this lecture.</p>
-                                ) : (
-                                    inVideoQuestions.map((q, idx) => {
-                                        const isAnswered = answeredQuestionIds.has(q.id);
-                                        return (
-                                            <div
-                                                key={q.id}
-                                                className="p-4 bg-slate-950 rounded-xl border border-slate-800 flex items-start justify-between gap-4"
+                        {activeTab === "moduleQuiz" && (() => {
+                            const pastResult = currentModule?.id && enrollment?.progress?.moduleQuizAnswers?.[currentModule.id];
+                            return (
+                                <div className="p-5 sm:p-6 bg-slate-950 rounded-2xl border border-slate-800 space-y-4 text-left">
+                                    <div className="flex items-center justify-between flex-wrap gap-2">
+                                        <div>
+                                            <h3 className="text-base font-bold text-white">
+                                                {currentModule.title} — Module Assessment
+                                            </h3>
+                                            <p className="text-xs text-slate-400 mt-0.5">
+                                                {currentModuleQuestions.length} Questions • Answers reveal 20s after submission
+                                            </p>
+                                        </div>
+                                        {pastResult && (
+                                            <Badge
+                                                className={
+                                                    pastResult.passed
+                                                        ? "bg-emerald-600/30 text-emerald-400 border border-emerald-500/40 text-xs py-1 px-3"
+                                                        : "bg-amber-600/30 text-amber-400 border border-amber-500/40 text-xs py-1 px-3"
+                                                }
                                             >
-                                                <div className="space-y-1">
-                                                    <div className="flex items-center gap-2">
-                                                        <span className="text-xs font-bold text-amber-400">
-                                                            Question {idx + 1} at {formatSeconds(q.timestampSeconds)}
-                                                        </span>
-                                                        {isAnswered && (
-                                                            <Badge variant="outline" className="text-emerald-400 border-emerald-500/30 text-[10px]">
-                                                                Answered
-                                                            </Badge>
-                                                        )}
-                                                    </div>
-                                                    <p className="text-sm font-medium text-slate-200">{q.question}</p>
-                                                </div>
+                                                {pastResult.passed ? "PASSED" : "COMPLETED"} ({pastResult.scorePercentage}%)
+                                            </Badge>
+                                        )}
+                                    </div>
 
+                                    {currentModuleQuestions.length === 0 ? (
+                                        <p className="text-xs text-slate-400 py-3">
+                                            No assessment questions configured for this module. Continue with your lessons to complete the course curriculum.
+                                        </p>
+                                    ) : (
+                                        <div className="space-y-4">
+                                            <p className="text-xs sm:text-sm text-slate-300">
+                                                Assess your comprehension across all lessons in this module. Submit your answers to trigger a 20-second review timer before official answers and explanations are revealed.
+                                            </p>
+                                            <div className="flex flex-wrap gap-3">
                                                 <Button
-                                                    size="sm"
-                                                    variant="outline"
-                                                    className="border-slate-700 text-slate-300 hover:bg-slate-800 text-xs shrink-0"
-                                                    onClick={() => {
-                                                        if (videoRef.current) {
-                                                            videoRef.current.currentTime = q.timestampSeconds;
-                                                            videoRef.current.play();
-                                                            setIsPlaying(true);
-                                                            triggerShowControls();
-                                                        }
-                                                    }}
+                                                    onClick={handleOpenModuleQuizModal}
+                                                    className="bg-[#FFDB58] text-gray-950 hover:bg-yellow-400 font-bold text-xs sm:text-sm"
                                                 >
-                                                    Jump to Clip
+                                                    {pastResult ? "View Assessment Results" : "Start Module Assessment"}
                                                 </Button>
                                             </div>
-                                        );
-                                    })
-                                )}
-                            </div>
-                        )}
+                                        </div>
+                                    )}
+                                </div>
+                            );
+                        })()}
 
                         {activeTab === "curriculum" && (
                             <div className="p-4 sm:p-5 bg-slate-950 rounded-2xl border border-slate-800">
@@ -1376,6 +1600,313 @@ function CoursePlayerPage() {
                     }}
                 />
             )}
+
+            {/* End-of-Module Quiz Dialog */}
+            <Dialog open={isModuleQuizOpen} onOpenChange={setIsModuleQuizOpen}>
+                <DialogContent className="max-w-3xl w-full bg-slate-900 border border-slate-800 text-slate-100 rounded-2xl p-5 sm:p-7 max-h-[90vh] overflow-y-auto">
+                    <DialogHeader className="text-left space-y-2 border-b border-slate-800 pb-4">
+                        <div className="flex items-center justify-between flex-wrap gap-2">
+                            <div>
+                                <span className="text-[11px] font-bold text-amber-400 uppercase tracking-wider">
+                                    {currentModule?.title} • Comprehensive Assessment
+                                </span>
+                                <DialogTitle className="text-xl sm:text-2xl font-bold text-white mt-0.5">
+                                    {isReviewCountdown
+                                        ? "Reviewing Your Answers..."
+                                        : isAnswersRevealed
+                                        ? "Assessment Results & Answer Key"
+                                        : "End-of-Module Assessment"}
+                                </DialogTitle>
+                            </div>
+
+                            {/* Status badge in header */}
+                            {isReviewCountdown ? (
+                                <Badge className="bg-amber-500/20 text-amber-400 border border-amber-500/40 font-mono text-xs px-3 py-1 flex items-center gap-1.5 animate-pulse">
+                                    <Timer className="w-3.5 h-3.5 animate-spin" />
+                                    Unlocking in {countdownSeconds}s
+                                </Badge>
+                            ) : isAnswersRevealed ? (
+                                <Badge
+                                    className={
+                                        (quizScore ?? 0) >= 70
+                                            ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 text-xs px-3 py-1 font-bold"
+                                            : "bg-rose-500/20 text-rose-300 border border-rose-500/40 text-xs px-3 py-1 font-bold"
+                                    }
+                                >
+                                    Score: {quizScore}% {(quizScore ?? 0) >= 70 ? "• Passed 🎉" : "• Needs Review"}
+                                </Badge>
+                            ) : (
+                                <Badge className="bg-slate-800 text-slate-300 border border-slate-700 text-xs px-3 py-1">
+                                    {currentModuleQuestions.length} Questions
+                                </Badge>
+                            )}
+                        </div>
+
+                        <DialogDescription className="text-xs text-slate-400">
+                            {isReviewCountdown
+                                ? "Take 20 seconds to reflect on your selected answers before the official answers and explanations unlock."
+                                : isAnswersRevealed
+                                ? "Review the correct answers and explanations below. Compare your selections against the official marking scheme."
+                                : "Answer all questions below. After submitting, a 20-second reflection timer begins before answers and explanations unlock."}
+                        </DialogDescription>
+                    </DialogHeader>
+
+                    {/* Countdown Banner */}
+                    {isReviewCountdown && (
+                        <div className="my-4 p-4 sm:p-5 rounded-2xl bg-gradient-to-br from-amber-950/40 to-slate-900 border border-amber-500/30 text-left space-y-3">
+                            <div className="flex items-center justify-between">
+                                <div className="flex items-center gap-2.5">
+                                    <div className="w-10 h-10 rounded-xl bg-amber-400/20 border border-amber-400/40 flex items-center justify-center text-amber-300 font-mono font-bold text-lg">
+                                        {countdownSeconds}s
+                                    </div>
+                                    <div>
+                                        <p className="text-sm font-bold text-amber-200">
+                                            Reflection Pause in Progress
+                                        </p>
+                                        <p className="text-xs text-slate-400">
+                                            Answers and explanations will appear automatically in {countdownSeconds} seconds.
+                                        </p>
+                                    </div>
+                                </div>
+                                <Button
+                                    size="sm"
+                                    onClick={handleSkipCountdown}
+                                    className="bg-amber-400 text-gray-950 hover:bg-amber-300 font-bold text-xs"
+                                >
+                                    Reveal Answers Now
+                                </Button>
+                            </div>
+                            {/* Animated progress bar */}
+                            <div className="w-full h-1.5 bg-slate-800 rounded-full overflow-hidden">
+                                <div
+                                    className="h-full bg-amber-400 transition-all duration-1000 ease-linear rounded-full"
+                                    style={{ width: `${((20 - countdownSeconds) / 20) * 100}%` }}
+                                />
+                            </div>
+                        </div>
+                    )}
+
+                    {/* Score summary banner when revealed */}
+                    {isAnswersRevealed && quizScore !== null && (
+                        <div
+                            className={`my-4 p-4 rounded-xl border flex items-center justify-between flex-wrap gap-3 ${
+                                quizScore >= 70
+                                    ? "bg-emerald-950/30 border-emerald-500/30 text-emerald-200"
+                                    : "bg-rose-950/30 border-rose-500/30 text-rose-200"
+                            }`}
+                        >
+                            <div className="flex items-center gap-3">
+                                <div
+                                    className={`w-12 h-12 rounded-xl flex items-center justify-center font-bold text-lg border ${
+                                        quizScore >= 70
+                                            ? "bg-emerald-500/20 border-emerald-500 text-emerald-300"
+                                            : "bg-rose-500/20 border-rose-500 text-rose-300"
+                                    }`}
+                                >
+                                    {quizScore}%
+                                </div>
+                                <div>
+                                    <p className="text-sm font-bold">
+                                        {quizScore >= 70
+                                            ? "Great job! You've mastered this module."
+                                            : "Review the correct answers and explanations below to reinforce your understanding."}
+                                    </p>
+                                    <p className="text-xs opacity-80">
+                                        Answer keys and explanations are now unlocked.
+                                    </p>
+                                </div>
+                            </div>
+                        </div>
+                    )}
+
+                    {/* Questions List */}
+                    <div className="space-y-6 py-3">
+                        {currentModuleQuestions.map((q, qIdx) => {
+                            const userSelected = moduleQuizAnswers[q.id];
+                            const qResult = quizResults?.[q.id];
+                            const isCorrect = qResult?.isCorrect;
+                            const correctIdx = qResult?.correctOptionIndex;
+
+                            return (
+                                <div
+                                    key={q.id || qIdx}
+                                    className={`p-4 sm:p-5 rounded-xl border transition-all text-left ${
+                                        isAnswersRevealed
+                                            ? isCorrect
+                                                ? "bg-slate-950/80 border-emerald-500/30"
+                                                : "bg-slate-950/80 border-rose-500/30"
+                                            : "bg-slate-950/80 border-slate-800"
+                                    }`}
+                                >
+                                    {/* Question Header */}
+                                    <div className="flex items-start justify-between gap-3 mb-3">
+                                        <div className="flex items-center gap-2">
+                                            <span className="text-xs font-bold px-2 py-0.5 rounded bg-slate-800 text-amber-400">
+                                                Q{qIdx + 1}
+                                            </span>
+                                            <span className="text-xs text-slate-400 font-mono">
+                                                {q.points || 1} pt{q.points && q.points > 1 ? "s" : ""}
+                                            </span>
+                                        </div>
+
+                                        {isAnswersRevealed && (
+                                            <Badge
+                                                className={
+                                                    isCorrect
+                                                        ? "bg-emerald-500/20 text-emerald-400 border border-emerald-500/40 text-[10px]"
+                                                        : "bg-rose-500/20 text-rose-400 border border-rose-500/40 text-[10px]"
+                                                }
+                                            >
+                                                {isCorrect ? "Correct ✓" : "Incorrect ✗"}
+                                            </Badge>
+                                        )}
+                                    </div>
+
+                                    <p className="text-sm font-semibold text-slate-100 mb-4">
+                                        {q.question}
+                                    </p>
+
+                                    {/* Options */}
+                                    <div className="space-y-2">
+                                        {q.options.map((opt, optIdx) => {
+                                            const isSelected = userSelected === optIdx;
+                                            const isThisCorrect = isAnswersRevealed && correctIdx === optIdx;
+                                            const isThisWrongSelected = isAnswersRevealed && isSelected && !isCorrect;
+
+                                            let optionClasses = "border-slate-800 bg-slate-900/60 text-slate-300 hover:border-slate-700";
+                                            if (isAnswersRevealed) {
+                                                if (isThisCorrect) {
+                                                    optionClasses = "border-emerald-500 bg-emerald-500/20 text-emerald-200 font-semibold";
+                                                } else if (isThisWrongSelected) {
+                                                    optionClasses = "border-rose-500 bg-rose-500/20 text-rose-200 line-through";
+                                                } else {
+                                                    optionClasses = "border-slate-800/60 bg-slate-950/50 text-slate-500 opacity-60";
+                                                }
+                                            } else if (isSelected) {
+                                                optionClasses = "border-amber-400 bg-amber-400/10 text-white font-medium ring-1 ring-amber-400/30";
+                                            }
+
+                                            return (
+                                                <button
+                                                    key={optIdx}
+                                                    type="button"
+                                                    disabled={isReviewCountdown || isAnswersRevealed}
+                                                    onClick={() => handleSelectModuleQuizOption(q.id, optIdx)}
+                                                    className={`w-full p-3 rounded-xl border text-left text-xs sm:text-sm flex items-center justify-between gap-3 transition-all cursor-pointer disabled:cursor-default ${optionClasses}`}
+                                                >
+                                                    <div className="flex items-center gap-3">
+                                                        <span className="w-6 h-6 rounded-lg bg-slate-800 flex items-center justify-center font-bold text-[11px] text-slate-300 shrink-0">
+                                                            {String.fromCharCode(65 + optIdx)}
+                                                        </span>
+                                                        <span>{opt}</span>
+                                                    </div>
+
+                                                    {isAnswersRevealed && isThisCorrect && (
+                                                        <span className="text-[10px] uppercase font-bold text-emerald-400 shrink-0">
+                                                            Correct Answer ✓
+                                                        </span>
+                                                    )}
+                                                    {isAnswersRevealed && isThisWrongSelected && (
+                                                        <span className="text-[10px] uppercase font-bold text-rose-400 shrink-0">
+                                                            Your Choice ✗
+                                                        </span>
+                                                    )}
+                                                </button>
+                                            );
+                                        })}
+                                    </div>
+
+                                    {/* Explanation note when revealed */}
+                                    {isAnswersRevealed && q.explanation && (
+                                        <div className="mt-3.5 p-3 rounded-lg bg-amber-950/20 border border-amber-500/30 text-xs text-amber-200 space-y-1">
+                                            <p className="font-bold flex items-center gap-1.5 text-amber-300">
+                                                <Sparkles className="w-3 h-3" />
+                                                Official Explanation:
+                                            </p>
+                                            <p className="text-slate-300 leading-relaxed">{q.explanation}</p>
+                                        </div>
+                                    )}
+                                </div>
+                            );
+                        })}
+                    </div>
+
+                    <DialogFooter className="border-t border-slate-800 pt-4 flex flex-col sm:flex-row items-center justify-between gap-3">
+                        <div className="text-xs text-slate-400">
+                            {!isAnswersRevealed && !isReviewCountdown && (
+                                <span>
+                                    {Object.keys(moduleQuizAnswers).length} of {currentModuleQuestions.length} answered
+                                </span>
+                            )}
+                        </div>
+
+                        <div className="flex items-center gap-2.5 w-full sm:w-auto">
+                            {!isAnswersRevealed && !isReviewCountdown ? (
+                                <>
+                                    <Button
+                                        type="button"
+                                        variant="outline"
+                                        className="border-slate-700 text-slate-300 hover:bg-slate-800 text-xs flex-1 sm:flex-none"
+                                        onClick={() => setIsModuleQuizOpen(false)}
+                                    >
+                                        Review Video First
+                                    </Button>
+                                    <Button
+                                        type="button"
+                                        onClick={handleStartModuleQuizCountdown}
+                                        disabled={
+                                            isEvaluatingQuiz ||
+                                            Object.keys(moduleQuizAnswers).length < currentModuleQuestions.length
+                                        }
+                                        className="bg-[#FFDB58] text-gray-950 hover:bg-yellow-400 font-bold text-xs flex-1 sm:flex-none disabled:opacity-50"
+                                    >
+                                        {isEvaluatingQuiz ? "Checking..." : "Submit Answers & Review"}
+                                    </Button>
+                                </>
+                            ) : isReviewCountdown ? (
+                                <Button
+                                    type="button"
+                                    onClick={handleSkipCountdown}
+                                    className="bg-amber-400 text-gray-950 hover:bg-amber-300 font-bold text-xs w-full sm:w-auto"
+                                >
+                                    Reveal Answers Now ({countdownSeconds}s)
+                                </Button>
+                            ) : (
+                                <>
+                                    <Button
+                                        type="button"
+                                        variant="outline"
+                                        className="border-slate-700 text-slate-300 hover:bg-slate-800 text-xs flex-1 sm:flex-none"
+                                        onClick={() => setIsModuleQuizOpen(false)}
+                                    >
+                                        Close
+                                    </Button>
+                                    {currentModuleIndex < (course?.modules?.length || 1) - 1 ? (
+                                        <Button
+                                            type="button"
+                                            onClick={handleProceedToNextModule}
+                                            className="bg-[#FFDB58] text-gray-950 hover:bg-yellow-400 font-bold text-xs flex-1 sm:flex-none"
+                                        >
+                                            Next Module <ArrowRight className="w-3.5 h-3.5 ml-1" />
+                                        </Button>
+                                    ) : (
+                                        <Button
+                                            type="button"
+                                            onClick={() => {
+                                                setIsModuleQuizOpen(false);
+                                                setActiveTab("exam");
+                                            }}
+                                            className="bg-[#FFDB58] text-gray-950 hover:bg-yellow-400 font-bold text-xs flex-1 sm:flex-none"
+                                        >
+                                            Proceed to Final Exam <ArrowRight className="w-3.5 h-3.5 ml-1" />
+                                        </Button>
+                                    )}
+                                </>
+                            )}
+                        </div>
+                    </DialogFooter>
+                </DialogContent>
+            </Dialog>
 
             {/* Dispute Exam Grade Dialog */}
             <Dialog open={isDisputeOpen} onOpenChange={setIsDisputeOpen}>

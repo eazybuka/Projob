@@ -1,4 +1,4 @@
-import {useRef, useState} from "react";
+import {useRef, useState, useCallback} from "react";
 import { GlobalContext } from "./ContextExport";
 import {
     deleteEventFunc,
@@ -25,6 +25,9 @@ import {
     updateWorkProofDocument,
     updateSingleDocument,
     updateCertificateStatus,
+    batchUpdateEntireVerification,
+    subscribeToAllVerifications,
+    getProviderUserProfile,
     getCoursesFunc,
     getCourseByIdFunc,
     getCourseEnrollmentsFunc,
@@ -170,20 +173,19 @@ const GlobalContextProvider = ({ children }) => {
     const [currentProvider, setCurrentProvider] = useState([]);
     const [isGettingCurrentProvider, setIsGettingCurrentProvider] = useState(true);
 
-    const getProviderDoc = async (docId , userId) => {
+    const getProviderDoc = async (docId, userId) => {
         setIsGettingCurrentProvider(true);
         try {
-            const res = await getSingleDoc("verification",  docId , {userId: userId});
-            if (res.exists()) {
-                const userData = res.data();
+            const res = await getSingleDoc("verification", docId || null, userId ? { userId: userId } : null);
+            if (res && (typeof res.exists === "function" ? res.exists() : Boolean(res))) {
+                const userData = typeof res.data === "function" ? res.data() : res;
                 setCurrentProvider(userData); // Update the state with the user's data
             } else {
                 console.log("No such document!");
                 setCurrentProvider([]); // Reset state if no document found
             }
         } catch (error) {
-            console.error("Error fetching Provider:", error);
-            toast.error("Failed to fetch Provider.");
+            console.error("Error fetching Provider doc:", error);
             setCurrentProvider(null); // Reset state on error
         } finally {
             setIsGettingCurrentProvider(false);
@@ -318,6 +320,61 @@ const GlobalContextProvider = ({ children }) => {
         }
     };
 
+    // Real-time all verifications feed
+    const [allVerifications, setAllVerifications] = useState([]);
+    const [isGettingAllVerifications, setIsGettingAllVerifications] = useState(true);
+    const allVerificationsUnsubRef = useRef(null);
+
+    const subscribeToAllVerificationsListener = () => {
+        if (allVerificationsUnsubRef.current) {
+            allVerificationsUnsubRef.current();
+            allVerificationsUnsubRef.current = null;
+        }
+
+        setIsGettingAllVerifications(true);
+        const unsubscribe = subscribeToAllVerifications(
+            (list) => {
+                setAllVerifications(list);
+                setIsGettingAllVerifications(false);
+            },
+            (err) => {
+                console.error("Error subscribing to verifications:", err);
+                setIsGettingAllVerifications(false);
+            }
+        );
+        allVerificationsUnsubRef.current = unsubscribe;
+    };
+
+    const handleBatchUpdateVerification = async (verificationDocId, newStatus, rejectionNotes = "", userId) => {
+        setUpdatingState(true);
+        try {
+            const result = await batchUpdateEntireVerification(
+                verificationDocId,
+                newStatus,
+                rejectionNotes,
+                userId
+            );
+
+            if (newStatus === "approved") {
+                toast.success("Dossier successfully approved! Provider permissions granted.");
+            } else {
+                toast.success("Dossier has been marked as rejected.");
+            }
+
+            // Refresh individual provider view if subscribed
+            if (userId) {
+                subscribeToWorkProof(userId);
+            }
+            return result;
+        } catch (error) {
+            console.error("Batch update error:", error);
+            toast.error(error?.message || "Failed to update dossier status.");
+            throw error;
+        } finally {
+            setUpdatingState(false);
+        }
+    };
+
 
 
     // get current provider work proof
@@ -386,23 +443,20 @@ const GlobalContextProvider = ({ children }) => {
     // get provider certification 
     const [userCertificate, setUserCertificate] = useState([]);
     const [isGettingUserCert, setIsGettingUserCert] = useState(true);
-    const getProviderCertificate = async ( docId , userId) => {
-
+    const getProviderCertificate = async (docId, userId) => {
         setIsGettingUserCert(true);
         try {
-
-            const res = await getUserWorkProof("verification", null , { userId: userId });
-            if (res.exists()) {
-                const userData = res.data();
-                console.log('user data for caetifications from context',  userData)
+            const res = await getSingleDoc("verification", docId || null, userId ? { userId: userId } : null);
+            if (res && (typeof res.exists === "function" ? res.exists() : Boolean(res))) {
+                const userData = typeof res.data === "function" ? res.data() : res;
+                console.log("user data for certifications from context", userData);
                 setUserCertificate(userData);
             } else {
                 console.log("No such document!");
                 setUserCertificate([]); // Reset state if no document found
             }
         } catch (error) {
-            console.error("Error fetching Provider:", error);
-            toast.error("Failed to fetch Provider.");
+            console.error("Error fetching Provider certificate:", error);
             setUserCertificate(null); // Reset state on error
         } finally {
             setIsGettingUserCert(false);
@@ -826,7 +880,7 @@ const GlobalContextProvider = ({ children }) => {
     const [totalProviders, setTotalProviders] = useState(0);
     const [isGettingCounts, setIsGettingCounts] = useState(false);
 
-    const fetchCounts = async () => {
+    const fetchCounts = useCallback(async () => {
         setIsGettingCounts(true);
         try {
             const [users, orders, providers] = await Promise.all([
@@ -843,7 +897,7 @@ const GlobalContextProvider = ({ children }) => {
         } finally {
             setIsGettingCounts(false);
         }
-    };
+    }, []);
 
     return (
         <GlobalContext.Provider value={{
@@ -870,6 +924,11 @@ const GlobalContextProvider = ({ children }) => {
             providers,
             isGettingProviders,
             getAllProviders,
+            // all verifications feed
+            allVerifications,
+            isGettingAllVerifications,
+            subscribeToAllVerificationsListener,
+            handleBatchUpdateVerification,
             // current proiverd
             currentProvider,
             isGettingCurrentProvider,

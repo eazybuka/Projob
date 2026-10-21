@@ -11,7 +11,14 @@ import axios from "axios";
 import * as nodemailer from "nodemailer";
 import {ImageAnnotatorClient} from "@google-cloud/vision";
 import {PLATFORM_ACCOUNTS, postJournal, providerPendingAccount, userWalletAccount} from "./payments/ledger/index.js";
-import {EntryBuilder, WalletLeg, historyRowId, moveMoney, toKobo} from "./payments/wallets.js";
+import {EntryBuilder, WalletLeg, escrowAccountFor, historyRowId, moveMoney, toKobo, vatOnRetainedKobo} from "./payments/wallets.js";
+import {
+  decidePayoutApproval,
+  ensureTransferRecipient,
+  loadPayoutPolicy,
+  setPayoutNotifier,
+  startTransfer,
+} from "./payments/payouts.js";
 import {recordEarningsHold} from "./payments/holds.js";
 import {
   PaymentFlaggedError,
@@ -28,6 +35,10 @@ import {newPaymentReference} from "./payments/paystack/client.js";
 export {paystackWebhook, processPaystackEvent, reconcilePendingPayments} from "./payments/webhook.js";
 // Moves provider earnings out of the 48-hour hold into their wallets.
 export {releaseProviderEarnings} from "./payments/holds.js";
+// Re-checks withdrawals whose Paystack transfer result hasn't arrived.
+export {reconcilePayouts} from "./payments/payouts.js";
+// Pays event organisers for ticket sales once their event has ended.
+export {settleEventPayouts} from "./payments/event-payouts.js";
 
 // Cap max instances across every function. 2nd-gen functions reserve CPU on Cloud
 // Run, and the region's "total allowable CPU" quota = sum of (maxInstances × cpu)
@@ -37,7 +48,14 @@ export {releaseProviderEarnings} from "./payments/holds.js";
 // doubling demand — and initializeConsultationPayment / notifyUserOnExpertAcceptance
 // / submitReview failed to update. 2 keeps total vCPU well under quota and is
 // still plenty here (each 2nd-gen instance serves ~80 concurrent requests).
-setGlobalOptions({maxInstances: 2});
+// The project's Cloud Run CPU quota in us-central1 is only 20 vCPU, counted
+// across every running instance (and every deploy's health-check instance).
+// With ~85 functions at the default 1 vCPU each, ~20 warm instances used it
+// all up and deploys failed with "Quota exceeded for total allowable CPU per
+// project per region". "gcf_gen1" gives each instance a fraction of a vCPU
+// (~0.17 at 256 MB), as 1st-gen functions had, with one request per instance;
+// 10 instances per function keeps throughput up within the same quota.
+setGlobalOptions({cpu: "gcf_gen1", maxInstances: 10});
 
 admin.initializeApp();
 
@@ -538,20 +556,6 @@ function computeServicePricing(requestData: any): {
     providerServiceEarnings,
     providerTotalPayout,
   };
-}
-
-/**
- * Where an order's held money sits on the ledger. Orders paid since the ledger
- * existed (card since the webhook, wallet since Phase 3) carry the journal id
- * of their payment and settle out of escrow. Older orders were never put into
- * ledger escrow, so they settle against the opening balance instead.
- * @param {any} order The order (or product order) document data.
- * @return {string} The account to draw the order's money from.
- */
-function escrowAccountFor(order: any): string {
-  return order?.ledgerJournalId ?
-    PLATFORM_ACCOUNTS.escrow.accountId :
-    PLATFORM_ACCOUNTS.openingBalanceEquity.accountId;
 }
 
 // Course sales: the provider keeps 95%, the platform 5% (as before), with the
@@ -2679,9 +2683,15 @@ async function resolveServiceOrderCancellation(
     const totalKobo = toKobo(totalAmount);
     const refundKobo = toKobo(clientRefund);
     const payoutKobo = orderData.providerId ? toKobo(providerPayout) : 0;
+    // VAT the customer paid stays owed on the part of the payment that wasn't refunded.
+    const vatKobo = vatOnRetainedKobo(
+      toKobo(Number(orderData.pricing?.vatAmount) || Number(orderData.vat) || 0),
+      totalKobo, refundKobo, totalKobo - refundKobo - payoutKobo
+    );
     const builder = new EntryBuilder()
       .debit(escrowAccountFor(fresh), totalKobo)
-      .credit(PLATFORM_ACCOUNTS.commissionRevenue.accountId, totalKobo - refundKobo - payoutKobo);
+      .credit(PLATFORM_ACCOUNTS.vatPayable.accountId, vatKobo)
+      .credit(PLATFORM_ACCOUNTS.commissionRevenue.accountId, totalKobo - refundKobo - payoutKobo - vatKobo);
     if (refundKobo > 0) builder.credit(userWalletAccount(orderData.userId), refundKobo);
     if (payoutKobo > 0) builder.credit(providerPendingAccount(orderData.providerId), payoutKobo);
 
@@ -3174,13 +3184,13 @@ async function processConsultationAutoResolution(
       return;
     }
 
-    // Escrow → client refund + expert payout (held 48h) + VAT on a delivered
-    // session + commission (the rest).
+    // Escrow → client refund + expert payout (held 48h) + VAT on the part not
+    // refunded + commission (the rest).
     const totalKobo = toKobo(orderData.totalAmount);
     const refundKobo = toKobo(options.clientRefund);
     const payoutKobo = providerId ? toKobo(options.providerPayout) : 0;
     const remainderKobo = totalKobo - refundKobo - payoutKobo;
-    const vatKobo = payoutKobo > 0 ? Math.min(toKobo(orderData.vat), Math.max(0, remainderKobo)) : 0;
+    const vatKobo = vatOnRetainedKobo(toKobo(orderData.vat), totalKobo, refundKobo, remainderKobo);
     const builder = new EntryBuilder()
       .debit(escrowAccountFor(freshOrder), totalKobo)
       .credit(PLATFORM_ACCOUNTS.vatPayable.accountId, vatKobo)
@@ -4823,10 +4833,56 @@ export const submitCourseExam = onCall(
       const examConfig = courseData.examConfig || {};
       const questions = examConfig.questions || [];
 
+      const enrollmentId = `${userId}_${courseId}`;
+      const enrollmentRef = firestore.collection("courseEnrollments").doc(enrollmentId);
+      const enrollmentSnap = await enrollmentRef.get();
+      if (!enrollmentSnap.exists) {
+        throw new HttpsError("not-found", "Enrollment record not found for this course. Please ensure you are enrolled.");
+      }
+
+      const enrollmentData = enrollmentSnap.data()!;
+      if (enrollmentData.paymentStatus !== "paid") {
+        throw new HttpsError("permission-denied", "Active paid enrollment is required to take and submit this exam.");
+      }
+
+      // Check 1: Enforce scheduled exam date if required
+      const scheduleType = examConfig.scheduleType || "anytime";
+      if (scheduleType !== "anytime") {
+        const todayStr = new Date().toISOString().split("T")[0];
+        const schedule = enrollmentData.examSchedule;
+        if (schedule?.status !== "scheduled" || schedule.scheduledDate !== todayStr) {
+          throw new HttpsError("failed-precondition", "This exam can only be taken on your scheduled exam date. Please schedule your date from the course dashboard.");
+        }
+      }
+
+      const attempts = enrollmentData.examAttempts || [];
+      const baseMaxAttempts = examConfig.maxAttempts || 3;
+      const additionalAttempts = Number(enrollmentData.additionalMaxAttempts || 0);
+      const maxAttempts = baseMaxAttempts + additionalAttempts;
+
+      // Check 2: Check max attempts
+      if (attempts.length >= maxAttempts) {
+        throw new HttpsError("failed-precondition", `You have reached the maximum allowed attempts (${maxAttempts}) for this exam.`);
+      }
+
+      // Check 3: Enforce cooldown hours between attempts
+      const cooldownHours = Number(examConfig.cooldownHours || 0);
+      if (cooldownHours > 0 && attempts.length > 0) {
+        const lastAttempt = attempts[attempts.length - 1];
+        const lastSubmittedAt = lastAttempt.submittedAt?.toDate ?
+          lastAttempt.submittedAt.toDate() :
+          (lastAttempt.submittedAt ? new Date(lastAttempt.submittedAt) : null);
+        if (lastSubmittedAt) {
+          const hoursElapsed = (Date.now() - lastSubmittedAt.getTime()) / (1000 * 60 * 60);
+          if (hoursElapsed < cooldownHours && !lastAttempt.passed) {
+            const hoursRemaining = Math.max(1, Math.ceil(cooldownHours - hoursElapsed));
+            throw new HttpsError("failed-precondition", `Cooldown in effect. Please wait ${hoursRemaining} hour(s) before attempting again.`);
+          }
+        }
+      }
+
       // The answer key lives in the provider/admin-only courseAnswerKeys
-      // collection, not on the public course doc, so a client can never read
-      // it off the courses collection. Look it up here (Admin SDK, bypasses
-      // rules) to grade objective questions.
+      // collection, not on the public course doc. Look it up securely here.
       const answerKeyDoc = await firestore.collection("courseAnswerKeys").doc(courseId).get();
       const answerKeyMap: Record<string, number> = {};
       (answerKeyDoc.data()?.questions || []).forEach((entry: any) => {
@@ -4853,34 +4909,14 @@ export const submitCourseExam = onCall(
       const passingThreshold = examConfig.passingScorePercentage || 70;
       const objectiveScorePercentage = totalPoints > 0 ? Math.round((earnedPoints / totalPoints) * 100) : 0;
       const passed = !hasSubjectiveQuestions && objectiveScorePercentage >= passingThreshold;
-
-      const enrollmentId = `${userId}_${courseId}`;
-      const enrollmentRef = firestore.collection("courseEnrollments").doc(enrollmentId);
-      const enrollmentSnap = await enrollmentRef.get();
-      if (!enrollmentSnap.exists) {
-        throw new HttpsError("not-found", "Enrollment record not found for this course. Please ensure you are enrolled.");
-      }
-
-      const enrollmentData = enrollmentSnap.data()!;
-      if (enrollmentData.paymentStatus !== "paid") {
-        throw new HttpsError("permission-denied", "Active paid enrollment is required to take and submit this exam.");
-      }
-
-      const attempts = enrollmentData.examAttempts || [];
-      const baseMaxAttempts = examConfig.maxAttempts || 3;
-      const additionalAttempts = Number(enrollmentData.additionalMaxAttempts || 0);
-      const maxAttempts = baseMaxAttempts + additionalAttempts;
-      if (attempts.length >= maxAttempts) {
-        throw new HttpsError("failed-precondition", `You have reached the maximum allowed attempts (${maxAttempts}) for this exam.`);
-      }
-
       const attemptNumber = attempts.length + 1;
 
       let certificateId = enrollmentData.certificateId || null;
+      const certificationEnabled = courseData.certificationEnabled !== false;
 
-      // If passed and no prior certificate, mint certificate
-      if (passed && !certificateId) {
-        const certRandom = Math.floor(1000 + Math.random() * 9000);
+      // If fully objective, passed, certification enabled, and no prior certificate, issue certificate
+      if (passed && certificationEnabled && !certificateId) {
+        const certRandom = `${Date.now().toString(36).toUpperCase()}-${Math.floor(1000 + Math.random() * 9000)}`;
         certificateId = `EB-CERT-${new Date().getFullYear()}-${certRandom}`;
         const certRef = firestore.collection("certificates").doc(certificateId);
 
@@ -4900,7 +4936,7 @@ export const submitCourseExam = onCall(
           isValid: true,
           createdAt: admin.firestore.FieldValue.serverTimestamp(),
         });
-      } else if (certificateId && objectiveScorePercentage > (enrollmentData.finalGradePercentage || 0)) {
+      } else if (passed && certificateId && objectiveScorePercentage > (enrollmentData.finalGradePercentage || 0)) {
         // If student retook and achieved a higher score, update their verified certificate
         try {
           await firestore.collection("certificates").doc(certificateId).update({
@@ -4912,7 +4948,6 @@ export const submitCourseExam = onCall(
         }
       }
 
-      // Important: FieldValue.serverTimestamp() cannot be used inside an array in Firestore
       const now = new Date();
       const newAttempt = {
         attemptNumber,
@@ -4920,28 +4955,30 @@ export const submitCourseExam = onCall(
         submittedAt: now,
         answers,
         objectiveScore: objectiveScorePercentage,
-        totalScorePercentage: objectiveScorePercentage,
+        totalScorePercentage: hasSubjectiveQuestions ? objectiveScorePercentage : objectiveScorePercentage,
         passed,
         gradedBy: hasSubjectiveQuestions ? "pending_instructor" : "auto",
         status: hasSubjectiveQuestions ? "needs_review" : "graded",
         gradedAt: now,
       };
 
-      const bestScore = Math.max(objectiveScorePercentage, Number(enrollmentData.finalGradePercentage) || 0);
-      const overallPassed = Boolean(enrollmentData.passed || passed);
-
       const updatePayload: Record<string, any> = {
         "examSchedule.status": hasSubjectiveQuestions ? "submitted" : "graded",
         "examAttempts": admin.firestore.FieldValue.arrayUnion(newAttempt),
-        "finalGradePercentage": bestScore,
-        "passed": overallPassed,
+        "passed": hasSubjectiveQuestions ? Boolean(enrollmentData.passed) : Boolean(enrollmentData.passed || passed),
         "updatedAt": admin.firestore.FieldValue.serverTimestamp(),
       };
+
+      // Only set finalGradePercentage if completely auto-graded or existing grade was already established
+      if (!hasSubjectiveQuestions) {
+        const bestScore = Math.max(objectiveScorePercentage, Number(enrollmentData.finalGradePercentage) || 0);
+        updatePayload["finalGradePercentage"] = bestScore;
+      }
 
       if (certificateId) {
         updatePayload.certificateId = certificateId;
       }
-      if (overallPassed && !enrollmentData.certificateIssuedAt) {
+      if (passed && !enrollmentData.certificateIssuedAt) {
         updatePayload.certificateIssuedAt = admin.firestore.FieldValue.serverTimestamp();
       }
 
@@ -5014,14 +5051,21 @@ export const gradeStudentCourseExam = onCall(
         throw new HttpsError("permission-denied", "Unauthorized to grade this exam");
       }
 
+      // Check: Candidate must have actually submitted an attempt before grading
+      const attempts = enrollmentData.examAttempts || [];
+      if (!attempts || attempts.length === 0) {
+        throw new HttpsError("failed-precondition", "Cannot grade exam: candidate has not submitted any exam attempts yet.");
+      }
+
       const courseDoc = await firestore.collection("courses").doc(enrollmentData.courseId).get();
       const courseData = courseDoc.data() || {};
       const passingScore = courseData.examConfig?.passingScorePercentage || 70;
-      const passed = finalScorePercentage >= passingScore;
+      const passed = Number(finalScorePercentage) >= passingScore;
+      const certificationEnabled = courseData.certificationEnabled !== false;
 
       let certificateId = enrollmentData.certificateId;
-      if (passed && !certificateId) {
-        const certRandom = Math.floor(1000 + Math.random() * 9000);
+      if (passed && certificationEnabled && !certificateId) {
+        const certRandom = `${Date.now().toString(36).toUpperCase()}-${Math.floor(1000 + Math.random() * 9000)}`;
         certificateId = `EB-CERT-${new Date().getFullYear()}-${certRandom}`;
         await firestore.collection("certificates").doc(certificateId).set({
           id: certificateId,
@@ -5041,10 +5085,24 @@ export const gradeStudentCourseExam = onCall(
         });
       }
 
-      // Record every grading action (including re-grades) so no score is ever
-      // silently overwritten without a trace of who changed it and what the
-      // prior value was. FieldValue.serverTimestamp() can't be used inside an
-      // array element, so a plain Date is used here (matches submitCourseExam).
+      // Update the latest attempt record so examAttempts history reflects the final grade
+      const updatedAttempts = [...attempts];
+      const lastAttemptIdx = updatedAttempts.length - 1;
+      if (lastAttemptIdx >= 0) {
+        const prevObjective = updatedAttempts[lastAttemptIdx].objectiveScore || 0;
+        updatedAttempts[lastAttemptIdx] = {
+          ...updatedAttempts[lastAttemptIdx],
+          totalScorePercentage: finalScorePercentage,
+          subjectiveScore: Math.max(0, finalScorePercentage - prevObjective),
+          passed,
+          gradedBy: providerId,
+          status: "graded",
+          instructorFeedback: feedback || "",
+          gradedAt: new Date(),
+        };
+      }
+
+      // Record every grading action in gradeHistory for complete audit trail
       const gradeHistoryEntry: Record<string, any> = {
         finalScorePercentage,
         passed,
@@ -5062,13 +5120,14 @@ export const gradeStudentCourseExam = onCall(
         "finalGradePercentage": finalScorePercentage,
         passed,
         "instructorFeedback": feedback || "",
+        "examAttempts": updatedAttempts,
         "gradeHistory": admin.firestore.FieldValue.arrayUnion(gradeHistoryEntry),
         "updatedAt": admin.firestore.FieldValue.serverTimestamp(),
       };
       if (certificateId) {
         updatePayload.certificateId = certificateId;
       }
-      if (passed) {
+      if (passed && !enrollmentData.certificateIssuedAt) {
         updatePayload.certificateIssuedAt = admin.firestore.FieldValue.serverTimestamp();
       }
 
@@ -5638,7 +5697,25 @@ export const checkInVideoAnswer = onCall(
 
     try {
       const answerKeyDoc = await firestore.collection("courseAnswerKeys").doc(courseId).get();
-      const inVideoQuestions = answerKeyDoc.data()?.inVideoQuestions || [];
+      let inVideoQuestions = [
+        ...(answerKeyDoc.data()?.inVideoQuestions || []),
+        ...(answerKeyDoc.data()?.moduleQuizQuestions || [])
+      ];
+
+      // Fallback to reading the course document if courseAnswerKeys is missing
+      if (inVideoQuestions.length === 0) {
+        const courseDoc = await firestore.collection("courses").doc(courseId).get();
+        if (courseDoc.exists) {
+          const cData = courseDoc.data() || {};
+          (cData.modules || []).forEach((m: any) => {
+            (m.quizQuestions || []).forEach((q: any) => inVideoQuestions.push(q));
+            (m.lessons || []).forEach((l: any) => {
+              (l.inVideoQuestions || []).forEach((q: any) => inVideoQuestions.push(q));
+            });
+          });
+        }
+      }
+
       const entry = inVideoQuestions.find((q: any) => q.id === questionId);
       if (!entry) throw new HttpsError("not-found", "Checkpoint question not found");
 
@@ -5648,6 +5725,86 @@ export const checkInVideoAnswer = onCall(
       logger.error("❌ checkInVideoAnswer error:", error);
       if (error instanceof HttpsError) throw error;
       throw new HttpsError("internal", error.message || "Failed to check answer");
+    }
+  }
+);
+
+/**
+ * Check student's answers to an End-of-Module Quiz all at once, safely
+ * against courseAnswerKeys collection. Returns results map, score percentage,
+ * and reveals correctOptionIndex for each question so the student can see
+ * the complete answer key after their submission.
+ */
+export const checkModuleQuizAnswers = onCall(
+  {region: "us-central1", cors: true},
+  async (request) => {
+    if (!request.auth) throw new HttpsError("unauthenticated", "User must be authenticated");
+
+    const {courseId, answers} = request.data || {}; // answers: Record<string, number>
+    if (!courseId || !answers || typeof answers !== "object") {
+      throw new HttpsError("invalid-argument", "courseId and answers map are required");
+    }
+
+    try {
+      const answerKeyDoc = await firestore.collection("courseAnswerKeys").doc(courseId).get();
+      const keyData = answerKeyDoc.data() || {};
+      let allEntries = [
+        ...(keyData.moduleQuizQuestions || []),
+        ...(keyData.inVideoQuestions || []),
+        ...(keyData.questions || []),
+      ];
+
+      // Fallback to reading course document if courseAnswerKeys doesn't exist
+      if (allEntries.length === 0) {
+        const courseDoc = await firestore.collection("courses").doc(courseId).get();
+        if (courseDoc.exists) {
+          const cData = courseDoc.data() || {};
+          (cData.modules || []).forEach((m: any) => {
+            (m.quizQuestions || []).forEach((q: any) => allEntries.push(q));
+            (m.lessons || []).forEach((l: any) => {
+              (l.inVideoQuestions || []).forEach((q: any) => allEntries.push(q));
+            });
+          });
+          (cData.examConfig?.questions || []).forEach((q: any) => allEntries.push(q));
+        }
+      }
+
+      const answerMap: Record<string, number> = {};
+      allEntries.forEach((entry: any) => {
+        if (entry && entry.id !== undefined && entry.correctOptionIndex !== undefined) {
+          answerMap[entry.id] = Number(entry.correctOptionIndex);
+        }
+      });
+
+      const results: Record<string, { isCorrect: boolean; correctOptionIndex: number }> = {};
+      let correctCount = 0;
+      const questionIds = Object.keys(answers);
+      const totalCount = questionIds.length;
+
+      questionIds.forEach((qId) => {
+        const studentPick = Number(answers[qId]);
+        const correctIndex = answerMap[qId];
+        const isCorrect = correctIndex !== undefined && studentPick === correctIndex;
+        if (isCorrect) correctCount += 1;
+        results[qId] = {
+          isCorrect,
+          correctOptionIndex: correctIndex ?? -1,
+        };
+      });
+
+      const scorePercentage = totalCount > 0 ? Math.round((correctCount / totalCount) * 100) : 0;
+      return {
+        success: true,
+        results,
+        scorePercentage,
+        totalCount,
+        correctCount,
+        passed: scorePercentage >= 70,
+      };
+    } catch (error: any) {
+      logger.error("❌ checkModuleQuizAnswers error:", error);
+      if (error instanceof HttpsError) throw error;
+      throw new HttpsError("internal", error.message || "Failed to check module answers");
     }
   }
 );
@@ -10466,6 +10623,35 @@ export const requestWithdrawal = onCall(
       accountName: resolvedAccountName,
     };
 
+    // Register the account with Paystack once, then decide whether this payout
+    // can go out automatically (see payments/payouts.ts for the policy).
+    let recipient: {recipientCode: string; firstSeenAt: number};
+    try {
+      recipient = await ensureTransferRecipient(firestore, userId, verifiedBankDetails);
+    } catch (err: any) {
+      logger.error("❌ requestWithdrawal recipient error:", err.response?.data || err.message);
+      throw new HttpsError("unavailable", "Could not register this bank account for payouts. Please try again.");
+    }
+    const policy = await loadPayoutPolicy(firestore);
+    // Africa/Lagos is UTC+1 all year.
+    const lagosDayStartMs = Math.floor((Date.now() + 3600_000) / 86400_000) * 86400_000 - 3600_000;
+    const [todays, paidBefore] = await Promise.all([
+      firestore.collection("withdrawals").where("userId", "==", userId)
+        .where("createdAt", ">=", admin.firestore.Timestamp.fromMillis(lagosDayStartMs)).get(),
+      firestore.collection("withdrawals").where("userId", "==", userId).where("status", "==", "completed").limit(1).get(),
+    ]);
+    const requestedTodayNaira = todays.docs
+      .filter((d) => !["rejected", "failed", "reversed"].includes(d.data().status))
+      .reduce((sum, d) => sum + (Number(d.data().amount) || 0), 0);
+    const decision = decidePayoutApproval(policy, {
+      amountNaira: parsedAmount,
+      recipientFirstSeenAt: recipient.firstSeenAt,
+      hasPaidWithdrawal: !paidBefore.empty,
+      requestedTodayNaira,
+      nowMs: Date.now(),
+    });
+    if (!decision.allowed) throw new HttpsError("resource-exhausted", decision.reason);
+
     const withdrawalId = `wth_${Date.now()}_${crypto.randomBytes(3).toString("hex")}`;
     const walletRef = firestore.collection("wallets").doc(userId);
     const topWithdrawalRef = firestore.collection("withdrawals").doc(withdrawalId);
@@ -10512,7 +10698,11 @@ export const requestWithdrawal = onCall(
           userEmail,
           amount: parsedAmount,
           bankDetails: verifiedBankDetails,
-          status: "pending",
+          // Auto-approved payouts go straight to Paystack; the rest wait for an admin.
+          status: decision.auto ? "approved" : "pending",
+          approvalReason: decision.reason,
+          autoApproved: decision.auto,
+          recipientCode: recipient.recipientCode,
           reference: withdrawalId,
           ledgerJournalId: journalId,
           historyRowId: historyRowId(journalId, userId),
@@ -10525,14 +10715,18 @@ export const requestWithdrawal = onCall(
       });
 
 
-      logger.log(`🏧 Withdrawal requested: ${withdrawalId} for ₦${parsedAmount} by ${userId}`);
+      logger.log(`🏧 Withdrawal requested: ${withdrawalId} for ₦${parsedAmount} by ${userId} (${decision.reason})`);
+      const status = decision.auto ? await startTransfer(firestore, withdrawalId) : "pending";
 
       return {
         success: true,
         withdrawalId,
         amount: parsedAmount,
         remainingBalance,
-        message: "Withdrawal request submitted successfully and is pending admin payout.",
+        status,
+        message: decision.auto ?
+          "Your withdrawal is on its way to your bank account." :
+          `Withdrawal request submitted and waiting for approval: ${decision.reason}.`,
       };
     } catch (error: any) {
       logger.error("❌ requestWithdrawal error:", error);
@@ -10541,20 +10735,91 @@ export const requestWithdrawal = onCall(
   }
 );
 
+setPayoutNotifier(async (uid, outcome, amount, withdrawalId) => {
+  const messages = {
+    paid: {title: "🏦 Withdrawal Paid", body: `₦${amount.toLocaleString("en-NG")} has been sent to your bank account.`},
+    failed: {title: "⚠️ Withdrawal Failed", body: `Your ₦${amount.toLocaleString("en-NG")} withdrawal could not be completed and is back in your wallet.`},
+    reversed: {title: "⚠️ Withdrawal Returned", body: `Your bank returned ₦${amount.toLocaleString("en-NG")}; it is back in your wallet.`},
+  };
+  await sendInAppNotificationAndPush(uid, {
+    ...messages[outcome],
+    category: "wallet",
+    type: `withdrawal_${outcome}`,
+    link: "/wallet",
+    data: {withdrawalId, amount: String(amount), type: `withdrawal_${outcome}`, click_action: "OPEN_WALLET"},
+  });
+});
+
 /**
  * Admin action to approve a pending withdrawal request.
  */
 export const approveWithdrawal = onCall(
-  {region: "us-central1", cors: true},
+  {region: "us-central1", secrets: ["PAYSTACK_SECRET_KEY"], cors: true},
   async (request) => {
     const isAdmin = await verifyAdminAuth(request);
     if (!isAdmin) throw new HttpsError("permission-denied", "Unauthorized: Admin privileges required");
 
-    const {withdrawalId, adminNotes} = request.data || {};
+    const {withdrawalId, adminNotes, manual} = request.data || {};
     if (!withdrawalId) throw new HttpsError("invalid-argument", "withdrawalId is required");
 
     const withdrawalRef = firestore.collection("withdrawals").doc(withdrawalId);
 
+    if (manual !== true) {
+      // Normal path: approve, then send it with Paystack Transfers. The money is
+      // only marked paid when Paystack confirms the transfer (webhook/reconciler).
+      try {
+        const existing = (await withdrawalRef.get()).data();
+        if (!existing) throw new Error("Withdrawal request not found");
+        if (!["pending", "transfer_error"].includes(existing.status)) {
+          throw new Error(`Cannot approve withdrawal in status '${existing.status}'.`);
+        }
+        // Resolve the recipient against the current Paystack account: withdrawals
+        // requested before payouts, or before a Paystack account/mode switch, need one.
+        let recipientCode = existing.recipientCode as string | undefined;
+        const bank = existing.bankDetails || {};
+        if (bank.accountNumber && bank.bankCode) {
+          recipientCode = (await ensureTransferRecipient(firestore, existing.userId, {
+            accountName: String(bank.accountName || existing.userName || ""),
+            accountNumber: String(bank.accountNumber),
+            bankCode: String(bank.bankCode),
+            bankName: String(bank.bankName || ""),
+          })).recipientCode;
+        }
+        if (!recipientCode) throw new Error("This withdrawal has no bank account on file");
+
+        await firestore.runTransaction(async (t) => {
+          const w = (await t.get(withdrawalRef)).data();
+          if (!w || !["pending", "transfer_error"].includes(w.status)) {
+            throw new Error(`Cannot approve withdrawal in status '${w?.status}'.`);
+          }
+          const updates = {
+            status: w.status === "pending" ? "approved" : w.status,
+            recipientCode,
+            adminNotes: adminNotes || "",
+            approvedBy: request.auth?.uid,
+            approvedAt: admin.firestore.FieldValue.serverTimestamp(),
+            updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+          };
+          t.update(withdrawalRef, updates);
+          t.set(firestore.collection("wallets").doc(w.userId).collection("withdrawal").doc(withdrawalId), updates, {merge: true});
+        });
+
+        const status = await startTransfer(firestore, withdrawalId);
+        logger.log(`✅ Withdrawal ${withdrawalId} approved by admin; transfer ${status}`);
+        const messages: Record<string, string> = {
+          processing: "Approved. The transfer is on its way to the provider's bank.",
+          completed: "Approved and paid.",
+          transfer_error: "Approved, but Paystack did not accept the transfer. Check the error and retry.",
+          awaiting_otp: "Approved, but Paystack wants an OTP. Turn off transfer OTP in the Paystack dashboard, then retry.",
+        };
+        return {success: status !== "transfer_error", status, message: messages[status] || `Transfer status: ${status}`};
+      } catch (error: any) {
+        logger.error("❌ approveWithdrawal error:", error);
+        throw new HttpsError("invalid-argument", error.message || "Failed to approve withdrawal");
+      }
+    }
+
+    // manual: true — an admin paid this outside Paystack and records it here.
     try {
       await firestore.runTransaction(async (t) => {
         const wSnap = await t.get(withdrawalRef);

@@ -224,3 +224,33 @@ export async function moveMoney(db: Firestore, t: Transaction, movement: MoneyMo
 
   return {journalId: journal.journalId, alreadyPosted: false, balances};
 }
+
+/**
+ * Where an order's held money sits on the ledger. Orders paid since the ledger
+ * existed (card since the webhook, wallet since Phase 3) carry the journal id
+ * of their payment and settle out of escrow. Older orders were never put into
+ * ledger escrow, so they settle against the opening balance instead.
+ * @param {Object} order The order (or product/ticket order) document data.
+ * @return {string} The account to draw the order's money from.
+ */
+export function escrowAccountFor(order: {ledgerJournalId?: unknown} | null | undefined): string {
+  return order?.ledgerJournalId ?
+    PLATFORM_ACCOUNTS.escrow.accountId :
+    PLATFORM_ACCOUNTS.openingBalanceEquity.accountId;
+}
+
+/**
+ * VAT still owed when part of a payment is refunded: the VAT the customer paid
+ * stays owed on the share of the payment that was not refunded, and comes out
+ * of what the platform keeps.
+ * @param {number} vatKobo VAT the customer paid on the whole order.
+ * @param {number} totalKobo The whole order.
+ * @param {number} refundKobo The part refunded to the customer.
+ * @param {number} platformShareKobo What the platform keeps (VAT included).
+ * @return {number} VAT payable, in kobo.
+ */
+export function vatOnRetainedKobo(vatKobo: number, totalKobo: number, refundKobo: number, platformShareKobo: number): number {
+  if (totalKobo <= 0 || vatKobo <= 0) return 0;
+  const owed = Math.round((vatKobo * (totalKobo - refundKobo)) / totalKobo);
+  return Math.max(0, Math.min(owed, platformShareKobo));
+}

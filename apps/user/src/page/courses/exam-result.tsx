@@ -89,19 +89,39 @@ function ExamResultPage() {
 
                     {/* Score Card Display */}
                     <div className="p-6 bg-slate-900 text-white rounded-2xl flex items-center justify-around">
-                        <div>
-                            <p className="text-xs text-slate-400 font-medium">Your Score</p>
-                            <p className={`text-3xl font-extrabold mt-1 ${passed ? "text-emerald-400" : "text-rose-400"}`}>
-                                {score}%
-                            </p>
-                        </div>
-                        <div className="h-10 w-px bg-slate-700" />
-                        <div>
-                            <p className="text-xs text-slate-400 font-medium">Passing Threshold</p>
-                            <p className="text-3xl font-extrabold text-white mt-1">
-                                {passingScore}%
-                            </p>
-                        </div>
+                        {hasSubjective ? (
+                            <>
+                                <div>
+                                    <p className="text-xs text-slate-400 font-medium">Objective Section Score</p>
+                                    <p className="text-2xl sm:text-3xl font-extrabold mt-1 text-amber-400">
+                                        {score}%
+                                    </p>
+                                </div>
+                                <div className="h-10 w-px bg-slate-700" />
+                                <div>
+                                    <p className="text-xs text-slate-400 font-medium">Evaluation Status</p>
+                                    <p className="text-sm sm:text-base font-extrabold text-blue-300 mt-2">
+                                        Instructor Marking
+                                    </p>
+                                </div>
+                            </>
+                        ) : (
+                            <>
+                                <div>
+                                    <p className="text-xs text-slate-400 font-medium">Your Score</p>
+                                    <p className={`text-3xl font-extrabold mt-1 ${passed ? "text-emerald-400" : "text-rose-400"}`}>
+                                        {score}%
+                                    </p>
+                                </div>
+                                <div className="h-10 w-px bg-slate-700" />
+                                <div>
+                                    <p className="text-xs text-slate-400 font-medium">Passing Threshold</p>
+                                    <p className="text-3xl font-extrabold text-white mt-1">
+                                        {passingScore}%
+                                    </p>
+                                </div>
+                            </>
+                        )}
                     </div>
 
                     {/* CTAs */}

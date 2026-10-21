@@ -88,18 +88,47 @@ function CourseExamPage() {
 
             // Check if already passed or max attempts exceeded
             const attempts = enrollData.examAttempts || [];
-            const maxAttempts = courseData?.examConfig?.maxAttempts || 3;
-            if (attempts.length >= maxAttempts && !enrollData.passed) {
-                toast.error(`You have reached the maximum allowed attempts (${maxAttempts}) for this exam.`);
-                navigate(`/courses/${courseId}`);
+            const baseMaxAttempts = courseData?.examConfig?.maxAttempts || 3;
+            const additionalAttempts = Number(enrollData.additionalMaxAttempts || 0);
+            const maxAttempts = baseMaxAttempts + additionalAttempts;
+
+            if (enrollData.passed) {
+                toast.success("You have already passed this certification exam! View your certificate.");
+                navigate(
+                    enrollData.certificateId
+                        ? `/verify-certificate/${enrollData.certificateId}`
+                        : `/courses/${courseId}/certificate`
+                );
                 return;
+            }
+
+            if (attempts.length >= maxAttempts) {
+                toast.error(`You have reached the maximum allowed attempts (${maxAttempts}) for this exam.`);
+                navigate(`/courses/${courseId}/learn`);
+                return;
+            }
+
+            // Check cooldown period between failed attempts
+            const cooldownHours = Number(courseData?.examConfig?.cooldownHours || 0);
+            if (cooldownHours > 0 && attempts.length > 0) {
+                const lastAttempt = attempts[attempts.length - 1];
+                const lastSubmittedAt = lastAttempt.submittedAt?.toDate
+                    ? lastAttempt.submittedAt.toDate()
+                    : lastAttempt.submittedAt ? new Date(lastAttempt.submittedAt) : null;
+                if (lastSubmittedAt) {
+                    const hoursElapsed = (Date.now() - lastSubmittedAt.getTime()) / (1000 * 60 * 60);
+                    if (hoursElapsed < cooldownHours && !lastAttempt.passed) {
+                        const hoursRemaining = Math.max(1, Math.ceil(cooldownHours - hoursElapsed));
+                        toast.error(`Cooldown in effect. Please wait ${hoursRemaining} hour(s) before attempting again.`);
+                        navigate(`/courses/${courseId}/learn`);
+                        return;
+                    }
+                }
             }
 
             // Enforce the instructor's exam schedule: for "specific_days" /
             // "date_range" courses, the exam can only be entered on the day the
-            // student scheduled it (this is what actually gates access — the
-            // course-player UI only hides/shows buttons, so this URL is the real
-            // enforcement point against direct navigation).
+            // student scheduled it.
             const scheduleType = courseData?.examConfig?.scheduleType || "anytime";
             if (scheduleType !== "anytime") {
                 const todayStr = new Date().toISOString().split("T")[0];

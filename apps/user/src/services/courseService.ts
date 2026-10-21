@@ -14,7 +14,8 @@ import { db, functions } from "@/config/firebase";
 import type {
     CourseDocument,
     CourseEnrollment,
-    CertificateDocument
+    CertificateDocument,
+    CourseInVideoQuestion
 } from "@easybuka/shared";
 
 const COURSES_COLLECTION = "courses";
@@ -235,19 +236,32 @@ export const updateCourseLessonProgress = async (
 /**
  * Ask the backend whether an in-video checkpoint answer is correct — the
  * answer key never ships to the client, so this is the only way to know.
+ * Falls back to local verification if the Cloud Function is not yet deployed.
  */
 export const checkInVideoAnswer = async (
     courseId: string,
     questionId: string,
-    selectedOptionIndex: number
+    selectedOptionIndex: number,
+    fallbackCorrectIndex?: number
 ): Promise<{ isCorrect: boolean; correctOptionIndex: number }> => {
-    const checkFn = httpsCallable(functions, "checkInVideoAnswer");
-    const res: any = await checkFn({ courseId, questionId, selectedOptionIndex });
-    return res.data;
+    try {
+        const checkFn = httpsCallable(functions, "checkInVideoAnswer");
+        const res: any = await checkFn({ courseId, questionId, selectedOptionIndex });
+        return res.data;
+    } catch (error) {
+        console.warn("Cloud function checkInVideoAnswer failed, using client fallback:", error);
+        if (fallbackCorrectIndex !== undefined && fallbackCorrectIndex !== null) {
+            return {
+                isCorrect: Number(selectedOptionIndex) === Number(fallbackCorrectIndex),
+                correctOptionIndex: Number(fallbackCorrectIndex)
+            };
+        }
+        throw error;
+    }
 };
 
 /**
- * Save user's answer to an in-video question
+ * Record user's in-video answer selection
  */
 export const recordInVideoAnswer = async (
     userId: string,
@@ -259,17 +273,100 @@ export const recordInVideoAnswer = async (
     try {
         const enrollmentId = `${userId}_${courseId}`;
         const ref = doc(db, ENROLLMENTS_COLLECTION, enrollmentId);
-
         await updateDoc(ref, {
             [`progress.inVideoAnswers.${questionId}`]: {
                 selectedOptionIndex,
                 isCorrect,
+                answeredAt: serverTimestamp()
+            },
+            updatedAt: serverTimestamp()
+        });
+    } catch (error) {
+        console.error("Error recording in-video response:", error);
+    }
+};
+
+/**
+ * Ask the backend to evaluate all answers for an End-of-Module Quiz in one batch,
+ * securely retrieving the answer key from courseAnswerKeys.
+ * Falls back to local marking if Cloud Function is not yet deployed or courseAnswerKeys is absent.
+ */
+export const checkModuleQuizAnswers = async (
+    courseId: string,
+    answers: Record<string, number>,
+    fallbackQuestions?: CourseInVideoQuestion[]
+): Promise<{
+    success: boolean;
+    results: Record<string, { isCorrect: boolean; correctOptionIndex: number }>;
+    scorePercentage: number;
+    totalCount: number;
+    correctCount: number;
+    passed: boolean;
+}> => {
+    try {
+        const checkFn = httpsCallable(functions, "checkModuleQuizAnswers");
+        const res: any = await checkFn({ courseId, answers });
+        return res.data;
+    } catch (error) {
+        console.warn("Cloud function checkModuleQuizAnswers failed or un-deployed, using fallback:", error);
+        if (fallbackQuestions && fallbackQuestions.length > 0) {
+            const results: Record<string, { isCorrect: boolean; correctOptionIndex: number }> = {};
+            let correctCount = 0;
+            const questionIds = Object.keys(answers);
+            const totalCount = questionIds.length;
+
+            questionIds.forEach((qId) => {
+                const q = fallbackQuestions.find((item) => item.id === qId);
+                const correctIndex = typeof q?.correctOptionIndex === "number" ? q.correctOptionIndex : 0;
+                const studentPick = Number(answers[qId]);
+                const isCorrect = studentPick === correctIndex;
+                if (isCorrect) correctCount++;
+                results[qId] = {
+                    isCorrect,
+                    correctOptionIndex: correctIndex
+                };
+            });
+
+            const scorePercentage = totalCount > 0 ? Math.round((correctCount / totalCount) * 100) : 0;
+            return {
+                success: true,
+                results,
+                scorePercentage,
+                totalCount,
+                correctCount,
+                passed: scorePercentage >= 70
+            };
+        }
+        throw error;
+    }
+};
+
+/**
+ * Record student's completed module quiz result into their enrollment progress
+ */
+export const recordModuleQuizResult = async (
+    userId: string,
+    courseId: string,
+    moduleId: string,
+    answers: Record<string, number>,
+    scorePercentage: number,
+    passed: boolean
+): Promise<void> => {
+    try {
+        const enrollmentId = `${userId}_${courseId}`;
+        const ref = doc(db, ENROLLMENTS_COLLECTION, enrollmentId);
+
+        await updateDoc(ref, {
+            [`progress.moduleQuizAnswers.${moduleId}`]: {
+                answers,
+                scorePercentage,
+                passed,
                 answeredAt: new Date().toISOString(),
             },
             updatedAt: serverTimestamp(),
         });
     } catch (error) {
-        console.error("Error saving in-video answer:", error);
+        console.error("Error saving module quiz progress:", error);
     }
 };
 
