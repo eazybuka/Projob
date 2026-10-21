@@ -1,13 +1,6 @@
 import React, { useState } from "react";
-import {
-    doc,
-    runTransaction,
-    increment,
-    collection,
-    serverTimestamp,
-} from "firebase/firestore";
-import { db } from "@/config/firebase";
-import { useAuth } from "@/context/auth-context";
+import { httpsCallable } from "firebase/functions";
+import { functions } from "@/config/firebase";
 import { type ProductOrder } from "@easybuka/shared";
 import {
     Dialog,
@@ -36,13 +29,13 @@ export const VerifyDeliveryPinModal: React.FC<VerifyDeliveryPinModalProps> = ({
     order,
     onVerified,
 }) => {
-    const { user } = useAuth();
     const [pin, setPin] = useState("");
     const [submitting, setSubmitting] = useState(false);
 
     if (!order) return null;
 
-    const payoutAmount = order.subtotal + (order.shippingFee || 0);
+    // Matches the server: the seller receives what the buyer actually paid.
+    const payoutAmount = (order.totalAmount || 0) - (order.platformFee || 0);
 
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault();
@@ -53,71 +46,23 @@ export const VerifyDeliveryPinModal: React.FC<VerifyDeliveryPinModalProps> = ({
             return;
         }
 
-        if (trimmed !== order.deliveryPin) {
-            toast.error("Incorrect Delivery PIN. Please confirm with the buyer or dispatch rider.");
-            return;
-        }
-
         setSubmitting(true);
         try {
-            await runTransaction(db, async (txn) => {
-                const orderRef = doc(db, "product_orders", order.id);
-                const orderSnap = await txn.get(orderRef);
-                if (!orderSnap.exists()) throw new Error("Order not found");
+            // The server checks the PIN (with an attempt limit) and releases escrow.
+            const verifyPinFn = httpsCallable<{ orderId: string; pin: string }, { success: boolean; payoutAmount: number }>(
+                functions,
+                "verifyProductDeliveryPin"
+            );
+            const result = await verifyPinFn({ orderId: order.id, pin: trimmed });
+            const credited = result.data.payoutAmount;
 
-                // Credit Provider Wallet
-                const providerWalletRef = doc(db, "wallets", user!.uid);
-                txn.set(
-                    providerWalletRef,
-                    {
-                        balance: increment(payoutAmount),
-                        updatedAt: serverTimestamp(),
-                    },
-                    { merge: true }
-                );
-
-                // Record in user's subcollection transactions
-                const txRef = doc(collection(db, "wallets", user!.uid, "transactions"));
-                txn.set(txRef, {
-                    type: "credit",
-                    amount: payoutAmount,
-                    description: `Escrow release for Product Order #${order.id.slice(-6).toUpperCase()}`,
-                    orderId: order.id,
-                    reference: `ESC-PROD-${Date.now()}`,
-                    status: "success",
-                    createdAt: serverTimestamp(),
-                });
-
-                // Also record in global walletTransactions
-                const globalTxRef = doc(collection(db, "walletTransactions"));
-                txn.set(globalTxRef, {
-                    userId: user!.uid,
-                    amount: payoutAmount,
-                    type: "credit",
-                    category: "marketplace_payout",
-                    description: `Escrow release for completed Order #${order.id.slice(-6).toUpperCase()}`,
-                    orderId: order.id,
-                    status: "completed",
-                    createdAt: serverTimestamp(),
-                });
-
-                // Update Order status
-                txn.update(orderRef, {
-                    deliveryStatus: "completed",
-                    paymentStatus: "escrow_released",
-                    completedAt: serverTimestamp(),
-                    "trackingInfo.deliveredAt": serverTimestamp(),
-                    updatedAt: serverTimestamp(),
-                });
-            });
-
-            toast.success("Delivery PIN verified! ₦" + payoutAmount.toLocaleString("en-NG") + " credited to your wallet.");
+            toast.success("Delivery PIN verified! ₦" + credited.toLocaleString("en-NG") + " credited to your wallet.");
             setPin("");
             onVerified?.();
             onClose();
-        } catch (error) {
+        } catch (error: any) {
             console.error("Error verifying PIN & releasing escrow:", error);
-            toast.error("Failed to verify delivery PIN");
+            toast.error(error?.message || "Failed to verify delivery PIN");
         } finally {
             setSubmitting(false);
         }
