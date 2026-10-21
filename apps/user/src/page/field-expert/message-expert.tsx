@@ -314,7 +314,15 @@ function MessageExpertPage() {
     const isPhysical = orderInfo?.sessionType === "physical" || orderInfo?.mode === "physical";
     const isOnline = orderInfo?.sessionType === "online" || orderInfo?.mode === "online";
     const expertPhone = orderInfo?.expertPhone || orderInfo?.providerPhone;
-    const doorstepOtp = orderInfo?.startOtp;
+    // The doorstep code lives in orderSecrets (customer-only); older bookings kept it on the order.
+    const [secretOtp, setSecretOtp] = useState<string | null>(null);
+    useEffect(() => {
+        if (!orderInfo?.id) return;
+        getDoc(doc(db, "orderSecrets", orderInfo.id))
+            .then((snap) => setSecretOtp(snap.exists() ? (snap.data().startOtp as string) || null : null))
+            .catch((err) => console.warn("Could not load doorstep code:", err));
+    }, [orderInfo?.id]);
+    const doorstepOtp = secretOtp || orderInfo?.startOtp;
 
     // Group messages by date
     const groupedMessages = useMemo(() => {

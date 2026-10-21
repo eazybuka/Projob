@@ -1,6 +1,8 @@
 import { CiSearch } from "react-icons/ci";
 import CustomTable from "../../components/common/CustomTable";
 import { useEffect, useState } from "react";
+import { Link } from "react-router-dom";
+import { Landmark } from "lucide-react";
 import { WalletColumn } from "../../components/wallets/WalletColumn";
 import { useGlobalContext } from "../../context/ContextExport";
 
@@ -59,11 +61,20 @@ export const Wallet = () => {
 
     return (
         <div>
-            <div>
-                <p className="text-xl text-text_1 font-semibold">Wallets</p>
-                <p className="text-base text-text_2 mt-1">
-                    Details of all Providers wallet
-                </p>
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                <div>
+                    <p className="text-xl text-text_1 font-semibold">Provider Wallets</p>
+                    <p className="text-base text-text_2 mt-1">
+                        Details of all individual Providers wallet accounts
+                    </p>
+                </div>
+                <Link
+                    to="/treasury"
+                    className="inline-flex items-center gap-2 px-4 py-2 bg-primary_b hover:bg-primary_b_dark text-white text-xs font-bold rounded-xl shadow-sm transition-all"
+                >
+                    <Landmark className="w-4 h-4 text-amber-400" />
+                    <span>View Platform Treasury (3 Wallets)</span>
+                </Link>
             </div>
 
             <div>

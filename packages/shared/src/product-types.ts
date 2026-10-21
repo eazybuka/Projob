@@ -77,7 +77,13 @@ export interface Product {
     updatedAt?: any;
 }
 
-export type ProductPaymentStatus = "unpaid" | "escrow_held" | "escrow_released" | "refunded";
+export type ProductPaymentStatus =
+    | "unpaid" // legacy orders from before server-side checkout
+    | "awaiting_payment" // card checkout started; waiting for Paystack to confirm
+    | "payment_failed" // card payment abandoned or failed; order cancelled
+    | "escrow_held"
+    | "escrow_released"
+    | "refunded";
 export type ProductDeliveryStatus =
     | "order_placed"
     | "confirmed"

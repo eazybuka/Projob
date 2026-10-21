@@ -103,7 +103,7 @@ service cloud.firestore {
       allow write: if isAdmin() && !(collectionId in [
         "wallets", "walletTransactions", "withdrawals", "payments",
         "ledger_accounts", "ledger_journals", "ledger_entries",
-        "payment_intents", "paystack_events"
+        "payment_intents", "paystack_events", "earning_holds", "payout_recipients"
       ]);
     }
 
@@ -578,7 +578,16 @@ service cloud.firestore {
         resource.data.get('instructorId', '') == request.auth.uid ||
         isAdmin()
       );
-      allow create: if isSignedIn() && (request.resource.data.userId == request.auth.uid || isAdmin());
+      // HARDENED: Client creation is restricted to 'unpaid' enrollments. Paid
+      // enrollments are granted exclusively through the verifyCoursePayment Cloud
+      // Function (Admin SDK) or by an admin, preventing client-side payment bypass.
+      allow create: if isSignedIn() && (
+        isAdmin() ||
+        (
+          request.resource.data.userId == request.auth.uid &&
+          request.resource.data.get('paymentStatus', 'unpaid') == 'unpaid'
+        )
+      );
       allow update: if isSignedIn() && (
         isAdmin() ||
         (
@@ -586,7 +595,10 @@ service cloud.firestore {
           request.resource.data.diff(resource.data).affectedKeys().hasOnly([
             'progress', 'examSchedule', 'updatedAt', 'disputeStatus', 'disputeCategory',
             'disputeReason', 'disputedQuestionIds', 'disputedAt'
-          ])
+          ]) &&
+          // Cannot self-grade or manipulate pass status
+          request.resource.data.get('examSchedule', {}).get('status', '') != 'graded' &&
+          request.resource.data.get('passed', false) == resource.data.get('passed', false)
         ) ||
         (
           (resource.data.get('providerId', '') == request.auth.uid || resource.data.get('instructorId', '') == request.auth.uid || resource.data.get('expertId', '') == request.auth.uid) &&
@@ -647,7 +659,9 @@ service cloud.firestore {
         (resource.data.providerId == request.auth.uid &&
           request.resource.data.diff(resource.data).affectedKeys().hasOnly(['deliveryStatus', 'trackingInfo', 'updatedAt']) &&
           request.resource.data.deliveryStatus in ['confirmed', 'dispatched'] &&
-          resource.data.deliveryStatus in ['order_placed', 'confirmed']) ||
+          resource.data.deliveryStatus in ['order_placed', 'confirmed'] &&
+          // Never ship an order nobody has paid for (card checkouts wait for Paystack).
+          resource.data.paymentStatus == 'escrow_held') ||
         (resource.data.buyerId == request.auth.uid &&
           request.resource.data.diff(resource.data).affectedKeys().hasOnly([
             'deliveryStatus', 'disputeReason', 'disputeCategory', 'disputeDetails',

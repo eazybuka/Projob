@@ -5,6 +5,7 @@ export interface CourseInVideoQuestion {
     options: string[];
     correctOptionIndex: number;
     explanation: string;
+    points?: number;
 }
 
 // Shape stored in the public `courses/{id}` document: same answer-key
@@ -28,6 +29,7 @@ export interface CourseModule {
     description?: string;
     order: number;
     lessons: CourseLesson[];
+    quizQuestions?: CourseInVideoQuestion[];
 }
 
 export interface CourseExamQuestion {
@@ -58,6 +60,7 @@ export interface CourseAnswerKeyDocument {
     // In-video checkpoint answer keys, keyed by CourseInVideoQuestion.id
     // (separate from the final-exam `questions` above).
     inVideoQuestions?: CourseAnswerKeyEntry[];
+    moduleQuizQuestions?: CourseAnswerKeyEntry[];
     updatedAt?: any;
 }
 
@@ -143,6 +146,12 @@ export interface CourseEnrollment {
         inVideoAnswers: Record<string, {
             selectedOptionIndex: number;
             isCorrect: boolean;
+            answeredAt?: any;
+        }>;
+        moduleQuizAnswers?: Record<string, {
+            answers: Record<string, number>;
+            scorePercentage: number;
+            passed: boolean;
             answeredAt?: any;
         }>;
         completionPercentage: number;
