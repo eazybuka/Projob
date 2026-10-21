@@ -11,7 +11,14 @@ import axios from "axios";
 import * as nodemailer from "nodemailer";
 import {ImageAnnotatorClient} from "@google-cloud/vision";
 import {PLATFORM_ACCOUNTS, postJournal, providerPendingAccount, userWalletAccount} from "./payments/ledger/index.js";
-import {EntryBuilder, WalletLeg, historyRowId, moveMoney, toKobo} from "./payments/wallets.js";
+import {EntryBuilder, WalletLeg, escrowAccountFor, historyRowId, moveMoney, toKobo, vatOnRetainedKobo} from "./payments/wallets.js";
+import {
+  decidePayoutApproval,
+  ensureTransferRecipient,
+  loadPayoutPolicy,
+  setPayoutNotifier,
+  startTransfer,
+} from "./payments/payouts.js";
 import {recordEarningsHold} from "./payments/holds.js";
 import {
   PaymentFlaggedError,
@@ -28,6 +35,10 @@ import {newPaymentReference} from "./payments/paystack/client.js";
 export {paystackWebhook, processPaystackEvent, reconcilePendingPayments} from "./payments/webhook.js";
 // Moves provider earnings out of the 48-hour hold into their wallets.
 export {releaseProviderEarnings} from "./payments/holds.js";
+// Re-checks withdrawals whose Paystack transfer result hasn't arrived.
+export {reconcilePayouts} from "./payments/payouts.js";
+// Pays event organisers for ticket sales once their event has ended.
+export {settleEventPayouts} from "./payments/event-payouts.js";
 
 // Cap max instances across every function. 2nd-gen functions reserve CPU on Cloud
 // Run, and the region's "total allowable CPU" quota = sum of (maxInstances × cpu)
@@ -538,20 +549,6 @@ function computeServicePricing(requestData: any): {
     providerServiceEarnings,
     providerTotalPayout,
   };
-}
-
-/**
- * Where an order's held money sits on the ledger. Orders paid since the ledger
- * existed (card since the webhook, wallet since Phase 3) carry the journal id
- * of their payment and settle out of escrow. Older orders were never put into
- * ledger escrow, so they settle against the opening balance instead.
- * @param {any} order The order (or product order) document data.
- * @return {string} The account to draw the order's money from.
- */
-function escrowAccountFor(order: any): string {
-  return order?.ledgerJournalId ?
-    PLATFORM_ACCOUNTS.escrow.accountId :
-    PLATFORM_ACCOUNTS.openingBalanceEquity.accountId;
 }
 
 // Course sales: the provider keeps 95%, the platform 5% (as before), with the
@@ -2679,9 +2676,15 @@ async function resolveServiceOrderCancellation(
     const totalKobo = toKobo(totalAmount);
     const refundKobo = toKobo(clientRefund);
     const payoutKobo = orderData.providerId ? toKobo(providerPayout) : 0;
+    // VAT the customer paid stays owed on the part of the payment that wasn't refunded.
+    const vatKobo = vatOnRetainedKobo(
+      toKobo(Number(orderData.pricing?.vatAmount) || Number(orderData.vat) || 0),
+      totalKobo, refundKobo, totalKobo - refundKobo - payoutKobo
+    );
     const builder = new EntryBuilder()
       .debit(escrowAccountFor(fresh), totalKobo)
-      .credit(PLATFORM_ACCOUNTS.commissionRevenue.accountId, totalKobo - refundKobo - payoutKobo);
+      .credit(PLATFORM_ACCOUNTS.vatPayable.accountId, vatKobo)
+      .credit(PLATFORM_ACCOUNTS.commissionRevenue.accountId, totalKobo - refundKobo - payoutKobo - vatKobo);
     if (refundKobo > 0) builder.credit(userWalletAccount(orderData.userId), refundKobo);
     if (payoutKobo > 0) builder.credit(providerPendingAccount(orderData.providerId), payoutKobo);
 
@@ -3174,13 +3177,13 @@ async function processConsultationAutoResolution(
       return;
     }
 
-    // Escrow → client refund + expert payout (held 48h) + VAT on a delivered
-    // session + commission (the rest).
+    // Escrow → client refund + expert payout (held 48h) + VAT on the part not
+    // refunded + commission (the rest).
     const totalKobo = toKobo(orderData.totalAmount);
     const refundKobo = toKobo(options.clientRefund);
     const payoutKobo = providerId ? toKobo(options.providerPayout) : 0;
     const remainderKobo = totalKobo - refundKobo - payoutKobo;
-    const vatKobo = payoutKobo > 0 ? Math.min(toKobo(orderData.vat), Math.max(0, remainderKobo)) : 0;
+    const vatKobo = vatOnRetainedKobo(toKobo(orderData.vat), totalKobo, refundKobo, remainderKobo);
     const builder = new EntryBuilder()
       .debit(escrowAccountFor(freshOrder), totalKobo)
       .credit(PLATFORM_ACCOUNTS.vatPayable.accountId, vatKobo)
@@ -10466,6 +10469,35 @@ export const requestWithdrawal = onCall(
       accountName: resolvedAccountName,
     };
 
+    // Register the account with Paystack once, then decide whether this payout
+    // can go out automatically (see payments/payouts.ts for the policy).
+    let recipient: {recipientCode: string; firstSeenAt: number};
+    try {
+      recipient = await ensureTransferRecipient(firestore, userId, verifiedBankDetails);
+    } catch (err: any) {
+      logger.error("❌ requestWithdrawal recipient error:", err.response?.data || err.message);
+      throw new HttpsError("unavailable", "Could not register this bank account for payouts. Please try again.");
+    }
+    const policy = await loadPayoutPolicy(firestore);
+    // Africa/Lagos is UTC+1 all year.
+    const lagosDayStartMs = Math.floor((Date.now() + 3600_000) / 86400_000) * 86400_000 - 3600_000;
+    const [todays, paidBefore] = await Promise.all([
+      firestore.collection("withdrawals").where("userId", "==", userId)
+        .where("createdAt", ">=", admin.firestore.Timestamp.fromMillis(lagosDayStartMs)).get(),
+      firestore.collection("withdrawals").where("userId", "==", userId).where("status", "==", "completed").limit(1).get(),
+    ]);
+    const requestedTodayNaira = todays.docs
+      .filter((d) => !["rejected", "failed", "reversed"].includes(d.data().status))
+      .reduce((sum, d) => sum + (Number(d.data().amount) || 0), 0);
+    const decision = decidePayoutApproval(policy, {
+      amountNaira: parsedAmount,
+      recipientFirstSeenAt: recipient.firstSeenAt,
+      hasPaidWithdrawal: !paidBefore.empty,
+      requestedTodayNaira,
+      nowMs: Date.now(),
+    });
+    if (!decision.allowed) throw new HttpsError("resource-exhausted", decision.reason);
+
     const withdrawalId = `wth_${Date.now()}_${crypto.randomBytes(3).toString("hex")}`;
     const walletRef = firestore.collection("wallets").doc(userId);
     const topWithdrawalRef = firestore.collection("withdrawals").doc(withdrawalId);
@@ -10512,7 +10544,11 @@ export const requestWithdrawal = onCall(
           userEmail,
           amount: parsedAmount,
           bankDetails: verifiedBankDetails,
-          status: "pending",
+          // Auto-approved payouts go straight to Paystack; the rest wait for an admin.
+          status: decision.auto ? "approved" : "pending",
+          approvalReason: decision.reason,
+          autoApproved: decision.auto,
+          recipientCode: recipient.recipientCode,
           reference: withdrawalId,
           ledgerJournalId: journalId,
           historyRowId: historyRowId(journalId, userId),
@@ -10525,14 +10561,18 @@ export const requestWithdrawal = onCall(
       });
 
 
-      logger.log(`🏧 Withdrawal requested: ${withdrawalId} for ₦${parsedAmount} by ${userId}`);
+      logger.log(`🏧 Withdrawal requested: ${withdrawalId} for ₦${parsedAmount} by ${userId} (${decision.reason})`);
+      const status = decision.auto ? await startTransfer(firestore, withdrawalId) : "pending";
 
       return {
         success: true,
         withdrawalId,
         amount: parsedAmount,
         remainingBalance,
-        message: "Withdrawal request submitted successfully and is pending admin payout.",
+        status,
+        message: decision.auto ?
+          "Your withdrawal is on its way to your bank account." :
+          `Withdrawal request submitted and waiting for approval: ${decision.reason}.`,
       };
     } catch (error: any) {
       logger.error("❌ requestWithdrawal error:", error);
@@ -10541,20 +10581,90 @@ export const requestWithdrawal = onCall(
   }
 );
 
+setPayoutNotifier(async (uid, outcome, amount, withdrawalId) => {
+  const messages = {
+    paid: {title: "🏦 Withdrawal Paid", body: `₦${amount.toLocaleString("en-NG")} has been sent to your bank account.`},
+    failed: {title: "⚠️ Withdrawal Failed", body: `Your ₦${amount.toLocaleString("en-NG")} withdrawal could not be completed and is back in your wallet.`},
+    reversed: {title: "⚠️ Withdrawal Returned", body: `Your bank returned ₦${amount.toLocaleString("en-NG")}; it is back in your wallet.`},
+  };
+  await sendInAppNotificationAndPush(uid, {
+    ...messages[outcome],
+    category: "wallet",
+    type: `withdrawal_${outcome}`,
+    link: "/wallet",
+    data: {withdrawalId, amount: String(amount), type: `withdrawal_${outcome}`, click_action: "OPEN_WALLET"},
+  });
+});
+
 /**
  * Admin action to approve a pending withdrawal request.
  */
 export const approveWithdrawal = onCall(
-  {region: "us-central1", cors: true},
+  {region: "us-central1", secrets: ["PAYSTACK_SECRET_KEY"], cors: true},
   async (request) => {
     const isAdmin = await verifyAdminAuth(request);
     if (!isAdmin) throw new HttpsError("permission-denied", "Unauthorized: Admin privileges required");
 
-    const {withdrawalId, adminNotes} = request.data || {};
+    const {withdrawalId, adminNotes, manual} = request.data || {};
     if (!withdrawalId) throw new HttpsError("invalid-argument", "withdrawalId is required");
 
     const withdrawalRef = firestore.collection("withdrawals").doc(withdrawalId);
 
+    if (manual !== true) {
+      // Normal path: approve, then send it with Paystack Transfers. The money is
+      // only marked paid when Paystack confirms the transfer (webhook/reconciler).
+      try {
+        const existing = (await withdrawalRef.get()).data();
+        if (!existing) throw new Error("Withdrawal request not found");
+        if (!["pending", "transfer_error"].includes(existing.status)) {
+          throw new Error(`Cannot approve withdrawal in status '${existing.status}'.`);
+        }
+        // Requested before Paystack payouts: register its stored bank account now.
+        let recipientCode = existing.recipientCode as string | undefined;
+        if (!recipientCode) {
+          const bank = existing.bankDetails || {};
+          if (!bank.accountNumber || !bank.bankCode) throw new Error("This withdrawal has no bank account on file");
+          recipientCode = (await ensureTransferRecipient(firestore, existing.userId, {
+            accountName: String(bank.accountName || existing.userName || ""),
+            accountNumber: String(bank.accountNumber),
+            bankCode: String(bank.bankCode),
+            bankName: String(bank.bankName || ""),
+          })).recipientCode;
+        }
+
+        await firestore.runTransaction(async (t) => {
+          const w = (await t.get(withdrawalRef)).data();
+          if (!w || !["pending", "transfer_error"].includes(w.status)) {
+            throw new Error(`Cannot approve withdrawal in status '${w?.status}'.`);
+          }
+          const updates = {
+            status: w.status === "pending" ? "approved" : w.status,
+            recipientCode,
+            adminNotes: adminNotes || "",
+            approvedBy: request.auth?.uid,
+            approvedAt: admin.firestore.FieldValue.serverTimestamp(),
+            updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+          };
+          t.update(withdrawalRef, updates);
+          t.set(firestore.collection("wallets").doc(w.userId).collection("withdrawal").doc(withdrawalId), updates, {merge: true});
+        });
+
+        const status = await startTransfer(firestore, withdrawalId);
+        logger.log(`✅ Withdrawal ${withdrawalId} approved by admin; transfer ${status}`);
+        const messages: Record<string, string> = {
+          processing: "Approved. The transfer is on its way to the provider's bank.",
+          completed: "Approved and paid.",
+          transfer_error: "Approved, but Paystack did not accept the transfer. Check the error and retry.",
+          awaiting_otp: "Approved, but Paystack wants an OTP. Turn off transfer OTP in the Paystack dashboard, then retry.",
+        };
+        return {success: status !== "transfer_error", status, message: messages[status] || `Transfer status: ${status}`};
+      } catch (error: any) {
+        logger.error("❌ approveWithdrawal error:", error);
+        throw new HttpsError("invalid-argument", error.message || "Failed to approve withdrawal");
+      }
+    }
+
+    // manual: true — an admin paid this outside Paystack and records it here.
     try {
       await firestore.runTransaction(async (t) => {
         const wSnap = await t.get(withdrawalRef);

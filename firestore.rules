@@ -103,7 +103,7 @@ service cloud.firestore {
       allow write: if isAdmin() && !(collectionId in [
         "wallets", "walletTransactions", "withdrawals", "payments",
         "ledger_accounts", "ledger_journals", "ledger_entries",
-        "payment_intents", "paystack_events", "earning_holds"
+        "payment_intents", "paystack_events", "earning_holds", "payout_recipients"
       ]);
     }
 
