@@ -44,6 +44,8 @@ function PaymentCallback() {
             verifyConsultationPayment(reference);
         } else if (reference.startsWith("course_")) {
             verifyCoursePayment(reference);
+        } else if (reference.startsWith("mkt_")) {
+            verifyMarketplacePaymentHandler(reference);
         } else {
             verifyServicePayment(reference);
         }
@@ -68,6 +70,35 @@ function PaymentCallback() {
             console.error("Wallet top up verification error:", error);
             setStatus("failed");
             setMessage(error.message || "Wallet top up verification failed");
+            toast.error("Payment verification failed");
+        }
+    };
+
+    const verifyMarketplacePaymentHandler = async (reference: string) => {
+        try {
+            const verifyFn = httpsCallable<
+                { reference: string },
+                { success: boolean; message?: string; orderId: string; orderIds: string[] }
+            >(functions, "verifyMarketplacePayment");
+            const result = await verifyFn({ reference });
+
+            if (result.data?.success) {
+                setStatus("success");
+                setMessage("Payment confirmed! Your order is secured in escrow until delivery.");
+                toast.success("Marketplace order paid!");
+                const { orderId, orderIds } = result.data;
+                setOrderId(orderId);
+                // Several sellers means several orders: show them all in the orders list.
+                setTimeout(() => navigate(orderIds.length > 1 ? "/order" : `/order/product/${orderId}`), 2500);
+            } else {
+                setStatus("failed");
+                setMessage(result.data?.message || "Payment verification failed");
+                toast.error("Payment verification failed");
+            }
+        } catch (error: any) {
+            console.error("Marketplace payment verification error:", error);
+            setStatus("failed");
+            setMessage(error.message || "Marketplace payment verification failed");
             toast.error("Payment verification failed");
         }
     };

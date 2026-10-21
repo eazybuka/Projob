@@ -68,8 +68,6 @@ export default function MarketplaceCheckoutPage() {
     const [state, setState] = useState("Lagos");
     const [deliveryOption, setDeliveryOption] = useState<"standard_delivery" | "pickup">("standard_delivery");
     const [paymentMethod, setPaymentMethod] = useState<"wallet" | "paystack">("wallet");
-    // Card checkout for marketplace orders returns with the Paystack webhook (Phase 2).
-    const MARKETPLACE_PAYSTACK_ENABLED = false;
     const [walletBalance, setWalletBalance] = useState<number | null>(null);
     const [submitting, setSubmitting] = useState(false);
 
@@ -245,8 +243,16 @@ export default function MarketplaceCheckoutPage() {
                     deliveryOption: string;
                     shippingAddress: { fullName: string; phone: string; street: string; city: string; state: string };
                     paymentMethod: "wallet" | "paystack";
+                    origin: string;
                 },
-                { success: boolean; orderId: string; orderIds: string[]; orderNumber: string; totalAmount: number }
+                {
+                    success: boolean;
+                    orderId: string;
+                    orderIds: string[];
+                    orderNumber: string;
+                    totalAmount: number;
+                    authorization_url?: string;
+                }
             >(functions, "placeProductOrder");
 
             const result = await placeOrderFn({
@@ -265,19 +271,24 @@ export default function MarketplaceCheckoutPage() {
                     state: state.trim(),
                 },
                 paymentMethod,
+                origin: window.location.origin,
             });
-            const { orderId, orderIds } = result.data;
+            const { orderId, orderIds, authorization_url } = result.data;
 
             // Clear product items from cart
             for (const item of productItems) {
                 await removeFromCart(item.id);
             }
 
-            if (paymentMethod === "wallet") {
-                toast.success("Order placed successfully! Funds secured in escrow.");
-            } else {
-                toast.success("Order recorded! Complete payment via Paystack.");
+            if (paymentMethod === "paystack") {
+                // Paystack confirms the payment to our server (webhook); the
+                // callback page then shows the result.
+                if (!authorization_url) throw new Error("Could not start card payment. Please try again.");
+                window.location.href = authorization_url;
+                return;
             }
+
+            toast.success("Order placed successfully! Funds secured in escrow.");
             // Several sellers means several orders: show them all in the orders list.
             navigate(orderIds.length > 1 ? "/order" : `/order/product/${orderId}`);
         } catch (error: any) {
@@ -515,38 +526,36 @@ export default function MarketplaceCheckoutPage() {
                                 </Badge>
                             </label>
 
-                            {/* Paystack Card/Bank Option — hidden until Phase 2 wires real card payment */}
-                            {MARKETPLACE_PAYSTACK_ENABLED && (
-                                <label
-                                    className={`flex items-start justify-between p-4 rounded-2xl border transition-all cursor-pointer ${
-                                        paymentMethod === "paystack"
-                                            ? "border-amber-400 bg-amber-50/50 ring-2 ring-amber-400/20"
-                                            : "border-slate-200 hover:border-slate-300"
-                                    }`}
-                                >
-                                    <div className="flex items-start gap-3">
-                                        <input
-                                            type="radio"
-                                            name="paymentMethod"
-                                            checked={paymentMethod === "paystack"}
-                                            onChange={() => setPaymentMethod("paystack")}
-                                            className="mt-1 accent-amber-500"
-                                        />
-                                        <div>
-                                            <div className="flex items-center gap-2">
-                                                <CreditCard className="w-4 h-4 text-blue-600" />
-                                                <span className="font-extrabold text-xs text-gray-900">
-                                                    Debit Card / Bank Transfer (Paystack)
-                                                </span>
-                                            </div>
-                                            <p className="text-[11px] text-gray-500 mt-0.5">
-                                                Mastercard, Visa, Verve, USSD & Bank Transfers
-                                            </p>
+                            {/* Paystack Card/Bank Option */}
+                            <label
+                                className={`flex items-start justify-between p-4 rounded-2xl border transition-all cursor-pointer ${
+                                    paymentMethod === "paystack"
+                                        ? "border-amber-400 bg-amber-50/50 ring-2 ring-amber-400/20"
+                                        : "border-slate-200 hover:border-slate-300"
+                                }`}
+                            >
+                                <div className="flex items-start gap-3">
+                                    <input
+                                        type="radio"
+                                        name="paymentMethod"
+                                        checked={paymentMethod === "paystack"}
+                                        onChange={() => setPaymentMethod("paystack")}
+                                        className="mt-1 accent-amber-500"
+                                    />
+                                    <div>
+                                        <div className="flex items-center gap-2">
+                                            <CreditCard className="w-4 h-4 text-blue-600" />
+                                            <span className="font-extrabold text-xs text-gray-900">
+                                                Debit Card / Bank Transfer (Paystack)
+                                            </span>
                                         </div>
+                                        <p className="text-[11px] text-gray-500 mt-0.5">
+                                            Mastercard, Visa, Verve, USSD & Bank Transfers
+                                        </p>
                                     </div>
-                                    <span className="text-[11px] font-bold text-gray-400">Secure</span>
-                                </label>
-                            )}
+                                </div>
+                                <span className="text-[11px] font-bold text-gray-400">Secure</span>
+                            </label>
                         </div>
                     </div>
                 </div>

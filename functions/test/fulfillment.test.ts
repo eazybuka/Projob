@@ -161,6 +161,32 @@ describe("fulfillPayment (wallet top-up)", () => {
     assert.equal((await db.collection(LEDGER_COLLECTIONS.journals).doc("paystack:charge:topup_legacy").get()).exists, false);
   });
 
+  it("flags an order payment the old top-up loophole already credited to a wallet", async () => {
+    let granted = 0;
+    registerPurposeHandler("test_order", async () => {
+      granted++;
+      return {result: {ok: true}};
+    });
+    await db.collection("payments").doc("svc_spent").set({userId: "spender", amount: 1000, purpose: "test_order", status: "pending"});
+    await db.collection("wallets").doc("spender").collection("transactions").doc("svc_spent").set({amount: 1000});
+    const result = await fulfillPayment(db, "svc_spent", "webhook", paystackSays({amountKobo: 100_000}));
+    assert.equal(result.status, "flagged");
+    assert.equal(granted, 0);
+  });
+
+  it("runs a purpose's onNotPaid hook once when the charge is abandoned", async () => {
+    const cancelled: string[] = [];
+    registerPurposeHandler("test_checkout", async () => ({result: {}}), {
+      onNotPaid: async (_db, reference) => {
+        cancelled.push(reference);
+      },
+    });
+    await db.collection("payments").doc("mkt_gone").set({userId: "u2", amount: 500, purpose: "test_checkout", status: "pending"});
+    await fulfillPayment(db, "mkt_gone", "reconcile", paystackSays({status: "abandoned"}));
+    await fulfillPayment(db, "mkt_gone", "reconcile", paystackSays({status: "abandoned"}));
+    assert.deepEqual(cancelled, ["mkt_gone"]);
+  });
+
   it("ignores unknown references and purposes without a handler", async () => {
     assert.equal((await fulfillPayment(db, "nope", "webhook", paystackSays({}))).status, "unknown_reference");
     await db.collection("payments").doc("course_x").set({userId: "u", amount: 100, paymentType: "course", status: "pending"});

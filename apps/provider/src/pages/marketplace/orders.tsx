@@ -59,10 +59,13 @@ export default function ProviderOrdersPage() {
         const unsub = onSnapshot(
             q,
             (snap) => {
-                const list: ProductOrder[] = snap.docs.map((d) => ({
-                    id: d.id,
-                    ...(d.data() as Omit<ProductOrder, "id">),
-                }));
+                const list: ProductOrder[] = snap.docs
+                    .map((d) => ({
+                        id: d.id,
+                        ...(d.data() as Omit<ProductOrder, "id">),
+                    }))
+                    // Card checkouts still waiting on (or abandoned at) Paystack aren't real orders yet.
+                    .filter((o) => o.paymentStatus !== "awaiting_payment" && o.paymentStatus !== "payment_failed");
                 // Sort newest first
                 list.sort((a, b) => {
                     const timeA = a.createdAt?.toMillis ? a.createdAt.toMillis() : 0;

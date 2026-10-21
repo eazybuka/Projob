@@ -73,16 +73,24 @@ export interface FulfillmentResult {
   reason?: string;
 }
 
-const handlers = new Map<string, PurposeHandler>();
+export interface PurposeOptions {
+  /**
+   * Called once when Paystack reports the charge failed, was abandoned or was
+   * reversed, e.g. to cancel orders created before payment. Must be idempotent.
+   */
+  onNotPaid?: (db: Firestore, reference: string, payment: PaymentRecord, paystackStatus: string) => Promise<void>;
+}
+
+const handlers = new Map<string, {handler: PurposeHandler; options: PurposeOptions}>();
 
 /**
- * Register the handler that grants a payment purpose. Purposes without a
- * handler are left to their older verify callables (see Phase 2b).
+ * Register the handler that grants a payment purpose.
  * @param {string} purpose e.g. "wallet_topup", "service".
  * @param {PurposeHandler} handler The handler.
+ * @param {PurposeOptions} options Optional lifecycle hooks.
  */
-export function registerPurposeHandler(purpose: string, handler: PurposeHandler): void {
-  handlers.set(purpose, handler);
+export function registerPurposeHandler(purpose: string, handler: PurposeHandler, options: PurposeOptions = {}): void {
+  handlers.set(purpose, {handler, options});
 }
 
 /**
@@ -158,8 +166,9 @@ export async function fulfillPayment(
 
   const payment = snap.data() as PaymentRecord;
   const purpose = purposeOf(payment);
-  const handler = purpose ? handlers.get(purpose) : undefined;
-  if (!handler) return {status: "unsupported", reference, purpose};
+  const registered = purpose ? handlers.get(purpose) : undefined;
+  if (!registered) return {status: "unsupported", reference, purpose};
+  const {handler, options} = registered;
   if (payment.fulfillment?.result) {
     return {status: "already_fulfilled", reference, purpose, result: payment.fulfillment.result};
   }
@@ -172,6 +181,10 @@ export async function fulfillPayment(
   if (tx.status !== "success") {
     if (NOT_PAID_FINAL.includes(tx.status) && payment.status === "pending") {
       await paymentRef.update({status: tx.status, paystackStatus: tx.status, updatedAt: FieldValue.serverTimestamp()});
+      if (options.onNotPaid) {
+        await options.onNotPaid(db, reference, payment, tx.status)
+          .catch((e) => logger.warn(`⚠️ onNotPaid for ${reference} failed:`, e));
+      }
     }
     return {status: "not_paid", reference, purpose, reason: tx.status};
   }
@@ -194,6 +207,16 @@ export async function fulfillPayment(
       if (fresh.fulfillment?.result) {
         previous = fresh.fulfillment.result;
         return;
+      }
+      // Before Phase 0, verifyWalletTopUp credited any reference to a wallet,
+      // including order payments. Such a charge was already spent once.
+      if (purpose !== "wallet_topup" && fresh.userId) {
+        const legacyCredit = await t.get(
+          db.collection("wallets").doc(String(fresh.userId)).collection("transactions").doc(reference)
+        );
+        if (legacyCredit.exists) {
+          throw new PaymentFlaggedError("This payment was already credited to a wallet by the old top-up flow");
+        }
       }
       const handled = await handler(t, {db, reference, payment: fresh, transaction: tx, source});
       t.update(paymentRef, {
