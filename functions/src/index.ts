@@ -48,7 +48,14 @@ export {settleEventPayouts} from "./payments/event-payouts.js";
 // doubling demand — and initializeConsultationPayment / notifyUserOnExpertAcceptance
 // / submitReview failed to update. 2 keeps total vCPU well under quota and is
 // still plenty here (each 2nd-gen instance serves ~80 concurrent requests).
-setGlobalOptions({maxInstances: 2});
+// The project's Cloud Run CPU quota in us-central1 is only 20 vCPU, counted
+// across every running instance (and every deploy's health-check instance).
+// With ~85 functions at the default 1 vCPU each, ~20 warm instances used it
+// all up and deploys failed with "Quota exceeded for total allowable CPU per
+// project per region". "gcf_gen1" gives each instance a fraction of a vCPU
+// (~0.17 at 256 MB), as 1st-gen functions had, with one request per instance;
+// 10 instances per function keeps throughput up within the same quota.
+setGlobalOptions({cpu: "gcf_gen1", maxInstances: 10});
 
 admin.initializeApp();
 
@@ -4826,10 +4833,56 @@ export const submitCourseExam = onCall(
       const examConfig = courseData.examConfig || {};
       const questions = examConfig.questions || [];
 
+      const enrollmentId = `${userId}_${courseId}`;
+      const enrollmentRef = firestore.collection("courseEnrollments").doc(enrollmentId);
+      const enrollmentSnap = await enrollmentRef.get();
+      if (!enrollmentSnap.exists) {
+        throw new HttpsError("not-found", "Enrollment record not found for this course. Please ensure you are enrolled.");
+      }
+
+      const enrollmentData = enrollmentSnap.data()!;
+      if (enrollmentData.paymentStatus !== "paid") {
+        throw new HttpsError("permission-denied", "Active paid enrollment is required to take and submit this exam.");
+      }
+
+      // Check 1: Enforce scheduled exam date if required
+      const scheduleType = examConfig.scheduleType || "anytime";
+      if (scheduleType !== "anytime") {
+        const todayStr = new Date().toISOString().split("T")[0];
+        const schedule = enrollmentData.examSchedule;
+        if (schedule?.status !== "scheduled" || schedule.scheduledDate !== todayStr) {
+          throw new HttpsError("failed-precondition", "This exam can only be taken on your scheduled exam date. Please schedule your date from the course dashboard.");
+        }
+      }
+
+      const attempts = enrollmentData.examAttempts || [];
+      const baseMaxAttempts = examConfig.maxAttempts || 3;
+      const additionalAttempts = Number(enrollmentData.additionalMaxAttempts || 0);
+      const maxAttempts = baseMaxAttempts + additionalAttempts;
+
+      // Check 2: Check max attempts
+      if (attempts.length >= maxAttempts) {
+        throw new HttpsError("failed-precondition", `You have reached the maximum allowed attempts (${maxAttempts}) for this exam.`);
+      }
+
+      // Check 3: Enforce cooldown hours between attempts
+      const cooldownHours = Number(examConfig.cooldownHours || 0);
+      if (cooldownHours > 0 && attempts.length > 0) {
+        const lastAttempt = attempts[attempts.length - 1];
+        const lastSubmittedAt = lastAttempt.submittedAt?.toDate ?
+          lastAttempt.submittedAt.toDate() :
+          (lastAttempt.submittedAt ? new Date(lastAttempt.submittedAt) : null);
+        if (lastSubmittedAt) {
+          const hoursElapsed = (Date.now() - lastSubmittedAt.getTime()) / (1000 * 60 * 60);
+          if (hoursElapsed < cooldownHours && !lastAttempt.passed) {
+            const hoursRemaining = Math.max(1, Math.ceil(cooldownHours - hoursElapsed));
+            throw new HttpsError("failed-precondition", `Cooldown in effect. Please wait ${hoursRemaining} hour(s) before attempting again.`);
+          }
+        }
+      }
+
       // The answer key lives in the provider/admin-only courseAnswerKeys
-      // collection, not on the public course doc, so a client can never read
-      // it off the courses collection. Look it up here (Admin SDK, bypasses
-      // rules) to grade objective questions.
+      // collection, not on the public course doc. Look it up securely here.
       const answerKeyDoc = await firestore.collection("courseAnswerKeys").doc(courseId).get();
       const answerKeyMap: Record<string, number> = {};
       (answerKeyDoc.data()?.questions || []).forEach((entry: any) => {
@@ -4856,34 +4909,14 @@ export const submitCourseExam = onCall(
       const passingThreshold = examConfig.passingScorePercentage || 70;
       const objectiveScorePercentage = totalPoints > 0 ? Math.round((earnedPoints / totalPoints) * 100) : 0;
       const passed = !hasSubjectiveQuestions && objectiveScorePercentage >= passingThreshold;
-
-      const enrollmentId = `${userId}_${courseId}`;
-      const enrollmentRef = firestore.collection("courseEnrollments").doc(enrollmentId);
-      const enrollmentSnap = await enrollmentRef.get();
-      if (!enrollmentSnap.exists) {
-        throw new HttpsError("not-found", "Enrollment record not found for this course. Please ensure you are enrolled.");
-      }
-
-      const enrollmentData = enrollmentSnap.data()!;
-      if (enrollmentData.paymentStatus !== "paid") {
-        throw new HttpsError("permission-denied", "Active paid enrollment is required to take and submit this exam.");
-      }
-
-      const attempts = enrollmentData.examAttempts || [];
-      const baseMaxAttempts = examConfig.maxAttempts || 3;
-      const additionalAttempts = Number(enrollmentData.additionalMaxAttempts || 0);
-      const maxAttempts = baseMaxAttempts + additionalAttempts;
-      if (attempts.length >= maxAttempts) {
-        throw new HttpsError("failed-precondition", `You have reached the maximum allowed attempts (${maxAttempts}) for this exam.`);
-      }
-
       const attemptNumber = attempts.length + 1;
 
       let certificateId = enrollmentData.certificateId || null;
+      const certificationEnabled = courseData.certificationEnabled !== false;
 
-      // If passed and no prior certificate, mint certificate
-      if (passed && !certificateId) {
-        const certRandom = Math.floor(1000 + Math.random() * 9000);
+      // If fully objective, passed, certification enabled, and no prior certificate, issue certificate
+      if (passed && certificationEnabled && !certificateId) {
+        const certRandom = `${Date.now().toString(36).toUpperCase()}-${Math.floor(1000 + Math.random() * 9000)}`;
         certificateId = `EB-CERT-${new Date().getFullYear()}-${certRandom}`;
         const certRef = firestore.collection("certificates").doc(certificateId);
 
@@ -4903,7 +4936,7 @@ export const submitCourseExam = onCall(
           isValid: true,
           createdAt: admin.firestore.FieldValue.serverTimestamp(),
         });
-      } else if (certificateId && objectiveScorePercentage > (enrollmentData.finalGradePercentage || 0)) {
+      } else if (passed && certificateId && objectiveScorePercentage > (enrollmentData.finalGradePercentage || 0)) {
         // If student retook and achieved a higher score, update their verified certificate
         try {
           await firestore.collection("certificates").doc(certificateId).update({
@@ -4915,7 +4948,6 @@ export const submitCourseExam = onCall(
         }
       }
 
-      // Important: FieldValue.serverTimestamp() cannot be used inside an array in Firestore
       const now = new Date();
       const newAttempt = {
         attemptNumber,
@@ -4923,28 +4955,30 @@ export const submitCourseExam = onCall(
         submittedAt: now,
         answers,
         objectiveScore: objectiveScorePercentage,
-        totalScorePercentage: objectiveScorePercentage,
+        totalScorePercentage: hasSubjectiveQuestions ? objectiveScorePercentage : objectiveScorePercentage,
         passed,
         gradedBy: hasSubjectiveQuestions ? "pending_instructor" : "auto",
         status: hasSubjectiveQuestions ? "needs_review" : "graded",
         gradedAt: now,
       };
 
-      const bestScore = Math.max(objectiveScorePercentage, Number(enrollmentData.finalGradePercentage) || 0);
-      const overallPassed = Boolean(enrollmentData.passed || passed);
-
       const updatePayload: Record<string, any> = {
         "examSchedule.status": hasSubjectiveQuestions ? "submitted" : "graded",
         "examAttempts": admin.firestore.FieldValue.arrayUnion(newAttempt),
-        "finalGradePercentage": bestScore,
-        "passed": overallPassed,
+        "passed": hasSubjectiveQuestions ? Boolean(enrollmentData.passed) : Boolean(enrollmentData.passed || passed),
         "updatedAt": admin.firestore.FieldValue.serverTimestamp(),
       };
+
+      // Only set finalGradePercentage if completely auto-graded or existing grade was already established
+      if (!hasSubjectiveQuestions) {
+        const bestScore = Math.max(objectiveScorePercentage, Number(enrollmentData.finalGradePercentage) || 0);
+        updatePayload["finalGradePercentage"] = bestScore;
+      }
 
       if (certificateId) {
         updatePayload.certificateId = certificateId;
       }
-      if (overallPassed && !enrollmentData.certificateIssuedAt) {
+      if (passed && !enrollmentData.certificateIssuedAt) {
         updatePayload.certificateIssuedAt = admin.firestore.FieldValue.serverTimestamp();
       }
 
@@ -5017,14 +5051,21 @@ export const gradeStudentCourseExam = onCall(
         throw new HttpsError("permission-denied", "Unauthorized to grade this exam");
       }
 
+      // Check: Candidate must have actually submitted an attempt before grading
+      const attempts = enrollmentData.examAttempts || [];
+      if (!attempts || attempts.length === 0) {
+        throw new HttpsError("failed-precondition", "Cannot grade exam: candidate has not submitted any exam attempts yet.");
+      }
+
       const courseDoc = await firestore.collection("courses").doc(enrollmentData.courseId).get();
       const courseData = courseDoc.data() || {};
       const passingScore = courseData.examConfig?.passingScorePercentage || 70;
-      const passed = finalScorePercentage >= passingScore;
+      const passed = Number(finalScorePercentage) >= passingScore;
+      const certificationEnabled = courseData.certificationEnabled !== false;
 
       let certificateId = enrollmentData.certificateId;
-      if (passed && !certificateId) {
-        const certRandom = Math.floor(1000 + Math.random() * 9000);
+      if (passed && certificationEnabled && !certificateId) {
+        const certRandom = `${Date.now().toString(36).toUpperCase()}-${Math.floor(1000 + Math.random() * 9000)}`;
         certificateId = `EB-CERT-${new Date().getFullYear()}-${certRandom}`;
         await firestore.collection("certificates").doc(certificateId).set({
           id: certificateId,
@@ -5044,10 +5085,24 @@ export const gradeStudentCourseExam = onCall(
         });
       }
 
-      // Record every grading action (including re-grades) so no score is ever
-      // silently overwritten without a trace of who changed it and what the
-      // prior value was. FieldValue.serverTimestamp() can't be used inside an
-      // array element, so a plain Date is used here (matches submitCourseExam).
+      // Update the latest attempt record so examAttempts history reflects the final grade
+      const updatedAttempts = [...attempts];
+      const lastAttemptIdx = updatedAttempts.length - 1;
+      if (lastAttemptIdx >= 0) {
+        const prevObjective = updatedAttempts[lastAttemptIdx].objectiveScore || 0;
+        updatedAttempts[lastAttemptIdx] = {
+          ...updatedAttempts[lastAttemptIdx],
+          totalScorePercentage: finalScorePercentage,
+          subjectiveScore: Math.max(0, finalScorePercentage - prevObjective),
+          passed,
+          gradedBy: providerId,
+          status: "graded",
+          instructorFeedback: feedback || "",
+          gradedAt: new Date(),
+        };
+      }
+
+      // Record every grading action in gradeHistory for complete audit trail
       const gradeHistoryEntry: Record<string, any> = {
         finalScorePercentage,
         passed,
@@ -5065,13 +5120,14 @@ export const gradeStudentCourseExam = onCall(
         "finalGradePercentage": finalScorePercentage,
         passed,
         "instructorFeedback": feedback || "",
+        "examAttempts": updatedAttempts,
         "gradeHistory": admin.firestore.FieldValue.arrayUnion(gradeHistoryEntry),
         "updatedAt": admin.firestore.FieldValue.serverTimestamp(),
       };
       if (certificateId) {
         updatePayload.certificateId = certificateId;
       }
-      if (passed) {
+      if (passed && !enrollmentData.certificateIssuedAt) {
         updatePayload.certificateIssuedAt = admin.firestore.FieldValue.serverTimestamp();
       }
 
@@ -5641,7 +5697,25 @@ export const checkInVideoAnswer = onCall(
 
     try {
       const answerKeyDoc = await firestore.collection("courseAnswerKeys").doc(courseId).get();
-      const inVideoQuestions = answerKeyDoc.data()?.inVideoQuestions || [];
+      let inVideoQuestions = [
+        ...(answerKeyDoc.data()?.inVideoQuestions || []),
+        ...(answerKeyDoc.data()?.moduleQuizQuestions || [])
+      ];
+
+      // Fallback to reading the course document if courseAnswerKeys is missing
+      if (inVideoQuestions.length === 0) {
+        const courseDoc = await firestore.collection("courses").doc(courseId).get();
+        if (courseDoc.exists) {
+          const cData = courseDoc.data() || {};
+          (cData.modules || []).forEach((m: any) => {
+            (m.quizQuestions || []).forEach((q: any) => inVideoQuestions.push(q));
+            (m.lessons || []).forEach((l: any) => {
+              (l.inVideoQuestions || []).forEach((q: any) => inVideoQuestions.push(q));
+            });
+          });
+        }
+      }
+
       const entry = inVideoQuestions.find((q: any) => q.id === questionId);
       if (!entry) throw new HttpsError("not-found", "Checkpoint question not found");
 
@@ -5651,6 +5725,86 @@ export const checkInVideoAnswer = onCall(
       logger.error("❌ checkInVideoAnswer error:", error);
       if (error instanceof HttpsError) throw error;
       throw new HttpsError("internal", error.message || "Failed to check answer");
+    }
+  }
+);
+
+/**
+ * Check student's answers to an End-of-Module Quiz all at once, safely
+ * against courseAnswerKeys collection. Returns results map, score percentage,
+ * and reveals correctOptionIndex for each question so the student can see
+ * the complete answer key after their submission.
+ */
+export const checkModuleQuizAnswers = onCall(
+  {region: "us-central1", cors: true},
+  async (request) => {
+    if (!request.auth) throw new HttpsError("unauthenticated", "User must be authenticated");
+
+    const {courseId, answers} = request.data || {}; // answers: Record<string, number>
+    if (!courseId || !answers || typeof answers !== "object") {
+      throw new HttpsError("invalid-argument", "courseId and answers map are required");
+    }
+
+    try {
+      const answerKeyDoc = await firestore.collection("courseAnswerKeys").doc(courseId).get();
+      const keyData = answerKeyDoc.data() || {};
+      let allEntries = [
+        ...(keyData.moduleQuizQuestions || []),
+        ...(keyData.inVideoQuestions || []),
+        ...(keyData.questions || []),
+      ];
+
+      // Fallback to reading course document if courseAnswerKeys doesn't exist
+      if (allEntries.length === 0) {
+        const courseDoc = await firestore.collection("courses").doc(courseId).get();
+        if (courseDoc.exists) {
+          const cData = courseDoc.data() || {};
+          (cData.modules || []).forEach((m: any) => {
+            (m.quizQuestions || []).forEach((q: any) => allEntries.push(q));
+            (m.lessons || []).forEach((l: any) => {
+              (l.inVideoQuestions || []).forEach((q: any) => allEntries.push(q));
+            });
+          });
+          (cData.examConfig?.questions || []).forEach((q: any) => allEntries.push(q));
+        }
+      }
+
+      const answerMap: Record<string, number> = {};
+      allEntries.forEach((entry: any) => {
+        if (entry && entry.id !== undefined && entry.correctOptionIndex !== undefined) {
+          answerMap[entry.id] = Number(entry.correctOptionIndex);
+        }
+      });
+
+      const results: Record<string, { isCorrect: boolean; correctOptionIndex: number }> = {};
+      let correctCount = 0;
+      const questionIds = Object.keys(answers);
+      const totalCount = questionIds.length;
+
+      questionIds.forEach((qId) => {
+        const studentPick = Number(answers[qId]);
+        const correctIndex = answerMap[qId];
+        const isCorrect = correctIndex !== undefined && studentPick === correctIndex;
+        if (isCorrect) correctCount += 1;
+        results[qId] = {
+          isCorrect,
+          correctOptionIndex: correctIndex ?? -1,
+        };
+      });
+
+      const scorePercentage = totalCount > 0 ? Math.round((correctCount / totalCount) * 100) : 0;
+      return {
+        success: true,
+        results,
+        scorePercentage,
+        totalCount,
+        correctCount,
+        passed: scorePercentage >= 70,
+      };
+    } catch (error: any) {
+      logger.error("❌ checkModuleQuizAnswers error:", error);
+      if (error instanceof HttpsError) throw error;
+      throw new HttpsError("internal", error.message || "Failed to check module answers");
     }
   }
 );
