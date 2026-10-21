@@ -68,7 +68,7 @@ function UploadCoursePage() {
     const [thumbnailUrl, setThumbnailUrl] = useState("");
     const [isUploadingMedia, setIsUploadingMedia] = useState(false);
 
-    // Step 2: Curriculum & Mid-Video Quizzes
+    // Step 2: Curriculum & End-of-Module Quizzes
     const [modules, setModules] = useState<CourseModule[]>([
         {
             id: "mod_1",
@@ -80,21 +80,22 @@ function UploadCoursePage() {
                     title: "Lesson 1: Getting Started",
                     durationMinutes: 15,
                     videoUrl: "",
-                    inVideoQuestions: [
-                        {
-                            id: "q_1",
-                            timestampSeconds: 60,
-                            question: "What is the core principle taught in this segment?",
-                            options: [
-                                "Understanding the baseline methodology",
-                                "Skipping the prerequisites",
-                                "Theory without practice",
-                                "None of the above"
-                            ],
-                            correctOptionIndex: 0,
-                            explanation: "Mastering the baseline is critical before moving to advanced applications."
-                        }
-                    ]
+                    inVideoQuestions: []
+                }
+            ],
+            quizQuestions: [
+                {
+                    id: "q_1",
+                    timestampSeconds: 0,
+                    question: "What is the core principle taught in this module?",
+                    options: [
+                        "Understanding the baseline methodology",
+                        "Skipping the prerequisites",
+                        "Theory without practice",
+                        "None of the above"
+                    ],
+                    correctOptionIndex: 0,
+                    explanation: "Mastering the baseline is critical before moving to advanced applications."
                 }
             ]
         }
@@ -241,6 +242,59 @@ function UploadCoursePage() {
                 ...next[mIdx].lessons[lIdx],
                 [field]: value
             };
+            return next;
+        });
+    };
+
+    // End-of-Module Quiz Questions Management
+    const addModuleQuizQuestion = (mIdx: number) => {
+        setModules((prev) => {
+            const next = [...prev];
+            const currentQs = next[mIdx].quizQuestions || [];
+            next[mIdx].quizQuestions = [
+                ...currentQs,
+                {
+                    id: `mq_${Date.now()}_${currentQs.length + 1}`,
+                    timestampSeconds: 0,
+                    question: "Module assessment: What is the primary takeaway?",
+                    options: [
+                        "Option A: Correct answer",
+                        "Option B: Incorrect distractor",
+                        "Option C: Another choice",
+                        "Option D: None of the above"
+                    ],
+                    correctOptionIndex: 0,
+                    explanation: "This explains why Option A is the correct response."
+                }
+            ];
+            return next;
+        });
+    };
+
+    const removeModuleQuizQuestion = (mIdx: number, qIdx: number) => {
+        setModules((prev) => {
+            const next = [...prev];
+            next[mIdx].quizQuestions = (next[mIdx].quizQuestions || []).filter(
+                (_, idx) => idx !== qIdx
+            );
+            return next;
+        });
+    };
+
+    const updateModuleQuizQuestion = (
+        mIdx: number,
+        qIdx: number,
+        field: keyof CourseInVideoQuestion,
+        value: any
+    ) => {
+        setModules((prev) => {
+            const next = [...prev];
+            const qs = [...(next[mIdx].quizQuestions || [])];
+            qs[qIdx] = {
+                ...qs[qIdx],
+                [field]: value
+            };
+            next[mIdx].quizQuestions = qs;
             return next;
         });
     };
@@ -945,6 +999,114 @@ function UploadCoursePage() {
                                             </div>
                                         </div>
                                     ))}
+                                </div>
+
+                                {/* End-of-Module Quiz Section */}
+                                <div className="mt-4 pt-4 border-t border-gray-200/80 space-y-3">
+                                    <div className="flex items-center justify-between">
+                                        <div>
+                                            <span className="text-xs font-bold text-gray-900 flex items-center gap-1.5">
+                                                <Award className="w-4 h-4 text-amber-600" />
+                                                End-of-Module Quiz ({module.quizQuestions?.length || 0} Questions)
+                                            </span>
+                                            <p className="text-[11px] text-gray-500">
+                                                Presented together when the student completes all lessons in this module.
+                                            </p>
+                                        </div>
+
+                                        <Button
+                                            size="sm"
+                                            variant="outline"
+                                            className="text-xs h-8 border-amber-400 text-amber-900 hover:bg-amber-50 font-bold"
+                                            onClick={() => addModuleQuizQuestion(mIdx)}
+                                        >
+                                            <Plus className="w-3.5 h-3.5 mr-1 text-amber-600" /> Add Module Question
+                                        </Button>
+                                    </div>
+
+                                    {/* Module Questions List */}
+                                    {(module.quizQuestions || []).length === 0 ? (
+                                        <p className="text-[11px] text-gray-400 italic bg-gray-50 p-2.5 rounded-lg border border-dashed border-gray-200">
+                                            No questions added for this module yet. Click &quot;+ Add Module Question&quot; to test understanding at the end of the module.
+                                        </p>
+                                    ) : (
+                                        (module.quizQuestions || []).map((q, qIdx) => (
+                                            <div
+                                                key={q.id || qIdx}
+                                                className="bg-amber-50/40 p-4 rounded-xl border border-amber-200 space-y-3 text-xs"
+                                            >
+                                                <div className="flex items-center justify-between">
+                                                    <span className="font-bold text-amber-950 flex items-center gap-1.5">
+                                                        <span className="w-5 h-5 rounded-full bg-amber-200 text-amber-900 flex items-center justify-center text-[10px]">
+                                                            {qIdx + 1}
+                                                        </span>
+                                                        Question {qIdx + 1}
+                                                    </span>
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => removeModuleQuizQuestion(mIdx, qIdx)}
+                                                        className="text-red-500 hover:text-red-700 p-1"
+                                                        title="Delete Question"
+                                                    >
+                                                        <Trash2 className="w-3.5 h-3.5" />
+                                                    </button>
+                                                </div>
+
+                                                <Input
+                                                    value={q.question}
+                                                    onChange={(e) =>
+                                                        updateModuleQuizQuestion(mIdx, qIdx, "question", e.target.value)
+                                                    }
+                                                    placeholder="Enter question prompt..."
+                                                    className="bg-white text-xs font-semibold"
+                                                />
+
+                                                {/* Options */}
+                                                <div className="space-y-1.5">
+                                                    <p className="text-[11px] font-semibold text-gray-700">
+                                                        Options (Select correct answer):
+                                                    </p>
+                                                    {q.options.map((opt, oIdx) => (
+                                                        <div key={oIdx} className="flex items-center gap-2">
+                                                            <input
+                                                                type="radio"
+                                                                name={`mod_correct_${mIdx}_${qIdx}`}
+                                                                checked={q.correctOptionIndex === oIdx}
+                                                                onChange={() =>
+                                                                    updateModuleQuizQuestion(
+                                                                        mIdx,
+                                                                        qIdx,
+                                                                        "correctOptionIndex",
+                                                                        oIdx
+                                                                    )
+                                                                }
+                                                                className="w-3.5 h-3.5 accent-amber-500 cursor-pointer"
+                                                            />
+                                                            <Input
+                                                                value={opt}
+                                                                onChange={(e) => {
+                                                                    const newOpts = [...q.options];
+                                                                    newOpts[oIdx] = e.target.value;
+                                                                    updateModuleQuizQuestion(mIdx, qIdx, "options", newOpts);
+                                                                }}
+                                                                placeholder={`Option ${String.fromCharCode(65 + oIdx)}`}
+                                                                className="h-7 text-xs bg-white"
+                                                            />
+                                                        </div>
+                                                    ))}
+                                                </div>
+
+                                                <Input
+                                                    value={q.explanation}
+                                                    onChange={(e) =>
+                                                        updateModuleQuizQuestion(mIdx, qIdx, "explanation", e.target.value)
+                                                    }
+                                                    placeholder="Explanation shown after the 15-second countdown reveal..."
+                                                    className="h-7 text-xs bg-white text-gray-600"
+                                                />
+                                            </div>
+                                        ))
+                                    )}
                                 </div>
                             </div>
                         ))}

@@ -19,6 +19,8 @@ function WalletPage() {
 
     const [balance, setBalance] = useState<number>(0);
     const [pendingBalance, setPendingBalance] = useState<number>(0);
+    // Earnings from settled orders wait 48 hours before they can be withdrawn.
+    const [heldEarnings, setHeldEarnings] = useState<number>(0);
     const [totalEarnings, setTotalEarnings] = useState<number>(0);
     const [transactions, setTransactions] = useState<WalletProps[]>([]);
     const [loading, setLoading] = useState<boolean>(true);
@@ -36,6 +38,7 @@ function WalletPage() {
                 const data = snap.data();
                 setBalance(Number(data.balance) || 0);
                 setPendingBalance(Number(data.pendingBalance) || 0);
+                setHeldEarnings(Number(data.heldEarnings) || 0);
                 setTotalEarnings(Number(data.totalEarnings) || 0);
             } else {
                 setBalance(0);
@@ -98,6 +101,12 @@ function WalletPage() {
                                 <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
                                 Ready for withdrawal
                             </span>
+                            {!loading && heldEarnings > 0 && (
+                                <span className="text-xs text-slate-500 font-medium flex items-center gap-1">
+                                    <Clock className="w-3 h-3 text-slate-400" />
+                                    ₦{heldEarnings.toLocaleString("en-NG")} on hold for 48 hours
+                                </span>
+                            )}
                         </div>
                         <div className="w-12 h-12 rounded-2xl bg-amber-500/10 border border-amber-300/40 flex items-center justify-center text-amber-700 shadow-2xs">
                             <ArrowDownLeft className="w-6 h-6" />

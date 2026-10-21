@@ -58,6 +58,7 @@ function GradeCandidatePage() {
         (location.state as any)?.enrollment || null
     );
     const [course, setCourse] = useState<CourseDocument | null>(null);
+    const [answerKeyMap, setAnswerKeyMap] = useState<Record<string, number>>({});
 
     // Gradebook List State (when no candidate is active or viewing all)
     const [allEnrollments, setAllEnrollments] = useState<CourseEnrollment[]>([]);
@@ -154,6 +155,24 @@ function GradeCandidatePage() {
             const courseSnap = await getDoc(courseRef);
             if (courseSnap.exists()) {
                 setCourse(courseSnap.data() as CourseDocument);
+            }
+
+            // Load answer key securely stored in courseAnswerKeys collection
+            try {
+                const keyRef = doc(db, "courseAnswerKeys", courseId);
+                const keySnap = await getDoc(keyRef);
+                if (keySnap.exists()) {
+                    const keyData = keySnap.data();
+                    const map: Record<string, number> = {};
+                    (keyData.questions || []).forEach((q: any) => {
+                        if (q && q.id !== undefined && q.correctOptionIndex !== undefined) {
+                            map[q.id] = Number(q.correctOptionIndex);
+                        }
+                    });
+                    setAnswerKeyMap(map);
+                }
+            } catch (keyErr) {
+                console.warn("Could not load courseAnswerKeys:", keyErr);
             }
         } catch (error) {
             console.error("Error loading course:", error);
@@ -402,9 +421,14 @@ function GradeCandidatePage() {
                         ) : (
                             questions.map((q: CourseExamQuestion, idx: number) => {
                                 const studentAns = studentAnswers[q.id];
+                                const effectiveCorrectIndex =
+                                    answerKeyMap[q.id] !== undefined
+                                        ? answerKeyMap[q.id]
+                                        : q.correctOptionIndex;
                                 const isCorrect =
                                     studentAns !== undefined &&
-                                    Number(studentAns) === Number(q.correctOptionIndex);
+                                    effectiveCorrectIndex !== undefined &&
+                                    Number(studentAns) === Number(effectiveCorrectIndex);
 
                                 return (
                                     <Card key={q.id || idx} className="p-5 rounded-xl border border-gray-200 bg-white space-y-3">
@@ -439,27 +463,41 @@ function GradeCandidatePage() {
                                             </div>
                                         ) : (
                                             <div className="text-xs space-y-1.5 pt-1">
-                                                {(q.options || []).map((opt: string, oIdx: number) => (
-                                                    <div
-                                                        key={oIdx}
-                                                        className={`p-2 rounded-lg border text-xs flex items-center justify-between ${
-                                                            oIdx === q.correctOptionIndex
-                                                                ? "bg-emerald-50 border-emerald-300 text-emerald-900 font-semibold"
-                                                                : studentAns === oIdx
-                                                                ? "bg-rose-50 border-rose-300 text-rose-900"
-                                                                : "bg-white border-gray-100 text-gray-600"
-                                                        }`}
-                                                    >
-                                                        <span>
-                                                            {String.fromCharCode(65 + oIdx)}. {opt}
-                                                        </span>
-                                                        {studentAns === oIdx && (
-                                                            <span className="text-[10px] font-bold uppercase tracking-wider">
-                                                                Student Choice
+                                                {(q.options || []).map((opt: string, oIdx: number) => {
+                                                    const isCorrectOption = effectiveCorrectIndex !== undefined && oIdx === effectiveCorrectIndex;
+                                                    const isStudentPick = studentAns !== undefined && Number(studentAns) === oIdx;
+
+                                                    return (
+                                                        <div
+                                                            key={oIdx}
+                                                            className={`p-2 rounded-lg border text-xs flex items-center justify-between ${
+                                                                isCorrectOption
+                                                                    ? "bg-emerald-50 border-emerald-300 text-emerald-900 font-semibold"
+                                                                    : isStudentPick
+                                                                    ? "bg-rose-50 border-rose-300 text-rose-900"
+                                                                    : "bg-white border-gray-100 text-gray-600"
+                                                            }`}
+                                                        >
+                                                            <span>
+                                                                {String.fromCharCode(65 + oIdx)}. {opt}
                                                             </span>
-                                                        )}
-                                                    </div>
-                                                ))}
+                                                            <div className="flex items-center gap-1.5">
+                                                                {isCorrectOption && (
+                                                                    <span className="text-[10px] font-bold text-emerald-700 bg-emerald-100 px-2 py-0.5 rounded">
+                                                                        Official Correct Answer
+                                                                    </span>
+                                                                )}
+                                                                {isStudentPick && (
+                                                                    <span className={`text-[10px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded ${
+                                                                        isCorrectOption ? "text-emerald-800" : "text-rose-800 bg-rose-100"
+                                                                    }`}>
+                                                                        Student Choice
+                                                                    </span>
+                                                                )}
+                                                            </div>
+                                                        </div>
+                                                    );
+                                                })}
                                             </div>
                                         )}
                                     </Card>

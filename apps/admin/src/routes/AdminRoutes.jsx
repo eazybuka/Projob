@@ -1,6 +1,7 @@
 import Sidebar from "../components/common/SIdeBar";
 import OrderDetails from "../components/orders/OrderDetails";
 import VerificationDetailsPanel from "../components/verification/VerificationDetailsPanel";
+import VerificationDetails from "../pages/client/VerificationDetails";
 import WalletsDetailsPanel from "../components/wallets/WalletsDetailsPanel";
 import AuthLayout from "../Layout/AuthLayout";
 import Login from "../pages/client/auth/Login";
@@ -24,6 +25,7 @@ import FieldExpertsPage from "../pages/client/FieldExperts.jsx";
 import ConsultationTrackingDetails from "../components/consultations/ConsultationTrackingDetails.jsx";
 import RouteErrorBoundary from "../components/common/RouteErrorBoundary.jsx";
 import MarketplaceAdminPage from "../pages/client/Marketplace.jsx";
+import Treasury from "../pages/client/Treasury.jsx";
 export const adminRoutes = [
     {
         path: "/",
@@ -64,7 +66,7 @@ export const adminRoutes = [
                 path: "verify/:userId",
                 element:
                     <ProtectedRoute>
-                        <VerificationDetailsPanel />
+                        <VerificationDetails />
                     </ProtectedRoute>
             },
             {
@@ -72,6 +74,14 @@ export const adminRoutes = [
                 element:
                     <ProtectedRoute>
                         <Wallet />
+                    </ProtectedRoute>
+                ,
+            },
+            {
+                path: "treasury",
+                element:
+                    <ProtectedRoute>
+                        <Treasury />
                     </ProtectedRoute>
                 ,
             },

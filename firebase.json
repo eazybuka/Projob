@@ -17,7 +17,11 @@
         "firebase-debug.*.log",
         "*.local",
         "secrete_key.json",
-        "*.cjs"
+        "*.cjs",
+        "test",
+        "lib-test",
+        "firebase.test.json",
+        "firestore.test.rules"
       ],
       "predeploy": [
         "npm --prefix \"$RESOURCE_DIR\" run build"
