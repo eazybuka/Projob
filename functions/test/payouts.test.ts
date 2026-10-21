@@ -17,6 +17,7 @@ import {
   DEFAULT_PAYOUT_POLICY,
   TransferState,
   decidePayoutApproval,
+  ensureTransferRecipient,
   setPaystackTransferApi,
   settleTransfer,
   startTransfer,
@@ -31,6 +32,7 @@ let db: Firestore;
 let initiateResult: TransferState | Error = {status: "pending", transferCode: "TRF_1", feeKobo: 0};
 let verifyResult: TransferState = {status: "pending", transferCode: "TRF_1", feeKobo: 0};
 let initiateCalls = 0;
+let recipientCalls = 0;
 
 /**
  * Request a withdrawal the way requestWithdrawal does: wallet → in transit.
@@ -81,7 +83,7 @@ before(async () => {
   db = getFirestore();
   await fetch(`http://${host}/emulator/v1/projects/${PROJECT_ID}/databases/(default)/documents`, {method: "DELETE"});
   setPaystackTransferApi({
-    createRecipient: async () => "RCP_test",
+    createRecipient: async () => `RCP_${++recipientCalls}`,
     initiateTransfer: async () => {
       initiateCalls++;
       if (initiateResult instanceof Error) throw initiateResult;
@@ -125,6 +127,29 @@ describe("payout policy", () => {
     assert.equal(vatOnRetainedKobo(750, 10_750, 10_750, 0), 0);
     assert.equal(vatOnRetainedKobo(750, 10_000, 7_500, 2_500), 188);
     assert.equal(vatOnRetainedKobo(750, 10_000, 0, 100), 100);
+  });
+});
+
+describe("transfer recipients", () => {
+  const bank = {accountName: "Ada Obi", accountNumber: "0123456789", bankCode: "058", bankName: "GTBank"};
+
+  it("reuses a recipient on the same Paystack account, and re-registers it after a switch", async () => {
+    const savedKey = process.env.PAYSTACK_SECRET_KEY;
+    try {
+      process.env.PAYSTACK_SECRET_KEY = "sk_test_old_account";
+      const first = await ensureTransferRecipient(db, "rcp1", bank);
+      const again = await ensureTransferRecipient(db, "rcp1", bank);
+      assert.equal(again.recipientCode, first.recipientCode);
+
+      process.env.PAYSTACK_SECRET_KEY = "sk_test_new_account";
+      const switched = await ensureTransferRecipient(db, "rcp1", bank);
+      assert.notEqual(switched.recipientCode, first.recipientCode);
+      assert.equal(switched.firstSeenAt, first.firstSeenAt); // cooldown doesn't restart
+      assert.equal((await ensureTransferRecipient(db, "rcp1", bank)).recipientCode, switched.recipientCode);
+    } finally {
+      if (savedKey === undefined) delete process.env.PAYSTACK_SECRET_KEY;
+      else process.env.PAYSTACK_SECRET_KEY = savedKey;
+    }
   });
 });
 

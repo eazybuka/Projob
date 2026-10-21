@@ -12,6 +12,7 @@
 // =============================================================================
 
 import axios from "axios";
+import {createHash} from "node:crypto";
 import {FieldValue, Firestore, Timestamp, getFirestore} from "firebase-admin/firestore";
 import * as logger from "firebase-functions/logger";
 import {onSchedule} from "firebase-functions/v2/scheduler";
@@ -143,6 +144,16 @@ function paystackHeaders(): Record<string, string> {
 }
 
 /**
+ * Which Paystack account (and mode: test or live) the configured key belongs
+ * to, without storing the key. Recipient codes only work on the account that
+ * created them.
+ * @return {string} A short fingerprint of the secret key.
+ */
+export function paystackAccountTag(): string {
+  return createHash("sha256").update(process.env.PAYSTACK_SECRET_KEY || "").digest("hex").slice(0, 16);
+}
+
+/**
  * The message Paystack put on a failed request, if any.
  * @param {unknown} err The axios error.
  * @return {string} The message.
@@ -207,16 +218,20 @@ export async function ensureTransferRecipient(
 ): Promise<{recipientCode: string; firstSeenAt: number}> {
   const ref = db.collection(PAYOUT_RECIPIENTS).doc(`${uid}_${bank.bankCode}_${bank.accountNumber}`);
   const existing = (await ref.get()).data();
-  if (existing?.recipientCode) {
+  const paystackAccount = paystackAccountTag();
+  if (existing?.recipientCode && existing.paystackAccount === paystackAccount) {
     return {recipientCode: existing.recipientCode, firstSeenAt: (existing.firstSeenAt as Timestamp).toMillis()};
   }
+  // New account, or a code made on another Paystack account or mode: register
+  // it here, keeping firstSeenAt so the new-account cooldown doesn't restart.
   const recipientCode = await transferApi.createRecipient({
     name: bank.accountName, accountNumber: bank.accountNumber, bankCode: bank.bankCode,
   });
-  const firstSeenAt = Date.now();
+  const firstSeenAt = (existing?.firstSeenAt as Timestamp | undefined)?.toMillis() ?? Date.now();
   await ref.set({
     uid,
     recipientCode,
+    paystackAccount,
     bankName: bank.bankName,
     bankCode: bank.bankCode,
     accountNumberLast4: bank.accountNumber.slice(-4),

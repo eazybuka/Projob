@@ -10773,11 +10773,11 @@ export const approveWithdrawal = onCall(
         if (!["pending", "transfer_error"].includes(existing.status)) {
           throw new Error(`Cannot approve withdrawal in status '${existing.status}'.`);
         }
-        // Requested before Paystack payouts: register its stored bank account now.
+        // Resolve the recipient against the current Paystack account: withdrawals
+        // requested before payouts, or before a Paystack account/mode switch, need one.
         let recipientCode = existing.recipientCode as string | undefined;
-        if (!recipientCode) {
-          const bank = existing.bankDetails || {};
-          if (!bank.accountNumber || !bank.bankCode) throw new Error("This withdrawal has no bank account on file");
+        const bank = existing.bankDetails || {};
+        if (bank.accountNumber && bank.bankCode) {
           recipientCode = (await ensureTransferRecipient(firestore, existing.userId, {
             accountName: String(bank.accountName || existing.userName || ""),
             accountNumber: String(bank.accountNumber),
@@ -10785,6 +10785,7 @@ export const approveWithdrawal = onCall(
             bankName: String(bank.bankName || ""),
           })).recipientCode;
         }
+        if (!recipientCode) throw new Error("This withdrawal has no bank account on file");
 
         await firestore.runTransaction(async (t) => {
           const w = (await t.get(withdrawalRef)).data();
