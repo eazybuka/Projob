@@ -475,6 +475,90 @@ const MAX_HOURS = 8;
 // phase 3); a field left unset silently bills this default.
 const DEFAULT_CONSULTATION_RATE = 5000;
 
+/**
+ * Single source of truth for what a service booking costs and how it splits.
+ * The customer pays booking fee + VAT on the booking fee + maintenance fee +
+ * flat transport (the breakdown payment-summary.tsx shows). The provider earns
+ * the booking fee less the maintenance rate plus the full transport fee; the
+ * platform keeps both maintenance amounts and owes the VAT. Paystack init,
+ * Paystack verify and wallet checkout must all price through this, otherwise
+ * the amount charged and the amount recorded on the order drift apart.
+ * @param {any} requestData The serviceRequests document data.
+ * @return {Object} The authoritative pricing breakdown, in naira.
+ */
+function computeServicePricing(requestData: any): {
+  servicesList: any[];
+  servicesSubtotal: number;
+  vatAmount: number;
+  maintenanceFee: number;
+  transportFee: number;
+  grossTotal: number;
+  platformCommission: number;
+  providerServiceEarnings: number;
+  providerTotalPayout: number;
+} {
+  const servicesList: any[] = Array.isArray(requestData.services) && requestData.services.length > 0 ?
+    requestData.services :
+    (requestData.services ? [requestData.services] : []);
+  const servicesSubtotal = servicesList.reduce((acc: number, s: any) => acc + (Number(s?.price) || 0), 0) ||
+    Number(requestData.totalAmount) || 0;
+  const vatAmount = Math.round(servicesSubtotal * SERVICE_VAT);
+  const maintenanceFee = Math.round(servicesSubtotal * SERVICE_MAINTENANCE_FEE);
+  const transportFee = FLAT_TRANSPORTATION_FEE;
+  const grossTotal = servicesSubtotal + vatAmount + maintenanceFee + transportFee;
+  const providerServiceEarnings = Math.round(servicesSubtotal * (1 - SERVICE_MAINTENANCE_FEE));
+  const providerTotalPayout = providerServiceEarnings + transportFee;
+  const platformCommission = grossTotal - providerTotalPayout - vatAmount;
+  return {
+    servicesList,
+    servicesSubtotal,
+    vatAmount,
+    maintenanceFee,
+    transportFee,
+    grossTotal,
+    platformCommission,
+    providerServiceEarnings,
+    providerTotalPayout,
+  };
+}
+
+/**
+ * Reject a Paystack transaction that does not match what we asked to charge.
+ * A "success" status alone is not enough: the amount and currency must equal
+ * the server-side expectation stored when the payment was initialized.
+ * @param {any} paystackData `data` from Paystack's /transaction/verify response.
+ * @param {number} expectedNaira The amount stored on our payments record, in naira.
+ */
+function assertPaystackChargeMatches(paystackData: any, expectedNaira: number): void {
+  if (paystackData?.status !== "success") {
+    throw new Error("Payment verification failed — transaction not successful");
+  }
+  if ((paystackData.currency || "NGN") !== "NGN") {
+    throw new Error(`Unexpected payment currency '${paystackData.currency}'`);
+  }
+  const expectedKobo = Math.round(Number(expectedNaira) * 100);
+  if (!expectedKobo || Number(paystackData.amount) !== expectedKobo) {
+    logger.error(`❌ Paystack amount mismatch for ${paystackData.reference}: paid ${paystackData.amount} kobo, expected ${expectedKobo}`);
+    throw new Error("Paid amount does not match the expected amount for this payment");
+  }
+}
+
+/**
+ * Loose-but-not-trivial name comparison between a user's registered name and
+ * the account name Paystack resolves for a bank account. Every word of the
+ * registered first and last name must appear in the bank account name, in any
+ * order (Nigerian banks often print SURNAME FIRSTNAME MIDDLENAME).
+ * @param {string} registeredName The user's first + last name on file.
+ * @param {string} accountName The bank account name returned by Paystack.
+ * @return {boolean} Whether the names match.
+ */
+function bankAccountNameMatches(registeredName: string, accountName: string): boolean {
+  const tokens = (s: string) => s.toLowerCase().replace(/[^a-z\s]/g, " ").split(/\s+/).filter((t) => t.length > 1);
+  const required = tokens(registeredName);
+  const available = new Set(tokens(accountName));
+  return required.length > 0 && required.every((t) => available.has(t));
+}
+
 // The single window an expert has to accept a consultation request. Shared by
 // the incomingConsultations expiresAt (Function 1) AND the no-experts sweep
 // (notifyUserNoFieldExperts), so the two never disagree (spec 0004 invariant).
@@ -1971,24 +2055,13 @@ export const initializePayment = onCall(
         throw new Error(`Cannot pay for request in status '${requestData.status}'`);
       }
 
-      const servicesList: any[] = Array.isArray(requestData.services) ? requestData.services : [];
-      const servicesSubtotal = servicesList.reduce((acc: number, s: any) => acc + (Number(s?.price) || 0), 0) || Number(requestData.totalAmount) || 0;
-
-      // Pricing formula per Jami standard:
-      // 1. Booking fee (services subtotal)
-      const bookingFee = servicesSubtotal;
-
-      // 2. VAT on booking fee (7.5%)
-      const bookingFeeVat = Math.round(bookingFee * SERVICE_VAT);
-
-      // 3. Maintenance fee on booking fee (2.5% - company service fee)
-      const maintenanceFee = Math.round(bookingFee * SERVICE_MAINTENANCE_FEE);
-
-      // 4. Flat transportation fee (₦5,000 for 15km radius)
-      const transportCost = FLAT_TRANSPORTATION_FEE;
-
-      // Total: booking + vat + maintenance + transport
-      const authoritativeTotal = bookingFee + bookingFeeVat + maintenanceFee + transportCost;
+      // Pricing formula per Jami standard (booking + VAT + maintenance + flat transport)
+      const pricing = computeServicePricing(requestData);
+      const bookingFee = pricing.servicesSubtotal;
+      const bookingFeeVat = pricing.vatAmount;
+      const maintenanceFee = pricing.maintenanceFee;
+      const transportCost = pricing.transportFee;
+      const authoritativeTotal = pricing.grossTotal;
 
       const paystackSecretKey = process.env.PAYSTACK_SECRET_KEY || "";
 
@@ -2000,15 +2073,17 @@ export const initializePayment = onCall(
           currency: "NGN",
           reference: `${requestId}_${Date.now()}`,
           callback_url: resolveCallbackUrl(origin),
+          // Client metadata goes first so it can never override the server's own fields.
           metadata: {
+            ...metadata,
             userId, requestId, cartIds: cartIds || requestData.cartIds || [],
+            type: "service",
             custom_fields: [{display_name: "Service Request", variable_name: "request_id", value: requestId}],
             bookingFee,
             bookingFeeVat,
             maintenanceFee,
             transportCost,
             authoritativeTotal,
-            ...metadata,
           },
           channels: ["card", "bank", "ussd", "qr", "mobile_money", "bank_transfer"],
         },
@@ -2022,6 +2097,7 @@ export const initializePayment = onCall(
           reference: response.data.data.reference,
           access_code: response.data.data.access_code,
           status: "pending",
+          paymentType: "service",
           createdAt: admin.firestore.FieldValue.serverTimestamp(),
         });
 
@@ -2107,12 +2183,22 @@ export const verifyPayment = onCall(
       );
 
       if (response.data.status && response.data.data.status === "success") {
-        const paymentDoc = await firestore.collection("payments").doc(reference).get();
+        const paymentRef = firestore.collection("payments").doc(reference);
+        const paymentDoc = await paymentRef.get();
         if (!paymentDoc.exists) throw new Error("Payment record not found");
 
         const paymentData = paymentDoc.data()!;
         const {requestId, cartIds} = paymentData;
 
+        // Only the payer can redeem their reference, and only as a service
+        // booking — one Paystack charge must never be redeemable through two
+        // different verify functions.
+        if (paymentData.userId !== request.auth.uid) {
+          throw new Error("Unauthorized: this payment belongs to another user");
+        }
+        if (!requestId || (paymentData.paymentType && paymentData.paymentType !== "service")) {
+          throw new Error("This reference is not a service payment");
+        }
 
         if (paymentData.status === "success" && paymentData.orderId) {
           logger.log(`⚠️ Payment ${reference} already verified — returning existing order ${paymentData.orderId}`);
@@ -2125,47 +2211,24 @@ export const verifyPayment = onCall(
           };
         }
 
-        // 1. Update payment record
-        await firestore.collection("payments").doc(reference).update({
-          status: "success",
-          verifiedAt: admin.firestore.FieldValue.serverTimestamp(),
-          paystackResponse: response.data.data,
-        });
-
-        // 2. Update service request
-        await firestore.collection("serviceRequests").doc(requestId).update({
-          status: "confirmed",
-          paymentStatus: "paid",
-          paymentReference: reference,
-          paymentCompletedAt: admin.firestore.FieldValue.serverTimestamp(),
-          providerReminderSent: false,
-          updatedAt: admin.firestore.FieldValue.serverTimestamp(),
-        });
-
-        // 3. Fetch full service request to build the order
-        const requestDoc = await firestore.collection("serviceRequests").doc(requestId).get();
-        const requestData = requestDoc.data();
-        if (!requestData) throw new Error("Service request not found");
-
-        // 4. Update provider's incomingBookings
-        if (requestData.acceptedBy) {
-          await firestore
-            .collection("users")
-            .doc(requestData.acceptedBy)
-            .collection("incomingBookings")
-            .doc(requestId)
-            .update({
-              status: "confirmed",
-              paymentStatus: "paid",
-              paymentReference: reference,
-              updatedAt: admin.firestore.FieldValue.serverTimestamp(),
-            });
+        // Before the top-up fix, verifyWalletTopUp could consume a service
+        // reference and credit a wallet. Such a reference must not also book.
+        if (paymentData.status === "success") {
+          const walletTx = await firestore.collection("wallets").doc(paymentData.userId)
+            .collection("transactions").doc(reference).get();
+          if (walletTx.exists) throw new Error("This payment has already been credited to a wallet");
         }
 
-        // 5. Build service object from first service (backward compatibility)
-        const servicesList: any[] = Array.isArray(requestData.services) && requestData.services.length > 0 ?
-          requestData.services :
-          (requestData.services ? [requestData.services] : []);
+        assertPaystackChargeMatches(response.data.data, paymentData.amount);
+
+        const requestRef = firestore.collection("serviceRequests").doc(requestId);
+        const requestSnap = await requestRef.get();
+        const requestData = requestSnap.data();
+        if (!requestData) throw new Error("Service request not found");
+
+        // Build service object from first service (backward compatibility)
+        const pricing = computeServicePricing(requestData);
+        const servicesList = pricing.servicesList;
         const firstService = servicesList[0] || {};
         const serviceObject = {
           serviceName: firstService.serviceName || "",
@@ -2178,88 +2241,129 @@ export const verifyPayment = onCall(
           subServiceId: firstService.subServiceId || "",
         };
 
-        // Authoritative financial breakdown
-        const servicesSubtotal = servicesList.reduce((acc: number, s: any) => acc + (Number(s?.price) || 0), 0) || Number(requestData.totalAmount) || 0;
-        const distance = Number(requestData.acceptedByDistance) || 0;
-        const transportFee = 1000 + Math.round(distance * 50);
-        const subtotal = servicesSubtotal + transportFee;
-        const vatAmount = Math.round(subtotal * 0.075);
-        const grossTotal = subtotal + vatAmount;
-        const platformCommission = Math.round(servicesSubtotal * SERVICE_MAINTENANCE_FEE) + vatAmount;
-        const providerPayout = Math.round(servicesSubtotal * (1 - SERVICE_MAINTENANCE_FEE)) + transportFee;
-
         // Generate the doorstep start code (stored separately in
         // orderSecrets, not on the order doc — see below).
         const startOtp = generateStartOtp();
-
-        // 6. Parse dueDate
         const dueDateTime = parseServiceDateTime(requestData.preferredDate, requestData.preferredTime);
 
-        // 7. Create the order document
         // The auto-generated orderId IS the trackOrderId.
         // On your client, after payment verifies, navigate to /orders/:orderId
         // and call onSnapshot(doc(db, 'orders', orderId), ...) for realtime tracking.
         const orderRef = firestore.collection("orders").doc();
-        const orderId = orderRef.id;
+        let orderId = orderRef.id;
+        let alreadyBooked = false;
 
-        await orderRef.set({
-          bookingId: requestId,
-          trackOrderId: orderId,
-          orderType: "service",
-          orderStatus: "confirmed",
-          paymentStatus: "paid",
-          services: servicesList,
-          service: serviceObject,
-          pricing: {
-            servicesSubtotal,
-            transportFee,
-            vatAmount,
-            grossTotal,
-            platformCommissionRate: SERVICE_MAINTENANCE_FEE,
-            platformCommissionAmount: platformCommission,
-            providerServiceEarnings: Math.round(servicesSubtotal * (1 - SERVICE_MAINTENANCE_FEE)),
-            providerTransportEarnings: transportFee,
-            providerTotalPayout: providerPayout,
-          },
-          startOtpVerified: false,
-          duration: firstService.duration || "",
-          totalAmount: grossTotal,
-          dueDate: dueDateTime ? admin.firestore.Timestamp.fromDate(dueDateTime) : null,
-          preferredDate: requestData.preferredDate || null,
-          preferredTime: requestData.preferredTime || null,
-          userId: requestData.userId,
-          userName: requestData.userName || "",
-          userPhone: requestData.userPhone || "",
-          userEmail: requestData.userEmail || "",
-          userProfileImage: requestData.userProfileImage || "",
-          providerId: requestData.acceptedBy || "",
-          providerName: requestData.acceptedByName || "",
-          providerPhone: requestData.acceptedByPhone || "",
-          providerEmail: requestData.acceptedByEmail || "",
-          providerProfileImage: requestData.acceptedByProfileImage || "",
-          providerRating: requestData.acceptedByRating || 0,
-          location: requestData.userAddress || "",
-          userLocation: requestData.userLocation || null,
-          paymentReference: reference,
-          additionalNotes: requestData.additionalNotes || "",
-          rating: null,
-          review: null,
-          statusHistory: {
-            confirmed: admin.firestore.FieldValue.serverTimestamp(),
-          },
-          createdAt: admin.firestore.FieldValue.serverTimestamp(),
-          updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+        // Everything that books the order commits together, keyed on the
+        // payment record: two concurrent verify calls can never create two
+        // orders, and a crash can never leave a paid payment with no order.
+        await firestore.runTransaction(async (t) => {
+          const freshPayment = await t.get(paymentRef);
+          const existingOrderId = freshPayment.data()?.orderId;
+          if (existingOrderId) {
+            orderId = existingOrderId;
+            alreadyBooked = true;
+            return;
+          }
+
+          t.update(paymentRef, {
+            status: "success",
+            orderId,
+            verifiedAt: admin.firestore.FieldValue.serverTimestamp(),
+            paystackResponse: response.data.data,
+          });
+
+          t.update(requestRef, {
+            status: "confirmed",
+            paymentStatus: "paid",
+            paymentReference: reference,
+            paymentCompletedAt: admin.firestore.FieldValue.serverTimestamp(),
+            providerReminderSent: false,
+            updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+          });
+
+          if (requestData.acceptedBy) {
+            t.update(
+              firestore.collection("users").doc(requestData.acceptedBy).collection("incomingBookings").doc(requestId),
+              {
+                status: "confirmed",
+                paymentStatus: "paid",
+                paymentReference: reference,
+                updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+              }
+            );
+          }
+
+          t.set(orderRef, {
+            bookingId: requestId,
+            trackOrderId: orderId,
+            orderType: "service",
+            orderStatus: "confirmed",
+            paymentStatus: "paid",
+            services: servicesList,
+            service: serviceObject,
+            pricing: {
+              servicesSubtotal: pricing.servicesSubtotal,
+              transportFee: pricing.transportFee,
+              vatAmount: pricing.vatAmount,
+              maintenanceFee: pricing.maintenanceFee,
+              grossTotal: pricing.grossTotal,
+              platformCommissionRate: SERVICE_MAINTENANCE_FEE,
+              platformCommissionAmount: pricing.platformCommission,
+              providerServiceEarnings: pricing.providerServiceEarnings,
+              providerTransportEarnings: pricing.transportFee,
+              providerTotalPayout: pricing.providerTotalPayout,
+            },
+            startOtpVerified: false,
+            duration: firstService.duration || "",
+            totalAmount: pricing.grossTotal,
+            dueDate: dueDateTime ? admin.firestore.Timestamp.fromDate(dueDateTime) : null,
+            preferredDate: requestData.preferredDate || null,
+            preferredTime: requestData.preferredTime || null,
+            userId: requestData.userId,
+            userName: requestData.userName || "",
+            userPhone: requestData.userPhone || "",
+            userEmail: requestData.userEmail || "",
+            userProfileImage: requestData.userProfileImage || "",
+            providerId: requestData.acceptedBy || "",
+            providerName: requestData.acceptedByName || "",
+            providerPhone: requestData.acceptedByPhone || "",
+            providerEmail: requestData.acceptedByEmail || "",
+            providerProfileImage: requestData.acceptedByProfileImage || "",
+            providerRating: requestData.acceptedByRating || 0,
+            location: requestData.userAddress || "",
+            userLocation: requestData.userLocation || null,
+            paymentReference: reference,
+            additionalNotes: requestData.additionalNotes || "",
+            rating: null,
+            review: null,
+            statusHistory: {
+              confirmed: admin.firestore.FieldValue.serverTimestamp(),
+            },
+            createdAt: admin.firestore.FieldValue.serverTimestamp(),
+            updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+          });
+
+          // Doorstep code lives in its own collection, readable only by the
+          // customer (see firestore.rules) — the order doc itself is readable
+          // by the assigned provider too, so the code can't live there.
+          t.set(firestore.collection("orderSecrets").doc(orderId), {
+            startOtp,
+            startOtpExpiresAt: admin.firestore.Timestamp.fromMillis(Date.now() + START_OTP_TTL_MS),
+            startOtpAttempts: 0,
+            userId: requestData.userId,
+          });
         });
 
-        // Doorstep code lives in its own collection, readable only by the
-        // customer (see firestore.rules) — the order doc itself is readable
-        // by the assigned provider too, so the code can't live there.
-        await firestore.collection("orderSecrets").doc(orderId).set({
-          startOtp,
-          startOtpExpiresAt: admin.firestore.Timestamp.fromMillis(Date.now() + START_OTP_TTL_MS),
-          startOtpAttempts: 0,
-          userId: requestData.userId,
-        });
+        if (alreadyBooked) {
+          logger.log(`⚠️ Payment ${reference} booked by a concurrent call — returning order ${orderId}`);
+          return {
+            success: true,
+            message: "Payment already verified",
+            requestId,
+            orderId,
+            trackOrderId: orderId,
+          };
+        }
 
         // Seed shared conversation thread so it appears in Inbox immediately
         if (requestData.acceptedBy) {
@@ -2283,8 +2387,6 @@ export const verifyPayment = onCall(
         }
 
         logger.log(`✅ Order created: ${orderId} for request ${requestId}`);
-        // Store orderId on payment doc so idempotency guard can find it on duplicate calls.
-        await firestore.collection("payments").doc(reference).update({orderId});
 
         // 8. In-app & push notification to provider and client
         if (requestData.acceptedBy) {
@@ -2307,7 +2409,7 @@ export const verifyPayment = onCall(
         });
 
         // 9. Delete cart items
-        const cartIdsArray: string[] = Array.isArray(cartIds) ? cartIds : cartIds.split(",");
+        const cartIdsArray: string[] = Array.isArray(cartIds) ? cartIds : (cartIds ? String(cartIds).split(",") : []);
         await Promise.all(
           cartIdsArray.map((id: string) =>
             firestore.collection("cart").doc(id.trim()).delete()
@@ -4171,6 +4273,12 @@ export const verifyConsultationPayment = onCall(
       const paymentData = paymentDoc.data()!;
       const {requestId, expertId} = paymentData;
 
+      if (paymentData.userId !== userId) throw new Error("Unauthorized: this payment belongs to another user");
+      if (paymentData.paymentType !== "consultation") throw new Error("This reference is not a consultation payment");
+      if (paymentData.status !== "success") {
+        assertPaystackChargeMatches(response.data.data, paymentData.amount);
+      }
+
       // 3a. Reference-level idempotency: this exact payment already booked.
       if (paymentData.status === "success" && paymentData.bookingId) {
         logger.log(`⚠️ Consultation payment ${reference} already verified — returning existing booking`);
@@ -4558,6 +4666,12 @@ export const verifyCoursePayment = onCall(
       if (!paymentDoc.exists) throw new Error("Course payment record not found");
       const paymentData = paymentDoc.data()!;
       const {courseId, providerId, amount} = paymentData;
+
+      if (paymentData.userId !== userId) throw new Error("Unauthorized: this payment belongs to another user");
+      if (paymentData.paymentType !== "course") throw new Error("This reference is not a course payment");
+      if (paymentData.status !== "success") {
+        assertPaystackChargeMatches(response.data.data, amount);
+      }
 
       // Idempotency: check if enrollment already active
       const enrollmentId = `${userId}_${courseId}`;
@@ -9526,8 +9640,15 @@ export const verifyTicketPayment = onCall(
       const paymentData = paymentDoc.data()!;
       const {eventId, providerId, selectedTiers, attendeeDetails, grandTotal, subtotal, platformFee, vat, totalQuantity} = paymentData;
 
-      const userId = request.auth?.uid || paymentData.userId;
+      if (paymentData.paymentType !== "ticket") throw new Error("This reference is not a ticket payment");
+      if (request.auth && paymentData.userId && paymentData.userId !== request.auth.uid) {
+        throw new Error("Unauthorized: this payment belongs to another user");
+      }
+      const userId = paymentData.userId || request.auth?.uid;
       if (!userId) throw new Error("User identifier not found for this payment");
+      if (paymentData.status !== "success") {
+        assertPaystackChargeMatches(response.data.data, grandTotal);
+      }
 
       // Idempotency: check if order already exists
       const orderQuery = await firestore.collection("eventOrders").where("paymentReference", "==", reference).limit(1).get();
@@ -10106,6 +10227,9 @@ export const initializeWalletTopUp = onCall(
     if (!parsedAmount || isNaN(parsedAmount) || parsedAmount < 100) {
       throw new HttpsError("invalid-argument", "Minimum top up amount is ₦100");
     }
+    if (!Number.isInteger(parsedAmount)) {
+      throw new HttpsError("invalid-argument", "Top up amount must be a whole naira amount");
+    }
 
     const userDoc = await firestore.collection("users").doc(userId).get();
     const userData = userDoc.data() || {};
@@ -10197,10 +10321,24 @@ export const verifyWalletTopUp = onCall(
       }
 
       const paystackData = verifyRes.data.data;
-      const amountInNaira = Math.round(paystackData.amount / 100);
-      const userId = paystackData.metadata?.userId || request.auth.uid;
-
       const paymentRef = firestore.collection("payments").doc(reference);
+
+      // The reference must be the caller's own wallet top-up. Without this, a
+      // service/course/ticket reference could be credited to the wallet AND
+      // redeemed for the booking — one charge spent twice.
+      const paymentSnap = await paymentRef.get();
+      const paymentRecord = paymentSnap.data();
+      if (!paymentRecord || paymentRecord.type !== "wallet_topup") {
+        throw new Error("This reference is not a wallet top-up");
+      }
+      if (paymentRecord.userId !== request.auth.uid) {
+        throw new Error("Unauthorized: this payment belongs to another user");
+      }
+      assertPaystackChargeMatches(paystackData, paymentRecord.amount);
+
+      const amountInNaira = Number(paymentRecord.amount);
+      const userId = paymentRecord.userId;
+
       const walletRef = firestore.collection("wallets").doc(userId);
       const txRef = walletRef.collection("transactions").doc(reference);
 
@@ -10299,7 +10437,7 @@ export const verifyWalletTopUp = onCall(
  * Request a withdrawal from wallet to verified Nigerian bank account.
  */
 export const requestWithdrawal = onCall(
-  {region: "us-central1", cors: true},
+  {region: "us-central1", secrets: ["PAYSTACK_SECRET_KEY"], cors: true},
   async (request) => {
     if (!request.auth) throw new HttpsError("unauthenticated", "User must be authenticated");
 
@@ -10309,6 +10447,9 @@ export const requestWithdrawal = onCall(
 
     if (!parsedAmount || isNaN(parsedAmount) || parsedAmount < 1000) {
       throw new HttpsError("invalid-argument", "Minimum withdrawal amount is ₦1,000");
+    }
+    if (!Number.isInteger(parsedAmount)) {
+      throw new HttpsError("invalid-argument", "Withdrawal amount must be a whole naira amount");
     }
 
     if (
@@ -10325,18 +10466,49 @@ export const requestWithdrawal = onCall(
     const userData = userDoc.data() || {};
     const userName = `${userData.firstName || ""} ${userData.lastName || ""}`.trim() || userData.userName || "User";
     const userEmail = userData.email || "";
-    const userRole = userData.role || "provider";
+    const userRole = userData.role;
 
-    // Validate bank account name matches provider's registered name (security check)
-    const normalizedUserName = userName.toLowerCase().replace(/\s+/g, " ").trim();
-    const normalizedAccountName = bankDetails.accountName.toLowerCase().replace(/\s+/g, " ").trim();
+    // Customer wallets are closed-loop: customers can top up, pay and receive
+    // refunds, but only providers can withdraw to a bank.
+    if (userRole !== "provider") {
+      throw new HttpsError("permission-denied", "Only providers can withdraw wallet funds to a bank account");
+    }
 
-    if (!normalizedAccountName.includes(normalizedUserName) && !normalizedUserName.includes(normalizedAccountName)) {
+    // Never trust the client's account name: resolve the account with
+    // Paystack and match the name Paystack returns against the registered name.
+    const accountNumber = String(bankDetails.accountNumber).replace(/\D/g, "");
+    const bankCode = String(bankDetails.bankCode).trim();
+    if (accountNumber.length !== 10) {
+      throw new HttpsError("invalid-argument", "Account number must be 10 digits");
+    }
+    let resolvedAccountName = "";
+    try {
+      const resolveRes = await axios.get(
+        `https://api.paystack.co/bank/resolve?account_number=${accountNumber}&bank_code=${encodeURIComponent(bankCode)}`,
+        {headers: {Authorization: `Bearer ${process.env.PAYSTACK_SECRET_KEY || ""}`}}
+      );
+      resolvedAccountName = resolveRes.data?.data?.account_name || "";
+    } catch (err: any) {
+      logger.warn("⚠️ requestWithdrawal bank resolve failed:", err.response?.data || err.message);
+    }
+    if (!resolvedAccountName) {
+      throw new HttpsError("invalid-argument", "Could not verify this bank account. Please check the details and try again.");
+    }
+
+    const registeredName = `${userData.firstName || ""} ${userData.lastName || ""}`.trim() || userName;
+    if (!bankAccountNameMatches(registeredName, resolvedAccountName)) {
       throw new HttpsError(
         "invalid-argument",
-        `Bank account name does not match your registered name. Account: "${bankDetails.accountName}", Your name: "${userName}". Please use an account that matches your registered name for security reasons.`
+        `Bank account name does not match your registered name. Account: "${resolvedAccountName}", Your name: "${registeredName}". Please use an account that matches your registered name for security reasons.`
       );
     }
+
+    const verifiedBankDetails = {
+      bankName: String(bankDetails.bankName),
+      bankCode,
+      accountNumber,
+      accountName: resolvedAccountName,
+    };
 
     const withdrawalId = `wth_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
     const walletRef = firestore.collection("wallets").doc(userId);
@@ -10376,12 +10548,7 @@ export const requestWithdrawal = onCall(
           userName,
           userEmail,
           amount: parsedAmount,
-          bankDetails: {
-            bankName: bankDetails.bankName,
-            bankCode: bankDetails.bankCode,
-            accountNumber: bankDetails.accountNumber,
-            accountName: bankDetails.accountName,
-          },
+          bankDetails: verifiedBankDetails,
           status: "pending",
           reference: withdrawalId,
           createdAt: admin.firestore.FieldValue.serverTimestamp(),
@@ -10402,9 +10569,9 @@ export const requestWithdrawal = onCall(
           currency: "NGN",
           status: "pending",
           title: "Withdrawal Request",
-          description: `Transfer to ${bankDetails.bankName} (${bankDetails.accountNumber})`,
+          description: `Transfer to ${verifiedBankDetails.bankName} (${verifiedBankDetails.accountNumber})`,
           reference: withdrawalId,
-          metadata: {bankDetails},
+          metadata: {bankDetails: verifiedBankDetails},
           createdAt: admin.firestore.FieldValue.serverTimestamp(),
         });
       });
@@ -10589,18 +10756,10 @@ export const payWithWallet = onCall(
         throw new HttpsError("failed-precondition", `Cannot pay for request in status '${requestData.status}'`);
       }
 
-      // Pricing logic matching client payment summary & Paystack checkout
-      const servicesList: any[] = Array.isArray(requestData.services) && requestData.services.length > 0 ?
-        requestData.services :
-        (requestData.services ? [requestData.services] : []);
-      const servicesSubtotal = servicesList.reduce((acc: number, s: any) => acc + (Number(s?.price) || 0), 0) || Number(requestData.totalAmount) || 0;
-      const distance = Number(requestData.acceptedByDistance) || 0;
-      const transportFee = 1000 + Math.round(distance * 50);
-      const subtotal = servicesSubtotal + transportFee;
-      const vatAmount = Math.round(subtotal * 0.075);
-      const finalTotal = subtotal + vatAmount;
-      const platformCommission = Math.round(servicesSubtotal * SERVICE_MAINTENANCE_FEE) + vatAmount;
-      const providerPayout = Math.round(servicesSubtotal * (1 - SERVICE_MAINTENANCE_FEE)) + transportFee;
+      // Same pricing as the client payment summary & Paystack checkout
+      const pricing = computeServicePricing(requestData);
+      const servicesList = pricing.servicesList;
+      const finalTotal = pricing.grossTotal;
 
       const startOtp = generateStartOtp();
 
@@ -10620,6 +10779,12 @@ export const payWithWallet = onCall(
       const dueDateTime = parseServiceDateTime(requestData.preferredDate, requestData.preferredTime);
 
       await firestore.runTransaction(async (t) => {
+        // Re-check status inside the transaction: a double tap must not pay twice.
+        const freshRequest = await t.get(requestRef);
+        if (freshRequest.data()?.status !== "accepted") {
+          throw new Error("This booking has already been paid or is no longer awaiting payment");
+        }
+
         const wSnap = await t.get(walletRef);
         const currentBal = Number(wSnap.data()?.balance) || 0;
         const totalSpending = Number(wSnap.data()?.totalSpending) || 0;
@@ -10682,15 +10847,16 @@ export const payWithWallet = onCall(
           services: servicesList,
           service: serviceObject,
           pricing: {
-            servicesSubtotal,
-            transportFee,
-            vatAmount,
+            servicesSubtotal: pricing.servicesSubtotal,
+            transportFee: pricing.transportFee,
+            vatAmount: pricing.vatAmount,
+            maintenanceFee: pricing.maintenanceFee,
             grossTotal: finalTotal,
             platformCommissionRate: SERVICE_MAINTENANCE_FEE,
-            platformCommissionAmount: platformCommission,
-            providerServiceEarnings: Math.round(servicesSubtotal * (1 - SERVICE_MAINTENANCE_FEE)),
-            providerTransportEarnings: transportFee,
-            providerTotalPayout: providerPayout,
+            platformCommissionAmount: pricing.platformCommission,
+            providerServiceEarnings: pricing.providerServiceEarnings,
+            providerTransportEarnings: pricing.transportFee,
+            providerTotalPayout: pricing.providerTotalPayout,
           },
           startOtpVerified: false,
           duration: firstService.duration || "",
@@ -10787,8 +10953,11 @@ export const payWithWallet = onCall(
       const courseData = courseDoc.data()!;
       const coursePrice = Number(courseData.price) || 0;
       const providerId = courseData.providerId || "";
-      const enrollmentRef = firestore.collection("courseEnrollments").doc();
-      const enrollmentId = enrollmentRef.id;
+      if (!coursePrice || coursePrice <= 0) throw new HttpsError("failed-precondition", "Invalid course price");
+      // Same deterministic id as verifyCoursePayment, so a learner can never be
+      // charged twice for one course (wallet double tap, or wallet + card).
+      const enrollmentId = `${userId}_${courseId}`;
+      const enrollmentRef = firestore.collection("courseEnrollments").doc(enrollmentId);
       const bookingRef = firestore.collection("orders").doc();
 
       const userDoc = await firestore.collection("users").doc(userId).get();
@@ -10798,6 +10967,15 @@ export const payWithWallet = onCall(
         userData.userName || "Learner";
 
       await firestore.runTransaction(async (t) => {
+        const existingEnrollment = await t.get(enrollmentRef);
+        if (existingEnrollment.data()?.paymentStatus === "paid") {
+          throw new Error("You are already enrolled in this course");
+        }
+
+        // All transaction reads must happen before any write.
+        const providerWalletRef = providerId && providerId !== userId ? firestore.collection("wallets").doc(providerId) : null;
+        const pSnap = providerWalletRef ? await t.get(providerWalletRef) : null;
+
         const wSnap = await t.get(walletRef);
         const currentBal = Number(wSnap.data()?.balance) || 0;
         const totalSpending = Number(wSnap.data()?.totalSpending) || 0;
@@ -10879,9 +11057,7 @@ export const payWithWallet = onCall(
         });
 
         // Credit provider wallet (95% payout, 5% platform cut)
-        if (providerId && coursePrice > 0) {
-          const providerWalletRef = firestore.collection("wallets").doc(providerId);
-          const pSnap = await t.get(providerWalletRef);
+        if (providerWalletRef && pSnap && coursePrice > 0) {
           const providerPayout = Math.round(coursePrice * 0.95);
           const pCurBal = Number(pSnap.data()?.balance) || 0;
           const pCurEarn = Number(pSnap.data()?.totalEarnings) || 0;
@@ -10976,6 +11152,12 @@ export const payWithWallet = onCall(
       const bookingId = bookingRef.id;
 
       await firestore.runTransaction(async (t) => {
+        // Re-check status inside the transaction: a double tap must not pay twice.
+        const freshRequest = await t.get(requestRef);
+        if (freshRequest.data()?.status !== "accepted") {
+          throw new Error("This consultation has already been paid or is no longer awaiting payment");
+        }
+
         const wSnap = await t.get(walletRef);
         const currentBal = Number(wSnap.data()?.balance) || 0;
         const totalSpending = Number(wSnap.data()?.totalSpending) || 0;
@@ -11153,3 +11335,518 @@ export const payWithWallet = onCall(
   }
 );
 
+
+// =============================================================================
+// MARKETPLACE — server-side checkout and escrow
+//
+// Every marketplace money movement runs here: the browser can no longer write
+// wallets, product prices or product_orders payment fields (see
+// firestore.rules). Escrow payout = what the buyer actually paid (after any
+// coupon), so a discount can never pay the seller more than was collected.
+// =============================================================================
+
+const MARKETPLACE_MIN_SHIPPING_FEE = 2500;
+const DELIVERY_PIN_MAX_ATTEMPTS = 5;
+
+// Promo codes the checkout page has always honoured when no matching
+// marketplace_coupons document exists.
+const FALLBACK_MARKETPLACE_COUPONS: Record<string, {discountType: "percentage" | "fixed"; discountValue: number; minOrderAmount: number}> = {
+  WELCOME10: {discountType: "percentage", discountValue: 10, minOrderAmount: 3000},
+  SAVE1000: {discountType: "fixed", discountValue: 1000, minOrderAmount: 10000},
+  PROJOB5: {discountType: "percentage", discountValue: 5, minOrderAmount: 2000},
+};
+
+/**
+ * Stage the escrow release of a paid product order inside a transaction.
+ * Callers must have already read the order and the provider's wallet in the
+ * same transaction (Firestore requires all reads before any write).
+ * @param {FirebaseFirestore.Transaction} t The running transaction.
+ * @param {FirebaseFirestore.DocumentReference} orderRef The product order.
+ * @param {any} order The order data read in this transaction.
+ * @param {FirebaseFirestore.DocumentSnapshot} providerWalletSnap The seller's wallet, read in this transaction.
+ * @param {string} reason Audit label for who/what released the escrow.
+ * @return {number} The amount credited to the seller.
+ */
+function stageProductEscrowRelease(
+  t: FirebaseFirestore.Transaction,
+  orderRef: FirebaseFirestore.DocumentReference,
+  order: any,
+  providerWalletSnap: FirebaseFirestore.DocumentSnapshot,
+  reason: string
+): number {
+  const payoutAmount = Math.max(0, (Number(order.totalAmount) || 0) - (Number(order.platformFee) || 0));
+  const currentBalance = Number(providerWalletSnap.data()?.balance) || 0;
+  const currentEarnings = Number(providerWalletSnap.data()?.totalEarnings) || 0;
+
+  if (!providerWalletSnap.exists) {
+    t.set(providerWalletSnap.ref, {
+      userId: order.providerId,
+      balance: payoutAmount,
+      pendingBalance: 0,
+      totalEarnings: payoutAmount,
+      totalSpending: 0,
+      totalWithdrawn: 0,
+      currency: "NGN",
+      createdAt: admin.firestore.FieldValue.serverTimestamp(),
+      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+    });
+  } else {
+    t.update(providerWalletSnap.ref, {
+      balance: currentBalance + payoutAmount,
+      totalEarnings: currentEarnings + payoutAmount,
+      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+    });
+  }
+
+  t.set(providerWalletSnap.ref.collection("transactions").doc(`prod_release_${orderRef.id}`), {
+    id: `prod_release_${orderRef.id}`,
+    userId: order.providerId,
+    orderId: orderRef.id,
+    type: "marketplace_payout",
+    direction: "credit",
+    amount: payoutAmount,
+    balanceBefore: currentBalance,
+    balanceAfter: currentBalance + payoutAmount,
+    currency: "NGN",
+    status: "completed",
+    title: `Marketplace Sale #${order.orderNumber || orderRef.id.slice(-6).toUpperCase()}`,
+    description: "Escrow released for completed marketplace order",
+    reason,
+    createdAt: admin.firestore.FieldValue.serverTimestamp(),
+  });
+
+  t.update(orderRef, {
+    deliveryStatus: "completed",
+    paymentStatus: "escrow_released",
+    payoutAmount,
+    escrowReleasedBy: reason,
+    completedAt: admin.firestore.FieldValue.serverTimestamp(),
+    updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+  });
+
+  return payoutAmount;
+}
+
+/**
+ * Place a marketplace order. Prices, stock, coupon and shipping come from the
+ * server's own documents; the client only says what it wants to buy.
+ */
+export const placeProductOrder = onCall(
+  {region: "us-central1", cors: true},
+  async (request) => {
+    if (!request.auth) throw new HttpsError("unauthenticated", "User must be authenticated");
+    const buyerId = request.auth.uid;
+    const {items, couponCode, deliveryOption, shippingAddress, paymentMethod} = request.data || {};
+
+    if (!Array.isArray(items) || items.length === 0 || items.length > 50) {
+      throw new HttpsError("invalid-argument", "Your order must contain between 1 and 50 items");
+    }
+    if (paymentMethod !== "wallet") {
+      // Card payment for marketplace orders arrives with the Paystack webhook (Phase 2).
+      throw new HttpsError("invalid-argument", "Marketplace orders can currently be paid with your wallet only");
+    }
+    const isDelivery = deliveryOption === "standard_delivery";
+    const address = {
+      fullName: String(shippingAddress?.fullName || "").trim(),
+      phone: String(shippingAddress?.phone || "").trim(),
+      street: String(shippingAddress?.street || "").trim(),
+      city: String(shippingAddress?.city || "").trim(),
+      state: String(shippingAddress?.state || "").trim(),
+    };
+    if (!address.fullName || !address.phone || (isDelivery && !address.street)) {
+      throw new HttpsError("invalid-argument", "Please fill in all recipient and delivery fields");
+    }
+
+    const wanted = items.map((i: any) => ({
+      productId: String(i?.productId || ""),
+      variantId: i?.variantId ? String(i.variantId) : null,
+      quantity: Number(i?.quantity) || 1,
+    }));
+    if (wanted.some((i) => !i.productId || !Number.isInteger(i.quantity) || i.quantity < 1 || i.quantity > 100)) {
+      throw new HttpsError("invalid-argument", "Invalid product or quantity in order");
+    }
+
+    // Resolve the coupon before the transaction (a query, not a hot document).
+    let coupon: {code: string; discountType: string; discountValue: number; minOrderAmount?: number; maxDiscountAmount?: number} | null = null;
+    const code = String(couponCode || "").trim().toUpperCase();
+    if (code) {
+      const couponSnap = await firestore.collection("marketplace_coupons")
+        .where("code", "==", code).where("isActive", "==", true).limit(1).get();
+      if (!couponSnap.empty) {
+        const c = couponSnap.docs[0].data();
+        const validUntil = c.validUntil?.toMillis ? c.validUntil.toMillis() : null;
+        if (validUntil && validUntil < Date.now()) throw new HttpsError("failed-precondition", `Coupon "${code}" has expired`);
+        coupon = {code, discountType: c.discountType, discountValue: Number(c.discountValue) || 0,
+          minOrderAmount: Number(c.minOrderAmount) || 0, maxDiscountAmount: Number(c.maxDiscountAmount) || 0};
+      } else if (FALLBACK_MARKETPLACE_COUPONS[code]) {
+        coupon = {code, ...FALLBACK_MARKETPLACE_COUPONS[code]};
+      } else {
+        throw new HttpsError("invalid-argument", `Invalid promo code: "${code}"`);
+      }
+    }
+
+    const buyerDoc = await firestore.collection("users").doc(buyerId).get();
+    const buyerEmail = buyerDoc.data()?.email || request.auth.token?.email || "";
+
+    const walletRef = firestore.collection("wallets").doc(buyerId);
+    // One checkout may become several seller orders, paid with one wallet debit.
+    const checkoutId = firestore.collection("product_orders").doc().id;
+    const checkoutNumber = `PRD-${Date.now().toString().slice(-6)}`;
+    let totalAmount = 0;
+    let orderIds: string[] = [];
+
+    await firestore.runTransaction(async (t) => {
+      // ---- reads ----
+      const productRefs = wanted.map((i) => firestore.collection("products").doc(i.productId));
+      const productSnaps = await Promise.all(productRefs.map((r) => t.get(r)));
+      const walletSnap = paymentMethod === "wallet" ? await t.get(walletRef) : null;
+
+      const lines = wanted.map((w, idx) => {
+        const snap = productSnaps[idx];
+        const p = snap?.data();
+        if (!snap || !p) throw new HttpsError("not-found", "A product in your cart no longer exists");
+        if (["draft", "suspended", "archived"].includes(p.status)) {
+          throw new HttpsError("failed-precondition", `"${p.title || "A product"}" is not available for purchase`);
+        }
+        if (p.providerId === buyerId) throw new HttpsError("failed-precondition", "You cannot buy your own product");
+        const variant = w.variantId && Array.isArray(p.variants) ? p.variants.find((v: any) => v.id === w.variantId) : null;
+        if (w.variantId && !variant) throw new HttpsError("not-found", `Selected option for "${p.title}" no longer exists`);
+        const unitPrice = Number(variant ? variant.price : p.price) || 0;
+        const stock = Number(variant ? variant.stock : p.stock);
+        if (unitPrice <= 0) throw new HttpsError("failed-precondition", `"${p.title}" has no valid price`);
+        if (!Number.isNaN(stock) && stock < w.quantity) {
+          throw new HttpsError("failed-precondition", `Only ${Math.max(0, stock)} of "${p.title}" left in stock`);
+        }
+        return {
+          ref: snap.ref,
+          product: p,
+          item: {
+            productId: snap.id,
+            title: p.title || "",
+            thumbnailUrl: p.thumbnailUrl || "",
+            variantId: variant?.id || null,
+            variantTitle: variant?.title || null,
+            quantity: w.quantity,
+            unitPrice,
+            totalPrice: unitPrice * w.quantity,
+            providerId: p.providerId,
+            providerName: p.providerName || "",
+          },
+        };
+      });
+
+      // One order per seller: each seller is paid only for their own items and
+      // confirms their own delivery. The coupon is shared across sellers in
+      // proportion to their subtotal (the last seller takes the rounding).
+      const groups = new Map<string, typeof lines>();
+      for (const l of lines) {
+        const key = l.product.providerId;
+        groups.set(key, [...(groups.get(key) || []), l]);
+      }
+
+      const cartSubtotal = lines.reduce((sum, l) => sum + l.item.totalPrice, 0);
+      let cartDiscount = 0;
+      if (coupon) {
+        if (coupon.minOrderAmount && cartSubtotal < coupon.minOrderAmount) {
+          throw new HttpsError("failed-precondition", `Minimum order of ₦${coupon.minOrderAmount.toLocaleString("en-NG")} required for this coupon`);
+        }
+        cartDiscount = coupon.discountType === "percentage" ?
+          Math.round((cartSubtotal * coupon.discountValue) / 100) :
+          Math.round(coupon.discountValue);
+        if (coupon.maxDiscountAmount) cartDiscount = Math.min(cartDiscount, coupon.maxDiscountAmount);
+        cartDiscount = Math.min(Math.max(0, cartDiscount), cartSubtotal);
+      }
+
+      let discountLeft = cartDiscount;
+      const groupList = Array.from(groups.values());
+      const orders = groupList.map((groupLines, gi) => {
+        const subtotal = groupLines.reduce((sum, l) => sum + l.item.totalPrice, 0);
+        const isLast = gi === groupList.length - 1;
+        const discountAmount = isLast ? discountLeft : Math.round((cartDiscount * subtotal) / cartSubtotal);
+        discountLeft -= discountAmount;
+        const shippingFee = isDelivery ?
+          Math.max(MARKETPLACE_MIN_SHIPPING_FEE, ...groupLines.map((l) => Number(l.product.shipping?.shippingFee) || MARKETPLACE_MIN_SHIPPING_FEE)) :
+          0;
+        const ref = firestore.collection("product_orders").doc();
+        return {
+          ref,
+          orderNumber: groupList.length > 1 ? `${checkoutNumber}-${gi + 1}` : checkoutNumber,
+          lines: groupLines,
+          providerId: groupLines[0].product.providerId,
+          providerName: groupLines[0].product.providerName || "Verified Provider",
+          subtotal,
+          discountAmount,
+          shippingFee,
+          totalAmount: subtotal - discountAmount + shippingFee,
+        };
+      });
+      totalAmount = orders.reduce((sum, o) => sum + o.totalAmount, 0);
+      orderIds = orders.map((o) => o.ref.id);
+
+      const currentBal = Number(walletSnap?.data()?.balance) || 0;
+      if (paymentMethod === "wallet" && currentBal < totalAmount) {
+        throw new HttpsError("failed-precondition",
+          `Insufficient wallet balance. Required: ₦${totalAmount.toLocaleString("en-NG")}, Available: ₦${currentBal.toLocaleString("en-NG")}`);
+      }
+
+      // ---- writes ----
+      const paid = paymentMethod === "wallet";
+      for (const o of orders) {
+        t.set(o.ref, {
+          orderNumber: o.orderNumber,
+          checkoutId,
+          buyerId,
+          buyerName: address.fullName,
+          buyerEmail,
+          buyerPhone: address.phone,
+          providerId: o.providerId,
+          providerName: o.providerName,
+          items: o.lines.map((l) => l.item),
+          subtotal: o.subtotal,
+          discountAmount: o.discountAmount,
+          couponCode: coupon?.code || null,
+          shippingFee: o.shippingFee,
+          platformFee: 0,
+          totalAmount: o.totalAmount,
+          shippingAddress: address,
+          deliveryOption: isDelivery ? "standard_delivery" : String(deliveryOption || "pickup"),
+          paymentMethod,
+          paymentReference: `prod_${checkoutId}`,
+          paymentStatus: paid ? "escrow_held" : "unpaid",
+          deliveryStatus: "order_placed",
+          createdAt: admin.firestore.FieldValue.serverTimestamp(),
+          updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+        });
+
+        // The delivery PIN is readable by the buyer only (firestore.rules) —
+        // the seller must get it from the buyer at handover.
+        t.set(firestore.collection("productOrderSecrets").doc(o.ref.id), {
+          deliveryPin: crypto.randomInt(1000, 10000).toString(),
+          buyerId,
+          attempts: 0,
+          createdAt: admin.firestore.FieldValue.serverTimestamp(),
+        });
+      }
+
+      if (paid && walletSnap) {
+        t.update(walletRef, {
+          balance: currentBal - totalAmount,
+          totalSpending: (Number(walletSnap.data()?.totalSpending) || 0) + totalAmount,
+          updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+        });
+        t.set(walletRef.collection("transactions").doc(`prod_pay_${checkoutId}`), {
+          id: `prod_pay_${checkoutId}`,
+          userId: buyerId,
+          orderId: orderIds[0],
+          orderIds,
+          type: "product_purchase",
+          direction: "debit",
+          amount: totalAmount,
+          balanceBefore: currentBal,
+          balanceAfter: currentBal - totalAmount,
+          currency: "NGN",
+          status: "completed",
+          title: `Marketplace Order #${checkoutNumber}`,
+          description: orders.length > 1 ?
+            `Payment for ${orders.length} seller orders, held in escrow until each delivery is confirmed` :
+            "Payment held in escrow until delivery is confirmed",
+          reference: `prod_${checkoutId}`,
+          createdAt: admin.firestore.FieldValue.serverTimestamp(),
+        });
+        for (const l of lines) {
+          t.update(l.ref, {
+            stock: admin.firestore.FieldValue.increment(-l.item.quantity),
+            soldCount: admin.firestore.FieldValue.increment(l.item.quantity),
+            updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+          });
+        }
+      }
+    });
+
+    logger.log(`🛒 Checkout ${checkoutId} by ${buyerId} via ${paymentMethod}: ${orderIds.length} order(s), ₦${totalAmount}`);
+    return {success: true, checkoutId, orderId: orderIds[0], orderIds, orderNumber: checkoutNumber, totalAmount};
+  }
+);
+
+/**
+ * Buyer confirms they received the items: releases escrow to the seller.
+ */
+export const confirmProductOrderReceived = onCall(
+  {region: "us-central1", cors: true},
+  async (request) => {
+    if (!request.auth) throw new HttpsError("unauthenticated", "User must be authenticated");
+    const {orderId} = request.data || {};
+    if (!orderId) throw new HttpsError("invalid-argument", "orderId is required");
+
+    const orderRef = firestore.collection("product_orders").doc(String(orderId));
+    let payoutAmount = 0;
+    let providerId = "";
+
+    await firestore.runTransaction(async (t) => {
+      const orderSnap = await t.get(orderRef);
+      const order = orderSnap.data();
+      if (!order) throw new HttpsError("not-found", "Order not found");
+      if (order.buyerId !== request.auth!.uid) throw new HttpsError("permission-denied", "This is not your order");
+      if (order.paymentStatus !== "escrow_held") {
+        throw new HttpsError("failed-precondition", "This order has no payment held in escrow");
+      }
+      if (["completed", "cancelled", "disputed"].includes(order.deliveryStatus)) {
+        throw new HttpsError("failed-precondition", `This order is already ${order.deliveryStatus}`);
+      }
+      providerId = order.providerId;
+      const providerWalletSnap = await t.get(firestore.collection("wallets").doc(providerId));
+      payoutAmount = stageProductEscrowRelease(t, orderRef, order, providerWalletSnap, "buyer_confirmed");
+    });
+
+    await sendInAppNotificationAndPush(providerId, {
+      title: "💰 Marketplace Payout Credited!",
+      body: `₦${payoutAmount.toLocaleString("en-NG")} has been credited to your wallet for order #${String(orderId).slice(-6).toUpperCase()}.`,
+      category: "wallet",
+      type: "wallet_payout",
+      link: "/wallet",
+      data: {orderId: String(orderId), amount: String(payoutAmount), type: "wallet_payout", click_action: "OPEN_WALLET"},
+    }).catch((e) => logger.warn("Marketplace payout notification error:", e));
+
+    return {success: true, payoutAmount};
+  }
+);
+
+/**
+ * Seller enters the buyer's delivery PIN at handover: releases escrow.
+ * Limited to DELIVERY_PIN_MAX_ATTEMPTS wrong guesses per order.
+ */
+export const verifyProductDeliveryPin = onCall(
+  {region: "us-central1", cors: true},
+  async (request) => {
+    if (!request.auth) throw new HttpsError("unauthenticated", "User must be authenticated");
+    const {orderId, pin} = request.data || {};
+    if (!orderId || !pin) throw new HttpsError("invalid-argument", "orderId and pin are required");
+
+    const orderRef = firestore.collection("product_orders").doc(String(orderId));
+    const secretRef = firestore.collection("productOrderSecrets").doc(String(orderId));
+    // Widened explicitly: TS can't see the assignments inside the transaction callback.
+    let outcome = "wrong_pin" as "released" | "wrong_pin" | "locked";
+    let payoutAmount = 0;
+
+    await firestore.runTransaction(async (t) => {
+      const [orderSnap, secretSnap] = await Promise.all([t.get(orderRef), t.get(secretRef)]);
+      const order = orderSnap.data();
+      const secret = secretSnap.data();
+      if (!order) throw new HttpsError("not-found", "Order not found");
+      if (order.providerId !== request.auth!.uid) throw new HttpsError("permission-denied", "This is not your order");
+      if (order.paymentStatus !== "escrow_held") {
+        throw new HttpsError("failed-precondition", "This order has no payment held in escrow");
+      }
+      if (["completed", "cancelled", "disputed"].includes(order.deliveryStatus)) {
+        throw new HttpsError("failed-precondition", `This order is already ${order.deliveryStatus}`);
+      }
+      // Orders placed before productOrderSecrets existed kept the PIN on the order doc.
+      const storedPin = secret?.deliveryPin || order.deliveryPin;
+      if (!storedPin) throw new HttpsError("failed-precondition", "No delivery PIN on file for this order");
+
+      const attempts = Number(secret?.attempts) || 0;
+      if (attempts >= DELIVERY_PIN_MAX_ATTEMPTS) {
+        outcome = "locked";
+        return;
+      }
+      const expected = Buffer.from(String(storedPin));
+      const given = Buffer.from(String(pin).trim());
+      const matches = expected.length === given.length && crypto.timingSafeEqual(expected, given);
+      if (!matches) {
+        // Committed (not thrown) so the attempt counter actually persists.
+        t.set(secretRef, {attempts: attempts + 1, buyerId: order.buyerId}, {merge: true});
+        outcome = attempts + 1 >= DELIVERY_PIN_MAX_ATTEMPTS ? "locked" : "wrong_pin";
+        return;
+      }
+
+      const providerWalletSnap = await t.get(firestore.collection("wallets").doc(order.providerId));
+      payoutAmount = stageProductEscrowRelease(t, orderRef, order, providerWalletSnap, "delivery_pin_verified");
+      t.update(orderRef, {"trackingInfo.deliveredAt": admin.firestore.FieldValue.serverTimestamp()});
+      outcome = "released";
+    });
+
+    if (outcome === "locked") {
+      throw new HttpsError("resource-exhausted", "Too many incorrect PINs. Ask the buyer to confirm receipt in their app, or contact support.");
+    }
+    if (outcome === "wrong_pin") {
+      throw new HttpsError("invalid-argument", "Incorrect Delivery PIN. Please confirm with the buyer or dispatch rider.");
+    }
+    return {success: true, payoutAmount};
+  }
+);
+
+/**
+ * Admin escrow decision on a product order: release to seller or refund buyer.
+ */
+export const adminSettleProductOrder = onCall(
+  {region: "us-central1", cors: true},
+  async (request) => {
+    const isAdmin = await verifyAdminAuth(request);
+    if (!isAdmin) throw new HttpsError("permission-denied", "Unauthorized: Admin privileges required");
+    const {orderId, resolution, notes} = request.data || {};
+    if (!orderId || (resolution !== "release" && resolution !== "refund")) {
+      throw new HttpsError("invalid-argument", "orderId and resolution ('release' | 'refund') are required");
+    }
+
+    const orderRef = firestore.collection("product_orders").doc(String(orderId));
+    let amount = 0;
+
+    await firestore.runTransaction(async (t) => {
+      const orderSnap = await t.get(orderRef);
+      const order = orderSnap.data();
+      if (!order) throw new HttpsError("not-found", "Order not found");
+      if (order.paymentStatus !== "escrow_held") {
+        throw new HttpsError("failed-precondition", `Escrow is not held for this order (status '${order.paymentStatus}')`);
+      }
+
+      if (resolution === "release") {
+        const providerWalletSnap = await t.get(firestore.collection("wallets").doc(order.providerId));
+        amount = stageProductEscrowRelease(t, orderRef, order, providerWalletSnap, `admin:${request.auth!.uid}`);
+        t.update(orderRef, {adminSettledAt: admin.firestore.FieldValue.serverTimestamp(), adminNotes: String(notes || "")});
+        return;
+      }
+
+      const buyerWalletRef = firestore.collection("wallets").doc(order.buyerId);
+      const buyerWalletSnap = await t.get(buyerWalletRef);
+      amount = Number(order.totalAmount) || 0;
+      const currentBal = Number(buyerWalletSnap.data()?.balance) || 0;
+      if (!buyerWalletSnap.exists) {
+        t.set(buyerWalletRef, {
+          userId: order.buyerId, balance: amount, pendingBalance: 0, totalEarnings: 0,
+          totalSpending: 0, totalWithdrawn: 0, currency: "NGN",
+          createdAt: admin.firestore.FieldValue.serverTimestamp(),
+          updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+        });
+      } else {
+        t.update(buyerWalletRef, {balance: currentBal + amount, updatedAt: admin.firestore.FieldValue.serverTimestamp()});
+      }
+      t.set(buyerWalletRef.collection("transactions").doc(`prod_refund_${orderRef.id}`), {
+        id: `prod_refund_${orderRef.id}`,
+        userId: order.buyerId,
+        orderId: orderRef.id,
+        type: "marketplace_refund",
+        direction: "credit",
+        amount,
+        balanceBefore: currentBal,
+        balanceAfter: currentBal + amount,
+        currency: "NGN",
+        status: "completed",
+        title: `Refund: Marketplace Order #${order.orderNumber || orderRef.id.slice(-6).toUpperCase()}`,
+        description: String(notes || "Refunded by EasyBuka support"),
+        reason: `admin:${request.auth!.uid}`,
+        createdAt: admin.firestore.FieldValue.serverTimestamp(),
+      });
+      t.update(orderRef, {
+        deliveryStatus: "cancelled",
+        paymentStatus: "refunded",
+        refundAmount: amount,
+        adminNotes: String(notes || ""),
+        adminRefundedAt: admin.firestore.FieldValue.serverTimestamp(),
+        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+      });
+    });
+
+    logger.log(`🧾 Admin ${request.auth!.uid} ${resolution}d product order ${orderId}: ₦${amount}`);
+    return {success: true, resolution, amount};
+  }
+);

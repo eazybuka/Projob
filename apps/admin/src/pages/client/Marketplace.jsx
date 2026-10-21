@@ -7,11 +7,10 @@ import {
     updateDoc,
     deleteDoc,
     serverTimestamp,
-    runTransaction,
-    increment,
     setDoc,
 } from "firebase/firestore";
-import { db } from "../../config/firebase";
+import { httpsCallable } from "firebase/functions";
+import { db, functions } from "../../config/firebase";
 import {
     Store,
     Package,
@@ -141,42 +140,9 @@ export default function MarketplaceAdminPage() {
         }
 
         try {
-            await runTransaction(db, async (txn) => {
-                const orderRef = doc(db, "product_orders", order.id);
-                const orderSnap = await txn.get(orderRef);
-                if (!orderSnap.exists()) throw new Error("Order not found");
-
-                const payoutAmount = order.subtotal + (order.shippingFee || 0);
-
-                const providerWalletRef = doc(db, "wallets", order.providerId);
-                txn.set(
-                    providerWalletRef,
-                    {
-                        balance: increment(payoutAmount),
-                        updatedAt: serverTimestamp(),
-                    },
-                    { merge: true }
-                );
-
-                const txnRef = doc(collection(db, "walletTransactions"));
-                txn.set(txnRef, {
-                    userId: order.providerId,
-                    amount: payoutAmount,
-                    type: "credit",
-                    category: "marketplace_admin_settle",
-                    description: `Admin escrow release for Order #${order.orderNumber}`,
-                    orderId: order.id,
-                    status: "completed",
-                    createdAt: serverTimestamp(),
-                });
-
-                txn.update(orderRef, {
-                    deliveryStatus: "completed",
-                    paymentStatus: "escrow_released",
-                    adminSettledAt: serverTimestamp(),
-                    updatedAt: serverTimestamp(),
-                });
-            });
+            // The server re-checks that escrow is still held, so a double click can never pay twice.
+            const settleFn = httpsCallable(functions, "adminSettleProductOrder");
+            await settleFn({ orderId: order.id, resolution: "release" });
 
             toast.success("Escrow funds released to seller wallet!");
         } catch (err) {
@@ -191,42 +157,8 @@ export default function MarketplaceAdminPage() {
         }
 
         try {
-            await runTransaction(db, async (txn) => {
-                const orderRef = doc(db, "product_orders", order.id);
-                const orderSnap = await txn.get(orderRef);
-                if (!orderSnap.exists()) throw new Error("Order not found");
-
-                const refundAmount = order.totalAmount;
-
-                const buyerWalletRef = doc(db, "wallets", order.buyerId);
-                txn.set(
-                    buyerWalletRef,
-                    {
-                        balance: increment(refundAmount),
-                        updatedAt: serverTimestamp(),
-                    },
-                    { merge: true }
-                );
-
-                const txnRef = doc(collection(db, "walletTransactions"));
-                txn.set(txnRef, {
-                    userId: order.buyerId,
-                    amount: refundAmount,
-                    type: "credit",
-                    category: "marketplace_refund",
-                    description: `Admin refund for Order #${order.orderNumber}`,
-                    orderId: order.id,
-                    status: "completed",
-                    createdAt: serverTimestamp(),
-                });
-
-                txn.update(orderRef, {
-                    deliveryStatus: "cancelled",
-                    paymentStatus: "refunded",
-                    adminRefundedAt: serverTimestamp(),
-                    updatedAt: serverTimestamp(),
-                });
-            });
+            const settleFn = httpsCallable(functions, "adminSettleProductOrder");
+            await settleFn({ orderId: order.id, resolution: "refund" });
 
             toast.success("Escrow refunded to buyer wallet!");
         } catch (err) {
@@ -572,7 +504,7 @@ export default function MarketplaceAdminPage() {
                                             ₦{Number(ord.totalAmount).toLocaleString("en-NG")}
                                         </td>
                                         <td className="py-3 px-4 font-mono font-bold text-amber-700">
-                                            {ord.deliveryPin || "N/A"}
+                                            {ord.deliveryPin ? ord.deliveryPin : "Buyer only"}
                                         </td>
                                         <td className="py-3 px-4">
                                             <span

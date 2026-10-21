@@ -1,15 +1,8 @@
 import React, { useEffect, useState } from "react";
 import { useParams, useNavigate } from "react-router-dom";
-import {
-    doc,
-    onSnapshot,
-    updateDoc,
-    serverTimestamp,
-    runTransaction,
-    increment,
-    collection,
-} from "firebase/firestore";
-import { db } from "@/config/firebase";
+import { doc, onSnapshot } from "firebase/firestore";
+import { httpsCallable } from "firebase/functions";
+import { db, functions } from "@/config/firebase";
 import { useAuth } from "@/context/auth-context";
 import { type ProductOrder } from "@easybuka/shared";
 import { Button } from "@/components/ui/button";
@@ -50,6 +43,8 @@ export default function ProductOrderDetailsPage() {
     const { user } = useAuth();
 
     const [order, setOrder] = useState<ProductOrder | null>(null);
+    // Delivery PIN lives in a buyer-only doc so the seller can never read it.
+    const [deliveryPin, setDeliveryPin] = useState<string | null>(null);
     const [loading, setLoading] = useState(true);
     const [confirming, setConfirming] = useState(false);
     const [isReviewModalOpen, setIsReviewModalOpen] = useState(false);
@@ -79,6 +74,16 @@ export default function ProductOrderDetailsPage() {
         return () => unsub();
     }, [id]);
 
+    useEffect(() => {
+        if (!id) return;
+        const unsub = onSnapshot(
+            doc(db, "productOrderSecrets", id),
+            (snap) => setDeliveryPin(snap.exists() ? (snap.data().deliveryPin as string) : null),
+            (error) => console.warn("Could not load delivery PIN:", error)
+        );
+        return () => unsub();
+    }, [id]);
+
     const handleConfirmReceipt = async () => {
         if (!order || !id) return;
         if (!window.confirm("Confirm that you have received and inspected all items in good condition? This will release payment from escrow to the seller.")) {
@@ -87,51 +92,12 @@ export default function ProductOrderDetailsPage() {
 
         setConfirming(true);
         try {
-            // Run transaction to release escrow funds to provider wallet and mark order completed
-            await runTransaction(db, async (txn) => {
-                const orderRef = doc(db, "product_orders", id);
-                const orderSnap = await txn.get(orderRef);
-                if (!orderSnap.exists()) throw new Error("Order not found");
-
-                const oData = orderSnap.data() as ProductOrder;
-                if (oData.deliveryStatus === "completed") {
-                    throw new Error("Order is already completed");
-                }
-
-                // Credit provider wallet (subtotal minus any platform fee)
-                const providerWalletRef = doc(db, "wallets", oData.providerId);
-                const payoutAmount = oData.subtotal + (oData.shippingFee || 0);
-
-                txn.set(
-                    providerWalletRef,
-                    {
-                        balance: increment(payoutAmount),
-                        updatedAt: serverTimestamp(),
-                    },
-                    { merge: true }
-                );
-
-                // Add provider transaction record
-                const providerTxnRef = doc(collection(db, "walletTransactions"));
-                txn.set(providerTxnRef, {
-                    userId: oData.providerId,
-                    amount: payoutAmount,
-                    type: "credit",
-                    category: "marketplace_payout",
-                    description: `Escrow release for Order #${oData.orderNumber}`,
-                    orderId: id,
-                    status: "completed",
-                    createdAt: serverTimestamp(),
-                });
-
-                // Update order status
-                txn.update(orderRef, {
-                    deliveryStatus: "completed",
-                    paymentStatus: "escrow_released",
-                    completedAt: serverTimestamp(),
-                    updatedAt: serverTimestamp(),
-                });
-            });
+            // The server checks the order is ours and paid, then releases escrow to the seller.
+            const confirmFn = httpsCallable<{ orderId: string }, { success: boolean; payoutAmount: number }>(
+                functions,
+                "confirmProductOrderReceived"
+            );
+            await confirmFn({ orderId: id });
 
             toast.success("Delivery confirmed! Payment has been safely released to the seller.");
             setTimeout(() => {
@@ -295,7 +261,7 @@ export default function ProductOrderDetailsPage() {
 
                         {/* PIN BOX */}
                         <div className="px-5 py-2.5 rounded-2xl bg-gray-950 text-[#FFDB58] font-black text-2xl tracking-widest shadow-md">
-                            {order.deliveryPin || "4821"}
+                            {deliveryPin || order.deliveryPin || "----"}
                         </div>
                     </div>
                 </div>

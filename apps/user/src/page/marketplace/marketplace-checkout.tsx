@@ -3,18 +3,13 @@ import { useNavigate, useSearchParams } from "react-router-dom";
 import {
     collection,
     doc,
-    addDoc,
-    setDoc,
     getDoc,
-    updateDoc,
-    serverTimestamp,
-    increment,
-    runTransaction,
     query,
     where,
     getDocs,
 } from "firebase/firestore";
-import { db } from "@/config/firebase";
+import { httpsCallable } from "firebase/functions";
+import { db, functions } from "@/config/firebase";
 import { useAuth } from "@/context/auth-context";
 import { useCart, type CartItem } from "@/context/cart-context";
 import { Button } from "@/components/ui/button";
@@ -73,6 +68,8 @@ export default function MarketplaceCheckoutPage() {
     const [state, setState] = useState("Lagos");
     const [deliveryOption, setDeliveryOption] = useState<"standard_delivery" | "pickup">("standard_delivery");
     const [paymentMethod, setPaymentMethod] = useState<"wallet" | "paystack">("wallet");
+    // Card checkout for marketplace orders returns with the Paystack webhook (Phase 2).
+    const MARKETPLACE_PAYSTACK_ENABLED = false;
     const [walletBalance, setWalletBalance] = useState<number | null>(null);
     const [submitting, setSubmitting] = useState(false);
 
@@ -195,8 +192,18 @@ export default function MarketplaceCheckoutPage() {
             : Number(appliedCoupon.discountValue)
         : 0;
 
+    // Mirrors placeProductOrder: one order per seller, each with its own
+    // shipping fee (the highest item fee in that seller's group, min ₦2,500).
+    const sellerGroups = productItems.reduce<Record<string, CartItem[]>>((acc, item) => {
+        const key = item.providerId || "unknown";
+        (acc[key] = acc[key] || []).push(item);
+        return acc;
+    }, {});
     const shippingFee = deliveryOption === "standard_delivery"
-        ? Math.max(...productItems.map((i) => i.shippingFee || 2500), 2500)
+        ? Object.values(sellerGroups).reduce(
+            (sum, group) => sum + Math.max(...group.map((i) => i.shippingFee || 2500), 2500),
+            0
+        )
         : 0;
 
     const totalAmount = Math.max(0, itemsSubtotal - couponDiscountAmount) + shippingFee;
@@ -223,40 +230,33 @@ export default function MarketplaceCheckoutPage() {
         setSubmitting(true);
 
         try {
-            // Group or create order. For simplicity of buyer escrow, create a single unified product order
-            const primaryProviderId = productItems[0].providerId || "provider_default";
-            const primaryProviderName = productItems[0].providerName || "Verified Provider";
+            if (paymentMethod === "wallet" && !canPayWithWallet) {
+                toast.error("Insufficient Projob Wallet balance");
+                setSubmitting(false);
+                return;
+            }
 
-            const orderNumber = `PRD-${Date.now().toString().slice(-6)}`;
-            const deliveryPin = Math.floor(1000 + Math.random() * 9000).toString();
-            const orderDocRef = doc(collection(db, "product_orders"));
+            // Prices, stock, coupon, shipping and the wallet debit are all
+            // computed and applied by the server; we only say what to buy.
+            const placeOrderFn = httpsCallable<
+                {
+                    items: { productId: string; variantId: string | null; quantity: number }[];
+                    couponCode: string | null;
+                    deliveryOption: string;
+                    shippingAddress: { fullName: string; phone: string; street: string; city: string; state: string };
+                    paymentMethod: "wallet" | "paystack";
+                },
+                { success: boolean; orderId: string; orderIds: string[]; orderNumber: string; totalAmount: number }
+            >(functions, "placeProductOrder");
 
-            const orderData = {
-                orderNumber,
-                buyerId: user.uid,
-                buyerName: fullName.trim(),
-                buyerEmail: user.email || "",
-                buyerPhone: phone.trim(),
-                providerId: primaryProviderId,
-                providerName: primaryProviderName,
+            const result = await placeOrderFn({
                 items: productItems.map((item) => ({
-                    productId: item.productId,
-                    title: item.productTitle || "",
-                    thumbnailUrl: item.thumbnailUrl || "",
+                    productId: item.productId as string,
                     variantId: item.variantId || null,
-                    variantTitle: item.variantTitle || null,
                     quantity: item.quantity || 1,
-                    unitPrice: item.price,
-                    totalPrice: item.price * (item.quantity || 1),
-                    providerId: item.providerId || primaryProviderId,
-                    providerName: item.providerName || primaryProviderName,
                 })),
-                subtotal: itemsSubtotal,
-                discountAmount: couponDiscountAmount,
                 couponCode: appliedCoupon?.code || null,
-                shippingFee,
-                platformFee: 0,
-                totalAmount,
+                deliveryOption,
                 shippingAddress: {
                     fullName: fullName.trim(),
                     phone: phone.trim(),
@@ -264,87 +264,22 @@ export default function MarketplaceCheckoutPage() {
                     city: city.trim(),
                     state: state.trim(),
                 },
-                deliveryOption,
                 paymentMethod,
-                paymentReference: `prod_${orderDocRef.id}_${Date.now()}`,
-                paymentStatus: paymentMethod === "wallet" ? "escrow_held" : "unpaid",
-                deliveryStatus: "order_placed",
-                deliveryPin,
-                createdAt: serverTimestamp(),
-                updatedAt: serverTimestamp(),
-            };
+            });
+            const { orderId, orderIds } = result.data;
+
+            // Clear product items from cart
+            for (const item of productItems) {
+                await removeFromCart(item.id);
+            }
 
             if (paymentMethod === "wallet") {
-                if (!canPayWithWallet) {
-                    toast.error("Insufficient Projob Wallet balance");
-                    setSubmitting(false);
-                    return;
-                }
-
-                // Run atomic transaction to deduct wallet and create order
-                await runTransaction(db, async (txn) => {
-                    const userWalletRef = doc(db, "wallets", user.uid);
-                    const walletSnap = await txn.get(userWalletRef);
-                    const currentBal = walletSnap.exists() ? walletSnap.data().balance || 0 : 0;
-
-                    if (currentBal < totalAmount) {
-                        throw new Error("Insufficient wallet balance");
-                    }
-
-                    txn.update(userWalletRef, {
-                        balance: increment(-totalAmount),
-                        updatedAt: serverTimestamp(),
-                    });
-
-                    // Add wallet transaction record
-                    const walletTxnRef = doc(collection(db, "walletTransactions"));
-                    txn.set(walletTxnRef, {
-                        userId: user.uid,
-                        amount: totalAmount,
-                        type: "debit",
-                        category: "product_purchase",
-                        description: `Escrow payment for Marketplace Order #${orderNumber}`,
-                        orderId: orderDocRef.id,
-                        status: "completed",
-                        createdAt: serverTimestamp(),
-                    });
-
-                    // Save order
-                    txn.set(orderDocRef, orderData);
-
-                    // Update product stock and sold count
-                    for (const item of productItems) {
-                        if (item.productId) {
-                            const pRef = doc(db, "products", item.productId);
-                            txn.update(pRef, {
-                                stock: increment(-(item.quantity || 1)),
-                                soldCount: increment(item.quantity || 1),
-                                updatedAt: serverTimestamp(),
-                            });
-                        }
-                    }
-                });
-
-                // Clear product items from cart
-                for (const item of productItems) {
-                    await removeFromCart(item.id);
-                }
-
                 toast.success("Order placed successfully! Funds secured in escrow.");
-                navigate(`/order/product/${orderDocRef.id}`);
             } else {
-                // Paystack Checkout
-                await setDoc(orderDocRef, orderData);
-
-                // Clear product items from cart
-                for (const item of productItems) {
-                    await removeFromCart(item.id);
-                }
-
-                // In production / test Paystack flow, redirect to Paystack callback simulation or order page
                 toast.success("Order recorded! Complete payment via Paystack.");
-                navigate(`/order/product/${orderDocRef.id}`);
             }
+            // Several sellers means several orders: show them all in the orders list.
+            navigate(orderIds.length > 1 ? "/order" : `/order/product/${orderId}`);
         } catch (error: any) {
             console.error("Error creating marketplace order:", error);
             toast.error(error.message || "Failed to process order. Please try again.");
@@ -580,36 +515,38 @@ export default function MarketplaceCheckoutPage() {
                                 </Badge>
                             </label>
 
-                            {/* Paystack Card/Bank Option */}
-                            <label
-                                className={`flex items-start justify-between p-4 rounded-2xl border transition-all cursor-pointer ${
-                                    paymentMethod === "paystack"
-                                        ? "border-amber-400 bg-amber-50/50 ring-2 ring-amber-400/20"
-                                        : "border-slate-200 hover:border-slate-300"
-                                }`}
-                            >
-                                <div className="flex items-start gap-3">
-                                    <input
-                                        type="radio"
-                                        name="paymentMethod"
-                                        checked={paymentMethod === "paystack"}
-                                        onChange={() => setPaymentMethod("paystack")}
-                                        className="mt-1 accent-amber-500"
-                                    />
-                                    <div>
-                                        <div className="flex items-center gap-2">
-                                            <CreditCard className="w-4 h-4 text-blue-600" />
-                                            <span className="font-extrabold text-xs text-gray-900">
-                                                Debit Card / Bank Transfer (Paystack)
-                                            </span>
+                            {/* Paystack Card/Bank Option — hidden until Phase 2 wires real card payment */}
+                            {MARKETPLACE_PAYSTACK_ENABLED && (
+                                <label
+                                    className={`flex items-start justify-between p-4 rounded-2xl border transition-all cursor-pointer ${
+                                        paymentMethod === "paystack"
+                                            ? "border-amber-400 bg-amber-50/50 ring-2 ring-amber-400/20"
+                                            : "border-slate-200 hover:border-slate-300"
+                                    }`}
+                                >
+                                    <div className="flex items-start gap-3">
+                                        <input
+                                            type="radio"
+                                            name="paymentMethod"
+                                            checked={paymentMethod === "paystack"}
+                                            onChange={() => setPaymentMethod("paystack")}
+                                            className="mt-1 accent-amber-500"
+                                        />
+                                        <div>
+                                            <div className="flex items-center gap-2">
+                                                <CreditCard className="w-4 h-4 text-blue-600" />
+                                                <span className="font-extrabold text-xs text-gray-900">
+                                                    Debit Card / Bank Transfer (Paystack)
+                                                </span>
+                                            </div>
+                                            <p className="text-[11px] text-gray-500 mt-0.5">
+                                                Mastercard, Visa, Verve, USSD & Bank Transfers
+                                            </p>
                                         </div>
-                                        <p className="text-[11px] text-gray-500 mt-0.5">
-                                            Mastercard, Visa, Verve, USSD & Bank Transfers
-                                        </p>
                                     </div>
-                                </div>
-                                <span className="text-[11px] font-bold text-gray-400">Secure</span>
-                            </label>
+                                    <span className="text-[11px] font-bold text-gray-400">Secure</span>
+                                </label>
+                            )}
                         </div>
                     </div>
                 </div>
