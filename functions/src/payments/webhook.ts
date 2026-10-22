@@ -20,6 +20,7 @@ import * as logger from "firebase-functions/logger";
 import {onDocumentCreated} from "firebase-functions/v2/firestore";
 import {onRequest} from "firebase-functions/v2/https";
 import {onSchedule} from "firebase-functions/v2/scheduler";
+import {raiseAlert} from "./alerts.js";
 import {fulfillPayment, isFulfillablePurpose, purposeOf} from "./fulfillment.js";
 import {isValidPaystackSignature} from "./paystack/signature.js";
 import {settleTransfer} from "./payouts.js";
@@ -69,6 +70,14 @@ export const paystackWebhook = onRequest(
     const ip = String(req.headers["x-forwarded-for"] || req.ip || "").split(",")[0].trim();
     if (!rawBody || !isValidPaystackSignature(rawBody, req.get("x-paystack-signature"), process.env.PAYSTACK_SECRET_KEY || "")) {
       logger.warn(`🚫 Rejected Paystack webhook with a bad signature from ${ip || "unknown ip"}`);
+      await raiseAlert(getFirestore(), {
+        kind: "webhook_signature",
+        key: "paystack",
+        subject: "Paystack webhook rejected: bad signature",
+        message: `A request to the Paystack webhook from ${ip || "an unknown IP"} failed the signature check and was rejected. ` +
+          "Right after a Paystack key change this is expected for a few minutes; otherwise someone may be forging payment notifications.",
+        details: {ip: ip || null, paystackIp: PAYSTACK_IPS.has(ip)},
+      }).catch((err) => logger.error("❌ Could not raise webhook alert:", err));
       res.status(401).send("Invalid signature");
       return;
     }

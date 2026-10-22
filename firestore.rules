@@ -106,7 +106,9 @@ service cloud.firestore {
         "payment_intents", "paystack_events", "earning_holds", "payout_recipients",
         // Two-person adjustments and reconciliation records: a browser write
         // could forge a proposal "by" another admin and approve it alone.
-        "ledger_adjustments", "ledger_exceptions", "ledger_reconciliation_runs"
+        "ledger_adjustments", "ledger_exceptions", "ledger_reconciliation_runs",
+        // Abuse controls: counters and alerts only the functions may write.
+        "rate_limits", "admin_alerts"
       ]);
     }
 

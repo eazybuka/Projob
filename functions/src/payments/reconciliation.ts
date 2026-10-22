@@ -27,6 +27,7 @@ import {
   recomputeAccountBalanceKobo,
   userWalletAccount,
 } from "./ledger/index.js";
+import {raiseAlert} from "./alerts.js";
 import {WITHDRAWALS} from "./payouts.js";
 import {LEDGER_EXCEPTIONS, getPaystackLedgerApi} from "./treasury.js";
 import {WALLETS, toKobo} from "./wallets.js";
@@ -283,6 +284,18 @@ export async function runLedgerReconciliation(db: Firestore, options: Reconcilia
   const runId = `${day}_${Date.now()}`;
   const report: ReconciliationReport = {runId, from: from.toISOString(), to: to.toISOString(), checked, exceptions, newExceptions};
   await db.collection(RECONCILIATION_RUNS).doc(runId).set({...report, createdAt: FieldValue.serverTimestamp()});
+
+  // Only new mismatches are news; ones already open were reported when first found.
+  if (newExceptions > 0) {
+    const kinds = Object.entries(exceptions).map(([kind, n]) => `${kind.replace(/_/g, " ")}: ${n}`).join(", ");
+    await raiseAlert(db, {
+      kind: "reconciliation",
+      key: day,
+      subject: `Reconciliation found ${newExceptions} new mismatch${newExceptions === 1 ? "" : "es"}`,
+      message: `The ledger check (${runId}) found ${newExceptions} new mismatch${newExceptions === 1 ? "" : "es"} (${kinds}). Review them in Admin → Treasury → Exceptions.`,
+      details: {runId, exceptions},
+    }).catch((err) => logger.error("❌ Could not raise reconciliation alert:", err));
+  }
   return report;
 }
 
