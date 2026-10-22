@@ -8,6 +8,12 @@
 //
 // Only platform accounts and user wallets can be adjusted. Provider pending
 // balances follow holds, so they are corrected through the hold, not here.
+//
+// Two modes:
+//   move         the ledger and the balance the apps show move together
+//   ledger_only  repair: the ledger catches up with a balance the apps already
+//                show (e.g. money credited by older code that skipped the
+//                ledger); the displayed balance is left alone
 // =============================================================================
 
 import {FieldValue, Firestore} from "firebase-admin/firestore";
@@ -16,12 +22,26 @@ import {WalletLeg, moveMoney} from "./wallets.js";
 
 export const LEDGER_ADJUSTMENTS = "ledger_adjustments";
 
+export type AdjustmentMode = "move" | "ledger_only";
+
 export interface AdjustmentProposal {
   /** One line shown in the ledger viewer. */
   description: string;
   /** Why the books need correcting; kept on the journal. */
   reason: string;
   entries: JournalEntry[];
+  /** Defaults to "move". */
+  mode?: AdjustmentMode;
+}
+
+/**
+ * @param {unknown} mode A proposal's mode.
+ * @return {AdjustmentMode} The mode, or throws if it isn't one.
+ */
+function checkMode(mode: unknown): AdjustmentMode {
+  if (mode === undefined || mode === null || mode === "move") return "move";
+  if (mode === "ledger_only") return "ledger_only";
+  throw new Error(`Unknown adjustment mode '${String(mode)}'`);
 }
 
 /**
@@ -69,9 +89,11 @@ function checkProposal(adjustmentId: string, proposal: AdjustmentProposal): Jour
 export async function proposeAdjustment(db: Firestore, adminUid: string, proposal: AdjustmentProposal): Promise<string> {
   const ref = db.collection(LEDGER_ADJUSTMENTS).doc();
   const entries = checkProposal(ref.id, proposal);
+  const mode = checkMode(proposal.mode);
   await ref.create({
     id: ref.id,
     status: "proposed",
+    mode,
     description: String(proposal.description).trim(),
     reason: String(proposal.reason).trim(),
     entries,
@@ -104,6 +126,7 @@ export async function approveAdjustment(db: Firestore, adminUid: string, adjustm
     if (adj.proposedBy === adminUid) throw new Error("A different admin must approve this adjustment");
 
     const entries = checkProposal(adjustmentId, adj as AdjustmentProposal);
+    const ledgerOnly = checkMode(adj.mode) === "ledger_only";
     const deltas = new Map<string, number>();
     for (const e of entries) {
       const info = describeAccount(e.accountId);
@@ -124,8 +147,9 @@ export async function approveAdjustment(db: Firestore, adminUid: string, adjustm
       reason: String(adj.reason),
       entries,
       actor: {type: "admin", id: adminUid},
-      refs: {adjustmentId, proposedBy: String(adj.proposedBy), approvedBy: adminUid},
-      wallets,
+      refs: {adjustmentId, proposedBy: String(adj.proposedBy), approvedBy: adminUid, ...(ledgerOnly ? {mode: "ledger_only"} : {})},
+      // ledger_only: the apps already show this money; only the ledger moves.
+      wallets: ledgerOnly ? [] : wallets,
     });
 
     // ---- writes ----

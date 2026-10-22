@@ -10842,9 +10842,9 @@ export const proposeLedgerAdjustment = onCall(
   {region: "us-central1", cors: true},
   async (request) => {
     const adminUid = await requireAdmin(request);
-    const {description, reason, entries} = request.data || {};
+    const {description, reason, entries, mode} = request.data || {};
     try {
-      const adjustmentId = await proposeAdjustment(firestore, adminUid, {description, reason, entries});
+      const adjustmentId = await proposeAdjustment(firestore, adminUid, {description, reason, entries, mode});
       return {adjustmentId};
     } catch (err) {
       throw treasuryError("proposeLedgerAdjustment", err);

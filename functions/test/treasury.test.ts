@@ -225,6 +225,42 @@ describe("two-person adjustments", () => {
     assert.equal(await getAccountBalanceKobo(db, userWalletAccount("adj2")), 0);
   });
 
+  it("repairs drift with ledger-only adjustments, leaving the displayed balance alone", async () => {
+    // On the ledger at ₦1,155, then older code credits ₦594 straight onto the wallet.
+    await topUp("rep1", "ref_rep1", 1_155);
+    await db.collection("wallets").doc("rep1").update({balance: 1_749});
+    await runLedgerReconciliation(db);
+    assert.equal((await exception("wallet_drift:rep1"))?.seenCount, 1);
+
+    const charge = await proposeAdjustment(db, "adminA", {
+      mode: "ledger_only",
+      description: "Book top-up made while old code was live",
+      reason: "Paystack charge was credited to the wallet without a journal",
+      entries: [
+        {accountId: paystackClearing.accountId, direction: "debit", amountKobo: 50_000},
+        {accountId: userWalletAccount("rep1"), direction: "credit", amountKobo: 50_000},
+      ],
+    });
+    const rest = await proposeAdjustment(db, "adminA", {
+      mode: "ledger_only",
+      description: "Book other activity from the same window",
+      reason: "Wallet activity under old code that skipped the ledger",
+      entries: [
+        {accountId: PLATFORM_ACCOUNTS.openingBalanceEquity.accountId, direction: "debit", amountKobo: 9_400},
+        {accountId: userWalletAccount("rep1"), direction: "credit", amountKobo: 9_400},
+      ],
+    });
+    await approveAdjustment(db, "adminB", charge);
+    await approveAdjustment(db, "adminB", rest);
+
+    assert.equal(await getAccountBalanceKobo(db, userWalletAccount("rep1")), 174_900);
+    assert.equal((await db.collection("wallets").doc("rep1").get()).data()?.balance, 1_749);
+    await runLedgerReconciliation(db);
+    assert.equal((await exception("wallet_drift:rep1"))?.seenCount, 1); // not seen again
+
+    await assert.rejects(proposeAdjustment(db, "adminA", {...proposal("rep1", 100), mode: "sideways" as never}), /Unknown adjustment mode/);
+  });
+
   it("can't take a wallet below zero", async () => {
     const id = await proposeAdjustment(db, "adminA", {
       description: "Claw back",

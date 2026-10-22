@@ -25,6 +25,7 @@ const ProposeForm = ({ onDone }) => {
     const [description, setDescription] = useState("");
     const [reason, setReason] = useState("");
     const [lines, setLines] = useState([emptyLine(), emptyLine(USER_WALLET)]);
+    const [ledgerOnly, setLedgerOnly] = useState(false);
     const [busy, setBusy] = useState(false);
 
     const entries = lines.map(toEntry);
@@ -41,11 +42,12 @@ const ProposeForm = ({ onDone }) => {
         if (!ready) return;
         setBusy(true);
         try {
-            await proposeAdjustment({ description: description.trim(), reason: reason.trim(), entries });
+            await proposeAdjustment({ description: description.trim(), reason: reason.trim(), entries, mode: ledgerOnly ? "ledger_only" : "move" });
             toast.success("Proposed. Another admin must approve it before anything moves.");
             setDescription("");
             setReason("");
             setLines([emptyLine(), emptyLine(USER_WALLET)]);
+            setLedgerOnly(false);
             onDone?.();
         } catch (err) {
             toast.error(errorMessage(err));
@@ -98,6 +100,16 @@ const ProposeForm = ({ onDone }) => {
                 </button>
             </div>
 
+            <label className="flex items-start gap-2 text-xs text-text_1 bg-gray-50 border border-gray-200 rounded-lg px-3 py-2.5">
+                <input type="checkbox" className="mt-0.5" checked={ledgerOnly} onChange={(e) => setLedgerOnly(e.target.checked)} />
+                <span>
+                    <span className="font-semibold">Ledger only (repair)</span>
+                    <span className="block text-[11px] text-text_3 mt-0.5">
+                        {"Use to fix a Wallet drift exception: the ledger catches up with a balance the user already sees. The balance shown in the app does not change."}
+                    </span>
+                </span>
+            </label>
+
             <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-gray-100">
                 <p className={`text-xs font-semibold ${balanced ? "text-emerald-700" : "text-amber-700"}`}>
                     {!complete ? "Fill in every line" : balanced ? "Balanced" : `Not balanced: debits ${formatKobo(debits)} vs credits ${formatKobo(credits)}`}
@@ -143,6 +155,10 @@ const AdjustmentCard = ({ adj, me, onChanged }) => {
                 <div className="flex-1 min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
                         <StatusBadge status={adj.status} />
+                        {adj.mode === "ledger_only" && (
+                            <span className="text-[10px] font-bold px-2 py-0.5 rounded-full border bg-blue-50 text-blue-700 border-blue-200"
+                                title="Moves the ledger only; the balance shown in the app is unchanged">Ledger only</span>
+                        )}
                         <span className="text-xs font-bold text-text_1">{adj.description}</span>
                     </div>
                     <p className="text-[11px] text-text_3 mt-1">{adj.reason}</p>
