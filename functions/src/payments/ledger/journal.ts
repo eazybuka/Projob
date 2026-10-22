@@ -15,6 +15,7 @@ import {createHash} from "crypto";
 import {FieldValue, Firestore, Transaction} from "firebase-admin/firestore";
 import {Direction, PLATFORM_ACCOUNT_SHARDS, describeAccount} from "./chart.js";
 import {assertPositiveKobo} from "./money.js";
+import {raiseAlert} from "../alerts.js";
 
 export const LEDGER_COLLECTIONS = {
   accounts: "ledger_accounts",
@@ -196,17 +197,24 @@ export async function postJournal(db: Firestore, t: Transaction, input: JournalI
   }
 
   const balanceBefore = new Map<string, number>();
-  balanceAccountIds.forEach((id, i) => {
+  for (let i = 0; i < balanceAccountIds.length; i++) {
+    const id = balanceAccountIds[i];
     const before = Number(accountSnaps[i].data()?.balanceKobo) || 0;
     const after = before + (netByAccount.get(id) || 0);
     if (describeAccount(id).mustStayNonNegative && after < 0) {
-      throw new LedgerError(
-        "insufficient_funds",
-        `Account ${id} has ${before} kobo; journal ${input.journalId} needs ${before - after}`
-      );
+      const message = `Account ${id} has ${before} kobo; journal ${input.journalId} needs ${before - after}`;
+      // Callers check balances first, so reaching here means a race or a bug: tell an admin.
+      await raiseAlert(db, {
+        kind: "negative_balance",
+        key: id,
+        subject: "Blocked: a payment tried to push an account below zero",
+        message: `${message}. The ledger refused it and nothing moved, but the app let it get this far.`,
+        details: {accountId: id, journalId: input.journalId, type: input.type, balanceKobo: before, shortKobo: before - after},
+      }).catch(() => undefined);
+      throw new LedgerError("insufficient_funds", message);
     }
     balanceBefore.set(id, before);
-  });
+  }
 
   // ---- writes ----
   const now = FieldValue.serverTimestamp();
