@@ -1,19 +1,61 @@
-import { useState } from "react";
+import { useCallback, useEffect, useState } from "react";
+import toast from "react-hot-toast";
+import { AlertTriangle, Building2, LayoutDashboard, Loader2, RefreshCcw, Scale, Send, ShieldAlert } from "lucide-react";
 import TreasuryOverview from "../../components/treasury/TreasuryOverview";
-import CommissionWallet from "../../components/treasury/CommissionWallet";
-import DisputeWallet from "../../components/treasury/DisputeWallet";
 import ProviderPayoutWallet from "../../components/treasury/ProviderPayoutWallet";
-import { Building2, ShieldAlert, Send, LayoutDashboard } from "lucide-react";
+import ExceptionsPanel from "../../components/treasury/ExceptionsPanel";
+import AdjustmentsPanel from "../../components/treasury/AdjustmentsPanel";
+import LedgerEntries from "../../components/treasury/LedgerEntries";
+import { PLATFORM_ACCOUNTS, errorMessage } from "../../components/treasury/treasuryUtils";
+import { fetchTreasuryOverview, runReconciliationNow } from "../../lib/treasuryApi";
 
 const TABS = [
-    { id: "overview", label: "Treasury Overview", icon: LayoutDashboard, description: "Platform-wide financial snapshot" },
-    { id: "commission", label: "Commission Wallet", icon: Building2, description: "Platform revenue and fee collection" },
-    { id: "dispute", label: "Dispute Reserve", icon: ShieldAlert, description: "Escrowed and held dispute funds" },
-    { id: "payout", label: "Provider Payouts", icon: Send, description: "Outgoing provider settlements" },
+    { id: "overview", label: "Overview", icon: LayoutDashboard, description: "Every figure is read from the ledger" },
+    { id: "payouts", label: "Provider Payouts", icon: Send, description: "Withdrawals waiting for an admin, at Paystack, and finished" },
+    { id: "exceptions", label: "Exceptions", icon: AlertTriangle, description: "Mismatches found by the daily reconciliation" },
+    { id: "adjustments", label: "Adjustments", icon: Scale, description: "Manual corrections: one admin proposes, a different admin approves" },
+    { id: "commission", label: "Commission", icon: Building2, description: "Platform revenue, entry by entry" },
+    { id: "escrow", label: "Escrow", icon: ShieldAlert, description: "Customer money held against orders, entry by entry" },
 ];
 
 const Treasury = () => {
     const [activeTab, setActiveTab] = useState("overview");
+    const [summary, setSummary] = useState(null);
+    const [loading, setLoading] = useState(true);
+    const [error, setError] = useState("");
+    const [reconciling, setReconciling] = useState(false);
+
+    const loadSummary = useCallback(async () => {
+        setLoading(true);
+        setError("");
+        try {
+            setSummary(await fetchTreasuryOverview());
+        } catch (err) {
+            setError(errorMessage(err));
+        } finally {
+            setLoading(false);
+        }
+    }, []);
+
+    useEffect(() => {
+        loadSummary();
+    }, [loadSummary]);
+
+    const reconcile = async () => {
+        setReconciling(true);
+        try {
+            const report = await runReconciliationNow();
+            const found = Object.values(report.exceptions || {}).reduce((a, b) => a + b, 0);
+            if (found === 0) toast.success("Reconciled: the ledger, wallets and Paystack agree");
+            else toast(`${found} mismatch${found === 1 ? "" : "es"} found, ${report.newExceptions} new`, { icon: "⚠️" });
+            await loadSummary();
+            if (found > 0) setActiveTab("exceptions");
+        } catch (err) {
+            toast.error(errorMessage(err));
+        } finally {
+            setReconciling(false);
+        }
+    };
 
     return (
         <div className="pb-12">
@@ -24,19 +66,20 @@ const Treasury = () => {
                             <span className="w-1.5 h-1.5 bg-amber-500 rounded-full animate-pulse" />
                             Live
                         </span>
-                        <span className="text-[10px] text-gray-400 font-medium">Powered by Paystack</span>
+                        <span className="text-[10px] text-gray-400 font-medium">From the ledger · Paystack balance fetched live</span>
                     </div>
                     <h1 className="text-xl font-bold text-text_1 tracking-tight">Platform Treasury</h1>
-                    <p className="text-sm text-text_3 mt-0.5">Manage platform wallets, settlements and fund flows</p>
+                    <p className="text-sm text-text_3 mt-0.5">Balances, payouts, reconciliation and adjustments</p>
                 </div>
                 <div className="flex items-center gap-2">
-                    <button id="treasury-export-btn" className="inline-flex items-center gap-2 text-xs font-semibold text-gray-600 bg-white border border-gray-200 hover:border-gray-300 hover:bg-gray-50 px-3.5 py-2 rounded-lg transition-all shadow-sm">
-                        <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" /></svg>
-                        Export Report
+                    <button onClick={loadSummary} disabled={loading}
+                        className="inline-flex items-center gap-2 text-xs font-semibold text-gray-600 bg-white border border-gray-200 hover:border-gray-300 hover:bg-gray-50 px-3.5 py-2 rounded-lg transition-all shadow-sm disabled:opacity-50">
+                        <RefreshCcw className={`w-3.5 h-3.5 ${loading ? "animate-spin" : ""}`} /> Refresh
                     </button>
-                    <button id="treasury-reconcile-btn" className="inline-flex items-center gap-2 text-xs font-semibold text-white bg-primary_b hover:bg-primary_b_dark px-3.5 py-2 rounded-lg transition-all shadow-sm">
-                        <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" /></svg>
-                        Reconcile Now
+                    <button id="treasury-reconcile-btn" onClick={reconcile} disabled={reconciling}
+                        className="inline-flex items-center gap-2 text-xs font-semibold text-white bg-primary_b hover:bg-primary_b_dark px-3.5 py-2 rounded-lg transition-all shadow-sm disabled:opacity-60">
+                        {reconciling ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Scale className="w-3.5 h-3.5" />}
+                        {reconciling ? "Reconciling…" : "Reconcile Now"}
                     </button>
                 </div>
             </div>
@@ -44,6 +87,7 @@ const Treasury = () => {
             <div className="flex gap-1.5 bg-white border border-gray-200 p-1.5 rounded-xl shadow-sm mb-6 overflow-x-auto">
                 {TABS.map(({ id, label, icon: Icon }) => {
                     const isActive = activeTab === id;
+                    const count = id === "exceptions" ? summary?.openExceptions : id === "payouts" ? summary?.withdrawalsAwaitingAdmin?.count : 0;
                     return (
                         <button
                             key={id}
@@ -57,6 +101,9 @@ const Treasury = () => {
                         >
                             <Icon className="w-3.5 h-3.5 shrink-0" />
                             <span>{label}</span>
+                            {count > 0 && (
+                                <span className={`text-[10px] px-1.5 rounded-full ${isActive ? "bg-white/20" : "bg-red-100 text-red-700"}`}>{count}</span>
+                            )}
                         </button>
                     );
                 })}
@@ -67,10 +114,22 @@ const Treasury = () => {
                 {TABS.find((t) => t.id === activeTab)?.description}
             </div>
 
-            {activeTab === "overview" && <TreasuryOverview setActiveTab={setActiveTab} />}
-            {activeTab === "commission" && <CommissionWallet />}
-            {activeTab === "dispute" && <DisputeWallet />}
-            {activeTab === "payout" && <ProviderPayoutWallet />}
+            {activeTab === "overview" && (
+                <>
+                    {error && <p className="mb-4 text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg px-4 py-3">{error}</p>}
+                    {loading && !summary && <p className="text-xs text-text_3 flex items-center gap-2"><Loader2 className="w-4 h-4 animate-spin" /> Reading the ledger…</p>}
+                    <TreasuryOverview summary={summary} setActiveTab={setActiveTab} />
+                </>
+            )}
+            {activeTab === "payouts" && <ProviderPayoutWallet onChanged={loadSummary} />}
+            {activeTab === "exceptions" && <ExceptionsPanel onChanged={loadSummary} />}
+            {activeTab === "adjustments" && <AdjustmentsPanel onChanged={loadSummary} />}
+            {activeTab === "commission" && (
+                <LedgerEntries key="commission" accountId={PLATFORM_ACCOUNTS.commissionRevenue.accountId} title={PLATFORM_ACCOUNTS.commissionRevenue.label} />
+            )}
+            {activeTab === "escrow" && (
+                <LedgerEntries key="escrow" accountId={PLATFORM_ACCOUNTS.escrow.accountId} title={PLATFORM_ACCOUNTS.escrow.label} />
+            )}
         </div>
     );
 };

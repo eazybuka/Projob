@@ -30,6 +30,11 @@ import {
 } from "./payments/fulfillment.js";
 import {makeWalletTopUpHandler} from "./payments/handlers/wallet-topup.js";
 import {newPaymentReference} from "./payments/paystack/client.js";
+import {getAccountLedger, getTreasurySummary} from "./payments/treasury.js";
+import {resolveException, runLedgerReconciliation} from "./payments/reconciliation.js";
+import {approveAdjustment, proposeAdjustment, rejectAdjustment} from "./payments/adjustments.js";
+import {RateAction, RateLimitError, enforceRateLimit} from "./payments/rate-limit.js";
+import {ADMIN_ALERTS} from "./payments/alerts.js";
 
 // Paystack webhook, its event processor and the pending-payment reconciler.
 export {paystackWebhook, processPaystackEvent, reconcilePendingPayments} from "./payments/webhook.js";
@@ -39,6 +44,8 @@ export {releaseProviderEarnings} from "./payments/holds.js";
 export {reconcilePayouts} from "./payments/payouts.js";
 // Pays event organisers for ticket sales once their event has ended.
 export {settleEventPayouts} from "./payments/event-payouts.js";
+// Daily check that the ledger, displayed wallets and Paystack agree.
+export {reconcileLedgerDaily} from "./payments/reconciliation.js";
 
 // Cap max instances across every function. 2nd-gen functions reserve CPU on Cloud
 // Run, and the region's "total allowable CPU" quota = sum of (maxInstances × cpu)
@@ -2054,6 +2061,7 @@ export const createServiceRequest = onCall(
 export const initializePayment = onCall(
   {region: "us-central1", secrets: ["PAYSTACK_SECRET_KEY"]},
   async (request: any) => {
+    await guardMoneyCall(request, "payment_init");
     try {
       if (!request.auth) throw new Error("User must be authenticated");
 
@@ -2399,6 +2407,7 @@ registerPurposeHandler("service", fulfillServicePayment);
 export const verifyPayment = onCall(
   {region: "us-central1", secrets: ["PAYSTACK_SECRET_KEY"]},
   async (request) => {
+    await guardMoneyCall(request, "payment_verify");
     try {
       if (!request.auth) throw new Error("User must be authenticated");
 
@@ -4061,6 +4070,7 @@ export const submitReview = onCall(
 export const initializeConsultationPayment = onCall(
   {region: "us-central1", secrets: ["PAYSTACK_SECRET_KEY"]},
   async (request: any) => {
+    await guardMoneyCall(request, "payment_init");
     try {
       if (!request.auth) throw new Error("User must be authenticated");
 
@@ -4481,6 +4491,7 @@ registerPurposeHandler("consultation", fulfillConsultationPayment);
 export const verifyConsultationPayment = onCall(
   {region: "us-central1", secrets: ["PAYSTACK_SECRET_KEY"]},
   async (request: any) => {
+    await guardMoneyCall(request, "payment_verify");
     try {
       if (!request.auth) throw new Error("User must be authenticated");
       const {reference} = request.data;
@@ -4522,6 +4533,7 @@ export const verifyConsultationPayment = onCall(
 export const initializeCoursePayment = onCall(
   {region: "us-central1", secrets: ["PAYSTACK_SECRET_KEY"]},
   async (request: any) => {
+    await guardMoneyCall(request, "payment_init");
     try {
       if (!request.auth) throw new Error("User must be authenticated");
       const userId = request.auth.uid;
@@ -4778,6 +4790,7 @@ registerPurposeHandler("course", fulfillCoursePayment);
 export const verifyCoursePayment = onCall(
   {region: "us-central1", secrets: ["PAYSTACK_SECRET_KEY"]},
   async (request: any) => {
+    await guardMoneyCall(request, "payment_verify");
     try {
       if (!request.auth) throw new Error("User must be authenticated");
       const {reference} = request.data;
@@ -9668,6 +9681,7 @@ export const extractDateFromDocument = onCall<ExtractTextData>(
 export const initializeTicketPayment = onCall(
   {region: "us-central1", secrets: ["PAYSTACK_SECRET_KEY"], cors: true},
   async (request: any) => {
+    await guardMoneyCall(request, "payment_init");
     try {
       if (!request.auth) throw new Error("User must be authenticated");
       const userId = request.auth.uid;
@@ -9955,6 +9969,7 @@ registerPurposeHandler("ticket", fulfillTicketPayment);
 export const verifyTicketPayment = onCall(
   {region: "us-central1", secrets: ["PAYSTACK_SECRET_KEY"], cors: true},
   async (request: any) => {
+    await guardMoneyCall(request, "payment_verify");
     try {
       const {reference} = request.data || {};
       if (!reference) throw new Error("Payment reference is required");
@@ -10356,6 +10371,7 @@ export const getNigerianBanks = onCall(
 export const resolveBankAccount = onCall(
   {region: "us-central1", secrets: ["PAYSTACK_SECRET_KEY"], cors: true},
   async (request) => {
+    await guardMoneyCall(request, "bank_lookup");
     if (!request.auth) throw new HttpsError("unauthenticated", "User must be authenticated");
 
     const {accountNumber, bankCode} = request.data || {};
@@ -10407,6 +10423,7 @@ export const resolveBankAccount = onCall(
 export const initializeWalletTopUp = onCall(
   {region: "us-central1", secrets: ["PAYSTACK_SECRET_KEY"], cors: true},
   async (request) => {
+    await guardMoneyCall(request, "payment_init");
     if (!request.auth) throw new HttpsError("unauthenticated", "User must be authenticated");
 
     const userId = request.auth.uid;
@@ -10512,6 +10529,7 @@ registerPurposeHandler("wallet_topup", makeWalletTopUpHandler({
 export const verifyWalletTopUp = onCall(
   {region: "us-central1", secrets: ["PAYSTACK_SECRET_KEY"], cors: true},
   async (request) => {
+    await guardMoneyCall(request, "payment_verify");
     if (!request.auth) throw new HttpsError("unauthenticated", "User must be authenticated");
 
     const {reference} = request.data || {};
@@ -10552,6 +10570,7 @@ export const verifyWalletTopUp = onCall(
 export const requestWithdrawal = onCall(
   {region: "us-central1", secrets: ["PAYSTACK_SECRET_KEY"], cors: true},
   async (request) => {
+    await guardMoneyCall(request, "withdrawal");
     if (!request.auth) throw new HttpsError("unauthenticated", "User must be authenticated");
 
     const userId = request.auth.uid;
@@ -10753,9 +10772,225 @@ setPayoutNotifier(async (uid, outcome, amount, withdrawalId) => {
 /**
  * Admin action to approve a pending withdrawal request.
  */
+// =============================================================================
+// APP CHECK, RATE LIMITS AND ALERTS (payments/rate-limit.ts, payments/alerts.ts)
+// =============================================================================
+
+// `config/security.enforceAppCheck`, cached for a minute. Off (monitor mode):
+// calls without a valid App Check token are logged and allowed. On: refused.
+// Flip it once the App Check console shows nearly all requests verified.
+let appCheckConfig = {enforce: false, loadedAt: 0};
+
+/** @return {Promise<boolean>} Whether money callables must carry an App Check token. */
+async function appCheckEnforced(): Promise<boolean> {
+  if (Date.now() - appCheckConfig.loadedAt < 60_000) return appCheckConfig.enforce;
+  try {
+    const doc = (await firestore.collection("config").doc("security").get()).data();
+    appCheckConfig = {enforce: doc?.enforceAppCheck === true, loadedAt: Date.now()};
+  } catch (err) {
+    logger.error("❌ Could not read config/security; keeping the last App Check setting:", err);
+  }
+  return appCheckConfig.enforce;
+}
+
+/**
+ * The first line of every money callable. Checks App Check (see above), then
+ * counts the call against the caller's limit for `action` (the uid, or the IP
+ * for calls without a login); a full window throws resource-exhausted. Runs
+ * before a callable's own try/catch so the message reaches the app. If the
+ * limiter itself fails, the call goes ahead: it must never block payments.
+ * @param {any} request The callable request.
+ * @param {RateAction} action Which limit.
+ */
+async function guardMoneyCall(request: any, action: RateAction): Promise<void> {
+  if (!request.app) {
+    if (await appCheckEnforced()) {
+      throw new HttpsError("failed-precondition", "This request didn't come from the Projob app. Please refresh the page and try again.");
+    }
+    logger.warn(`🛡️ App Check: ${action} called without a valid token (uid ${request.auth?.uid || "none"}); allowed in monitor mode`);
+  }
+  const subject = request.auth?.uid || `ip_${String(request.rawRequest?.ip || "unknown").replace(/[^0-9a-fA-F.:]/g, "")}`;
+  try {
+    await enforceRateLimit(firestore, action, subject);
+  } catch (err) {
+    if (err instanceof RateLimitError) throw new HttpsError("resource-exhausted", err.message);
+    logger.error(`❌ Rate limiter failed for ${action}; allowing the call:`, err);
+  }
+}
+
+/**
+ * Who gets alert emails: `config/alerts.emails` (editable without a deploy),
+ * else the main admin account's email.
+ * @return {Promise<string[]>} The addresses.
+ */
+async function alertRecipients(): Promise<string[]> {
+  const configured = (await firestore.collection("config").doc("alerts").get()).data()?.emails;
+  if (Array.isArray(configured) && configured.length) return configured.map(String).filter((e) => e.includes("@"));
+  const adminEmail = (await admin.auth().getUser(ADMIN_UID).catch(() => null))?.email;
+  return adminEmail ? [adminEmail] : [];
+}
+
+// One email per new admin_alerts record; repeats within the hour only bump its count.
+export const emailAdminAlert = onDocumentCreated(
+  {document: `${ADMIN_ALERTS}/{alertId}`, region: "us-central1", secrets: ["EMAIL_PASSWORD"], maxInstances: 2},
+  async (event) => {
+    const snap = event.data;
+    const alert = snap?.data();
+    if (!snap || !alert) return;
+    try {
+      const to = await alertRecipients();
+      if (!to.length) throw new Error("No alert recipients: set config/alerts.emails");
+      const details = Object.entries(alert.details || {})
+        .map(([k, v]) => `<tr><td style="padding:2px 12px 2px 0;color:#666">${k}</td><td>${String(typeof v === "object" ? JSON.stringify(v) : v)}</td></tr>`)
+        .join("");
+      await sendMailWithRetry({
+        from: "Projob Alerts <eazybuka@gmail.com>",
+        to: to.join(","),
+        subject: `[Projob alert] ${alert.subject}`,
+        html: `<p>${alert.message}</p>${details ? `<table style="font-size:13px">${details}</table>` : ""}` +
+          `<p style="color:#666;font-size:12px">Repeats within the hour are counted on admin_alerts/${snap.id}, not emailed again.</p>`,
+      });
+      await snap.ref.update({emailedAt: admin.firestore.FieldValue.serverTimestamp(), emailedTo: to});
+    } catch (err: any) {
+      logger.error(`❌ Could not email alert ${snap.id}:`, err?.message || err);
+      await snap.ref.update({emailError: String(err?.message || err)});
+    }
+  }
+);
+
+// =============================================================================
+// TREASURY (admin) — ledger reads, reconciliation exceptions and two-person
+// adjustments. Logic lives in payments/treasury.ts, reconciliation.ts and
+// adjustments.ts; these wrappers only check the caller is an admin.
+// =============================================================================
+
+/**
+ * Throw unless the caller is an admin; return their uid.
+ * @param {any} request The callable request.
+ * @return {Promise<string>} The admin's uid.
+ */
+async function requireAdmin(request: any): Promise<string> {
+  if (!(await verifyAdminAuth(request))) throw new HttpsError("permission-denied", "Unauthorized: Admin privileges required");
+  return request.auth.uid;
+}
+
+/**
+ * Turn a module error into a callable error the admin app can show.
+ * @param {string} name The callable, for the log.
+ * @param {unknown} err The error.
+ * @return {HttpsError} The error to throw.
+ */
+function treasuryError(name: string, err: unknown): HttpsError {
+  if (err instanceof HttpsError) return err;
+  logger.error(`❌ ${name} error:`, err);
+  return new HttpsError("failed-precondition", (err as Error)?.message || `${name} failed`);
+}
+
+export const getTreasuryOverview = onCall(
+  {region: "us-central1", secrets: ["PAYSTACK_SECRET_KEY"], cors: true},
+  async (request) => {
+    await requireAdmin(request);
+    try {
+      return await getTreasurySummary(firestore);
+    } catch (err) {
+      throw treasuryError("getTreasuryOverview", err);
+    }
+  }
+);
+
+export const getLedgerEntries = onCall(
+  {region: "us-central1", cors: true},
+  async (request) => {
+    await requireAdmin(request);
+    const {accountId, ownerId, limit, startAfter} = request.data || {};
+    try {
+      return await getAccountLedger(firestore, {accountId, ownerId, limit, startAfter});
+    } catch (err) {
+      throw treasuryError("getLedgerEntries", err);
+    }
+  }
+);
+
+export const runLedgerReconciliationNow = onCall(
+  {region: "us-central1", secrets: ["PAYSTACK_SECRET_KEY"], cors: true, timeoutSeconds: 540},
+  async (request) => {
+    await guardMoneyCall(request, "admin_reconcile");
+    await requireAdmin(request);
+    try {
+      return await runLedgerReconciliation(firestore);
+    } catch (err) {
+      throw treasuryError("runLedgerReconciliationNow", err);
+    }
+  }
+);
+
+export const resolveLedgerException = onCall(
+  {region: "us-central1", cors: true},
+  async (request) => {
+    await guardMoneyCall(request, "admin_money");
+    const adminUid = await requireAdmin(request);
+    const {exceptionId, resolution} = request.data || {};
+    if (!exceptionId) throw new HttpsError("invalid-argument", "exceptionId is required");
+    try {
+      await resolveException(firestore, String(exceptionId), adminUid, String(resolution || ""));
+      return {success: true};
+    } catch (err) {
+      throw treasuryError("resolveLedgerException", err);
+    }
+  }
+);
+
+export const proposeLedgerAdjustment = onCall(
+  {region: "us-central1", cors: true},
+  async (request) => {
+    await guardMoneyCall(request, "admin_money");
+    const adminUid = await requireAdmin(request);
+    const {description, reason, entries, mode} = request.data || {};
+    try {
+      const adjustmentId = await proposeAdjustment(firestore, adminUid, {description, reason, entries, mode});
+      return {adjustmentId};
+    } catch (err) {
+      throw treasuryError("proposeLedgerAdjustment", err);
+    }
+  }
+);
+
+export const approveLedgerAdjustment = onCall(
+  {region: "us-central1", cors: true},
+  async (request) => {
+    await guardMoneyCall(request, "admin_money");
+    const adminUid = await requireAdmin(request);
+    const {adjustmentId} = request.data || {};
+    if (!adjustmentId) throw new HttpsError("invalid-argument", "adjustmentId is required");
+    try {
+      const journalId = await approveAdjustment(firestore, adminUid, String(adjustmentId));
+      return {journalId};
+    } catch (err) {
+      throw treasuryError("approveLedgerAdjustment", err);
+    }
+  }
+);
+
+export const rejectLedgerAdjustment = onCall(
+  {region: "us-central1", cors: true},
+  async (request) => {
+    await guardMoneyCall(request, "admin_money");
+    const adminUid = await requireAdmin(request);
+    const {adjustmentId, note} = request.data || {};
+    if (!adjustmentId) throw new HttpsError("invalid-argument", "adjustmentId is required");
+    try {
+      await rejectAdjustment(firestore, adminUid, String(adjustmentId), String(note || ""));
+      return {success: true};
+    } catch (err) {
+      throw treasuryError("rejectLedgerAdjustment", err);
+    }
+  }
+);
+
 export const approveWithdrawal = onCall(
   {region: "us-central1", secrets: ["PAYSTACK_SECRET_KEY"], cors: true},
   async (request) => {
+    await guardMoneyCall(request, "admin_money");
     const isAdmin = await verifyAdminAuth(request);
     if (!isAdmin) throw new HttpsError("permission-denied", "Unauthorized: Admin privileges required");
 
@@ -10887,6 +11122,7 @@ export const approveWithdrawal = onCall(
 export const rejectWithdrawal = onCall(
   {region: "us-central1", cors: true},
   async (request) => {
+    await guardMoneyCall(request, "admin_money");
     const isAdmin = await verifyAdminAuth(request);
     if (!isAdmin) throw new HttpsError("permission-denied", "Unauthorized: Admin privileges required");
 
@@ -10963,6 +11199,7 @@ export const rejectWithdrawal = onCall(
 export const payWithWallet = onCall(
   {region: "us-central1", cors: true},
   async (request) => {
+    await guardMoneyCall(request, "wallet_pay");
     if (!request.auth) throw new HttpsError("unauthenticated", "User must be authenticated");
 
     const userId = request.auth.uid;
@@ -11632,6 +11869,7 @@ async function stageProductEscrowRelease(
 export const placeProductOrder = onCall(
   {region: "us-central1", secrets: ["PAYSTACK_SECRET_KEY"], cors: true},
   async (request) => {
+    await guardMoneyCall(request, "payment_init");
     if (!request.auth) throw new HttpsError("unauthenticated", "User must be authenticated");
     const buyerId = request.auth.uid;
     const {items, couponCode, deliveryOption, shippingAddress, paymentMethod, origin} = request.data || {};
@@ -11982,6 +12220,7 @@ export const confirmProductOrderReceived = onCall(
 export const verifyProductDeliveryPin = onCall(
   {region: "us-central1", cors: true},
   async (request) => {
+    await guardMoneyCall(request, "delivery_pin");
     if (!request.auth) throw new HttpsError("unauthenticated", "User must be authenticated");
     const {orderId, pin} = request.data || {};
     if (!orderId || !pin) throw new HttpsError("invalid-argument", "orderId and pin are required");
@@ -12044,6 +12283,7 @@ export const verifyProductDeliveryPin = onCall(
 export const adminSettleProductOrder = onCall(
   {region: "us-central1", cors: true},
   async (request) => {
+    await guardMoneyCall(request, "admin_money");
     const isAdmin = await verifyAdminAuth(request);
     if (!isAdmin) throw new HttpsError("permission-denied", "Unauthorized: Admin privileges required");
     const {orderId, resolution, notes} = request.data || {};

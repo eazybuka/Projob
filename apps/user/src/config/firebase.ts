@@ -1,4 +1,5 @@
 import { initializeApp } from 'firebase/app';
+import { initializeAppCheck, ReCaptchaV3Provider } from 'firebase/app-check';
 import { getAuth } from 'firebase/auth';
 import { initializeFirestore, getFirestore, persistentLocalCache, persistentMultipleTabManager } from 'firebase/firestore';
 import { getStorage } from 'firebase/storage';
@@ -18,6 +19,24 @@ const firebaseConfig = {
 
 // Initialize Firebase
 const app = initializeApp(firebaseConfig);
+
+// App Check: proves requests come from this app. Localhost can't pass reCAPTCHA, so dev uses a
+// debug token (printed in the browser console on first run; register it once in Firebase
+// console → App Check → Apps → ⋮ → Manage debug tokens). Without a site key App Check is skipped,
+// which only works while the backend is in monitor mode. Must run before the services below.
+const recaptchaSiteKey = import.meta.env.VITE_RECAPTCHA_SITE_KEY;
+if (typeof window !== 'undefined' && recaptchaSiteKey) {
+    if (import.meta.env.DEV) {
+        (self as unknown as { FIREBASE_APPCHECK_DEBUG_TOKEN?: string | boolean }).FIREBASE_APPCHECK_DEBUG_TOKEN =
+            import.meta.env.VITE_APPCHECK_DEBUG_TOKEN || true;
+    }
+    initializeAppCheck(app, {
+        provider: new ReCaptchaV3Provider(recaptchaSiteKey),
+        isTokenAutoRefreshEnabled: true,
+    });
+} else if (typeof window !== 'undefined') {
+    console.warn('App Check is off: VITE_RECAPTCHA_SITE_KEY is not set');
+}
 
 // Initialize services
 export const auth = getAuth(app);
