@@ -30,6 +30,9 @@ import {
 } from "./payments/fulfillment.js";
 import {makeWalletTopUpHandler} from "./payments/handlers/wallet-topup.js";
 import {newPaymentReference} from "./payments/paystack/client.js";
+import {getAccountLedger, getTreasurySummary} from "./payments/treasury.js";
+import {resolveException, runLedgerReconciliation} from "./payments/reconciliation.js";
+import {approveAdjustment, proposeAdjustment, rejectAdjustment} from "./payments/adjustments.js";
 
 // Paystack webhook, its event processor and the pending-payment reconciler.
 export {paystackWebhook, processPaystackEvent, reconcilePendingPayments} from "./payments/webhook.js";
@@ -39,6 +42,8 @@ export {releaseProviderEarnings} from "./payments/holds.js";
 export {reconcilePayouts} from "./payments/payouts.js";
 // Pays event organisers for ticket sales once their event has ended.
 export {settleEventPayouts} from "./payments/event-payouts.js";
+// Daily check that the ledger, displayed wallets and Paystack agree.
+export {reconcileLedgerDaily} from "./payments/reconciliation.js";
 
 // Cap max instances across every function. 2nd-gen functions reserve CPU on Cloud
 // Run, and the region's "total allowable CPU" quota = sum of (maxInstances × cpu)
@@ -10753,6 +10758,130 @@ setPayoutNotifier(async (uid, outcome, amount, withdrawalId) => {
 /**
  * Admin action to approve a pending withdrawal request.
  */
+// =============================================================================
+// TREASURY (admin) — ledger reads, reconciliation exceptions and two-person
+// adjustments. Logic lives in payments/treasury.ts, reconciliation.ts and
+// adjustments.ts; these wrappers only check the caller is an admin.
+// =============================================================================
+
+/**
+ * Throw unless the caller is an admin; return their uid.
+ * @param {any} request The callable request.
+ * @return {Promise<string>} The admin's uid.
+ */
+async function requireAdmin(request: any): Promise<string> {
+  if (!(await verifyAdminAuth(request))) throw new HttpsError("permission-denied", "Unauthorized: Admin privileges required");
+  return request.auth.uid;
+}
+
+/**
+ * Turn a module error into a callable error the admin app can show.
+ * @param {string} name The callable, for the log.
+ * @param {unknown} err The error.
+ * @return {HttpsError} The error to throw.
+ */
+function treasuryError(name: string, err: unknown): HttpsError {
+  if (err instanceof HttpsError) return err;
+  logger.error(`❌ ${name} error:`, err);
+  return new HttpsError("failed-precondition", (err as Error)?.message || `${name} failed`);
+}
+
+export const getTreasuryOverview = onCall(
+  {region: "us-central1", secrets: ["PAYSTACK_SECRET_KEY"], cors: true},
+  async (request) => {
+    await requireAdmin(request);
+    try {
+      return await getTreasurySummary(firestore);
+    } catch (err) {
+      throw treasuryError("getTreasuryOverview", err);
+    }
+  }
+);
+
+export const getLedgerEntries = onCall(
+  {region: "us-central1", cors: true},
+  async (request) => {
+    await requireAdmin(request);
+    const {accountId, ownerId, limit, startAfter} = request.data || {};
+    try {
+      return await getAccountLedger(firestore, {accountId, ownerId, limit, startAfter});
+    } catch (err) {
+      throw treasuryError("getLedgerEntries", err);
+    }
+  }
+);
+
+export const runLedgerReconciliationNow = onCall(
+  {region: "us-central1", secrets: ["PAYSTACK_SECRET_KEY"], cors: true, timeoutSeconds: 540},
+  async (request) => {
+    await requireAdmin(request);
+    try {
+      return await runLedgerReconciliation(firestore);
+    } catch (err) {
+      throw treasuryError("runLedgerReconciliationNow", err);
+    }
+  }
+);
+
+export const resolveLedgerException = onCall(
+  {region: "us-central1", cors: true},
+  async (request) => {
+    const adminUid = await requireAdmin(request);
+    const {exceptionId, resolution} = request.data || {};
+    if (!exceptionId) throw new HttpsError("invalid-argument", "exceptionId is required");
+    try {
+      await resolveException(firestore, String(exceptionId), adminUid, String(resolution || ""));
+      return {success: true};
+    } catch (err) {
+      throw treasuryError("resolveLedgerException", err);
+    }
+  }
+);
+
+export const proposeLedgerAdjustment = onCall(
+  {region: "us-central1", cors: true},
+  async (request) => {
+    const adminUid = await requireAdmin(request);
+    const {description, reason, entries} = request.data || {};
+    try {
+      const adjustmentId = await proposeAdjustment(firestore, adminUid, {description, reason, entries});
+      return {adjustmentId};
+    } catch (err) {
+      throw treasuryError("proposeLedgerAdjustment", err);
+    }
+  }
+);
+
+export const approveLedgerAdjustment = onCall(
+  {region: "us-central1", cors: true},
+  async (request) => {
+    const adminUid = await requireAdmin(request);
+    const {adjustmentId} = request.data || {};
+    if (!adjustmentId) throw new HttpsError("invalid-argument", "adjustmentId is required");
+    try {
+      const journalId = await approveAdjustment(firestore, adminUid, String(adjustmentId));
+      return {journalId};
+    } catch (err) {
+      throw treasuryError("approveLedgerAdjustment", err);
+    }
+  }
+);
+
+export const rejectLedgerAdjustment = onCall(
+  {region: "us-central1", cors: true},
+  async (request) => {
+    const adminUid = await requireAdmin(request);
+    const {adjustmentId, note} = request.data || {};
+    if (!adjustmentId) throw new HttpsError("invalid-argument", "adjustmentId is required");
+    try {
+      await rejectAdjustment(firestore, adminUid, String(adjustmentId), String(note || ""));
+      return {success: true};
+    } catch (err) {
+      throw treasuryError("rejectLedgerAdjustment", err);
+    }
+  }
+);
+
 export const approveWithdrawal = onCall(
   {region: "us-central1", secrets: ["PAYSTACK_SECRET_KEY"], cors: true},
   async (request) => {
