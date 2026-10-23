@@ -99,11 +99,24 @@ export const useEventColumns = () => {
 
         columnHelperEvent.accessor('eventName', {
             header: 'Event Name',
-            cell: (info) => (
-                <div className="text-gray-900">
-                    {info.getValue()}
-                </div>
-            ),
+            cell: (info) => {
+                const refundStatus = info.row.original.refundStatus;
+                return (
+                    <div className="text-gray-900">
+                        {info.getValue()}
+                        {refundStatus === 'refunded' && (
+                            <span className="mt-1 block w-fit rounded-full border border-green-200 bg-green-50 px-2 py-0.5 text-[11px] font-medium text-green-700">
+                                Refunded to your card
+                            </span>
+                        )}
+                        {refundStatus && refundStatus !== 'refunded' && (
+                            <span className="mt-1 block w-fit rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-800">
+                                Event cancelled · refund in progress
+                            </span>
+                        )}
+                    </div>
+                );
+            },
             enableSorting: true,
         }),
 

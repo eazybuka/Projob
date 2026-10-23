@@ -57,6 +57,8 @@ export interface EventProps {
     date: string;
     time: string;
     duration: string;
+    /** Set when the event was cancelled: queued | processing | refunded | refund_error. */
+    refundStatus?: string;
 }
 
 

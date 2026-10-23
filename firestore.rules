@@ -108,7 +108,9 @@ service cloud.firestore {
         // could forge a proposal "by" another admin and approve it alone.
         "ledger_adjustments", "ledger_exceptions", "ledger_reconciliation_runs",
         // Abuse controls: counters and alerts only the functions may write.
-        "rate_limits", "admin_alerts"
+        "rate_limits", "admin_alerts",
+        // Admins edit events through the events rule below, which keeps paid events from being deleted.
+        "events"
       ]);
     }
 
@@ -193,12 +195,23 @@ service cloud.firestore {
         request.resource.data.userId == request.auth.uid ||
         willBeOwner()
       );
-      allow update, delete: if isSignedIn() && (
+      // Ticket money counters are set by Cloud Functions only, so a client
+      // can't zero them to get around the delete rule below.
+      allow update: if isSignedIn() && (
         resource.data.providerId == request.auth.uid ||
         resource.data.userId == request.auth.uid ||
         isDocOwner() ||
         isAdmin()
-      );
+      ) && request.resource.data.get("grossRevenue", 0) == resource.data.get("grossRevenue", 0)
+        && request.resource.data.get("totalTicketsSold", 0) == resource.data.get("totalTicketsSold", 0);
+      // An event that sold paid tickets is never deleted: buyers' money is
+      // tied to it. Cancel it instead (cancelEvent refunds every buyer).
+      allow delete: if isSignedIn() && (
+        resource.data.providerId == request.auth.uid ||
+        resource.data.userId == request.auth.uid ||
+        isDocOwner() ||
+        isAdmin()
+      ) && resource.data.get("grossRevenue", 0) == 0;
 
       // Event Attendees subcollection (legacy & direct attendee logs)
       match /attendees/{attendeeId} {

@@ -80,6 +80,13 @@ const EventDetailsPanel = () => {
     };
 
     const handleDelete = async () => {
+        // Firestore rules refuse this too: buyers' money is tied to an event that sold paid tickets.
+        if (Number(grossRevenue) > 0) {
+            toast.error(isCancelled ?
+                "This event sold paid tickets, so it stays on record for its refunds and can't be deleted." :
+                "This event has sold paid tickets, so it can't be deleted. Use \"Cancel & Refund Buyers\" instead.");
+            return;
+        }
         if (confirm("Are you sure you want to delete this event? This action cannot be undone.")) {
             await deleteEvent(userId);
         }

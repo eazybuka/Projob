@@ -58,6 +58,11 @@ const EventCard = ({ item }) => {
     };
 
     const handleDelete = () => {
+        // Firestore rules refuse this too: buyers' money is tied to an event that sold paid tickets.
+        if (Number(item?.grossRevenue) > 0) {
+            alert("This event has sold paid tickets, so it can't be deleted. Open it and use \"Cancel & Refund Buyers\" instead.");
+            return;
+        }
         if (confirm("Are you sure you want to delete this?")) {
             setUpdateId(item?.id)
             deleteEvent(item?.id)
