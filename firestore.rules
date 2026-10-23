@@ -748,9 +748,11 @@ service cloud.firestore {
     }
 
     // Marketplace Coupons & Promotions (publicly readable, admin managed)
+    // Coupons cut what buyers pay, so only admins create or edit them
+    // (through the catch-all at the top). Checkout reads them to preview a
+    // discount; placeProductOrder re-reads them server-side.
     match /marketplace_coupons/{couponId} {
       allow read: if true;
-      allow write: if isSignedIn();
     }
   }
 }
