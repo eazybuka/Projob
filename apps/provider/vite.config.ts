@@ -26,7 +26,7 @@ export default defineConfig({
         short_name: 'EazyBuka Provider',
         description: 'EazyBuka for service providers — manage bookings, events, courses and payouts.',
         theme_color: '#233047',
-        background_color: '#233047',
+        background_color: '#FAFAFA',
         display: 'standalone',
         display_override: ['window-controls-overlay', 'standalone', 'minimal-ui'],
         orientation: 'any',
@@ -88,6 +88,9 @@ export default defineConfig({
       injectManifest: {
         // Precache the built app shell + static assets.
         globPatterns: ['**/*.{js,css,html,ico,png,svg,woff2}'],
+        // iPhone launch screens aren't precached: iOS fetches its one size
+        // itself when the app is added to the home screen.
+        globIgnores: ['splash/**'],
         // The provider bundle is ~2.4 MB, which is over Workbox's 2 MiB
         // default — without this the main chunk is silently left unprecached
         // (and the build warns), so the app would not work offline.
