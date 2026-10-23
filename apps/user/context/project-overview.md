@@ -1,8 +1,8 @@
-# Project Overview — Projob (User App)
+# Project Overview — EazyBuka (User App)
 
 ## About the Project
 
-**Projob** (branded **EasyBuka** in the UI; Firebase project `eazybuka-v2`) is a services
+**EazyBuka** (branded **EazyBuka** in the UI; Firebase project `eazybuka-v2`) is a services
 marketplace. End users can **get everyday services on demand** — book a task, get matched to a
 nearby verified provider, pay, and track the job — and **grow their skills** by booking
 consultations with field experts (and, later, buying courses and attending events).
@@ -21,7 +21,7 @@ as screens but their end-to-end logic is still being designed.
 ## The Problem It Solves
 
 Finding a trustworthy person to do a job — or the right expert to advise you — is slow and
-uncertain: you don't know who's nearby, who's verified, or what it should cost. Projob removes
+uncertain: you don't know who's nearby, who's verified, or what it should cost. EazyBuka removes
 that friction. The user picks the exact service they need, the system matches them to a
 **nearby, verified** provider automatically, prices are **fixed by the platform** (no haggling),
 and payment + tracking happen in one place. For skills, the same matching model connects users
@@ -61,7 +61,7 @@ Unknown routes redirect to `/`. See the full table in [architecture.md](./archit
 ## Navigation
 
 **Sidebar + top header** (not a top navbar). `DashboardLayout` renders `AppSidebar` alongside a
-fixed `DashboardHeader` (hamburger toggle, **EasyBuka** wordmark, and on mobile a "⋮" dropdown
+fixed `DashboardHeader` (hamburger toggle, **EazyBuka** wordmark, and on mobile a "⋮" dropdown
 with Profile, Wallet, Banks, Settings, Refer & Earn, Logout). Content renders through `<Outlet/>`.
 
 Primary destinations: **Dashboard · Services · Field Experts · Events · Orders · Courses**

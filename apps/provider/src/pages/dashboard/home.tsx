@@ -367,7 +367,7 @@ function HomePage() {
                     <div className="space-y-2 text-start">
                         <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-amber-200/60 border border-amber-300/80 text-amber-950 text-xs font-bold shadow-2xs">
                             <Sparkles className="w-3.5 h-3.5 text-amber-800" />
-                            <span>Projob Verified Partner Network</span>
+                            <span>EazyBuka Verified Partner Network</span>
                         </div>
                         <h1 className="text-2xl sm:text-4xl font-extrabold text-gray-950 tracking-tight flex flex-wrap items-center gap-2.5">
                             {getGreeting()}, {displayName}!

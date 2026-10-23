@@ -1,14 +1,14 @@
 import { useTheme } from "next-themes"
 import { Toaster as Sonner, toast as sonnerToast, type ToasterProps } from "sonner"
-import { RiSparklingFill } from "react-icons/ri"
+import { RiShoppingBag3Fill } from "react-icons/ri"
 import { Check, AlertTriangle, AlertCircle, Info, Loader2 } from "lucide-react"
 
 /**
- * Branded Projob Provider Toast Icon
- * Combines the signature Projob golden emblem with a contextual status badge.
+ * Branded EazyBuka Provider Toast Icon
+ * Combines the signature EazyBuka golden emblem with a contextual status badge.
  * Self-contained without external margins so the toaster layout controls spacing cleanly.
  */
-export const ProjobToastIcon = ({
+export const EazyBukaToastIcon = ({
     type = "info",
 }: {
     type?: "success" | "error" | "warning" | "info" | "loading" | "default"
@@ -36,7 +36,7 @@ export const ProjobToastIcon = ({
         },
         default: {
             bg: "bg-amber-500",
-            icon: <RiSparklingFill className="w-2.5 h-2.5 text-gray-950" />,
+            icon: <RiShoppingBag3Fill className="w-2.5 h-2.5 text-gray-950" />,
         },
     }
 
@@ -47,9 +47,9 @@ export const ProjobToastIcon = ({
             {/* Ambient aura */}
             <div className="absolute inset-0 rounded-xl bg-amber-400/20 blur-xs pointer-events-none" />
 
-            {/* Projob Golden Icon Badge */}
+            {/* EazyBuka Golden Icon Badge */}
             <div className="relative w-8 h-8 rounded-xl bg-gradient-to-br from-[#FFDB58] via-amber-400 to-yellow-500 flex items-center justify-center shadow-xs border border-amber-200/60 shrink-0">
-                <RiSparklingFill className="w-4 h-4 text-gray-950" />
+                <RiShoppingBag3Fill className="w-4 h-4 text-gray-950" />
             </div>
 
             {/* Status Indicator Badge */}
@@ -63,7 +63,7 @@ export const ProjobToastIcon = ({
 }
 
 /**
- * World-Class Redesigned Toaster for Projob Provider
+ * World-Class Redesigned Toaster for EazyBuka Provider
  * Styled with generous breathing room, glassmorphism, brand geometry, high legibility, and integrated branding.
  */
 const Toaster = ({ ...props }: ToasterProps) => {
@@ -88,11 +88,11 @@ const Toaster = ({ ...props }: ToasterProps) => {
                 } as React.CSSProperties
             }
             icons={{
-                success: <ProjobToastIcon type="success" />,
-                error: <ProjobToastIcon type="error" />,
-                warning: <ProjobToastIcon type="warning" />,
-                info: <ProjobToastIcon type="info" />,
-                loading: <ProjobToastIcon type="loading" />,
+                success: <EazyBukaToastIcon type="success" />,
+                error: <EazyBukaToastIcon type="error" />,
+                warning: <EazyBukaToastIcon type="warning" />,
+                info: <EazyBukaToastIcon type="info" />,
+                loading: <EazyBukaToastIcon type="loading" />,
             }}
             toastOptions={{
                 classNames: {

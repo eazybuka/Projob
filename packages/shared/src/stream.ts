@@ -1,6 +1,6 @@
 /**
  * Stream Video call contract — the single source of truth shared by BOTH
- * EasyBuka apps (provider + user). For a consultation call, both sides must
+ * EazyBuka apps (provider + user). For a consultation call, both sides must
  * join the exact same Stream call, so the call type and id scheme live here.
  * If this changes, it changes for both apps at once (that's the whole point).
  *

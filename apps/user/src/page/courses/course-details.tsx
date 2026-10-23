@@ -472,7 +472,7 @@ function CourseDetailsPage() {
                                 <div className="text-xs">
                                     <p className="font-bold text-gray-900">{course.providerName || "Verified Expert"}</p>
                                     <p className="text-gray-500 flex items-center gap-1">
-                                        <ShieldCheck className="w-3.5 h-3.5 text-blue-500" /> Certified Projob Instructor
+                                        <ShieldCheck className="w-3.5 h-3.5 text-blue-500" /> Certified EazyBuka Instructor
                                     </p>
                                 </div>
                             </div>

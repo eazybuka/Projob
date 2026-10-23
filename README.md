@@ -1,6 +1,6 @@
-# EasyBuka Monorepo
+# EazyBuka Monorepo
 
-Turborepo housing both EasyBuka apps for the `eazybuka-v2` Firebase project.
+Turborepo housing both EazyBuka apps for the `eazybuka-v2` Firebase project.
 
 ```
 apps/

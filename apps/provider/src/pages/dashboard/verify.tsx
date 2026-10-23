@@ -821,7 +821,7 @@ export default function VerifyPage() {
                             </Button>
 
                             <p className="text-[11px] text-gray-400 text-center mt-2.5">
-                                Secured by EasyBuka Partner Compliance Engine.
+                                Secured by EazyBuka Partner Compliance Engine.
                             </p>
                         </div>
                     </div>

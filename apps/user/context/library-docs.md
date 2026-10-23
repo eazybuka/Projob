@@ -1,4 +1,4 @@
-# Library Docs — Projob (User App)
+# Library Docs — EazyBuka (User App)
 
 A practical reference for the libraries this project actually uses: **what each is for here,
 the APIs we touch, a canonical snippet, and gotchas**. Versions are from `package.json` (pinned
@@ -11,7 +11,7 @@ Read alongside [architecture.md](./architecture.md) and [code-standards.md](./co
 
 ## At a glance
 
-| Area            | Library (version)                                   | Role in Projob                                   |
+| Area            | Library (version)                                   | Role in EazyBuka                                   |
 | --------------- | --------------------------------------------------- | ------------------------------------------------ |
 | Build/dev       | `vite` 7 + `@vitejs/plugin-react` 5                 | Bundler, dev server, HMR                         |
 | PWA             | `vite-plugin-pwa` 1.3 + `workbox-precaching` 7      | Installable app + offline; injects our `sw.ts`   |
@@ -49,7 +49,7 @@ Read alongside [architecture.md](./architecture.md) and [code-standards.md](./co
 - **PWA uses `injectManifest`** — we ship our own service worker at `src/sw.ts` so one worker does
   both Workbox precaching **and** FCM background push. `injectRegister: null` because we call
   `registerSW()` ourselves in `main.tsx`. `sw.ts` is excluded from `tsconfig.app.json`.
-- Manifest: name **EasyBuka**, `theme_color: '#FFDB58'`, `display: standalone`. Large assets
+- Manifest: name **EazyBuka**, `theme_color: '#FFDB58'`, `display: standalone`. Large assets
   (e.g. `Banner.svg`) are `globIgnores`-d to stay under the 2 MiB precache limit.
 
 **Gotcha:** browser env vars must be `VITE_`-prefixed and read via `import.meta.env.VITE_*`.

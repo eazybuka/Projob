@@ -510,7 +510,7 @@ function MessageExpertPage() {
                     <div className="flex items-center justify-center">
                         <div className="inline-flex items-center gap-1.5 bg-amber-50/80 border border-amber-200/80 text-amber-900/80 text-[11px] px-3.5 py-1 rounded-full shadow-2xs font-medium">
                             <Lock className="w-3 h-3 text-amber-600" />
-                            <span>Messages are direct & secured by Projob. Never share passwords or payment PINs.</span>
+                            <span>Messages are direct & secured by EazyBuka. Never share passwords or payment PINs.</span>
                         </div>
                     </div>
 

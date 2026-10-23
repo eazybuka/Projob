@@ -187,7 +187,7 @@ export function ForgotPasswordPage() {
                 </div>
 
                 <div className="w-full max-w-md mx-auto flex items-center justify-between text-[11px] text-gray-400 border-t border-gray-100 pt-4">
-                    <span>© {new Date().getFullYear()} Projob Provider Network</span>
+                    <span>© {new Date().getFullYear()} EazyBuka Provider Network</span>
                     <span className="flex items-center gap-1 text-gray-500">
                         <Sparkles className="w-3 h-3 text-amber-500" />
                         Account Security

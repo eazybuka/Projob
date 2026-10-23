@@ -1,5 +1,5 @@
 import React from "react";
-import { RiSparklingFill } from "react-icons/ri";
+import { RiShoppingBag3Fill } from "react-icons/ri";
 
 export const BrandLogo = ({
     variant = "admin",
@@ -36,18 +36,18 @@ export const BrandLogo = ({
             onClick={onClick}
             className={`inline-flex items-center gap-2.5 select-none ${onClick ? "cursor-pointer group" : ""} ${className}`}
         >
-            {/* Sparkling ProJob emblem */}
+            {/* EazyBuka shopping-bag emblem */}
             <div
                 className={`${cfg.iconBox} bg-gradient-to-br from-[#FFDB58] via-amber-400 to-yellow-500 flex items-center justify-center shrink-0 relative overflow-hidden group-hover:scale-105 transition-transform duration-200`}
             >
                 <div className="absolute inset-0 bg-gradient-to-t from-transparent to-white/30 pointer-events-none" />
-                <RiSparklingFill className={`${cfg.icon} text-gray-950 relative z-10`} />
+                <RiShoppingBag3Fill className={`${cfg.icon} text-gray-950 relative z-10`} />
             </div>
 
             {/* Brand text & badge */}
             <div className="flex items-center gap-2">
                 <span className={`font-black tracking-tight ${light ? "text-white" : "text-gray-900"} ${cfg.title}`}>
-                    Projob
+                    EazyBuka
                 </span>
                 <span
                     className={`font-black uppercase tracking-wider rounded-full border ${cfg.badge} ${

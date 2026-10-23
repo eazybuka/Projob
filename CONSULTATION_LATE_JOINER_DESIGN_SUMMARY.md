@@ -8,7 +8,7 @@
 
 ## What Was Delivered
 
-A complete security and ethical framework for handling late-joining consultations in the EasyBuka app. The design addresses three user scenarios and 5 key problem areas with transparent, rule-based solutions.
+A complete security and ethical framework for handling late-joining consultations in the EazyBuka app. The design addresses three user scenarios and 5 key problem areas with transparent, rule-based solutions.
 
 ### Documents (Read in This Order)
 

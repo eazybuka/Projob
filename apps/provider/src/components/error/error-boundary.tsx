@@ -1,5 +1,5 @@
 import React, { Component, type ErrorInfo, type ReactNode } from "react"
-import { RiSparklingFill } from "react-icons/ri"
+import { RiShoppingBag3Fill } from "react-icons/ri"
 import {
     ShieldAlert,
     RefreshCw,
@@ -29,7 +29,7 @@ interface State {
 }
 
 /**
- * World-Class Error Boundary for Projob Provider App
+ * World-Class Error Boundary for EazyBuka Provider App
  * Catches runtime crashes gracefully and provides an Uber/Bolt standard recovery experience.
  */
 export class AppErrorBoundary extends Component<Props, State> {
@@ -57,7 +57,7 @@ export class AppErrorBoundary extends Component<Props, State> {
     componentDidCatch(error: Error, errorInfo: ErrorInfo) {
         this.setState({ errorInfo })
         console.error(
-            `[Projob Provider Error Boundary] Incident: ${this.state.incidentId}`,
+            `[EazyBuka Provider Error Boundary] Incident: ${this.state.incidentId}`,
             error,
             errorInfo
         )
@@ -84,7 +84,7 @@ export class AppErrorBoundary extends Component<Props, State> {
 
     handleCopyDiagnostics = async () => {
         const { error, errorInfo, incidentId } = this.state
-        const report = `Projob Provider Incident Report:
+        const report = `EazyBuka Provider Incident Report:
 Incident ID: ${incidentId}
 Date: ${new Date().toISOString()}
 Error: ${error?.name}: ${error?.message}
@@ -119,15 +119,15 @@ ${errorInfo?.componentStack || "No component stack available"}`
                     <header className="w-full border-b border-slate-200/80 dark:border-slate-800/80 bg-white/80 dark:bg-slate-900/80 backdrop-blur-md px-4 sm:px-8 py-3.5 flex items-center justify-between">
                         <div className="flex items-center gap-2 select-none">
                             <div className="w-8 h-8 rounded-xl bg-gradient-to-br from-[#FFDB58] via-amber-400 to-yellow-500 flex items-center justify-center shadow-xs">
-                                <RiSparklingFill className="w-4 h-4 text-gray-950" />
+                                <RiShoppingBag3Fill className="w-4 h-4 text-gray-950" />
                             </div>
                             <span className="font-extrabold text-base tracking-tight text-slate-900 dark:text-white">
-                                Projob <span className="font-bold text-amber-600 dark:text-amber-400 text-xs uppercase tracking-wider ml-1 px-2 py-0.5 rounded-full bg-amber-50 dark:bg-amber-950/60 border border-amber-200 dark:border-amber-800/60">Provider</span>
+                                EazyBuka <span className="font-bold text-amber-600 dark:text-amber-400 text-xs uppercase tracking-wider ml-1 px-2 py-0.5 rounded-full bg-amber-50 dark:bg-amber-950/60 border border-amber-200 dark:border-amber-800/60">Provider</span>
                             </span>
                         </div>
 
                         <a
-                            href="mailto:support@projob.com"
+                            href="mailto:eazybuka@gmail.com"
                             className="flex items-center gap-1.5 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:text-amber-600 transition-colors"
                         >
                             <LifeBuoy className="w-3.5 h-3.5" />
@@ -244,7 +244,7 @@ ${errorInfo?.componentStack || "No component stack available"}`
 
                     {/* Bottom footer note */}
                     <footer className="w-full text-center py-4 text-xs text-slate-500 border-t border-slate-200/60 dark:border-slate-800/60 bg-white/50 dark:bg-slate-950/50">
-                        Projob Provider Engine &bull; Automated Resilience Shield &bull; Payouts & Sessions Safeguarded
+                        EazyBuka Provider Engine &bull; Automated Resilience Shield &bull; Payouts & Sessions Safeguarded
                     </footer>
                 </div>
             )

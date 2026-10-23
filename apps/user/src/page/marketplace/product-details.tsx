@@ -417,7 +417,7 @@ export default function ProductDetailsPage() {
                     <div className="p-4 rounded-2xl bg-amber-500/10 border border-amber-300/80 flex items-start gap-3">
                         <ShieldCheck className="w-6 h-6 text-amber-600 shrink-0 mt-0.5" />
                         <div className="space-y-0.5 text-xs text-amber-950">
-                            <span className="font-black">EasyBuka Escrow Buyer Protection</span>
+                            <span className="font-black">EazyBuka Escrow Buyer Protection</span>
                             <p className="text-[11px] text-amber-900/80 leading-relaxed">
                                 Your payment is held securely in escrow. The seller is only paid after you inspect and confirm receipt of the item.
                             </p>
@@ -773,7 +773,7 @@ export default function ProductDetailsPage() {
                             <div className="p-3.5 rounded-2xl bg-amber-50/70 border border-amber-200 flex items-center gap-2.5 text-xs text-amber-900">
                                 <ShieldCheck className="w-4 h-4 text-amber-600 shrink-0" />
                                 <span>
-                                    EasyBuka verifies all reviews: Only buyers who confirmed receipt of this physical item through escrow can submit a review.
+                                    EazyBuka verifies all reviews: Only buyers who confirmed receipt of this physical item through escrow can submit a review.
                                 </span>
                             </div>
 

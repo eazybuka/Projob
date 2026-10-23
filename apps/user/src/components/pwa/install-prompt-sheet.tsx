@@ -40,7 +40,7 @@ export function InstallPromptSheet({
       <Sheet open={open} onOpenChange={onDismiss30Days}>
         <SheetContent side="bottom" className="max-h-96 rounded-t-xl">
           <SheetHeader className="mb-6">
-            <SheetTitle>Add Projob to Home Screen</SheetTitle>
+            <SheetTitle>Add EazyBuka to Home Screen</SheetTitle>
             <SheetDescription>
               Get instant access to book services and receive notifications
             </SheetDescription>
@@ -83,7 +83,7 @@ export function InstallPromptSheet({
           <div className="flex-1">
             <SheetTitle className="flex items-center gap-2">
               <Download className="h-5 w-5 text-amber-400" />
-              Install Projob?
+              Install EazyBuka?
             </SheetTitle>
             <SheetDescription className="mt-2">
               Browse faster, get notifications offline, and book from anywhere

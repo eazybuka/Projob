@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from "react";
 import { Zap, Lock, Sparkles } from "lucide-react";
-import { RiSparklingFill } from "react-icons/ri";
+import { RiShoppingBag3Fill } from "react-icons/ri";
 
 interface Slide {
     tag: string;
@@ -91,10 +91,10 @@ export const AuthVisualShowcase: React.FC<AuthVisualShowcaseProps> = ({
             <div className="relative z-10 flex items-center justify-between">
                 <div className="flex items-center gap-2.5">
                     <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-[#FFDB58] via-amber-400 to-yellow-500 flex items-center justify-center shadow-md shadow-amber-500/20">
-                        <RiSparklingFill className="w-5 h-5 text-gray-950" />
+                        <RiShoppingBag3Fill className="w-5 h-5 text-gray-950" />
                     </div>
                     <div>
-                        <span className="text-lg font-black tracking-tight text-white">Projob</span>
+                        <span className="text-lg font-black tracking-tight text-white">EazyBuka</span>
                         <span className="text-xs text-amber-300 font-medium ml-1.5 uppercase tracking-wider">
                             {portalType === "user" ? "Client Portal" : "Provider Portal"}
                         </span>

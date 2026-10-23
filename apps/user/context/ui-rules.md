@@ -1,6 +1,6 @@
-# UI Rules — Projob (User App)
+# UI Rules — EazyBuka (User App)
 
-Concise rules for building Projob UI consistently. The system is **shadcn/ui (new-york) + Radix +
+Concise rules for building EazyBuka UI consistently. The system is **shadcn/ui (new-york) + Radix +
 Tailwind CSS 4**, using the default **neutral** token palette with one brand accent. Prefer the
 shared primitives in `src/components/ui/*` and semantic tokens over ad-hoc markup.
 

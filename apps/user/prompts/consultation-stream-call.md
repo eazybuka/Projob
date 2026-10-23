@@ -3,7 +3,7 @@
 ## Goal
 
 Replace the Jitsi (`meet.jit.si`) voice/video call with **Stream Video** (`@stream-io/video-react-sdk`),
-customized to the EasyBuka brand. Two behavioural adds requested by the user:
+customized to the EazyBuka brand. Two behavioural adds requested by the user:
 
 1. **Redirect to the consultation details page after the call ends.**
 2. **Tie the call duration to the booked hours** — the call is capped to the order's `hours`, shows a

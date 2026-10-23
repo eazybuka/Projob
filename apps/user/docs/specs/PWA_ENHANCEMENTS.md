@@ -1,4 +1,4 @@
-# PWA Enhancements Specification — EasyBuka (Projob)
+# PWA Enhancements Specification — EazyBuka
 
 **Status**: Design Phase  
 **Version**: 1.0  
@@ -9,7 +9,7 @@
 
 ## Executive Summary
 
-This spec defines a world-class Progressive Web App experience for EasyBuka's user app, inspired by industry leaders (Twitter, Gmail, Messenger). The current setup has basic Workbox precaching + FCM, but lacks sophisticated install prompts, update strategies, offline UX, and metrics.
+This spec defines a world-class Progressive Web App experience for EazyBuka's user app, inspired by industry leaders (Twitter, Gmail, Messenger). The current setup has basic Workbox precaching + FCM, but lacks sophisticated install prompts, update strategies, offline UX, and metrics.
 
 **Goals**:
 1. Increase app installability and daily active usage
@@ -85,7 +85,7 @@ Appears after first auth (or on 3rd visit if not dismissed).
 
 ```
 ┌─────────────────────────────────┐
-│         Install Projob?         │  (Optional: mustard icon)
+│         Install EazyBuka?         │  (Optional: mustard icon)
 ├─────────────────────────────────┤
 │ Browse faster, get notifications│
 │ offline, and book from anywhere.│
@@ -105,7 +105,7 @@ Appears after first auth (or on 3rd visit if not dismissed).
 Small, fixed banner at bottom (3rd+ visit, not dismissed).
 
 ```
-[🚀] Install Projob to book faster & go offline
+[🚀] Install EazyBuka to book faster & go offline
                         [ Install ]  [ ✕ ]
 ```
 
@@ -120,7 +120,7 @@ Appears on iOS if `beforeinstallprompt` never fires (native limitation).
 
 ```
 ┌─────────────────────────────────┐
-│   Add Projob to Home Screen     │
+│   Add EazyBuka to Home Screen     │
 ├─────────────────────────────────┤
 │ 1. Tap the Share button (iOS)   │ (with iOS Share icon)
 │ 2. Scroll & tap "Add to Home"   │
@@ -281,7 +281,7 @@ onBackgroundMessage(messaging, (payload) => {
   }
 
   self.registration.showNotification(
-    payload.notification?.title || 'Projob',
+    payload.notification?.title || 'EazyBuka',
     {
       body: payload.notification?.body || '',
       icon: '/icons/pwa-192x192.png',
@@ -428,7 +428,7 @@ self.addEventListener('periodicsync', (event) => {
 **Manifest registration**:
 ```json
 {
-  "name": "Projob",
+  "name": "EazyBuka",
   "permissions": ["notifications", "backgroundSync"],
   "periodic_background_sync": [
     { "tag": "check-updates", "periodInMinutes": 60 },
@@ -488,7 +488,7 @@ Appears when new version detected (SW has update queued).
 
 ```
 ┌─────────────────────────────────┐
-│  Projob Updated                 │
+│  EazyBuka Updated                 │
 ├─────────────────────────────────┤
 │  New features & improvements    │
 │  are ready. Reload to get them. │
@@ -537,8 +537,8 @@ self.addEventListener('message', (event) => {
 
 ```json
 {
-  "name": "Projob – Book Services & Experts Near You",
-  "short_name": "Projob",
+  "name": "EazyBuka – Book Services & Experts Near You",
+  "short_name": "EazyBuka",
   "description": "Book verified field experts, services, courses and events. Find, chat, and pay securely.",
   "theme_color": "#FFDB58",
   "background_color": "#ffffff",
@@ -961,7 +961,7 @@ src/index.html
 
 ### 11.2 Screen Reader Support
 
-- `<button aria-label="Install Projob app">Install</button>`
+- `<button aria-label="Install EazyBuka app">Install</button>`
 - Notification indicator: `aria-label="You are offline"`
 - Toast notifications: ARIA Live Region (`aria-live="polite"`)
 

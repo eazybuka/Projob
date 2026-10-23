@@ -1,4 +1,4 @@
-# UI Tokens — Projob (User App)
+# UI Tokens — EazyBuka (User App)
 
 The actual design tokens in this codebase. This is the **shadcn/ui default (new-york / neutral)**
 palette: colors are **oklch** CSS variables in `src/index.css`, exposed to Tailwind 4 via
@@ -55,7 +55,7 @@ Every color is `oklch`. Light = `:root`, Dark = `.dark`.
 | `ring`                      | `oklch(0.708 0 0)`           | `oklch(0.556 0 0)`           |
 
 > ⚠️ Note: `--accent` here is the **shadcn neutral** grey token (used by Button hover/ghost), **not**
-> the Projob mustard brand color. Don't confuse the two — the brand accent is a separate literal
+> the EazyBuka mustard brand color. Don't confuse the two — the brand accent is a separate literal
 > (next section) and is **not** currently wired into `--accent`.
 
 ### Charts & sidebar

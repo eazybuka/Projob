@@ -141,9 +141,9 @@ export default function MarketplaceCheckoutPage() {
                         discountValue: 1000,
                         minOrderAmount: 10000,
                     };
-                } else if (code === "PROJOB5") {
+                } else if (code === "EAZYBUKA5") {
                     coupon = {
-                        code: "PROJOB5",
+                        code: "EAZYBUKA5",
                         title: "5% Trade Discount",
                         discountType: "percentage",
                         discountValue: 5,
@@ -229,7 +229,7 @@ export default function MarketplaceCheckoutPage() {
 
         try {
             if (paymentMethod === "wallet" && !canPayWithWallet) {
-                toast.error("Insufficient Projob Wallet balance");
+                toast.error("Insufficient EazyBuka Wallet balance");
                 setSubmitting(false);
                 return;
             }
@@ -343,7 +343,7 @@ export default function MarketplaceCheckoutPage() {
                         <Lock className="w-5 h-5 text-emerald-600" />
                     </h1>
                     <p className="text-xs text-gray-500">
-                        Funds are held safely in EasyBuka Escrow. The seller is only paid after you receive and confirm your items.
+                        Funds are held safely in EazyBuka Escrow. The seller is only paid after you receive and confirm your items.
                     </p>
                 </div>
             </div>
@@ -485,7 +485,7 @@ export default function MarketplaceCheckoutPage() {
                         </div>
 
                         <div className="space-y-3">
-                            {/* Projob Wallet Option */}
+                            {/* EazyBuka Wallet Option */}
                             <label
                                 className={`flex items-start justify-between p-4 rounded-2xl border transition-all cursor-pointer ${
                                     paymentMethod === "wallet"
@@ -505,7 +505,7 @@ export default function MarketplaceCheckoutPage() {
                                         <div className="flex items-center gap-2">
                                             <Wallet className="w-4 h-4 text-amber-600" />
                                             <span className="font-extrabold text-xs text-gray-900">
-                                                Projob Wallet
+                                                EazyBuka Wallet
                                             </span>
                                         </div>
                                         <p className="text-[11px] text-gray-500 mt-0.5">

@@ -1,5 +1,5 @@
 import React from "react";
-import { RiSparklingFill } from "react-icons/ri";
+import { RiShoppingBag3Fill } from "react-icons/ri";
 
 interface BrandLogoProps {
     variant?: "portal" | "provider";
@@ -48,12 +48,12 @@ export const BrandLogo: React.FC<BrandLogoProps> = ({
             >
                 {/* Subtle sheen highlight */}
                 <div className="absolute inset-0 bg-gradient-to-t from-transparent to-white/30 pointer-events-none" />
-                <RiSparklingFill className={`${cfg.icon} text-gray-950 relative z-10`} />
+                <RiShoppingBag3Fill className={`${cfg.icon} text-gray-950 relative z-10`} />
             </div>
 
             <div className="flex items-center gap-2">
                 <span className="font-black tracking-tight text-gray-900 group-hover:text-amber-600 transition-colors">
-                    <span className={cfg.title}>Projob</span>
+                    <span className={cfg.title}>EazyBuka</span>
                 </span>
                 <span
                     className={`font-bold uppercase tracking-wider rounded-full border ${cfg.badge} ${

@@ -1,11 +1,11 @@
 // =============================================================================
 // CHART OF ACCOUNTS
 //
-// Every naira EasyBuka holds sits in exactly one of these accounts. Balances
+// Every naira EazyBuka holds sits in exactly one of these accounts. Balances
 // are integer kobo, stored in each account's NORMAL direction: a credit-normal
 // account (a liability such as a customer wallet) grows with credits, a
 // debit-normal account (an asset such as money sitting at Paystack) grows
-// with debits. See the "EasyBuka Payments Revamp Plan" doc for how each
+// with debits. See the "EazyBuka Payments Revamp Plan" doc for how each
 // business event posts.
 // =============================================================================
 
@@ -38,7 +38,7 @@ export const PLATFORM_ACCOUNTS = {
   paystackClearing: {accountId: "platform:paystack_clearing", normalSide: "debit"},
   /** Liability: customer money held against orders until they settle. */
   escrow: {accountId: "platform:escrow", normalSide: "credit"},
-  /** Revenue: EasyBuka's commission and maintenance fees. */
+  /** Revenue: EazyBuka's commission and maintenance fees. */
   commissionRevenue: {accountId: "platform:commission_revenue", normalSide: "credit"},
   /** Liability: VAT collected and owed to FIRS. */
   vatPayable: {accountId: "platform:vat_payable", normalSide: "credit"},

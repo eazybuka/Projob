@@ -77,7 +77,7 @@ export const reverseGeocode = async (
 
         const response = await fetch(url, {
             headers: {
-                'User-Agent': 'EasyBuka/1.0', // Nominatim requires a User-Agent
+                'User-Agent': 'EazyBuka/1.0', // Nominatim requires a User-Agent
             },
         });
 

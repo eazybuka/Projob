@@ -21,7 +21,7 @@ Visit `http://localhost:5173` in your browser.
 
 ### 3. Test Install Prompt (Chrome/Edge)
 1. Open DevTools > Application > Manifest
-2. Verify manifest shows `name: "Projob"`, `short_name: "Projob"`
+2. Verify manifest shows `name: "EazyBuka"`, `short_name: "EazyBuka"`
 3. Sign in to app
 4. You should see install bottom sheet slide up
 5. Click "Install Now" → native install dialog appears
@@ -156,7 +156,7 @@ Visit `http://localhost:5173` in your browser.
 **Steps**:
 1. Open app in Safari
 2. Sign in
-3. See bottom sheet with "Add Projob to Home Screen"
+3. See bottom sheet with "Add EazyBuka to Home Screen"
 4. Instructions say:
    - Tap Share (bottom button)
    - Select "Add to Home Screen"

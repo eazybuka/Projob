@@ -1,4 +1,4 @@
-# Code Standards — Projob (User App)
+# Code Standards — EazyBuka (User App)
 
 Implementation rules and conventions for this repo. Follow these in every session to prevent
 pattern drift. Read alongside [architecture.md](./architecture.md) and

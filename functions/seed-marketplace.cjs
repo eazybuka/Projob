@@ -16,9 +16,9 @@ async function seedMarketplace() {
 
     // 1. Get or find a verified provider
     let providerId = "provider_sample_demo";
-    let providerName = "Projob Verified Hardware Hub";
+    let providerName = "EazyBuka Verified Hardware Hub";
     let providerPhone = "+2348012345678";
-    let providerEmail = "store@projob.ng";
+    let providerEmail = "eazybuka@gmail.com";
     let providerProfileImage = "https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=400&q=80";
 
     const providersSnap = await db.collection("users").where("role", "==", "provider").limit(1).get();

@@ -249,7 +249,7 @@ function EventDetailsPage() {
                     <div>
                         <h4 className="text-sm font-bold text-amber-900">Event Pending Admin Review</h4>
                         <p className="text-xs text-amber-700 mt-0.5">
-                            This event has been submitted and is awaiting approval by the Projob moderation team. It will appear in the public catalog and can accept ticket bookings once approved.
+                            This event has been submitted and is awaiting approval by the EazyBuka moderation team. It will appear in the public catalog and can accept ticket bookings once approved.
                         </p>
                     </div>
                 </div>

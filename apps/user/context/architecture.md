@@ -1,12 +1,12 @@
-# Architecture — Projob (User App)
+# Architecture — EazyBuka (User App)
 
-> **What this is.** Projob is a services marketplace. End users can (a) request on‑demand
+> **What this is.** EazyBuka is a services marketplace. End users can (a) request on‑demand
 > **services** and get matched to a nearby verified **service provider**, and (b) find a
 > **field expert** and book a paid **consultation**. Providers and field experts live in a
 > separate provider app + admin dashboard; this repo is the **user-facing web app** only.
 >
-> The Firebase project is `eazybuka-v2` and the app is branded **"EasyBuka"** in the UI,
-> so you'll see both names ("Projob" = product, "EasyBuka"/"eazybuka" = project/brand).
+> The Firebase project is `eazybuka-v2` and the app is branded **"EazyBuka"** in the UI,
+> so you'll see both names ("EazyBuka" = product, "EazyBuka"/"eazybuka" = project/brand).
 >
 > **Scope of this document.** Only the two features that are actually built are documented in
 > depth: **Services** and **Field Experts**. Dashboard, Events, Orders, Wallet, Courses and

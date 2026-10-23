@@ -167,7 +167,7 @@ export default function MarketplaceHomePage() {
                 <div className="relative z-10 max-w-3xl space-y-5">
                     <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-amber-400/20 border border-amber-400/30 text-amber-300 text-xs font-bold tracking-wide">
                         <Zap className="w-3.5 h-3.5 fill-current text-amber-400" />
-                        <span>PROJOB OFFICIAL MARKETPLACE</span>
+                        <span>EAZYBUKA OFFICIAL MARKETPLACE</span>
                     </div>
 
                     <h1 className="text-3xl sm:text-4xl md:text-5xl font-black tracking-tight leading-tight">
@@ -352,7 +352,7 @@ export default function MarketplaceHomePage() {
                             Featured Products Catalog
                         </h2>
                         <p className="text-xs text-gray-500">
-                            Handpicked quality gear from verified EasyBuka service providers
+                            Handpicked quality gear from verified EazyBuka service providers
                         </p>
                     </div>
 
@@ -414,7 +414,7 @@ export default function MarketplaceHomePage() {
                         Are you an Artisan, Technician, or Tool Supplier?
                     </h3>
                     <p className="text-xs sm:text-sm text-gray-600 max-w-xl">
-                        Open your official store on EasyBuka. Reach clients needing immediate supplies, parts, and equipment with secure escrow payouts straight to your wallet.
+                        Open your official store on EazyBuka. Reach clients needing immediate supplies, parts, and equipment with secure escrow payouts straight to your wallet.
                     </p>
                 </div>
                 <Button

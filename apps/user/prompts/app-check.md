@@ -17,7 +17,7 @@ goes in each app's environment.
    metrics until nearly all requests are verified.
 2. **Enforce.** Set Firestore `config/security.enforceAppCheck = true` (takes effect within a
    minute, no deploy). Money callables then refuse untokened calls with failed-precondition
-   ("This request didn't come from the Projob app. Please refresh the page and try again.").
+   ("This request didn't come from the EazyBuka app. Please refresh the page and try again.").
    Firestore/Storage enforcement is a separate toggle in the App Check console; turn it on last,
    after the same metrics look clean for those products.
 

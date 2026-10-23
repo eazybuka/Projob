@@ -48,9 +48,9 @@ export async function syncClientLocation({
         return;
     }
 
-    const timeKey = `projob_user_loc_time_${userId}`;
-    const latKey = `projob_user_loc_lat_${userId}`;
-    const lngKey = `projob_user_loc_lng_${userId}`;
+    const timeKey = `eazybuka_user_loc_time_${userId}`;
+    const latKey = `eazybuka_user_loc_lat_${userId}`;
+    const lngKey = `eazybuka_user_loc_lng_${userId}`;
 
     // Fast check: check if permission is already explicitly denied
     try {

@@ -131,7 +131,7 @@ export const PermissionsScreen: React.FC<PermissionsScreenProps> = ({
                                 </span>
                             </div>
                             <p className="text-xs text-gray-600 mt-1 leading-relaxed">
-                                Save Projob to your Home Screen before enabling permissions. iOS Safari requires Home Screen app installation to receive push notifications for incoming jobs.
+                                Save EazyBuka to your Home Screen before enabling permissions. iOS Safari requires Home Screen app installation to receive push notifications for incoming jobs.
                             </p>
                         </div>
                     </div>

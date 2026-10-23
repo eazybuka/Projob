@@ -135,7 +135,7 @@ export const VerifyDeliveryPinModal: React.FC<VerifyDeliveryPinModalProps> = ({
                     {/* Escrow badge */}
                     <div className="flex items-center gap-2 p-3 rounded-xl bg-slate-50 border border-slate-200 text-[11px] text-gray-600">
                         <Wallet className="w-4 h-4 text-emerald-600 shrink-0" />
-                        <span>Instant settlement into your Projob Provider Wallet balance.</span>
+                        <span>Instant settlement into your EazyBuka Provider Wallet balance.</span>
                     </div>
 
                     <DialogFooter className="pt-2 flex flex-col sm:flex-row gap-2">

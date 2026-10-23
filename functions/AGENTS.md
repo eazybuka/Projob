@@ -2,7 +2,7 @@
 
 ## Overview
 
-All privileged/server logic for EasyBuka: provider and field-expert matching, Paystack payment
+All privileged/server logic for EazyBuka: provider and field-expert matching, Paystack payment
 init/verify, order creation, FCM push fan-out, and scheduled timeout/reminder jobs. Runs on the
 Firebase Admin SDK (bypasses security rules), so this is where anything trusted lives. Everything
 is one file today.

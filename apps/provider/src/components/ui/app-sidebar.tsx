@@ -134,7 +134,7 @@ export function AppSidebar() {
                             <div className="w-7 h-7 rounded-lg bg-gradient-to-br from-amber-400 to-yellow-500 flex items-center justify-center text-gray-950 font-black text-xs shadow-2xs">
                                 <Sparkles className="w-3.5 h-3.5" />
                             </div>
-                            <span className="font-extrabold text-sm text-gray-900 tracking-tight">Projob Provider</span>
+                            <span className="font-extrabold text-sm text-gray-900 tracking-tight">EazyBuka Provider</span>
                         </div>
                     )}
                     <SidebarGroupLabel className="text-[11px] font-bold uppercase tracking-wider text-gray-400 px-3 pb-1 group-data-[collapsible=icon]:hidden">

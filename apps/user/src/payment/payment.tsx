@@ -58,7 +58,7 @@ function PaymentCallback() {
 
             if (result.data?.success) {
                 setStatus("success");
-                setMessage(`Payment confirmed! ₦${Number(result.data.amount || 0).toLocaleString("en-NG")} has been added to your Projob Wallet.`);
+                setMessage(`Payment confirmed! ₦${Number(result.data.amount || 0).toLocaleString("en-NG")} has been added to your EazyBuka Wallet.`);
                 toast.success("Wallet credited successfully!");
                 setTimeout(() => navigate("/wallet"), 2500);
             } else {

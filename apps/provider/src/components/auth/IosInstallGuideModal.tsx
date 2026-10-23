@@ -129,7 +129,7 @@ export const IosInstallGuideModal: React.FC<IosInstallGuideModalProps> = ({
                                                 {simStep === 1 && "Tap Safari Share button at bottom"}
                                                 {simStep === 2 && "Scroll down & tap 'Add to Home Screen'"}
                                                 {simStep === 3 && "Tap 'Add' in top-right corner"}
-                                                {simStep === 4 && "Open Projob Provider from Home Screen"}
+                                                {simStep === 4 && "Open EazyBuka Provider from Home Screen"}
                                             </span>
                                         </span>
                                         <button
@@ -190,7 +190,7 @@ export const IosInstallGuideModal: React.FC<IosInstallGuideModalProps> = ({
                                                     P
                                                 </div>
                                                 <div className="space-y-1">
-                                                    <p className="font-bold text-sm text-white">4. Open Projob Provider App</p>
+                                                    <p className="font-bold text-sm text-white">4. Open EazyBuka Provider App</p>
                                                     <p className="text-xs text-gray-400 max-w-xs mx-auto">
                                                         Launch from your iPhone home screen to receive real-time dispatches and reliable GPS tracking!
                                                     </p>
@@ -231,7 +231,7 @@ export const IosInstallGuideModal: React.FC<IosInstallGuideModalProps> = ({
                                 </div>
                                 <div className="flex items-start gap-2.5 p-2 rounded-xl bg-gray-50 border border-gray-100 text-xs">
                                     <span className="w-5 h-5 rounded-full bg-emerald-100 text-emerald-900 font-bold flex items-center justify-center shrink-0">4</span>
-                                    <span>Open <strong>Projob Provider</strong> from your Home Screen &amp; enable permissions.</span>
+                                    <span>Open <strong>EazyBuka Provider</strong> from your Home Screen &amp; enable permissions.</span>
                                 </div>
                             </div>
                         </>

@@ -49,7 +49,7 @@ const HomePage = () => {
                         {greeting}, Administrator!
                     </h1>
                     <p className="text-xs text-gray-500 mt-1">
-                        Platform metrics, revenue streams, and real-time operations health across EasyBuka.
+                        Platform metrics, revenue streams, and real-time operations health across EazyBuka.
                     </p>
                 </div>
 

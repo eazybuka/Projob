@@ -104,7 +104,7 @@ function EventDetailsPage() {
             navigator
                 .share({
                     title: event?.title,
-                    text: `Check out ${event?.title} on Projob!`,
+                    text: `Check out ${event?.title} on EazyBuka!`,
                     url: window.location.href,
                 })
                 .catch(() => {});

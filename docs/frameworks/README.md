@@ -1,6 +1,6 @@
 # Framework & Specification Documents
 
-This folder contains architectural frameworks, specifications, and decision records that guide development on the EasyBuka platform.
+This folder contains architectural frameworks, specifications, and decision records that guide development on the EazyBuka platform.
 
 ---
 

@@ -375,7 +375,7 @@ function MatchModal({
                                 </div>
                                 <h3 className="text-sm font-bold text-slate-900">Online Call & Chat</h3>
                                 <p className="text-[11px] text-slate-500 mt-1 leading-relaxed">
-                                    Stream video, screen share, and instant messaging directly on Easybuka.
+                                    Stream video, screen share, and instant messaging directly on EazyBuka.
                                 </p>
                             </button>
 

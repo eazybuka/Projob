@@ -1,6 +1,6 @@
 # Messaging Access Control — Implementation Complete ✅
 
-**Project:** EasyBuka (Projob)  
+**Project:** EazyBuka  
 **Feature:** Messaging Access Control for Resolved Services  
 **Timeline:** 2026-10-01  
 **Status:** ✅ Complete & Tested

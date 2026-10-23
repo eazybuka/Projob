@@ -132,7 +132,7 @@ export const PermissionsScreen: React.FC<PermissionsScreenProps> = ({
                                 </span>
                             </div>
                             <p className="text-xs text-gray-600 mt-1 leading-relaxed">
-                                Save Projob to your Home Screen before enabling permissions. iOS Safari restricts Web Push alerts in browser tabs and requires Home Screen setup for reliable location access.
+                                Save EazyBuka to your Home Screen before enabling permissions. iOS Safari restricts Web Push alerts in browser tabs and requires Home Screen setup for reliable location access.
                             </p>
                         </div>
                     </div>

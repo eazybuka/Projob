@@ -182,7 +182,7 @@ function CertificateViewPage() {
                                 Certificate of Completion
                             </h1>
                             <p className="text-xs font-mono uppercase tracking-widest text-[#B8860B]">
-                                Projob Professional Academy
+                                EazyBuka Professional Academy
                             </p>
                         </div>
 
@@ -242,7 +242,7 @@ function CertificateViewPage() {
                         <div className="pt-6 text-center border-t border-dashed border-slate-200 flex flex-col sm:flex-row items-center justify-between text-[11px] text-slate-500">
                             <span>Credential ID: <strong className="font-mono text-slate-800">{certificate.id}</strong></span>
                             <span className="flex items-center gap-1 text-emerald-600 font-semibold">
-                                <CheckCircle2 className="w-3.5 h-3.5" /> Authenticity Verified on Projob
+                                <CheckCircle2 className="w-3.5 h-3.5" /> Authenticity Verified on EazyBuka
                             </span>
                         </div>
                     </div>

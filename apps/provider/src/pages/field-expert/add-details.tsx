@@ -600,7 +600,7 @@ function AddDetailsPage() {
                 <div className="text-start">
                     <h4 className="text-sm font-bold text-amber-950">Accreditation Requirements</h4>
                     <p className="text-xs text-amber-800/90 mt-1 leading-relaxed">
-                        To maintain high trust on Easybuka, all certifications, government credentials, and video proofs
+                        To maintain high trust on EazyBuka, all certifications, government credentials, and video proofs
                         undergo automated OCR scan and manual audit by our compliance team before activation.
                     </p>
                 </div>
@@ -1193,7 +1193,7 @@ function AddDetailsPage() {
                     )}
                 </Button>
                 <p className="text-xs text-slate-400 text-center mt-3">
-                    By submitting, you agree to Easybuka's Field Expert Code of Conduct and Verification Policy.
+                    By submitting, you agree to EazyBuka's Field Expert Code of Conduct and Verification Policy.
                 </p>
             </div>
         </div>

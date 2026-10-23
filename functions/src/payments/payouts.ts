@@ -299,7 +299,7 @@ export async function startTransfer(db: Firestore, withdrawalId: string): Promis
       amountKobo: toKobo(claimed.amount),
       recipientCode: claimed.recipientCode,
       reference: withdrawalId,
-      reason: `EasyBuka payout ${withdrawalId}`,
+      reason: `EazyBuka payout ${withdrawalId}`,
     });
   } catch (err) {
     // Didn't reach Paystack, or Paystack refused. Money stays in transit; an admin can retry.

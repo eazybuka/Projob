@@ -6,7 +6,7 @@
 
 ## Where you are
 
-A Turborepo monorepo holding two Vite + React 19 + Firebase apps for the EasyBuka
+A Turborepo monorepo holding two Vite + React 19 + Firebase apps for the EazyBuka
 services marketplace, plus a shared Cloud Functions backend. Firebase project:
 `eazybuka-v2`.
 

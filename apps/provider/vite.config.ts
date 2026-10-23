@@ -22,9 +22,9 @@ export default defineConfig({
       ],
       manifest: {
         id: '/',
-        name: 'Projob Provider',
-        short_name: 'Projob Provider',
-        description: 'Projob for service providers — manage bookings, events, courses and payouts.',
+        name: 'EazyBuka Provider',
+        short_name: 'EazyBuka Provider',
+        description: 'EazyBuka for service providers — manage bookings, events, courses and payouts.',
         theme_color: '#233047',
         background_color: '#233047',
         display: 'standalone',

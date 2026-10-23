@@ -58,7 +58,7 @@ export async function appCheckEnforced(): Promise<boolean> {
 export async function guardMoneyCall(request: any, action: RateAction): Promise<void> {
   if (!request.app) {
     if (await appCheckEnforced()) {
-      throw new HttpsError("failed-precondition", "This request didn't come from the Projob app. Please refresh the page and try again.");
+      throw new HttpsError("failed-precondition", "This request didn't come from the EazyBuka app. Please refresh the page and try again.");
     }
     logger.warn(`🛡️ App Check: ${action} called without a valid token (uid ${request.auth?.uid || "none"}); allowed in monitor mode`);
   }

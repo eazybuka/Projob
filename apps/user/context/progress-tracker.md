@@ -1,4 +1,4 @@
-# Progress Tracker — Projob (User App)
+# Progress Tracker — EazyBuka (User App)
 
 Update this file after every completed item. Anyone reading it should immediately know what's
 done, what's partial, and what's next. Item numbers mirror [build-plan.md](./build-plan.md) —

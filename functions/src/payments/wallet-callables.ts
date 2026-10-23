@@ -154,7 +154,7 @@ export const verifyWalletTopUp = onCall(
 );
 
 /**
- * Universal Frictionless Checkout: Pay with EasyBuka Wallet.
+ * Universal Frictionless Checkout: Pay with EazyBuka Wallet.
  * Supports services, courses, event tickets, and consultations.
  */
 export const payWithWallet = onCall(
@@ -231,7 +231,7 @@ export const payWithWallet = onCall(
             record: {
               type: "service_payment",
               title: `Service Payment: ${serviceObject.subServiceName || serviceObject.serviceName || "Service"}`,
-              description: `Paid with Projob Wallet for booking ${requestId}`,
+              description: `Paid with EazyBuka Wallet for booking ${requestId}`,
               orderId,
               reference: `wal_svc_${orderId}`,
             },
@@ -336,7 +336,7 @@ export const payWithWallet = onCall(
 
       await sendInAppNotificationAndPush(userId, {
         title: "🎉 Payment Successful!",
-        body: "Your booking payment has been confirmed via your Projob Wallet.",
+        body: "Your booking payment has been confirmed via your EazyBuka Wallet.",
         category: "order",
         type: "order_confirmed",
         link: `/order/${orderId}`,
@@ -412,7 +412,7 @@ export const payWithWallet = onCall(
           record: {
             type: "course_payment",
             title: `Course Enrollment: ${courseData.title || "Course"}`,
-            description: "Enrolled in course using Projob Wallet",
+            description: "Enrolled in course using EazyBuka Wallet",
             orderId: bookingRef.id,
             reference: `wal_crs_${bookingRef.id}`,
           },
@@ -577,7 +577,7 @@ export const payWithWallet = onCall(
             record: {
               type: "consultation_payment",
               title: `Consultation Payment: ${requestData.expertiseType || "Specialist Advisory"}`,
-              description: `Paid with Projob Wallet for consultation ${requestId}`,
+              description: `Paid with EazyBuka Wallet for consultation ${requestId}`,
               orderId: bookingId,
               reference: `wal_cns_${bookingId}`,
             },
