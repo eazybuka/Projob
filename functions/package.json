@@ -9,8 +9,8 @@
     "start": "npm run shell",
     "deploy": "firebase deploy --only functions",
     "logs": "firebase functions:log",
-    "test:ledger": "tsc -p tsconfig.test.json && firebase emulators:exec --config firebase.test.json --only firestore --project demo-easybuka-ledger \"node --test --test-concurrency=1 lib-test/test/ledger.test.js lib-test/test/fulfillment.test.js lib-test/test/wallets.test.js lib-test/test/integration.test.js lib-test/test/payouts.test.js lib-test/test/treasury.test.js lib-test/test/hardening.test.js lib-test/test/event-refunds.test.js\"",
-    "test:rules": "tsc -p tsconfig.test.json && cd .. && firebase emulators:exec --config firebase.rules-test.json --only firestore --project demo-easybuka-rules \"node --test --test-concurrency=1 functions/lib-test/test/rules.test.js\""
+    "test:ledger": "tsc -p tsconfig.test.json && node scripts/emulator-test.js firebase.test.json demo-easybuka-ledger \"node --test --test-concurrency=1 --test-timeout=120000 lib-test/test/ledger.test.js lib-test/test/fulfillment.test.js lib-test/test/wallets.test.js lib-test/test/integration.test.js lib-test/test/payouts.test.js lib-test/test/treasury.test.js lib-test/test/hardening.test.js lib-test/test/event-refunds.test.js\"",
+    "test:rules": "tsc -p tsconfig.test.json && cd .. && node functions/scripts/emulator-test.js firebase.rules-test.json demo-easybuka-rules \"node --test --test-concurrency=1 --test-timeout=120000 functions/lib-test/test/rules.test.js\""
   },
   "engines": {
     "node": "24"
