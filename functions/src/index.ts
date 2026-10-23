@@ -8,7 +8,6 @@ import {onCall} from "firebase-functions/https";
 import {HttpsError} from "firebase-functions/v2/https";
 import {StreamClient} from "@stream-io/node-sdk";
 import axios from "axios";
-import * as nodemailer from "nodemailer";
 import {ImageAnnotatorClient} from "@google-cloud/vision";
 import {PLATFORM_ACCOUNTS, postJournal, providerPendingAccount, userWalletAccount} from "./payments/ledger/index.js";
 import {EntryBuilder, WalletLeg, escrowAccountFor, historyRowId, moveMoney, toKobo, vatOnRetainedKobo} from "./payments/wallets.js";
@@ -33,8 +32,11 @@ import {newPaymentReference} from "./payments/paystack/client.js";
 import {getAccountLedger, getTreasurySummary} from "./payments/treasury.js";
 import {resolveException, runLedgerReconciliation} from "./payments/reconciliation.js";
 import {approveAdjustment, proposeAdjustment, rejectAdjustment} from "./payments/adjustments.js";
-import {RateAction, RateLimitError, enforceRateLimit} from "./payments/rate-limit.js";
 import {ADMIN_ALERTS} from "./payments/alerts.js";
+import {sendMailWithRetry} from "./shared/email.js";
+import {persistInAppNotification, sendPushNotification, sendInAppNotificationAndPush} from "./shared/notifications.js";
+import {PRODUCTION_ORIGINS, resolveCallbackUrl} from "./payments/callback-url.js";
+import {ADMIN_UID, verifyAdminAuth, guardMoneyCall, requireAdmin, treasuryError} from "./payments/guards.js";
 import {cancelEvent as cancelEventAndQueueRefunds, setRefundNotifier, startOrderRefund} from "./payments/event-refunds.js";
 
 // Paystack webhook, its event processor and the pending-payment reconciler.
@@ -181,91 +183,6 @@ const RESOLVED_SERVICE_STATUSES = [
 ];
 
 const isServiceResolved = (status: string): boolean => RESOLVED_SERVICE_STATUSES.includes(status);
-
-// Frontend origins Paystack is allowed to redirect back to after payment.
-// localhost (any port) is always accepted for local development; production
-// origins come from ALLOWED_ORIGINS (comma-separated) or APP_URL. Set APP_URL
-// (or ALLOWED_ORIGINS) to your Vercel URL in the deployed function's env.
-const PRODUCTION_ORIGINS = (process.env.ALLOWED_ORIGINS || process.env.APP_URL || "")
-  .split(",")
-  .map((o) => o.trim().replace(/\/+$/, ""))
-  .filter(Boolean);
-
-/**
- * Build the Paystack callback_url from the client-supplied origin, validated
- * against an allowlist so it can't be turned into an open redirect.
- *  - Local dev (http://127.0.0.1:5173 or http://localhost:5173) → redirects back to local dev server.
- *  - Production (your Vercel origin, listed in APP_URL/ALLOWED_ORIGINS) → Vercel.
- *  - Missing / unrecognised origin → falls back to first production origin or http://127.0.0.1:5173.
- * @param {string} [requestedOrigin] The client-supplied origin to validate.
- * @return {string} The resolved Paystack callback URL.
- */
-function resolveCallbackUrl(requestedOrigin?: string): string {
-  const origin = (requestedOrigin || "").trim().replace(/\/+$/, "");
-  const isLocalhost = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin);
-  const isAllowed = isLocalhost || PRODUCTION_ORIGINS.includes(origin);
-  const chosen = isAllowed ? origin : (PRODUCTION_ORIGINS[0] || "http://127.0.0.1:5173");
-  logger.log(`💳 callback_url resolved to ${chosen}/payment/callback (from origin="${origin}", allowed=${isAllowed})`);
-  return `${chosen}/payment/callback`;
-}
-
-// Gmail transporter for transactional email. Secrets read lazily at runtime.
-let emailTransporter: ReturnType<typeof nodemailer.createTransport> | null = null;
-/**
- * Get the lazily-initialised, memoized Gmail SMTP transporter used for all
- * transactional email sends.
- * @return {Object} The shared transporter instance.
- */
-function getEmailTransporter(): ReturnType<typeof nodemailer.createTransport> {
-  if (!emailTransporter) {
-    emailTransporter = nodemailer.createTransport({
-      service: "gmail",
-      auth: {
-        user: "eazybuka@gmail.com",
-        pass: process.env.EMAIL_PASSWORD || "",
-      },
-    });
-  }
-  return emailTransporter;
-}
-
-const TRANSIENT_MAIL_ERROR_CODES = new Set(["ETIMEDOUT", "ECONNRESET", "ECONNREFUSED", "ESOCKET", "EAI_AGAIN"]);
-
-/**
- * Decide whether a nodemailer send failure is worth retrying — transient
- * network errors and SMTP 4xx codes are, permanent failures (bad auth,
- * invalid recipient / SMTP 5xx) are not.
- * @param {any} error The error thrown by transporter.sendMail().
- * @return {boolean} True if the send should be retried.
- */
-function isTransientMailError(error: any): boolean {
-  if (error?.code && TRANSIENT_MAIL_ERROR_CODES.has(error.code)) return true;
-  // SMTP 4xx = temporary (throttling/greylisting) -> retry. 5xx = permanent -> don't.
-  if (typeof error?.responseCode === "number") return error.responseCode >= 400 && error.responseCode < 500;
-  return false;
-}
-
-/**
- * Send an email, retrying only transient failures (network blips, SMTP 4xx).
- * Permanent failures (bad auth, invalid recipient) fail fast — retrying those
- * just delays the same error and risks the Gmail account being flagged for
- * repeated bad auth attempts.
- * @param {Object} mailOptions The nodemailer message to send.
- * @return {Promise<void>} Resolves once the mail is sent (or all retries are exhausted).
- */
-async function sendMailWithRetry(mailOptions: Parameters<ReturnType<typeof nodemailer.createTransport>["sendMail"]>[0]): Promise<void> {
-  const backoffMs = [1000, 3000, 9000];
-  for (let attempt = 0; ; attempt++) {
-    try {
-      await getEmailTransporter().sendMail(mailOptions);
-      return;
-    } catch (error: any) {
-      if (attempt >= backoffMs.length || !isTransientMailError(error)) throw error;
-      logger.log(`✉️ sendMail transient failure (attempt ${attempt + 1}/${backoffMs.length + 1}), retrying in ${backoffMs[attempt]}ms:`, error.message);
-      await new Promise((resolve) => setTimeout(resolve, backoffMs[attempt]));
-    }
-  }
-}
 
 const EMAIL_RATE_LIMIT_COOLDOWN_MS = 60 * 1000; // matches the client's existing 60s OTP resend cooldown
 const EMAIL_RATE_LIMIT_FINGERPRINT_DAILY_CAP = 10;
@@ -500,10 +417,6 @@ const TIMING = DEMO_MODE ?
 // Relaxed to 60 minutes so providers arriving early can start once Doorstep OTP is entered.
 const SERVICE_START_GRACE_MS = 60 * 60 * 1000;
 
-// The admin account that receives dispute alerts. Mirrors the isAdmin() uid in
-// firestore.rules; keep the two in sync.
-const ADMIN_UID = "hrYD5ThwGlR43wNRQtR9hG0Dsv13";
-
 // =============================================================================
 // =============================================================================
 // PRICING CONSTANTS (Jami Standard Rates)
@@ -698,186 +611,6 @@ function checkServiceMatch(requestedService: any, providerVerifiedServices: any[
     }
   }
   return false;
-}
-
-/**
- * Persists an in-app notification document into `users/{userId}/notifications`.
- * Safe to call even if the user does not have push tokens or is offline.
- */
-async function persistInAppNotification(
-  userId: string,
-  title: string,
-  body: string,
-  data?: Record<string, string>,
-  explicitCategory?: string,
-  explicitLink?: string
-): Promise<void> {
-  if (!userId) return;
-  try {
-    const rawType = data?.type || "system";
-    let category = explicitCategory || "system";
-    if (!explicitCategory) {
-      if (rawType.includes("message") || data?.conversationId) {
-        category = "message";
-      } else if (rawType.includes("consultation") || data?.requestId || data?.consultationId) {
-        category = "consultation";
-      } else if (rawType.includes("order") || data?.orderId) {
-        category = "order";
-      } else if (rawType.includes("wallet") || rawType.includes("payout") || rawType.includes("refund")) {
-        category = "wallet";
-      }
-    }
-
-    let link = explicitLink || "";
-    if (!link && data) {
-      if (data.orderId) {
-        link = `/order/${data.orderId}`;
-      } else if (data.requestId || data.consultationId) {
-        link = `/order/consultation/${data.requestId || data.consultationId}`;
-      } else if (data.conversationId) {
-        link = `/messages?conversationId=${data.conversationId}`;
-      } else if (category === "wallet") {
-        link = "/wallet";
-      }
-    }
-
-    await firestore.collection("users").doc(userId).collection("notifications").add({
-      userId,
-      title,
-      body,
-      category,
-      type: rawType,
-      link,
-      data: data || {},
-      read: false,
-      createdAt: admin.firestore.FieldValue.serverTimestamp(),
-    });
-    logger.log(`🔔 In-app notification saved for user ${userId}: "${title}" [${category}]`);
-  } catch (err: any) {
-    logger.error(`❌ Failed to persist in-app notification for user ${userId}:`, err);
-  }
-}
-
-/**
- * Send an FCM push notification, deleting the user's stored token if FCM
- * reports it as invalid/unregistered. Always guarantees an in-app notification
- * is persisted in Firestore first.
- * @param {string} userId The recipient user's ID.
- * @param {string} [fcmToken] The recipient's FCM device token.
- * @param {string} title The notification title.
- * @param {string} body The notification body text.
- * @param {Record<string, string>} data Extra data payload delivered with the notification.
- * @param {string} [channelId] Android notification channel ID.
- * @return {Promise<void>} Resolves once the send attempt completes.
- */
-async function sendPushNotification(
-  userId: string,
-  fcmToken: string | undefined | null,
-  title: string,
-  body: string,
-  data: Record<string, string>,
-  channelId = "booking_updates"
-): Promise<void> {
-  // 1. Always persist in-app notification
-  await persistInAppNotification(userId, title, body, data);
-
-  // 2. If token present, deliver FCM push
-  if (!fcmToken) return;
-
-  try {
-    await admin.messaging().send({
-      notification: {title, body},
-      data,
-      token: fcmToken,
-      android: {
-        priority: "high",
-        notification: {sound: "default", priority: "high", channelId},
-      },
-      apns: {
-        payload: {aps: {sound: "default", badge: 1, contentAvailable: true}},
-        headers: {"apns-priority": "10"},
-      },
-    });
-    logger.log(`✅ FCM sent to user ${userId}`);
-  } catch (error: any) {
-    logger.error(`❌ FCM failed for user ${userId}:`, error.message);
-    if (
-      error.code === "messaging/invalid-registration-token" ||
-      error.code === "messaging/registration-token-not-registered"
-    ) {
-      await firestore.collection("users").doc(userId).update({
-        fcmToken: admin.firestore.FieldValue.delete(),
-      });
-    }
-  }
-}
-
-/**
- * Unified notification dispatcher for users and service providers:
- * 1. Persists in-app notification in `users/{userId}/notifications`
- * 2. Fetches user's `fcmToken` from Firestore and delivers FCM push if available
- */
-async function sendInAppNotificationAndPush(
-  userId: string,
-  options: {
-    title: string;
-    body: string;
-    category?: "order" | "consultation" | "message" | "wallet" | "system";
-    type?: string;
-    link?: string;
-    data?: Record<string, string>;
-    channelId?: string;
-  }
-): Promise<void> {
-  if (!userId) return;
-
-  // 1. Persist to Firestore
-  await persistInAppNotification(
-    userId,
-    options.title,
-    options.body,
-    { ...(options.data || {}), type: options.type || "system" },
-    options.category,
-    options.link
-  );
-
-  // 2. Deliver FCM push
-  try {
-    const userDoc = await firestore.collection("users").doc(userId).get();
-    const fcmToken = userDoc.data()?.fcmToken;
-    if (fcmToken) {
-      const payloadData: Record<string, string> = {
-        ...(options.data || {}),
-        category: options.category || "system",
-        type: options.type || "system",
-        link: options.link || "",
-      };
-      await admin.messaging().send({
-        notification: {title: options.title, body: options.body},
-        data: payloadData,
-        token: fcmToken,
-        android: {
-          priority: "high",
-          notification: {sound: "default", priority: "high", channelId: options.channelId || "booking_updates"},
-        },
-        apns: {
-          payload: {aps: {sound: "default", badge: 1, contentAvailable: true}},
-          headers: {"apns-priority": "10"},
-        },
-      });
-      logger.log(`✅ FCM dispatched to user ${userId}`);
-    }
-  } catch (error: any) {
-    logger.error(`❌ FCM error in sendInAppNotificationAndPush for ${userId}:`, error.message);
-    if (
-      error.code === "messaging/invalid-registration-token" ||
-      error.code === "messaging/registration-token-not-registered"
-    ) {
-      await firestore.collection("users").doc(userId).update({
-        fcmToken: admin.firestore.FieldValue.delete(),
-      });
-    }
-  }
 }
 
 // West Africa Time, fixed (no DST). Nigeria market offset used for scheduling and curfew.
@@ -8367,7 +8100,7 @@ export const cancelPhysicalConsultationEnRoute = onCall(
 // dropped in favour of this app's fixed version).
 // ==========================================================================
 
-// Gmail transporter for transactional email (defined at top of module)
+// Gmail transporter for transactional email (shared/email.ts)
 // Google Cloud Vision client, lazily initialised (OCR for document verification).
 let visionClient: ImageAnnotatorClient | null = null;
 /**
@@ -10311,23 +10044,6 @@ let cachedBanks: any[] | null = null;
 let lastBanksFetchTime = 0;
 
 /**
- * Check if the caller has admin rights.
- * @param {any} request The onCall request, used for its auth context.
- * @return {Promise<boolean>} True if the caller is an admin.
- */
-async function verifyAdminAuth(request: any): Promise<boolean> {
-  if (!request.auth) return false;
-  const uid = request.auth.uid;
-  if (uid === ADMIN_UID || request.auth.token?.admin === true) return true;
-  try {
-    const adminDoc = await firestore.collection("admins").doc(uid).get();
-    return adminDoc.exists;
-  } catch {
-    return false;
-  }
-}
-
-/**
  * Fetch official list of Nigerian Banks from Paystack with in-memory caching.
  */
 export const getNigerianBanks = onCall(
@@ -10779,48 +10495,6 @@ setPayoutNotifier(async (uid, outcome, amount, withdrawalId) => {
 // APP CHECK, RATE LIMITS AND ALERTS (payments/rate-limit.ts, payments/alerts.ts)
 // =============================================================================
 
-// `config/security.enforceAppCheck`, cached for a minute. Off (monitor mode):
-// calls without a valid App Check token are logged and allowed. On: refused.
-// Flip it once the App Check console shows nearly all requests verified.
-let appCheckConfig = {enforce: false, loadedAt: 0};
-
-/** @return {Promise<boolean>} Whether money callables must carry an App Check token. */
-async function appCheckEnforced(): Promise<boolean> {
-  if (Date.now() - appCheckConfig.loadedAt < 60_000) return appCheckConfig.enforce;
-  try {
-    const doc = (await firestore.collection("config").doc("security").get()).data();
-    appCheckConfig = {enforce: doc?.enforceAppCheck === true, loadedAt: Date.now()};
-  } catch (err) {
-    logger.error("❌ Could not read config/security; keeping the last App Check setting:", err);
-  }
-  return appCheckConfig.enforce;
-}
-
-/**
- * The first line of every money callable. Checks App Check (see above), then
- * counts the call against the caller's limit for `action` (the uid, or the IP
- * for calls without a login); a full window throws resource-exhausted. Runs
- * before a callable's own try/catch so the message reaches the app. If the
- * limiter itself fails, the call goes ahead: it must never block payments.
- * @param {any} request The callable request.
- * @param {RateAction} action Which limit.
- */
-async function guardMoneyCall(request: any, action: RateAction): Promise<void> {
-  if (!request.app) {
-    if (await appCheckEnforced()) {
-      throw new HttpsError("failed-precondition", "This request didn't come from the Projob app. Please refresh the page and try again.");
-    }
-    logger.warn(`🛡️ App Check: ${action} called without a valid token (uid ${request.auth?.uid || "none"}); allowed in monitor mode`);
-  }
-  const subject = request.auth?.uid || `ip_${String(request.rawRequest?.ip || "unknown").replace(/[^0-9a-fA-F.:]/g, "")}`;
-  try {
-    await enforceRateLimit(firestore, action, subject);
-  } catch (err) {
-    if (err instanceof RateLimitError) throw new HttpsError("resource-exhausted", err.message);
-    logger.error(`❌ Rate limiter failed for ${action}; allowing the call:`, err);
-  }
-}
-
 /**
  * Who gets alert emails: `config/alerts.emails` (editable without a deploy),
  * else the main admin account's email.
@@ -10923,28 +10597,6 @@ export const cancelEvent = onCall(
 // adjustments. Logic lives in payments/treasury.ts, reconciliation.ts and
 // adjustments.ts; these wrappers only check the caller is an admin.
 // =============================================================================
-
-/**
- * Throw unless the caller is an admin; return their uid.
- * @param {any} request The callable request.
- * @return {Promise<string>} The admin's uid.
- */
-async function requireAdmin(request: any): Promise<string> {
-  if (!(await verifyAdminAuth(request))) throw new HttpsError("permission-denied", "Unauthorized: Admin privileges required");
-  return request.auth.uid;
-}
-
-/**
- * Turn a module error into a callable error the admin app can show.
- * @param {string} name The callable, for the log.
- * @param {unknown} err The error.
- * @return {HttpsError} The error to throw.
- */
-function treasuryError(name: string, err: unknown): HttpsError {
-  if (err instanceof HttpsError) return err;
-  logger.error(`❌ ${name} error:`, err);
-  return new HttpsError("failed-precondition", (err as Error)?.message || `${name} failed`);
-}
 
 export const getTreasuryOverview = onCall(
   {region: "us-central1", secrets: ["PAYSTACK_SECRET_KEY"], cors: true},
