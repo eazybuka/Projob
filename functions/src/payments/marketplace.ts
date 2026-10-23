@@ -1,0 +1,742 @@
+import * as crypto from "crypto";
+import * as admin from "firebase-admin";
+import * as logger from "firebase-functions/logger";
+import axios from "axios";
+import {onCall} from "firebase-functions/https";
+import {HttpsError} from "firebase-functions/v2/https";
+import {PLATFORM_ACCOUNTS, postJournal, providerPendingAccount, userWalletAccount} from "./ledger/index.js";
+import {EntryBuilder, escrowAccountFor, moveMoney, toKobo} from "./wallets.js";
+import {recordEarningsHold} from "./holds.js";
+import {PaymentFlaggedError, PurposeHandler, chargeLedgerEntries, fulfillPayment, purposeOf, registerPurposeHandler} from "./fulfillment.js";
+import {newPaymentReference} from "./paystack/client.js";
+import {resolveCallbackUrl} from "./callback-url.js";
+import {guardMoneyCall, verifyAdminAuth} from "./guards.js";
+import {sendInAppNotificationAndPush} from "../shared/notifications.js";
+
+// Firestore, resolved when called: index.ts initialises the app after these imports load.
+const db = () => admin.firestore();
+
+
+// =============================================================================
+// MARKETPLACE — server-side checkout and escrow
+//
+// Every marketplace money movement runs here: the browser can no longer write
+// wallets, product prices or product_orders payment fields (see
+// db().rules). Escrow payout = what the buyer actually paid (after any
+// coupon), so a discount can never pay the seller more than was collected.
+// =============================================================================
+
+const MARKETPLACE_MIN_SHIPPING_FEE = 2500;
+const DELIVERY_PIN_MAX_ATTEMPTS = 5;
+
+// Promo codes the checkout page has always honoured when no matching
+// marketplace_coupons document exists.
+const FALLBACK_MARKETPLACE_COUPONS: Record<string, {discountType: "percentage" | "fixed"; discountValue: number; minOrderAmount: number}> = {
+  WELCOME10: {discountType: "percentage", discountValue: 10, minOrderAmount: 3000},
+  SAVE1000: {discountType: "fixed", discountValue: 1000, minOrderAmount: 10000},
+  PROJOB5: {discountType: "percentage", discountValue: 5, minOrderAmount: 2000},
+};
+
+/**
+ * Release a paid product order's escrow to the seller: escrow → seller's
+ * pending earnings (held 48 hours) and the platform's fee. Call it inside a
+ * transaction after its reads and before its writes.
+ * @param {FirebaseFirestore.Transaction} t The running transaction.
+ * @param {FirebaseFirestore.DocumentReference} orderRef The product order.
+ * @param {any} order The order data read in this transaction.
+ * @param {string} reason Who released it: "buyer_confirmed", "delivery_pin_verified" or "admin:<uid>".
+ * @return {Promise<number>} The amount credited to the seller.
+ */
+async function stageProductEscrowRelease(
+  t: FirebaseFirestore.Transaction,
+  orderRef: FirebaseFirestore.DocumentReference,
+  order: any,
+  reason: string
+): Promise<number> {
+  const payoutAmount = Math.max(0, (Number(order.totalAmount) || 0) - (Number(order.platformFee) || 0));
+  const journalId = `product_order:${orderRef.id}:release`;
+  const totalKobo = toKobo(order.totalAmount);
+  const payoutKobo = toKobo(payoutAmount);
+  const adminId = reason.startsWith("admin:") ? reason.slice("admin:".length) : null;
+
+  if (totalKobo > 0) {
+    const builder = new EntryBuilder()
+      .debit(escrowAccountFor(order), totalKobo)
+      .credit(PLATFORM_ACCOUNTS.commissionRevenue.accountId, totalKobo - payoutKobo);
+    if (payoutKobo > 0) builder.credit(providerPendingAccount(order.providerId), payoutKobo);
+
+    await moveMoney(db(), t, {
+      journalId,
+      type: "marketplace_settlement",
+      description: `Marketplace order ${order.orderNumber || orderRef.id} delivered`,
+      entries: builder.entries,
+      actor: adminId ? {type: "admin", id: adminId} : {type: "system", id: reason},
+      reason: adminId ? "Admin released escrow to the seller" : undefined,
+      refs: {orderId: orderRef.id},
+      wallets: payoutKobo > 0 ? [{
+        uid: order.providerId,
+        counters: {heldEarnings: payoutAmount, totalEarnings: payoutAmount},
+        record: {
+          type: "marketplace_payout",
+          title: `Marketplace Sale #${order.orderNumber || orderRef.id.slice(-6).toUpperCase()}`,
+          description: "Escrow released for completed marketplace order; held for 48 hours",
+          orderId: orderRef.id,
+          amount: payoutAmount,
+          direction: "credit",
+          reason,
+        },
+      }] : [],
+    });
+    if (payoutKobo > 0) {
+      recordEarningsHold(db(), t, {
+        journalId,
+        providerId: order.providerId,
+        amountNaira: payoutAmount,
+        orderId: orderRef.id,
+        description: `Marketplace sale #${order.orderNumber || orderRef.id.slice(-6).toUpperCase()}`,
+      });
+    }
+  }
+
+  t.update(orderRef, {
+    deliveryStatus: "completed",
+    paymentStatus: "escrow_released",
+    payoutAmount,
+    escrowReleasedBy: reason,
+    settlementJournalId: journalId,
+    completedAt: admin.firestore.FieldValue.serverTimestamp(),
+    updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+  });
+
+  return payoutAmount;
+}
+
+/**
+ * Place a marketplace order. Prices, stock, coupon and shipping come from the
+ * server's own documents; the client only says what it wants to buy.
+ */
+export const placeProductOrder = onCall(
+  {region: "us-central1", secrets: ["PAYSTACK_SECRET_KEY"], cors: true},
+  async (request) => {
+    await guardMoneyCall(request, "payment_init");
+    if (!request.auth) throw new HttpsError("unauthenticated", "User must be authenticated");
+    const buyerId = request.auth.uid;
+    const {items, couponCode, deliveryOption, shippingAddress, paymentMethod, origin} = request.data || {};
+
+    if (!Array.isArray(items) || items.length === 0 || items.length > 50) {
+      throw new HttpsError("invalid-argument", "Your order must contain between 1 and 50 items");
+    }
+    if (paymentMethod !== "wallet" && paymentMethod !== "paystack") {
+      throw new HttpsError("invalid-argument", "Unsupported payment method");
+    }
+    const isDelivery = deliveryOption === "standard_delivery";
+    const address = {
+      fullName: String(shippingAddress?.fullName || "").trim(),
+      phone: String(shippingAddress?.phone || "").trim(),
+      street: String(shippingAddress?.street || "").trim(),
+      city: String(shippingAddress?.city || "").trim(),
+      state: String(shippingAddress?.state || "").trim(),
+    };
+    if (!address.fullName || !address.phone || (isDelivery && !address.street)) {
+      throw new HttpsError("invalid-argument", "Please fill in all recipient and delivery fields");
+    }
+
+    const wanted = items.map((i: any) => ({
+      productId: String(i?.productId || ""),
+      variantId: i?.variantId ? String(i.variantId) : null,
+      quantity: Number(i?.quantity) || 1,
+    }));
+    if (wanted.some((i) => !i.productId || !Number.isInteger(i.quantity) || i.quantity < 1 || i.quantity > 100)) {
+      throw new HttpsError("invalid-argument", "Invalid product or quantity in order");
+    }
+
+    // Resolve the coupon before the transaction (a query, not a hot document).
+    let coupon: {code: string; discountType: string; discountValue: number; minOrderAmount?: number; maxDiscountAmount?: number} | null = null;
+    const code = String(couponCode || "").trim().toUpperCase();
+    if (code) {
+      const couponSnap = await db().collection("marketplace_coupons")
+        .where("code", "==", code).where("isActive", "==", true).limit(1).get();
+      if (!couponSnap.empty) {
+        const c = couponSnap.docs[0].data();
+        const validUntil = c.validUntil?.toMillis ? c.validUntil.toMillis() : null;
+        if (validUntil && validUntil < Date.now()) throw new HttpsError("failed-precondition", `Coupon "${code}" has expired`);
+        coupon = {code, discountType: c.discountType, discountValue: Number(c.discountValue) || 0,
+          minOrderAmount: Number(c.minOrderAmount) || 0, maxDiscountAmount: Number(c.maxDiscountAmount) || 0};
+      } else if (FALLBACK_MARKETPLACE_COUPONS[code]) {
+        coupon = {code, ...FALLBACK_MARKETPLACE_COUPONS[code]};
+      } else {
+        throw new HttpsError("invalid-argument", `Invalid promo code: "${code}"`);
+      }
+    }
+
+    const buyerDoc = await db().collection("users").doc(buyerId).get();
+    const buyerEmail = buyerDoc.data()?.email || request.auth.token?.email || "";
+
+    const walletRef = db().collection("wallets").doc(buyerId);
+    // One checkout may become several seller orders, paid with one wallet debit.
+    const checkoutId = db().collection("product_orders").doc().id;
+    const checkoutNumber = `PRD-${Date.now().toString().slice(-6)}`;
+    // Card checkouts get a Paystack reference; the orders wait for the webhook.
+    const paymentReference = paymentMethod === "paystack" ? newPaymentReference("mkt") : `prod_${checkoutId}`;
+    if (paymentMethod === "paystack" && !buyerEmail) {
+      throw new HttpsError("failed-precondition", "Add an email address to your profile to pay by card");
+    }
+    let totalAmount = 0;
+    let orderIds: string[] = [];
+
+    await db().runTransaction(async (t) => {
+      // ---- reads ----
+      const productRefs = wanted.map((i) => db().collection("products").doc(i.productId));
+      const productSnaps = await Promise.all(productRefs.map((r) => t.get(r)));
+      const walletSnap = paymentMethod === "wallet" ? await t.get(walletRef) : null;
+
+      const lines = wanted.map((w, idx) => {
+        const snap = productSnaps[idx];
+        const p = snap?.data();
+        if (!snap || !p) throw new HttpsError("not-found", "A product in your cart no longer exists");
+        if (["draft", "suspended", "archived"].includes(p.status)) {
+          throw new HttpsError("failed-precondition", `"${p.title || "A product"}" is not available for purchase`);
+        }
+        if (p.providerId === buyerId) throw new HttpsError("failed-precondition", "You cannot buy your own product");
+        const variant = w.variantId && Array.isArray(p.variants) ? p.variants.find((v: any) => v.id === w.variantId) : null;
+        if (w.variantId && !variant) throw new HttpsError("not-found", `Selected option for "${p.title}" no longer exists`);
+        const unitPrice = Number(variant ? variant.price : p.price) || 0;
+        const stock = Number(variant ? variant.stock : p.stock);
+        if (unitPrice <= 0) throw new HttpsError("failed-precondition", `"${p.title}" has no valid price`);
+        if (!Number.isNaN(stock) && stock < w.quantity) {
+          throw new HttpsError("failed-precondition", `Only ${Math.max(0, stock)} of "${p.title}" left in stock`);
+        }
+        return {
+          ref: snap.ref,
+          product: p,
+          item: {
+            productId: snap.id,
+            title: p.title || "",
+            thumbnailUrl: p.thumbnailUrl || "",
+            variantId: variant?.id || null,
+            variantTitle: variant?.title || null,
+            quantity: w.quantity,
+            unitPrice,
+            totalPrice: unitPrice * w.quantity,
+            providerId: p.providerId,
+            providerName: p.providerName || "",
+          },
+        };
+      });
+
+      // One order per seller: each seller is paid only for their own items and
+      // confirms their own delivery. The coupon is shared across sellers in
+      // proportion to their subtotal (the last seller takes the rounding).
+      const groups = new Map<string, typeof lines>();
+      for (const l of lines) {
+        const key = l.product.providerId;
+        groups.set(key, [...(groups.get(key) || []), l]);
+      }
+
+      const cartSubtotal = lines.reduce((sum, l) => sum + l.item.totalPrice, 0);
+      let cartDiscount = 0;
+      if (coupon) {
+        if (coupon.minOrderAmount && cartSubtotal < coupon.minOrderAmount) {
+          throw new HttpsError("failed-precondition", `Minimum order of ₦${coupon.minOrderAmount.toLocaleString("en-NG")} required for this coupon`);
+        }
+        cartDiscount = coupon.discountType === "percentage" ?
+          Math.round((cartSubtotal * coupon.discountValue) / 100) :
+          Math.round(coupon.discountValue);
+        if (coupon.maxDiscountAmount) cartDiscount = Math.min(cartDiscount, coupon.maxDiscountAmount);
+        cartDiscount = Math.min(Math.max(0, cartDiscount), cartSubtotal);
+      }
+
+      let discountLeft = cartDiscount;
+      const groupList = Array.from(groups.values());
+      const orders = groupList.map((groupLines, gi) => {
+        const subtotal = groupLines.reduce((sum, l) => sum + l.item.totalPrice, 0);
+        const isLast = gi === groupList.length - 1;
+        const discountAmount = isLast ? discountLeft : Math.round((cartDiscount * subtotal) / cartSubtotal);
+        discountLeft -= discountAmount;
+        const shippingFee = isDelivery ?
+          Math.max(MARKETPLACE_MIN_SHIPPING_FEE, ...groupLines.map((l) => Number(l.product.shipping?.shippingFee) || MARKETPLACE_MIN_SHIPPING_FEE)) :
+          0;
+        const ref = db().collection("product_orders").doc();
+        return {
+          ref,
+          orderNumber: groupList.length > 1 ? `${checkoutNumber}-${gi + 1}` : checkoutNumber,
+          lines: groupLines,
+          providerId: groupLines[0].product.providerId,
+          providerName: groupLines[0].product.providerName || "Verified Provider",
+          subtotal,
+          discountAmount,
+          shippingFee,
+          totalAmount: subtotal - discountAmount + shippingFee,
+        };
+      });
+      totalAmount = orders.reduce((sum, o) => sum + o.totalAmount, 0);
+      orderIds = orders.map((o) => o.ref.id);
+
+      const currentBal = Number(walletSnap?.data()?.balance) || 0;
+      if (paymentMethod === "wallet" && currentBal < totalAmount) {
+        throw new HttpsError("failed-precondition",
+          `Insufficient wallet balance. Required: ₦${totalAmount.toLocaleString("en-NG")}, Available: ₦${currentBal.toLocaleString("en-NG")}`);
+      }
+
+      // Wallet → escrow; each seller's share is released on delivery.
+      const walletJournalId = `checkout:${checkoutId}:wallet_payment`;
+      if (paymentMethod === "wallet") {
+        await moveMoney(db(), t, {
+          journalId: walletJournalId,
+          type: "marketplace_wallet_payment",
+          description: `Wallet payment for marketplace checkout ${checkoutNumber}`,
+          entries: new EntryBuilder()
+            .debit(userWalletAccount(buyerId), toKobo(totalAmount))
+            .credit(PLATFORM_ACCOUNTS.escrow.accountId, toKobo(totalAmount))
+            .entries,
+          actor: {type: "user", id: buyerId},
+          refs: {checkoutId},
+          wallets: [{
+            uid: buyerId,
+            balanceDelta: -totalAmount,
+            counters: {totalSpending: totalAmount},
+            record: {
+              type: "product_purchase",
+              title: `Marketplace Order #${checkoutNumber}`,
+              description: orders.length > 1 ?
+                `Payment for ${orders.length} seller orders, held in escrow until each delivery is confirmed` :
+                "Payment held in escrow until delivery is confirmed",
+              orderId: orderIds[0],
+              orderIds,
+              reference: `prod_${checkoutId}`,
+            },
+          }],
+        });
+      }
+
+      // ---- writes ----
+      const paid = paymentMethod === "wallet";
+      for (const o of orders) {
+        t.set(o.ref, {
+          orderNumber: o.orderNumber,
+          checkoutId,
+          buyerId,
+          buyerName: address.fullName,
+          buyerEmail,
+          buyerPhone: address.phone,
+          providerId: o.providerId,
+          providerName: o.providerName,
+          items: o.lines.map((l) => l.item),
+          subtotal: o.subtotal,
+          discountAmount: o.discountAmount,
+          couponCode: coupon?.code || null,
+          shippingFee: o.shippingFee,
+          platformFee: 0,
+          totalAmount: o.totalAmount,
+          shippingAddress: address,
+          deliveryOption: isDelivery ? "standard_delivery" : String(deliveryOption || "pickup"),
+          paymentMethod,
+          paymentReference,
+          paymentStatus: paid ? "escrow_held" : "awaiting_payment",
+          ...(paid ? {ledgerJournalId: walletJournalId} : {}),
+          deliveryStatus: "order_placed",
+          createdAt: admin.firestore.FieldValue.serverTimestamp(),
+          updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+        });
+
+        // The delivery PIN is readable by the buyer only (db().rules) —
+        // the seller must get it from the buyer at handover.
+        t.set(db().collection("productOrderSecrets").doc(o.ref.id), {
+          deliveryPin: crypto.randomInt(1000, 10000).toString(),
+          buyerId,
+          attempts: 0,
+          createdAt: admin.firestore.FieldValue.serverTimestamp(),
+        });
+      }
+
+      if (paid) {
+        for (const l of lines) {
+          t.update(l.ref, {
+            stock: admin.firestore.FieldValue.increment(-l.item.quantity),
+            soldCount: admin.firestore.FieldValue.increment(l.item.quantity),
+            updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+          });
+        }
+      }
+    });
+
+    logger.log(`🛒 Checkout ${checkoutId} by ${buyerId} via ${paymentMethod}: ${orderIds.length} order(s), ₦${totalAmount}`);
+    if (paymentMethod === "wallet") {
+      return {success: true, checkoutId, orderId: orderIds[0], orderIds, orderNumber: checkoutNumber, totalAmount};
+    }
+
+    // Card: open a Paystack transaction for the whole checkout. If Paystack
+    // can't be reached, cancel the orders so nothing waits on a dead payment.
+    try {
+      const response = await axios.post(
+        "https://api.paystack.co/transaction/initialize",
+        {
+          email: buyerEmail,
+          amount: Math.round(totalAmount * 100), // in kobo
+          currency: "NGN",
+          reference: paymentReference,
+          callback_url: resolveCallbackUrl(origin),
+          metadata: {userId: buyerId, checkoutId, orderIds, paymentType: "marketplace"},
+          channels: ["card", "bank", "ussd", "qr", "mobile_money", "bank_transfer"],
+        },
+        {headers: {"Authorization": `Bearer ${process.env.PAYSTACK_SECRET_KEY || ""}`, "Content-Type": "application/json"}}
+      );
+      if (!response.data?.status || !response.data?.data?.authorization_url) {
+        throw new Error(response.data?.message || "Paystack did not return a payment link");
+      }
+      await db().collection("payments").doc(paymentReference).set({
+        reference: paymentReference,
+        userId: buyerId,
+        checkoutId,
+        orderIds,
+        amount: totalAmount,
+        amountKobo: Math.round(totalAmount * 100),
+        purpose: "marketplace",
+        paymentType: "marketplace",
+        access_code: response.data.data.access_code,
+        status: "pending",
+        createdAt: admin.firestore.FieldValue.serverTimestamp(),
+      });
+      return {
+        success: true,
+        checkoutId,
+        orderId: orderIds[0],
+        orderIds,
+        orderNumber: checkoutNumber,
+        totalAmount,
+        authorization_url: response.data.data.authorization_url,
+        reference: paymentReference,
+      };
+    } catch (error: any) {
+      logger.error("❌ placeProductOrder Paystack init error:", error.response?.data || error.message);
+      await Promise.all(orderIds.map((id) => db().collection("product_orders").doc(id).update({
+        paymentStatus: "payment_failed",
+        deliveryStatus: "cancelled",
+        paymentFailureReason: "init_failed",
+        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+      }).catch(() => undefined)));
+      throw new HttpsError("unavailable", "Could not start card payment. Please try again or pay with your wallet.");
+    }
+  }
+);
+
+/**
+ * Buyer confirms they received the items: releases escrow to the seller.
+ */
+export const confirmProductOrderReceived = onCall(
+  {region: "us-central1", cors: true},
+  async (request) => {
+    if (!request.auth) throw new HttpsError("unauthenticated", "User must be authenticated");
+    const {orderId} = request.data || {};
+    if (!orderId) throw new HttpsError("invalid-argument", "orderId is required");
+
+    const orderRef = db().collection("product_orders").doc(String(orderId));
+    let payoutAmount = 0;
+    let providerId = "";
+
+    await db().runTransaction(async (t) => {
+      const orderSnap = await t.get(orderRef);
+      const order = orderSnap.data();
+      if (!order) throw new HttpsError("not-found", "Order not found");
+      if (order.buyerId !== request.auth!.uid) throw new HttpsError("permission-denied", "This is not your order");
+      if (order.paymentStatus !== "escrow_held") {
+        throw new HttpsError("failed-precondition", "This order has no payment held in escrow");
+      }
+      if (["completed", "cancelled", "disputed"].includes(order.deliveryStatus)) {
+        throw new HttpsError("failed-precondition", `This order is already ${order.deliveryStatus}`);
+      }
+      providerId = order.providerId;
+      payoutAmount = await stageProductEscrowRelease(t, orderRef, order, "buyer_confirmed");
+    });
+
+    await sendInAppNotificationAndPush(providerId, {
+      title: "💰 Marketplace Payout Credited!",
+      body: `₦${payoutAmount.toLocaleString("en-NG")} has been credited to your wallet for order #${String(orderId).slice(-6).toUpperCase()}.`,
+      category: "wallet",
+      type: "wallet_payout",
+      link: "/wallet",
+      data: {orderId: String(orderId), amount: String(payoutAmount), type: "wallet_payout", click_action: "OPEN_WALLET"},
+    }).catch((e) => logger.warn("Marketplace payout notification error:", e));
+
+    return {success: true, payoutAmount};
+  }
+);
+
+/**
+ * Seller enters the buyer's delivery PIN at handover: releases escrow.
+ * Limited to DELIVERY_PIN_MAX_ATTEMPTS wrong guesses per order.
+ */
+export const verifyProductDeliveryPin = onCall(
+  {region: "us-central1", cors: true},
+  async (request) => {
+    await guardMoneyCall(request, "delivery_pin");
+    if (!request.auth) throw new HttpsError("unauthenticated", "User must be authenticated");
+    const {orderId, pin} = request.data || {};
+    if (!orderId || !pin) throw new HttpsError("invalid-argument", "orderId and pin are required");
+
+    const orderRef = db().collection("product_orders").doc(String(orderId));
+    const secretRef = db().collection("productOrderSecrets").doc(String(orderId));
+    // Widened explicitly: TS can't see the assignments inside the transaction callback.
+    let outcome = "wrong_pin" as "released" | "wrong_pin" | "locked";
+    let payoutAmount = 0;
+
+    await db().runTransaction(async (t) => {
+      const [orderSnap, secretSnap] = await Promise.all([t.get(orderRef), t.get(secretRef)]);
+      const order = orderSnap.data();
+      const secret = secretSnap.data();
+      if (!order) throw new HttpsError("not-found", "Order not found");
+      if (order.providerId !== request.auth!.uid) throw new HttpsError("permission-denied", "This is not your order");
+      if (order.paymentStatus !== "escrow_held") {
+        throw new HttpsError("failed-precondition", "This order has no payment held in escrow");
+      }
+      if (["completed", "cancelled", "disputed"].includes(order.deliveryStatus)) {
+        throw new HttpsError("failed-precondition", `This order is already ${order.deliveryStatus}`);
+      }
+      // Orders placed before productOrderSecrets existed kept the PIN on the order doc.
+      const storedPin = secret?.deliveryPin || order.deliveryPin;
+      if (!storedPin) throw new HttpsError("failed-precondition", "No delivery PIN on file for this order");
+
+      const attempts = Number(secret?.attempts) || 0;
+      if (attempts >= DELIVERY_PIN_MAX_ATTEMPTS) {
+        outcome = "locked";
+        return;
+      }
+      const expected = Buffer.from(String(storedPin));
+      const given = Buffer.from(String(pin).trim());
+      const matches = expected.length === given.length && crypto.timingSafeEqual(expected, given);
+      if (!matches) {
+        // Committed (not thrown) so the attempt counter actually persists.
+        t.set(secretRef, {attempts: attempts + 1, buyerId: order.buyerId}, {merge: true});
+        outcome = attempts + 1 >= DELIVERY_PIN_MAX_ATTEMPTS ? "locked" : "wrong_pin";
+        return;
+      }
+
+      payoutAmount = await stageProductEscrowRelease(t, orderRef, order, "delivery_pin_verified");
+      t.update(orderRef, {"trackingInfo.deliveredAt": admin.firestore.FieldValue.serverTimestamp()});
+      outcome = "released";
+    });
+
+    if (outcome === "locked") {
+      throw new HttpsError("resource-exhausted", "Too many incorrect PINs. Ask the buyer to confirm receipt in their app, or contact support.");
+    }
+    if (outcome === "wrong_pin") {
+      throw new HttpsError("invalid-argument", "Incorrect Delivery PIN. Please confirm with the buyer or dispatch rider.");
+    }
+    return {success: true, payoutAmount};
+  }
+);
+
+/**
+ * Admin escrow decision on a product order: release to seller or refund buyer.
+ */
+export const adminSettleProductOrder = onCall(
+  {region: "us-central1", cors: true},
+  async (request) => {
+    await guardMoneyCall(request, "admin_money");
+    const isAdmin = await verifyAdminAuth(request);
+    if (!isAdmin) throw new HttpsError("permission-denied", "Unauthorized: Admin privileges required");
+    const {orderId, resolution, notes} = request.data || {};
+    if (!orderId || (resolution !== "release" && resolution !== "refund")) {
+      throw new HttpsError("invalid-argument", "orderId and resolution ('release' | 'refund') are required");
+    }
+
+    const orderRef = db().collection("product_orders").doc(String(orderId));
+    let amount = 0;
+
+    await db().runTransaction(async (t) => {
+      const orderSnap = await t.get(orderRef);
+      const order = orderSnap.data();
+      if (!order) throw new HttpsError("not-found", "Order not found");
+      if (order.paymentStatus !== "escrow_held") {
+        throw new HttpsError("failed-precondition", `Escrow is not held for this order (status '${order.paymentStatus}')`);
+      }
+
+      if (resolution === "release") {
+        amount = await stageProductEscrowRelease(t, orderRef, order, `admin:${request.auth!.uid}`);
+        t.update(orderRef, {adminSettledAt: admin.firestore.FieldValue.serverTimestamp(), adminNotes: String(notes || "")});
+        return;
+      }
+
+      // Escrow → the buyer's wallet, in full.
+      amount = Number(order.totalAmount) || 0;
+      if (toKobo(amount) > 0) {
+        await moveMoney(db(), t, {
+          journalId: `product_order:${orderRef.id}:refund`,
+          type: "marketplace_refund",
+          description: `Marketplace order ${order.orderNumber || orderRef.id} refunded`,
+          entries: new EntryBuilder()
+            .debit(escrowAccountFor(order), toKobo(amount))
+            .credit(userWalletAccount(order.buyerId), toKobo(amount))
+            .entries,
+          actor: {type: "admin", id: request.auth!.uid},
+          reason: String(notes || "") || "Refunded by EasyBuka support",
+          refs: {orderId: orderRef.id},
+          wallets: [{
+            uid: order.buyerId,
+            balanceDelta: amount,
+            record: {
+              type: "marketplace_refund",
+              title: `Refund: Marketplace Order #${order.orderNumber || orderRef.id.slice(-6).toUpperCase()}`,
+              description: String(notes || "Refunded by EasyBuka support"),
+              orderId: orderRef.id,
+              reason: `admin:${request.auth!.uid}`,
+            },
+          }],
+        });
+      }
+      t.update(orderRef, {
+        deliveryStatus: "cancelled",
+        paymentStatus: "refunded",
+        refundAmount: amount,
+        adminNotes: String(notes || ""),
+        adminRefundedAt: admin.firestore.FieldValue.serverTimestamp(),
+        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+      });
+    });
+
+    logger.log(`🧾 Admin ${request.auth!.uid} ${resolution}d product order ${orderId}: ₦${amount}`);
+    return {success: true, resolution, amount};
+  }
+);
+
+/**
+ * Fulfil a marketplace card checkout: move every seller order in it from
+ * awaiting_payment to escrow_held, take the items out of stock, and hold the
+ * money in escrow on the ledger. Escrow is released per order on delivery
+ * (confirmProductOrderReceived / verifyProductDeliveryPin), as for wallet pay.
+ * @param {FirebaseFirestore.Transaction} t The fulfilment transaction.
+ * @param {HandlerContext} ctx The payment, the Paystack charge and who is fulfilling it.
+ * @return {Promise<HandlerOutcome>} The orders paid for.
+ */
+const fulfillMarketplacePayment: PurposeHandler = async (t, {db, reference, payment, transaction, source}) => {
+  const buyerId = String(payment.userId || "");
+  const orderIds: string[] = Array.isArray(payment.orderIds) ? payment.orderIds.map(String) : [];
+  if (!buyerId || orderIds.length === 0) throw new PaymentFlaggedError("Marketplace payment is missing its buyer or orders");
+
+  const orderRefs = orderIds.map((id) => db.collection("product_orders").doc(id));
+
+  // ---- reads ----
+  const orderSnaps = await Promise.all(orderRefs.map((r) => t.get(r)));
+  const orders = orderSnaps.map((snap, i) => {
+    const order = snap.data();
+    if (!order) throw new PaymentFlaggedError(`Order ${orderIds[i]} no longer exists; this charge needs a refund`);
+    if (order.buyerId !== buyerId) throw new PaymentFlaggedError(`Order ${orderIds[i]} belongs to another buyer`);
+    if (order.paymentStatus !== "awaiting_payment") {
+      throw new PaymentFlaggedError(`Order ${orderIds[i]} is '${order.paymentStatus}', not awaiting payment; this charge needs a refund`);
+    }
+    return order;
+  });
+
+  const wantedByProduct = new Map<string, number>();
+  for (const order of orders) {
+    for (const item of order.items || []) {
+      wantedByProduct.set(item.productId, (wantedByProduct.get(item.productId) || 0) + (Number(item.quantity) || 0));
+    }
+  }
+  const productIds = [...wantedByProduct.keys()];
+  const productSnaps = await Promise.all(productIds.map((id) => t.get(db.collection("products").doc(id))));
+  productSnaps.forEach((snap, i) => {
+    const stock = Number(snap.data()?.stock);
+    if (!snap.exists) throw new PaymentFlaggedError(`Product ${productIds[i]} no longer exists; this charge needs a refund`);
+    if (!Number.isNaN(stock) && stock < (wantedByProduct.get(productIds[i]) || 0)) {
+      throw new PaymentFlaggedError(`"${snap.data()?.title || productIds[i]}" sold out while this buyer was paying; this charge needs a refund`);
+    }
+  });
+
+  await postJournal(db, t, {
+    journalId: `paystack:charge:${reference}`,
+    type: "marketplace_payment",
+    description: `Card payment for marketplace checkout ${payment.checkoutId || reference}`,
+    entries: chargeLedgerEntries(transaction, PLATFORM_ACCOUNTS.escrow.accountId),
+    actor: {type: "system", id: `paystack:${source}`},
+    refs: {paystackReference: reference, checkoutId: String(payment.checkoutId || ""), userId: buyerId},
+  });
+
+  // ---- writes ----
+  for (const ref of orderRefs) {
+    t.update(ref, {
+      paymentStatus: "escrow_held",
+      paidAt: admin.firestore.FieldValue.serverTimestamp(),
+      ledgerJournalId: `paystack:charge:${reference}`,
+      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+    });
+  }
+  productSnaps.forEach((snap, i) => {
+    const quantity = wantedByProduct.get(productIds[i]) || 0;
+    t.update(snap.ref, {
+      stock: admin.firestore.FieldValue.increment(-quantity),
+      soldCount: admin.firestore.FieldValue.increment(quantity),
+      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+    });
+  });
+
+  return {
+    result: {orderIds, orderId: orderIds[0], checkoutId: payment.checkoutId || null},
+    afterCommit: async () => {
+      logger.log(`✅ Marketplace checkout ${payment.checkoutId} paid by card: ${orderIds.length} order(s)`);
+      for (const order of orders) {
+        await sendInAppNotificationAndPush(order.providerId, {
+          title: "🛍️ New Paid Order!",
+          body: `Order #${order.orderNumber} has been paid. Prepare the items for dispatch.`,
+          category: "order",
+          type: "marketplace_order_paid",
+          link: "/marketplace/orders",
+          data: {type: "marketplace_order_paid", orderNumber: String(order.orderNumber || "")},
+        }).catch((e) => logger.warn("Seller order notification error:", e));
+      }
+    },
+  };
+};
+
+registerPurposeHandler("marketplace", fulfillMarketplacePayment, {
+  // Abandoned or failed card payment: cancel the orders that were waiting for it.
+  onNotPaid: async (db, _reference, payment, paystackStatus) => {
+    const orderIds: string[] = Array.isArray(payment.orderIds) ? payment.orderIds.map(String) : [];
+    for (const id of orderIds) {
+      const ref = db.collection("product_orders").doc(id);
+      await db.runTransaction(async (t) => {
+        const snap = await t.get(ref);
+        if (snap.data()?.paymentStatus !== "awaiting_payment") return;
+        t.update(ref, {
+          paymentStatus: "payment_failed",
+          deliveryStatus: "cancelled",
+          paymentFailureReason: paystackStatus,
+          updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+        });
+      });
+    }
+  },
+});
+
+/**
+ * Browser fallback after Paystack redirects back from a marketplace card
+ * checkout. The signed webhook normally marks the orders paid first.
+ */
+export const verifyMarketplacePayment = onCall(
+  {region: "us-central1", secrets: ["PAYSTACK_SECRET_KEY"], cors: true},
+  async (request) => {
+    if (!request.auth) throw new HttpsError("unauthenticated", "User must be authenticated");
+    const {reference} = request.data || {};
+    if (!reference) throw new HttpsError("invalid-argument", "Payment reference is required");
+
+    const paymentSnap = await db().collection("payments").doc(String(reference)).get();
+    const paymentRecord = paymentSnap.data();
+    if (!paymentRecord || purposeOf(paymentRecord) !== "marketplace") {
+      throw new HttpsError("invalid-argument", "This reference is not a marketplace payment");
+    }
+    if (paymentRecord.userId !== request.auth.uid) {
+      throw new HttpsError("permission-denied", "Unauthorized: this payment belongs to another user");
+    }
+
+    const outcome = await fulfillPayment(db(), String(reference), "callback");
+    if (outcome.status === "fulfilled" || outcome.status === "already_fulfilled") {
+      const {orderIds, orderId} = outcome.result as {orderIds: string[]; orderId: string};
+      return {success: true, message: "Payment confirmed. Your order is secured in escrow.", orderIds, orderId};
+    }
+    if (outcome.status === "flagged") {
+      throw new HttpsError("failed-precondition",
+        "We received your payment but couldn't confirm the order automatically. Our team has been alerted and will contact you.");
+    }
+    throw new HttpsError("failed-precondition", "Payment was not completed. Your order has not been charged.");
+  }
+);
