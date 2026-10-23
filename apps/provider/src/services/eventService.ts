@@ -245,9 +245,11 @@ export const getEventAttendees = async (eventId: string): Promise<any[]> => {
 
         // If subcollection empty, also query top-level eventTickets
         if (attendees.length === 0) {
+            // Rules only let an organiser read their own events' tickets, so the query must say so.
             const ticketsQ = query(
                 collection(db, "eventTickets"),
-                where("eventId", "==", eventId)
+                where("eventId", "==", eventId),
+                where("providerId", "==", auth.currentUser?.uid || "")
             );
             const ticketsSnap = await getDocs(ticketsQ);
             ticketsSnap.forEach((tDoc) => {
@@ -305,11 +307,13 @@ export const checkInAttendee = async (
             if (parsed.ticketId) searchId = parsed.ticketId;
         } catch (_) {}
 
-        let ticketDoc = await getDoc(doc(db, "eventTickets", searchId));
-        if (!ticketDoc.exists()) {
+        // Another organiser's ticket is unreadable under the rules: treat it as not found.
+        let ticketDoc = await getDoc(doc(db, "eventTickets", searchId)).catch(() => null);
+        if (!ticketDoc?.exists()) {
             const q = query(
                 collection(db, "eventTickets"),
-                where("ticketCode", "==", searchCode)
+                where("ticketCode", "==", searchCode),
+                where("providerId", "==", auth.currentUser?.uid || "")
             );
             const qSnap = await getDocs(q);
             if (!qSnap.empty) {
@@ -317,7 +321,7 @@ export const checkInAttendee = async (
             }
         }
 
-        if (!ticketDoc.exists()) {
+        if (!ticketDoc?.exists()) {
             return {
                 success: false,
                 resultCode: "INVALID_TICKET",
@@ -331,6 +335,16 @@ export const checkInAttendee = async (
                 success: false,
                 resultCode: "WRONG_EVENT",
                 message: "Invalid Ticket: This ticket is for a different event.",
+            };
+        }
+
+        // Cancelled event or refunded ticket: never let it in.
+        if (data.status === "cancelled" || data.status === "refunded") {
+            return {
+                success: false,
+                resultCode: "CANCELLED",
+                message: "Invalid Ticket: This ticket was cancelled and refunded.",
+                ticket: data,
             };
         }
 
