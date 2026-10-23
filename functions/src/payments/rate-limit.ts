@@ -28,6 +28,7 @@ export const RATE_RULES = {
   delivery_pin: [{windowSeconds: 60, max: 10}, {windowSeconds: 3600, max: 30}],
   admin_money: [{windowSeconds: 60, max: 30}, {windowSeconds: 86400, max: 500}],
   admin_reconcile: [{windowSeconds: 600, max: 3}],
+  event_cancel: [{windowSeconds: 3600, max: 5}],
 } satisfies Record<string, RateRule[]>;
 
 export type RateAction = keyof typeof RATE_RULES;

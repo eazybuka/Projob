@@ -1,7 +1,10 @@
 import { Link, useParams } from "react-router-dom";
 import { GoCopy } from "react-icons/go";
 import { formatDate, handleCopy } from "../../lib/func";
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
+import toast from "react-hot-toast";
+import { httpsCallable } from "firebase/functions";
+import { functions } from "../../config/firebase";
 import { useGlobalContext } from "../../context/ContextExport";
 import Loader from "../common/Loader";
 import CustomButton from "../common/CustomButton";
@@ -47,6 +50,32 @@ const EventDetailsPanel = () => {
         if (confirm("Are you sure you want to suspend this event?")) {
             await updateEvent(userId, { status: "Suspended" });
             getCurrentEvent(userId);
+        }
+    };
+
+    const [isCancelling, setIsCancelling] = useState(false);
+    const isCancelled = status === "cancelled";
+    const canCancel = !isCancelled && !data?.ticketPayoutsSettledAt;
+
+    // Refunds every paid ticket to the buyer's card; the organiser isn't paid (functions/src/payments/event-refunds.ts).
+    const handleCancelAndRefund = async () => {
+        const reason = window.prompt(
+            `Cancel "${eventName}" and refund every buyer in full to their card? The organiser won't be paid for it. This can't be undone.\n\nReason (shown to buyers):`
+        );
+        if (reason === null) return;
+        if (reason.trim().length < 5) {
+            toast.error("Give buyers a reason (at least 5 characters)");
+            return;
+        }
+        setIsCancelling(true);
+        try {
+            const { data: result } = await httpsCallable(functions, "cancelEvent")({ eventId: userId, reason: reason.trim() });
+            toast.success(result.ordersToRefund > 0 ? `Cancelled. Refunding ${result.ordersToRefund} order(s) to buyers' cards.` : "Event cancelled.");
+            getCurrentEvent(userId);
+        } catch (err) {
+            toast.error(err?.message || "Could not cancel the event");
+        } finally {
+            setIsCancelling(false);
         }
     };
 
@@ -153,7 +182,7 @@ const EventDetailsPanel = () => {
 
                         {/* Admin Action Buttons */}
                         <div className="flex flex-wrap md:flex-col gap-2 w-full md:w-auto">
-                            {(status !== "Active" && status !== "published") && (
+                            {(status !== "Active" && status !== "published" && !isCancelled) && (
                                 <CustomButton
                                     className="bg-green-600 hover:bg-green-700 text-white text-xs font-semibold px-4 py-2 rounded-lg"
                                     onClick={handleApprove}
@@ -165,7 +194,7 @@ const EventDetailsPanel = () => {
                                 </CustomButton>
                             )}
 
-                            {status !== "Suspended" && (
+                            {status !== "Suspended" && !isCancelled && (
                                 <CustomButton
                                     className="bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold px-4 py-2 rounded-lg"
                                     onClick={handleSuspend}
@@ -174,6 +203,18 @@ const EventDetailsPanel = () => {
                                     animationColor={"text-white"}
                                 >
                                     Suspend Event
+                                </CustomButton>
+                            )}
+
+                            {canCancel && (
+                                <CustomButton
+                                    className="bg-white hover:bg-red-50 text-red-700 border border-red-300 text-xs font-semibold px-4 py-2 rounded-lg"
+                                    onClick={handleCancelAndRefund}
+                                    showAnimation={isCancelling}
+                                    disabled={isCancelling}
+                                    animationColor={"text-red-700"}
+                                >
+                                    Cancel & Refund Buyers
                                 </CustomButton>
                             )}
 
@@ -188,6 +229,16 @@ const EventDetailsPanel = () => {
                             </CustomButton>
                         </div>
                     </div>
+
+                    {isCancelled && (
+                        <div className="mt-5 p-4 rounded-xl border border-red-200 bg-red-50 text-left shadow-sm">
+                            <h4 className="font-bold text-red-900 text-sm">Cancelled{data?.cancelledBy?.type ? ` by ${data.cancelledBy.type}` : ""}</h4>
+                            <p className="text-xs text-red-700 mt-1">
+                                {data?.cancellationReason ? `Reason: ${data.cancellationReason}. ` : ""}
+                                Paid tickets are refunded to buyers&apos; cards automatically (retried every 15 minutes). Refund problems appear as admin alerts.
+                            </p>
+                        </div>
+                    )}
 
                     {/* Pending Manual Review Banner */}
                     {(status === "pending_approval" || status === "Pending") && (

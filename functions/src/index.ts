@@ -35,6 +35,7 @@ import {resolveException, runLedgerReconciliation} from "./payments/reconciliati
 import {approveAdjustment, proposeAdjustment, rejectAdjustment} from "./payments/adjustments.js";
 import {RateAction, RateLimitError, enforceRateLimit} from "./payments/rate-limit.js";
 import {ADMIN_ALERTS} from "./payments/alerts.js";
+import {cancelEvent as cancelEventAndQueueRefunds, setRefundNotifier, startOrderRefund} from "./payments/event-refunds.js";
 
 // Paystack webhook, its event processor and the pending-payment reconciler.
 export {paystackWebhook, processPaystackEvent, reconcilePendingPayments} from "./payments/webhook.js";
@@ -46,6 +47,8 @@ export {reconcilePayouts} from "./payments/payouts.js";
 export {settleEventPayouts} from "./payments/event-payouts.js";
 // Daily check that the ledger, displayed wallets and Paystack agree.
 export {reconcileLedgerDaily} from "./payments/reconciliation.js";
+// Refunds every paid ticket order of a cancelled event to the buyer's card.
+export {processEventRefundsJob} from "./payments/event-refunds.js";
 
 // Cap max instances across every function. 2nd-gen functions reserve CPU on Cloud
 // Run, and the region's "total allowable CPU" quota = sum of (maxInstances × cpu)
@@ -10854,6 +10857,63 @@ export const emailAdminAlert = onDocumentCreated(
     } catch (err: any) {
       logger.error(`❌ Could not email alert ${snap.id}:`, err?.message || err);
       await snap.ref.update({emailError: String(err?.message || err)});
+    }
+  }
+);
+
+// =============================================================================
+// EVENT CANCELLATION (payments/event-refunds.ts)
+// =============================================================================
+
+setRefundNotifier(async (uid, kind, order) => {
+  const title = String(order.eventTitle || "Your event");
+  const naira = `₦${(Number(order.grandTotal) || 0).toLocaleString("en-NG")}`;
+  await sendInAppNotificationAndPush(uid, kind === "cancelled" ? {
+    title: `${title} was cancelled`,
+    body: `The organiser cancelled this event. Your ${naira} is being refunded to the card you paid with.`,
+    category: "order",
+    type: "event_cancelled",
+    data: {orderId: String(order.id || ""), eventId: String(order.eventId || "")},
+  } : {
+    title: "Refund sent",
+    body: `${naira} for ${title} is on its way back to your card. Banks usually take 3–10 working days to show it.`,
+    category: "wallet",
+    type: "event_refunded",
+    data: {orderId: String(order.id || ""), eventId: String(order.eventId || "")},
+  });
+});
+
+// Organiser (or an admin) cancels an event: buyers are refunded to their cards, the organiser isn't paid.
+export const cancelEvent = onCall(
+  {region: "us-central1", secrets: ["PAYSTACK_SECRET_KEY"], cors: true, timeoutSeconds: 300},
+  async (request) => {
+    await guardMoneyCall(request, "event_cancel");
+    if (!request.auth) throw new HttpsError("unauthenticated", "User must be authenticated");
+    const {eventId, reason} = request.data || {};
+    if (!eventId) throw new HttpsError("invalid-argument", "eventId is required");
+
+    const event = (await firestore.collection("events").doc(String(eventId)).get()).data();
+    if (!event) throw new HttpsError("not-found", "Event not found");
+    const isOrganiser = event.providerId === request.auth.uid || event.userId === request.auth.uid;
+    const isAdmin = !isOrganiser && await verifyAdminAuth(request);
+    if (!isOrganiser && !isAdmin) throw new HttpsError("permission-denied", "Only the event's organiser or an admin can cancel it");
+
+    try {
+      const queued = await cancelEventAndQueueRefunds(firestore, String(eventId), {type: isOrganiser ? "organiser" : "admin", id: request.auth.uid}, String(reason || ""));
+      // Start the first refunds now; the 15-minute sweep picks up the rest and any retries.
+      const orders = await firestore.collection("eventOrders").where("eventId", "==", String(eventId)).where("refundStatus", "==", "queued").limit(25).get();
+      let started = 0;
+      for (const doc of orders.docs) {
+        try {
+          if (["processing", "refunded"].includes(await startOrderRefund(firestore, doc.id))) started++;
+        } catch (err) {
+          logger.error(`❌ cancelEvent: refund for ${doc.id} will be retried by the sweep:`, err);
+        }
+      }
+      logger.log(`🚫 Event ${eventId} cancelled by ${isOrganiser ? "organiser" : "admin"} ${request.auth.uid}: ${queued} order(s) to refund, ${started} started`);
+      return {success: true, ordersToRefund: queued, refundsStarted: started};
+    } catch (err) {
+      throw treasuryError("cancelEvent", err);
     }
   }
 );

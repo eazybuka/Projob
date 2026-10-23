@@ -21,6 +21,7 @@ import {onDocumentCreated} from "firebase-functions/v2/firestore";
 import {onRequest} from "firebase-functions/v2/https";
 import {onSchedule} from "firebase-functions/v2/scheduler";
 import {raiseAlert} from "./alerts.js";
+import {settleRefundByReference} from "./event-refunds.js";
 import {fulfillPayment, isFulfillablePurpose, purposeOf} from "./fulfillment.js";
 import {isValidPaystackSignature} from "./paystack/signature.js";
 import {settleTransfer} from "./payouts.js";
@@ -98,7 +99,8 @@ export const paystackWebhook = onRequest(
       await getFirestore().collection(EVENTS).doc(eventId).create({
         eventId,
         event: String(payload?.event || "unknown"),
-        reference: String(payload?.data?.reference || ""),
+        // refund.* events carry the original charge as transaction_reference.
+        reference: String(payload?.data?.reference || payload?.data?.transaction_reference || ""),
         data: sanitizeEventData(payload?.data),
         status: "received",
         attempts: 0,
@@ -151,8 +153,12 @@ export const processPaystackEvent = onDocumentCreated(
         const withdrawalStatus = await settleTransfer(getFirestore(), data.reference);
         detail = {withdrawalStatus};
         status = withdrawalStatus === "unknown" ? "ignored" : "processed";
+      } else if (String(data.event).startsWith("refund.") && data.reference) {
+        // Event cancellation refunds: settleOrderRefund re-checks the refund with Paystack.
+        const refundStatus = await settleRefundByReference(getFirestore(), data.reference);
+        detail = {refundStatus};
+        status = refundStatus === "unknown" ? "ignored" : "processed";
       } else {
-        // refund.* events are recorded but not acted on yet.
         detail = {note: "event type not handled yet"};
       }
       await snap.ref.update({status, detail, attempts: FieldValue.increment(1), processedAt: FieldValue.serverTimestamp()});
