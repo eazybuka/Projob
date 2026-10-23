@@ -57,7 +57,7 @@ export const BrandLoader: React.FC<BrandLoaderProps> = ({
                     style={{ animationDuration: "3s", animationDirection: "reverse" }}
                 />
 
-                {/* Golden emblem with sparkle icon */}
+                {/* Golden emblem with shopping-bag icon */}
                 <div
                     className={`${cfg.container} rounded-2xl bg-gradient-to-br from-[#FFDB58] via-amber-400 to-yellow-500 flex items-center justify-center shadow-lg shadow-amber-500/20 relative z-10 transition-transform duration-300 animate-bounce`}
                     style={{ animationDuration: "2s" }}
