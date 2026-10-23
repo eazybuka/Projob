@@ -7,7 +7,7 @@ import {
     where,
 } from "firebase/firestore";
 import { httpsCallable } from "firebase/functions";
-import { db, functions } from "@/config/firebase";
+import { auth, db, functions } from "@/config/firebase";
 import type { EventDocument, EventOrder, EventTicketPass } from "@easybuka/shared";
 
 const EVENTS_COLLECTION = "events";
@@ -174,9 +174,11 @@ export const getUserTickets = async (userId: string): Promise<EventTicketPass[]>
  */
 export const getTicketsByOrderId = async (orderId: string): Promise<EventTicketPass[]> => {
     try {
+        // Rules let a buyer read only their own tickets, so the query must filter on userId.
         const q = query(
             collection(db, TICKETS_COLLECTION),
-            where("orderId", "==", orderId)
+            where("orderId", "==", orderId),
+            where("userId", "==", auth.currentUser?.uid || "")
         );
         const snap = await getDocs(q);
         const tickets: EventTicketPass[] = [];
@@ -192,8 +194,9 @@ export const getTicketsByOrderId = async (orderId: string): Promise<EventTicketP
         }
 
         // Fallback: Check if order exists in eventOrders collection
-        const orderSnap = await getDoc(doc(db, ORDERS_COLLECTION, orderId));
-        if (orderSnap.exists()) {
+        // Refused when the order isn't the buyer's or doesn't exist (the id may be a ticket id or code).
+        const orderSnap = await getDoc(doc(db, ORDERS_COLLECTION, orderId)).catch(() => null);
+        if (orderSnap?.exists()) {
             const orderData = orderSnap.data() as any;
             const items = orderData.items || [];
             const fallbackTickets: EventTicketPass[] = [];
@@ -249,9 +252,11 @@ export const getTicketsByOrderId = async (orderId: string): Promise<EventTicketP
 export const getTicketPassById = async (ticketId: string): Promise<EventTicketPass | null> => {
     try {
         // 1. Check direct doc in eventTickets
+        // Rules deny reading a ticket that isn't yours, or one that doesn't exist, so a
+        // refused read just means "not a ticket id": go on to the order and code lookups.
         const docRef = doc(db, TICKETS_COLLECTION, ticketId);
-        const snap = await getDoc(docRef);
-        if (snap.exists()) {
+        const snap = await getDoc(docRef).catch(() => null);
+        if (snap?.exists()) {
             return {
                 id: snap.id,
                 ...snap.data(),
@@ -267,7 +272,8 @@ export const getTicketPassById = async (ticketId: string): Promise<EventTicketPa
         // 3. Check by ticketCode
         const codeQuery = query(
             collection(db, TICKETS_COLLECTION),
-            where("ticketCode", "==", ticketId)
+            where("ticketCode", "==", ticketId),
+            where("userId", "==", auth.currentUser?.uid || "")
         );
         const codeSnap = await getDocs(codeQuery);
         if (!codeSnap.empty) {

@@ -213,35 +213,60 @@ service cloud.firestore {
         isAdmin()
       ) && resource.data.get("grossRevenue", 0) == 0;
 
-      // Event Attendees subcollection (legacy & direct attendee logs)
+      // Event Attendees subcollection (legacy & direct attendee logs). Holds
+      // each attendee's name, email and amount paid: written by Cloud Functions,
+      // read by the event's organiser and admins, and the organiser may only
+      // record a check-in.
       match /attendees/{attendeeId} {
-        allow read: if isSignedIn();
-        allow create, update: if isSignedIn();
-        allow delete: if isAdmin() || (
-          get(/databases/$(database)/documents/events/$(eventId)).data.providerId == request.auth.uid
+        function isEventOrganiser() {
+          return isSignedIn() &&
+            get(/databases/$(database)/documents/events/$(eventId)).data.providerId == request.auth.uid;
+        }
+        allow read: if isAdmin() || isEventOrganiser();
+        allow create: if isAdmin();
+        allow update: if isAdmin() || (
+          isEventOrganiser() &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(["status", "checkedIn", "checkedInAt"])
         );
+        allow delete: if isAdmin() || isEventOrganiser();
       }
     }
 
     // Event Orders - order summary and transaction record
     // Event orders are created only by verifyTicketPayment / claimFreeTicket.
     // A client-created order would be a ticket nobody paid for.
+    // Orders hold the buyer's name, email, phone and amount: only the buyer,
+    // the event's organiser and admins may read them. Queries must filter on
+    // userId or providerId for the rule to allow them.
     match /eventOrders/{orderId} {
-      allow read: if isSignedIn();
+      allow read: if isSignedIn() && (
+        resource.data.userId == request.auth.uid ||
+        resource.data.providerId == request.auth.uid ||
+        isAdmin()
+      );
       allow create: if isAdmin();
       allow update: if isAdmin();
     }
 
-    // Event Tickets - individual digital passes with QR validation status
+    // Event Tickets - individual digital passes with QR validation status.
+    // A ticket carries the attendee's contact details and its entry code, so
+    // it is read only by its buyer, the event's organiser and admins.
     match /eventTickets/{ticketId} {
-      allow read: if true;
+      allow read: if isSignedIn() && (
+        resource.data.userId == request.auth.uid ||
+        resource.data.providerId == request.auth.uid ||
+        isAdmin()
+      );
       // Tickets are minted only by verifyTicketPayment / claimFreeTicket.
       allow create: if isAdmin();
-      // Provider can update check-in status at gate
-      allow update: if isSignedIn() && (
-        resource.data.providerId == request.auth.uid ||
-        resource.data.userId == request.auth.uid ||
-        isAdmin()
+      // The organiser can only check a valid ticket in at the gate: a buyer
+      // can't edit their ticket (e.g. revive a cancelled or refunded one).
+      allow update: if isAdmin() || (
+        isSignedIn() &&
+        resource.data.providerId == request.auth.uid &&
+        resource.data.get("status", "valid") == "valid" &&
+        request.resource.data.status == "checked_in" &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(["status", "checkedInAt", "checkedIn"])
       );
     }
 
