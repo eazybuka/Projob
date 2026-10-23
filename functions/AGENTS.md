@@ -31,6 +31,8 @@ cd functions
 npm install
 npm run build          # tsc — must pass before deploy
 npm run lint
+npm run test:ledger    # payments tests on the Firestore emulator (port 8181)
+npm run test:rules     # firestore.rules tests: who may read/write what (port 8282, run after any rules change)
 npm run serve          # build + emulators (functions only)
 npm run deploy         # firebase deploy --only functions
 npm run logs

@@ -1,0 +1,243 @@
+// firestore.rules tests: what each kind of client may read and write.
+// Run with `npm run test:rules` (Firestore emulator, loaded with the real
+// ../firestore.rules). Talks to the emulator's REST API with unsigned
+// emulator tokens, so no extra packages are needed. Data is seeded as the
+// emulator owner, which bypasses rules, like Cloud Functions do.
+//
+// Users: B buys tickets, O organises events, S is any other signed-in user,
+// A is an admin (custom claim), null is signed out.
+import {before, describe, it} from "node:test";
+import assert from "node:assert/strict";
+
+const PROJECT = "demo-easybuka-rules";
+const host = process.env.FIRESTORE_EMULATOR_HOST;
+const base = `http://${host}/v1/projects/${PROJECT}/databases/(default)/documents`;
+
+type Who = "B" | "O" | "S" | "A" | "owner" | null;
+type Value = string | number | boolean;
+
+/**
+ * @param {object} o Any JSON value.
+ * @return {string} It, base64url-encoded.
+ */
+function b64(o: object): string {
+  return Buffer.from(JSON.stringify(o)).toString("base64url");
+}
+
+/**
+ * An unsigned ID token the emulator accepts.
+ * @param {string} uid The user.
+ * @return {string} The token.
+ */
+function token(uid: string): string {
+  const now = Math.floor(Date.now() / 1000);
+  return `${b64({alg: "none", typ: "JWT"})}.${b64({
+    sub: uid, user_id: uid, aud: PROJECT, iss: `https://securetoken.google.com/${PROJECT}`,
+    iat: now, exp: now + 3600, auth_time: now, firebase: {sign_in_provider: "password"},
+    ...(uid === "A" ? {admin: true} : {}),
+  })}.`;
+}
+
+/**
+ * @param {Who} who Who is asking.
+ * @return {Record<string, string>} Request headers.
+ */
+function headers(who: Who): Record<string, string> {
+  const auth: Record<string, string> = who === "owner" ? {Authorization: "Bearer owner"} : who ? {Authorization: `Bearer ${token(who)}`} : {};
+  return {"Content-Type": "application/json", ...auth};
+}
+
+/**
+ * @param {Record<string, Value>} o Plain fields.
+ * @return {object} Firestore REST fields.
+ */
+function fields(o: Record<string, Value>): object {
+  return Object.fromEntries(Object.entries(o).map(([k, v]) => [k,
+    typeof v === "number" ? {integerValue: String(v)} : typeof v === "boolean" ? {booleanValue: v} : {stringValue: v}]));
+}
+
+/**
+ * @param {Who} who Who is asking.
+ * @param {string} method HTTP method.
+ * @param {string} path Document path.
+ * @param {object} body Request body.
+ * @return {Promise<number>} The HTTP status.
+ */
+async function call(who: Who, method: string, path: string, body?: object): Promise<number> {
+  const res = await fetch(`${base}/${path}`, {method, headers: headers(who), body: body ? JSON.stringify(body) : undefined});
+  await res.text();
+  return res.status;
+}
+
+const get = (who: Who, path: string) => call(who, "GET", path);
+const del = (who: Who, path: string) => call(who, "DELETE", path);
+const create = (who: Who, path: string, o: Record<string, Value>) => call(who, "PATCH", path, {fields: fields(o)});
+const seed = (path: string, o: Record<string, Value>) => create("owner", path, o);
+/**
+ * Update only the given fields.
+ * @param {Who} who Who is asking.
+ * @param {string} path Document path.
+ * @param {Record<string, Value>} o Fields to set.
+ * @return {Promise<number>} The HTTP status.
+ */
+function update(who: Who, path: string, o: Record<string, Value>): Promise<number> {
+  const mask = Object.keys(o).map((k) => `updateMask.fieldPaths=${k}`).join("&");
+  return call(who, "PATCH", `${path}?${mask}&currentDocument.exists=true`, {fields: fields(o)});
+}
+
+/**
+ * Run an equality query.
+ * @param {Who} who Who is asking.
+ * @param {string} collection Collection id.
+ * @param {Record<string, Value>} where field == value filters.
+ * @return {Promise<number>} The HTTP status.
+ */
+async function query(who: Who, collection: string, where: Record<string, Value>): Promise<number> {
+  const filters = Object.entries(where).map(([f, v]) => ({fieldFilter: {field: {fieldPath: f}, op: "EQUAL", value: Object.values(fields({[f]: v}))[0]}}));
+  const res = await fetch(`${base}:runQuery`, {method: "POST", headers: headers(who), body: JSON.stringify({
+    structuredQuery: {from: [{collectionId: collection}], where: {compositeFilter: {op: "AND", filters}}},
+  })});
+  await res.text();
+  return res.status;
+}
+
+const ALLOW = 200;
+const DENY = 403;
+
+before(async () => {
+  if (!host) throw new Error("FIRESTORE_EMULATOR_HOST is not set — run with `npm run test:rules`");
+  await fetch(`http://${host}/emulator/v1/projects/${PROJECT}/databases/(default)/documents`, {method: "DELETE"});
+
+  await seed("events/paid", {title: "Paid", providerId: "O", status: "published", grossRevenue: 5000, totalTicketsSold: 1});
+  await seed("events/free", {title: "Free", providerId: "O", status: "published", grossRevenue: 0, totalTicketsSold: 0});
+  await seed("eventOrders/o1", {userId: "B", providerId: "O", eventId: "paid", userEmail: "b@example.com", grandTotal: 5000});
+  await seed("eventTickets/valid", {userId: "B", providerId: "O", eventId: "paid", orderId: "o1", ticketCode: "PAID-AAAA", attendeeEmail: "b@example.com", status: "valid"});
+  await seed("eventTickets/cancelled", {userId: "B", providerId: "O", eventId: "paid", orderId: "o1", ticketCode: "PAID-BBBB", status: "cancelled"});
+  await seed("events/paid/attendees/valid", {attendeeName: "B", email: "b@example.com", amount: 5000, status: "valid"});
+  await seed("wallets/B", {balance: 1000});
+  await seed("wallets/B/transactions/t1", {amount: 1000, type: "top_up"});
+  await seed("payments/p1", {userId: "B", amount: 1000, status: "success"});
+  await seed("productOrderSecrets/po1", {buyerId: "B", deliveryPin: "1234"});
+  await seed("ledger_accounts/user:B:wallet", {balanceKobo: 100000});
+  await seed("admin_alerts/a1", {kind: "rate_limited", count: 1});
+});
+
+describe("event tickets", () => {
+  it("are read only by the buyer, the organiser and admins", async () => {
+    assert.equal(await get("B", "eventTickets/valid"), ALLOW);
+    assert.equal(await get("O", "eventTickets/valid"), ALLOW);
+    assert.equal(await get("A", "eventTickets/valid"), ALLOW);
+    assert.equal(await get("S", "eventTickets/valid"), DENY);
+    assert.equal(await get(null, "eventTickets/valid"), DENY);
+  });
+
+  it("allow only queries that filter on the reader's own userId or providerId", async () => {
+    assert.equal(await query("B", "eventTickets", {orderId: "o1", userId: "B"}), ALLOW);
+    assert.equal(await query("B", "eventTickets", {orderId: "o1"}), DENY);
+    assert.equal(await query("S", "eventTickets", {ticketCode: "PAID-AAAA", userId: "S"}), ALLOW); // finds nothing
+    assert.equal(await query("O", "eventTickets", {eventId: "paid", providerId: "O"}), ALLOW);
+    assert.equal(await query("S", "eventTickets", {eventId: "paid", providerId: "O"}), DENY);
+  });
+
+  it("can't be edited by the buyer, even to revive a cancelled ticket", async () => {
+    assert.equal(await update("B", "eventTickets/valid", {status: "valid"}), DENY);
+    assert.equal(await update("B", "eventTickets/cancelled", {status: "valid"}), DENY);
+  });
+
+  it("let the organiser check in a valid ticket and nothing else", async () => {
+    assert.equal(await update("O", "eventTickets/valid", {attendeeEmail: "x@example.com"}), DENY);
+    assert.equal(await update("O", "eventTickets/cancelled", {status: "checked_in"}), DENY);
+    assert.equal(await update("O", "eventTickets/valid", {status: "checked_in", checkedInAt: "2026-10-23T10:00:00Z"}), ALLOW);
+    assert.equal(await update("O", "eventTickets/valid", {status: "checked_in"}), DENY); // already checked in
+  });
+
+  it("are never created by a client", async () => {
+    assert.equal(await create("B", "eventTickets/forged", {userId: "B", providerId: "O", eventId: "paid", status: "valid"}), DENY);
+    assert.equal(await create("O", "eventTickets/forged", {userId: "O", providerId: "O", eventId: "paid", status: "valid"}), DENY);
+  });
+});
+
+describe("event orders", () => {
+  it("are read only by the buyer, the organiser and admins", async () => {
+    assert.equal(await get("B", "eventOrders/o1"), ALLOW);
+    assert.equal(await get("O", "eventOrders/o1"), ALLOW);
+    assert.equal(await get("A", "eventOrders/o1"), ALLOW);
+    assert.equal(await get("S", "eventOrders/o1"), DENY);
+    assert.equal(await query("B", "eventOrders", {userId: "B"}), ALLOW);
+    assert.equal(await query("S", "eventOrders", {eventId: "paid"}), DENY);
+  });
+
+  it("are never written by a buyer or organiser", async () => {
+    assert.equal(await update("B", "eventOrders/o1", {grandTotal: 0}), DENY);
+    assert.equal(await update("O", "eventOrders/o1", {grandTotal: 0}), DENY);
+    assert.equal(await create("B", "eventOrders/forged", {userId: "B", eventId: "paid", paymentStatus: "paid"}), DENY);
+  });
+});
+
+describe("event attendees", () => {
+  it("are read only by the organiser and admins", async () => {
+    assert.equal(await get("O", "events/paid/attendees/valid"), ALLOW);
+    assert.equal(await get("A", "events/paid/attendees/valid"), ALLOW);
+    assert.equal(await get("S", "events/paid/attendees/valid"), DENY);
+    assert.equal(await get("B", "events/paid/attendees/valid"), DENY);
+  });
+
+  it("can't be created by clients; the organiser may only record a check-in", async () => {
+    assert.equal(await create("S", "events/paid/attendees/fake", {attendeeName: "Fake"}), DENY);
+    assert.equal(await create("O", "events/paid/attendees/fake", {attendeeName: "Fake"}), DENY);
+    assert.equal(await update("O", "events/paid/attendees/valid", {amount: 0}), DENY);
+    assert.equal(await update("O", "events/paid/attendees/valid", {status: "checked_in", checkedIn: true}), ALLOW);
+  });
+});
+
+describe("events", () => {
+  it("let the organiser edit details but not the sales counters", async () => {
+    assert.equal(await update("O", "events/paid", {title: "Renamed"}), ALLOW);
+    assert.equal(await update("O", "events/paid", {grossRevenue: 0}), DENY);
+    assert.equal(await update("O", "events/paid", {totalTicketsSold: 0}), DENY);
+    assert.equal(await update("S", "events/paid", {title: "Hijacked"}), DENY);
+  });
+
+  it("can't be deleted once they sold paid tickets, by the organiser or an admin", async () => {
+    assert.equal(await del("O", "events/paid"), DENY);
+    assert.equal(await del("A", "events/paid"), DENY);
+    assert.equal(await del("O", "events/free"), ALLOW);
+  });
+});
+
+describe("money", () => {
+  it("wallets and their history are read by the owner and admins, written by nobody", async () => {
+    assert.equal(await get("B", "wallets/B"), ALLOW);
+    assert.equal(await get("A", "wallets/B"), ALLOW);
+    assert.equal(await get("S", "wallets/B"), DENY);
+    assert.equal(await get("B", "wallets/B/transactions/t1"), ALLOW);
+    assert.equal(await get("S", "wallets/B/transactions/t1"), DENY);
+    assert.equal(await update("B", "wallets/B", {balance: 1000000}), DENY);
+    assert.equal(await update("A", "wallets/B", {balance: 1000000}), DENY);
+    assert.equal(await create("B", "wallets/B/transactions/forged", {amount: 1000000, type: "top_up"}), DENY);
+  });
+
+  it("payments and withdrawals are never written by a client", async () => {
+    assert.equal(await get("B", "payments/p1"), ALLOW);
+    assert.equal(await update("B", "payments/p1", {status: "success", amount: 9999999}), DENY);
+    assert.equal(await create("B", "withdrawals/forged", {userId: "B", amount: 1000, status: "approved"}), DENY);
+    assert.equal(await create("A", "withdrawals/forged", {userId: "B", amount: 1000, status: "approved"}), DENY);
+  });
+
+  it("the delivery PIN is read only by the buyer", async () => {
+    assert.equal(await get("B", "productOrderSecrets/po1"), ALLOW);
+    assert.equal(await get("S", "productOrderSecrets/po1"), DENY);
+    assert.equal(await update("B", "productOrderSecrets/po1", {deliveryPin: "0000"}), DENY);
+  });
+
+  it("the ledger, alerts and rate limits are admin read-only, even for admins' browsers", async () => {
+    assert.equal(await get("B", "ledger_accounts/user:B:wallet"), DENY);
+    assert.equal(await get("A", "ledger_accounts/user:B:wallet"), ALLOW);
+    assert.equal(await update("A", "ledger_accounts/user:B:wallet", {balanceKobo: 0}), DENY);
+    assert.equal(await create("A", "ledger_journals/forged", {type: "admin_adjustment"}), DENY);
+    assert.equal(await create("A", "ledger_adjustments/forged", {status: "proposed", proposedBy: "someone-else"}), DENY);
+    assert.equal(await get("S", "admin_alerts/a1"), DENY);
+    assert.equal(await update("A", "admin_alerts/a1", {count: 0}), DENY);
+    assert.equal(await create("B", "rate_limits/withdrawal:B:60", {count: 0}), DENY);
+  });
+});
