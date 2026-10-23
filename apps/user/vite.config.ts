@@ -29,7 +29,7 @@ export default defineConfig({
                 short_name: 'EazyBuka',
                 description: 'EazyBuka - book nearby services, field experts, courses and events.',
                 theme_color: '#FFDB58',
-                background_color: '#ffffff',
+                background_color: '#FAFAFA',
                 display: 'standalone',
                 display_override: ['window-controls-overlay', 'standalone', 'minimal-ui'],
                 orientation: 'any',
@@ -93,8 +93,10 @@ export default defineConfig({
                 globPatterns: ['**/*.{js,css,html,ico,png,svg,woff2}'],
                 // Don't precache the large hero banner (3.9 MB) — it would bloat
                 // the install and exceeds the default 2 MiB cache limit. It still
-                // loads normally over the network.
-                globIgnores: ['**/Banner.svg'],
+                // loads normally over the network. iPhone launch screens are
+                // skipped too: iOS fetches its one size itself when the app is
+                // added to the home screen, so precaching all 12 is ~700 KB wasted.
+                globIgnores: ['**/Banner.svg', 'splash/**'],
                 maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
             },
             devOptions: {
