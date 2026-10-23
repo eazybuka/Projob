@@ -190,20 +190,32 @@ service cloud.firestore {
     // Events collection - anyone signed in can read; provider/creator or admin can modify
     match /events/{eventId} {
       allow read: if isSignedIn();
+      // A new event waits for admin review: an organiser can't publish it,
+      // seed its sales counters or mark it cancelled or paid out.
       allow create: if isSignedIn() && (
         request.resource.data.providerId == request.auth.uid ||
         request.resource.data.userId == request.auth.uid ||
         willBeOwner()
-      );
-      // Ticket money counters are set by Cloud Functions only, so a client
-      // can't zero them to get around the delete rule below.
+      ) && request.resource.data.get("status", "pending_approval") == "pending_approval"
+        && request.resource.data.get("grossRevenue", 0) == 0
+        && request.resource.data.get("totalTicketsSold", 0) == 0
+        && !request.resource.data.keys().hasAny(["cancelledAt", "cancelledBy", "cancellationReason", "statusBeforeCancel", "ticketPayoutsSettledAt"]);
+      // Organisers edit details only. Status changes belong to admins (approve,
+      // suspend) and to the cancelEvent function; a cancelled event stays
+      // cancelled for everyone, because its buyers have been refunded. Ticket
+      // money counters and the cancellation/payout record are set by Cloud
+      // Functions only, so a client can't zero them to get around the delete
+      // rule below.
       allow update: if isSignedIn() && (
         resource.data.providerId == request.auth.uid ||
         resource.data.userId == request.auth.uid ||
         isDocOwner() ||
         isAdmin()
       ) && request.resource.data.get("grossRevenue", 0) == resource.data.get("grossRevenue", 0)
-        && request.resource.data.get("totalTicketsSold", 0) == resource.data.get("totalTicketsSold", 0);
+        && request.resource.data.get("totalTicketsSold", 0) == resource.data.get("totalTicketsSold", 0)
+        && (isAdmin() || request.resource.data.get("status", null) == resource.data.get("status", null))
+        && (resource.data.get("status", null) != "cancelled" || request.resource.data.get("status", null) == "cancelled")
+        && !request.resource.data.diff(resource.data).affectedKeys().hasAny(["cancelledAt", "cancelledBy", "cancellationReason", "statusBeforeCancel", "ticketPayoutsSettledAt"]);
       // An event that sold paid tickets is never deleted: buyers' money is
       // tied to it. Cancel it instead (cancelEvent refunds every buyer).
       allow delete: if isSignedIn() && (

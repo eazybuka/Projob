@@ -198,6 +198,33 @@ describe("events", () => {
     assert.equal(await update("S", "events/paid", {title: "Hijacked"}), DENY);
   });
 
+  it("are created waiting for review, never published or pre-loaded by the organiser", async () => {
+    assert.equal(await create("O", "events/new-ok", {title: "New", providerId: "O", status: "pending_approval", grossRevenue: 0, totalTicketsSold: 0}), ALLOW);
+    assert.equal(await create("O", "events/new-published", {title: "New", providerId: "O", status: "published"}), DENY);
+    assert.equal(await create("O", "events/new-revenue", {title: "New", providerId: "O", status: "pending_approval", grossRevenue: 100}), DENY);
+    assert.equal(await create("O", "events/new-settled", {title: "New", providerId: "O", status: "pending_approval", ticketPayoutsSettledAt: "2026-10-23"}), DENY);
+  });
+
+  it("change status only through an admin, and a cancelled event stays cancelled", async () => {
+    await seed("events/pending", {title: "Pending", providerId: "O", status: "pending_approval"});
+    await seed("events/suspended", {title: "Suspended", providerId: "O", status: "Suspended"});
+    await seed("events/cancelled", {title: "Cancelled", providerId: "O", status: "cancelled", cancellationReason: "Venue flooded"});
+    assert.equal(await update("O", "events/pending", {status: "published"}), DENY);
+    assert.equal(await update("O", "events/suspended", {status: "published"}), DENY);
+    assert.equal(await update("O", "events/paid", {status: "cancelled"}), DENY); // use the Cancel button (cancelEvent)
+    assert.equal(await update("A", "events/pending", {status: "published"}), ALLOW);
+    assert.equal(await update("A", "events/suspended", {status: "published"}), ALLOW);
+    assert.equal(await update("O", "events/cancelled", {status: "published"}), DENY);
+    assert.equal(await update("A", "events/cancelled", {status: "published"}), DENY);
+    assert.equal(await update("O", "events/cancelled", {title: "Still cancelled"}), ALLOW);
+  });
+
+  it("keep the cancellation and payout record for Cloud Functions only", async () => {
+    assert.equal(await update("O", "events/cancelled", {cancellationReason: "Changed my mind"}), DENY);
+    assert.equal(await update("A", "events/cancelled", {cancellationReason: "Edited"}), DENY);
+    assert.equal(await update("O", "events/paid", {ticketPayoutsSettledAt: "2026-10-23"}), DENY);
+  });
+
   it("can't be deleted once they sold paid tickets, by the organiser or an admin", async () => {
     assert.equal(await del("O", "events/paid"), DENY);
     assert.equal(await del("A", "events/paid"), DENY);

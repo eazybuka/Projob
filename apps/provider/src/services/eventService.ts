@@ -100,7 +100,8 @@ export const createEvent = async (
             totalCapacity,
             totalTicketsSold: 0,
             grossRevenue: 0,
-            status: eventData.status || "published",
+            // New events wait for admin review; firestore.rules refuses any other starting status.
+            status: "pending_approval",
             refundPolicy: eventData.refundPolicy || "flexible_48h",
             createdAt: serverTimestamp(),
             updatedAt: serverTimestamp(),
