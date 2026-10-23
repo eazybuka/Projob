@@ -18,6 +18,11 @@ import { Calendar, Clock, MapPin, QrCode, Download, Ticket, AlertCircle } from "
 import { getEventById, getEventAttendees } from "@/services/eventService";
 import type { EventDocument } from "@easybuka/shared";
 import { toast } from "sonner";
+import { httpsCallable } from "firebase/functions";
+import { functions } from "@/config/firebase";
+
+// Set by the cancelEvent callable (functions/src/payments/event-refunds.ts).
+type CancellableEvent = EventDocument & { cancellationReason?: string; ticketPayoutsSettledAt?: unknown };
 
 interface AttendeeRow {
     id: string;
@@ -35,9 +40,36 @@ interface AttendeeRow {
 function EventDetailsPage() {
     const { id } = useParams<{ id: string }>();
     const navigate = useNavigate();
-    const [event, setEvent] = useState<EventDocument | null>(null);
+    const [event, setEvent] = useState<CancellableEvent | null>(null);
     const [attendees, setAttendees] = useState<AttendeeRow[]>([]);
     const [isLoading, setIsLoading] = useState(true);
+    const [isCancelling, setIsCancelling] = useState(false);
+
+    const handleCancelEvent = async () => {
+        if (!event) return;
+        const reason = window.prompt(
+            `Cancel "${event.title}"?\n\nEvery buyer is refunded in full to the card they paid with, and you won't be paid for this event. This can't be undone.\n\nReason (shown to buyers):`
+        );
+        if (reason === null) return;
+        if (reason.trim().length < 5) {
+            toast.error("Please give buyers a reason (at least 5 characters)");
+            return;
+        }
+        setIsCancelling(true);
+        try {
+            const cancel = httpsCallable<{ eventId: string; reason: string }, { ordersToRefund: number }>(functions, "cancelEvent");
+            const { data } = await cancel({ eventId: event.id, reason: reason.trim() });
+            setEvent({ ...event, status: "cancelled", cancellationReason: reason.trim() } as CancellableEvent);
+            toast.success(data.ordersToRefund > 0
+                ? `Event cancelled. Refunding ${data.ordersToRefund} order(s) to buyers' cards.`
+                : "Event cancelled.");
+        } catch (error) {
+            console.error("Failed to cancel event:", error);
+            toast.error((error as Error)?.message || "Could not cancel the event. Please try again.");
+        } finally {
+            setIsCancelling(false);
+        }
+    };
 
     useEffect(() => {
         if (!id) return;
@@ -184,9 +216,32 @@ function EventDetailsPage() {
                         >
                             <QrCode size={18} /> Launch Gate Scanner
                         </Button>
+                        {event.status !== "cancelled" && !event.ticketPayoutsSettledAt && (
+                            <Button
+                                variant="outline"
+                                className="border-red-200 text-red-700 hover:bg-red-50 px-5 py-5"
+                                onClick={handleCancelEvent}
+                                disabled={isCancelling}
+                            >
+                                {isCancelling ? "Cancelling…" : "Cancel Event"}
+                            </Button>
+                        )}
                     </div>
                 }
             />
+
+            {event.status === "cancelled" && (
+                <div className="mt-4 p-4 rounded-xl border border-red-200 bg-red-50/80 flex items-start gap-3 text-start shadow-sm">
+                    <AlertCircle className="text-red-600 flex-shrink-0 mt-0.5" size={20} />
+                    <div>
+                        <h4 className="text-sm font-bold text-red-900">Event cancelled</h4>
+                        <p className="text-xs text-red-700 mt-0.5">
+                            {event.cancellationReason ? `Reason: ${event.cancellationReason}. ` : ""}
+                            Every paid ticket is being refunded to the buyer's card. Tickets no longer scan at the gate, and this event won't be paid out.
+                        </p>
+                    </div>
+                </div>
+            )}
 
             {event.status === "pending_approval" && (
                 <div className="mt-4 p-4 rounded-xl border border-amber-200 bg-amber-50/80 flex items-start gap-3 text-start shadow-sm">

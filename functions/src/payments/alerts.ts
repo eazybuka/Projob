@@ -18,7 +18,8 @@ export type AlertKind =
   | "reconciliation"
   | "webhook_signature"
   | "negative_balance"
-  | "rate_limited";
+  | "rate_limited"
+  | "refund_problem";
 
 export interface AlertInput {
   kind: AlertKind;

@@ -27,6 +27,8 @@ export async function settleEventOrder(db: Firestore, orderId: string): Promise<
   return db.runTransaction(async (t) => {
     const order = (await t.get(ref)).data();
     if (!order || order.paymentStatus !== "paid" || order.payoutStatus === "settled") return false;
+    // Being refunded (event cancelled): the money goes back to the buyer, never to the organiser.
+    if (order.refundStatus) return false;
 
     const organiserId = String(order.providerId || "");
     const totalKobo = toKobo(order.grandTotal);
@@ -97,6 +99,7 @@ export async function settleEndedEvents(db: Firestore, nowMs = Date.now()): Prom
   let settled = 0;
   for (const event of ended.docs) {
     if (event.data().ticketPayoutsSettledAt) continue;
+    if (event.data().status === "cancelled") continue; // refunded instead (event-refunds.ts)
     const orders = await db.collection("eventOrders")
       .where("eventId", "==", event.id)
       .where("paymentStatus", "==", "paid")

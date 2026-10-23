@@ -179,6 +179,8 @@ function OrderPage() {
                     date: item.eventStartDateTime || (item.createdAt?.toDate ? item.createdAt.toDate().toISOString() : new Date().toISOString()),
                     time: item.eventStartDateTime ? new Date(item.eventStartDateTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : "TBA",
                     duration: "Standard",
+                    // Event cancelled: refunded to the buyer's card (functions/src/payments/event-refunds.ts).
+                    refundStatus: item.refundStatus || (item.paymentStatus === "refunded" ? "refunded" : undefined),
                 };
             });
             setRealEventOrders(data);
