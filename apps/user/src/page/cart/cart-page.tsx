@@ -560,7 +560,7 @@ export default function CartPage() {
                             </div>
                             <div className="flex items-center gap-2">
                                 <Wallet className="w-4 h-4 text-amber-600 shrink-0" />
-                                <span>Seamless payments via Projob Wallet or Paystack</span>
+                                <span>Seamless payments via EazyBuka Wallet or Paystack</span>
                             </div>
                         </div>
                     </div>

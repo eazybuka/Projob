@@ -1,6 +1,6 @@
 # PWA Enhancements — Documentation Index
 
-Welcome to EasyBuka's world-class Progressive Web App specification and implementation guide.
+Welcome to EazyBuka's world-class Progressive Web App specification and implementation guide.
 
 ---
 
@@ -354,7 +354,7 @@ Before greenlight, ensure:
 
 ## 📝 License & Usage
 
-These documents are internal to EasyBuka. Use for:
+These documents are internal to EazyBuka. Use for:
 - ✅ Implementation guidance
 - ✅ Design review
 - ✅ Training new team members

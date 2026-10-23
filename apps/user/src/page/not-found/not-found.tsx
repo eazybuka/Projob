@@ -1,6 +1,6 @@
 import React, { useState } from "react"
 import { useNavigate, useLocation, Link } from "react-router-dom"
-import { RiSparklingFill } from "react-icons/ri"
+import { RiShoppingBag3Fill } from "react-icons/ri"
 import {
     ArrowLeft,
     Home,
@@ -63,11 +63,11 @@ export default function NotFoundPage() {
             <header className="w-full border-b border-slate-200/80 dark:border-slate-800/80 bg-white/80 dark:bg-slate-900/80 backdrop-blur-md px-4 sm:px-8 py-3.5 flex items-center justify-between sticky top-0 z-20">
                 <Link to="/dashboard" className="flex items-center gap-2 group select-none">
                     <div className="w-8 h-8 rounded-xl bg-gradient-to-br from-[#FFDB58] via-amber-400 to-yellow-500 flex items-center justify-center shadow-xs group-hover:scale-105 transition-transform shrink-0">
-                        <RiSparklingFill className="w-4 h-4 text-gray-950" />
+                        <RiShoppingBag3Fill className="w-4 h-4 text-gray-950" />
                     </div>
                     <div className="flex items-center gap-1.5">
                         <span className="font-extrabold text-base tracking-tight text-slate-900 dark:text-white">
-                            Projob
+                            EazyBuka
                         </span>
                         <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 dark:bg-amber-950/80 dark:text-amber-300 border border-amber-200 dark:border-amber-800">
                             Portal
@@ -84,7 +84,7 @@ export default function NotFoundPage() {
                         <span>Go Back</span>
                     </button>
                     <a
-                        href="mailto:support@projob.com"
+                        href="mailto:eazybuka@gmail.com"
                         className="flex items-center gap-1.5 text-xs font-semibold text-amber-600 dark:text-amber-400 hover:text-amber-700 transition-colors"
                     >
                         <LifeBuoy className="w-3.5 h-3.5" />
@@ -112,7 +112,7 @@ export default function NotFoundPage() {
                             404
                         </span>
                         <div className="absolute -top-2 right-4 sm:right-8 w-10 h-10 sm:w-12 sm:h-12 rounded-2xl bg-gradient-to-br from-[#FFDB58] via-amber-400 to-yellow-500 shadow-lg shadow-amber-500/25 flex items-center justify-center transform rotate-12 animate-bounce" style={{ animationDuration: "2.8s" }}>
-                            <RiSparklingFill className="w-5 h-5 sm:w-6 sm:h-6 text-gray-950" />
+                            <RiShoppingBag3Fill className="w-5 h-5 sm:w-6 sm:h-6 text-gray-950" />
                         </div>
                     </div>
 
@@ -206,7 +206,7 @@ export default function NotFoundPage() {
 
             {/* Footer */}
             <footer className="w-full text-center py-4 text-xs text-slate-500 border-t border-slate-200/60 dark:border-slate-800/60 bg-white/50 dark:bg-slate-950/50">
-                Projob Portal &bull; If you believe this is an error, please let our team know at support@projob.com
+                EazyBuka Portal &bull; If you believe this is an error, please let our team know at eazybuka@gmail.com
             </footer>
         </div>
     )

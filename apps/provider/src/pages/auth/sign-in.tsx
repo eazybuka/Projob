@@ -450,7 +450,7 @@ export function SignInPage() {
             // Synchronize accurate GPS location non-blockingly in background
             syncProviderLocation({ userId: pendingUser.uid, force: true }).catch(() => {});
 
-            toast.success("All set! Welcome to Projob Provider Portal 🎉");
+            toast.success("All set! Welcome to EazyBuka Provider Portal 🎉");
             navigate("/dashboard", { replace: true });
         } catch (e: any) {
             console.error("Error finalizing login:", e);
@@ -741,7 +741,7 @@ export function SignInPage() {
                                 <p className="text-xs sm:text-sm text-gray-500">
                                     New service provider?{" "}
                                     <Link to="/sign-up" className="text-amber-800 hover:text-amber-950 font-bold underline">
-                                        Join Projob network
+                                        Join EazyBuka network
                                     </Link>
                                 </p>
                             </div>
@@ -750,7 +750,7 @@ export function SignInPage() {
                 </div>
 
                 <div className="w-full max-w-md mx-auto flex items-center justify-between text-[11px] text-gray-400 border-t border-gray-100 pt-4">
-                    <span>© {new Date().getFullYear()} Projob Provider Network</span>
+                    <span>© {new Date().getFullYear()} EazyBuka Provider Network</span>
                     <span className="flex items-center gap-1 text-gray-500">
                         <Sparkles className="w-3 h-3 text-amber-500" />
                         Direct Bank Settlement

@@ -20,7 +20,7 @@ import { FaUserCircle, FaWallet, FaUniversity, FaCog, FaGift, FaSignOutAlt } fro
 import {
     RiMenuLine,
     RiCloseLine,
-    RiSparklingFill,
+    RiShoppingBag3Fill,
 } from "react-icons/ri";
 import { Button } from "@/components/ui/button.tsx";
 import {
@@ -225,11 +225,11 @@ function DashboardHeader() {
                         className="flex items-center gap-1.5 sm:gap-2 cursor-pointer group select-none shrink-0"
                     >
                         <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-xl bg-gradient-to-br from-[#FFDB58] via-amber-400 to-yellow-500 flex items-center justify-center shadow-xs group-hover:scale-105 transition-transform duration-200 shrink-0">
-                            <RiSparklingFill className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-gray-950" />
+                            <RiShoppingBag3Fill className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-gray-950" />
                         </div>
                         <div className="flex items-center gap-1.5 sm:gap-2">
                             <span className="text-sm sm:text-lg font-black tracking-tight text-gray-900 group-hover:text-amber-600 transition-colors">
-                                Projob
+                                EazyBuka
                             </span>
                             <span className="hidden sm:inline-block text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-amber-100/80 text-amber-900 border border-amber-200">
                                 Portal
@@ -508,7 +508,7 @@ function App() {
             <PwaOverlayManager />
             <Suspense fallback={
                 <div className="flex h-screen justify-center items-center bg-[#FAFAFA]">
-                    <BrandLoader size="lg" message="Loading Projob Portal..." />
+                    <BrandLoader size="lg" message="Loading EazyBuka Portal..." />
                 </div>
             }>
                 <CartProvider>

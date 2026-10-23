@@ -1032,7 +1032,7 @@ export default function ConsultationDetailsPage() {
                                     <span>Wallet Settlement</span>
                                 </div>
                                 <p className="text-[11px] text-amber-900/90 leading-tight">
-                                    Funds will deposit automatically into your Projob Provider Wallet once the client approves completion.
+                                    Funds will deposit automatically into your EazyBuka Provider Wallet once the client approves completion.
                                 </p>
                             </div>
                         </CardContent>
@@ -1068,7 +1068,7 @@ export default function ConsultationDetailsPage() {
                             Enter Doorstep Verification Code
                         </DialogTitle>
                         <DialogDescription className="text-xs text-slate-500">
-                            Ask <strong>{clientName}</strong> for the 4-digit security code shown on their Projob consultation screen.
+                            Ask <strong>{clientName}</strong> for the 4-digit security code shown on their EazyBuka consultation screen.
                         </DialogDescription>
                     </DialogHeader>
 

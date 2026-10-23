@@ -10,7 +10,7 @@
 ## Context
 
 ### Problem Statement
-The EasyBuka consultation booking system lacks clear, enforceable rules for clients who join late. Current behavior:
+The EazyBuka consultation booking system lacks clear, enforceable rules for clients who join late. Current behavior:
 
 - System locks out late joiners with a generic error: "This consultation's booked time has passed"
 - No distinction between "reasonably late" (5 min due to traffic) and "egregiously late" (90 min, missing most of session)

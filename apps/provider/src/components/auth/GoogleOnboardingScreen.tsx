@@ -384,7 +384,7 @@ export const GoogleOnboardingScreen: React.FC<GoogleOnboardingScreenProps> = ({
             <div className="p-3 rounded-xl bg-gray-50 border border-gray-100 flex items-center gap-2.5 text-xs text-gray-500">
                 <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" />
                 <span>
-                    Your Google credentials and phone number are encrypted and linked securely to your Projob provider account.
+                    Your Google credentials and phone number are encrypted and linked securely to your EazyBuka provider account.
                 </span>
             </div>
         </div>

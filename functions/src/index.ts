@@ -249,9 +249,9 @@ async function sendPendingPaymentEmail(
     const paymentUrl = `${appUrl}/services/payment-summary?requestId=${requestId}`;
 
     const mailOptions = {
-      from: "Projob <eazybuka@gmail.com>",
+      from: "EazyBuka <eazybuka@gmail.com>",
       to: userEmail,
-      subject: "🎉 Provider Matched! Complete your payment to confirm your booking - Projob",
+      subject: "🎉 Provider Matched! Complete your payment to confirm your booking - EazyBuka",
       html: `
             <!DOCTYPE html>
             <html>
@@ -284,10 +284,10 @@ async function sendPendingPaymentEmail(
                     </div>
                     <p style="font-size: 14px; color: #475569;">Please complete your payment now to secure and confirm your appointment before your reservation window expires.</p>
                     <a href="${paymentUrl}" class="btn">Complete Payment Now →</a>
-                    <p style="font-size: 12px; color: #94a3b8; text-align: center; margin-top: 16px;">Protected by Projob Escrow. Funds are released only after your service is completed and approved.</p>
+                    <p style="font-size: 12px; color: #94a3b8; text-align: center; margin-top: 16px;">Protected by EazyBuka Escrow. Funds are released only after your service is completed and approved.</p>
                   </div>
                   <div class="footer">
-                    &copy; ${new Date().getFullYear()} Projob Inc. All rights reserved.
+                    &copy; ${new Date().getFullYear()} EazyBuka Inc. All rights reserved.
                   </div>
                 </div>
               </body>
@@ -321,9 +321,9 @@ async function sendPaymentReminderEmail(
     const paymentUrl = `${appUrl}/services/payment-summary?requestId=${requestId}`;
 
     const mailOptions = {
-      from: "Projob <eazybuka@gmail.com>",
+      from: "EazyBuka <eazybuka@gmail.com>",
       to: userEmail,
-      subject: "⏰ Action Required: Complete payment for your Projob booking",
+      subject: "⏰ Action Required: Complete payment for your EazyBuka booking",
       html: `
             <!DOCTYPE html>
             <html>
@@ -345,12 +345,12 @@ async function sendPaymentReminderEmail(
                   </div>
                   <div class="content">
                     <p style="font-size: 16px; font-weight: 600; color: #0f172a;">Hi ${userName},</p>
-                    <p>You have <strong>${remainingText}</strong> remaining to complete payment for your Projob service booking.</p>
+                    <p>You have <strong>${remainingText}</strong> remaining to complete payment for your EazyBuka service booking.</p>
                     <p>If payment is not completed within this time, your reserved service provider will be released and the booking will be automatically cancelled.</p>
                     <a href="${paymentUrl}" class="btn">Pay Now to Confirm Booking →</a>
                   </div>
                   <div class="footer">
-                    &copy; ${new Date().getFullYear()} Projob Inc.
+                    &copy; ${new Date().getFullYear()} EazyBuka Inc.
                   </div>
                 </div>
               </body>
@@ -6723,12 +6723,12 @@ function getVisionClient(): ImageAnnotatorClient {
 
 // =============================================================================
 // EMAIL TEMPLATE SYSTEM
-// Beautiful, world-class Projob-branded HTML emails for all auth flows.
+// Beautiful, world-class EazyBuka-branded HTML emails for all auth flows.
 // Shared design: dark header, amber accent bar, white content card, clean footer.
 // =============================================================================
 
 /**
- * Render the shared Projob-branded HTML email shell (header, accent bar,
+ * Render the shared EazyBuka-branded HTML email shell (header, accent bar,
  * content card, footer) around a caller-supplied body.
  * @param {{preheader: string, headerTitle: string, headerEmoji: string, bodyHtml: string}} params The email's variable content.
  * @return {string} The complete HTML email document.
@@ -6747,7 +6747,7 @@ function buildBaseEmail(params: {
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta http-equiv="X-UA-Compatible" content="IE=edge" />
-  <title>${params.headerTitle} — Projob</title>
+  <title>${params.headerTitle} — EazyBuka</title>
   <style>
     @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap');
     *{box-sizing:border-box;margin:0;padding:0;}
@@ -6799,7 +6799,7 @@ function buildBaseEmail(params: {
                     </div>
                   </td>
                   <td style="vertical-align:middle;padding-left:12px;">
-                    <span style="font-size:20px;font-weight:900;color:#ffffff;letter-spacing:-0.5px;">Projob</span>
+                    <span style="font-size:20px;font-weight:900;color:#ffffff;letter-spacing:-0.5px;">EazyBuka</span>
                     <span style="font-size:10px;color:#FFDB58;font-weight:600;margin-left:8px;text-transform:uppercase;letter-spacing:1.5px;">Trusted Services</span>
                   </td>
                 </tr>
@@ -6826,14 +6826,14 @@ function buildBaseEmail(params: {
       <!-- Footer -->
       <div class="email-footer">
         <p class="footer-text">
-          &copy; ${year} Projob Technologies Ltd. All rights reserved.<br/>
-          <a href="${appUrl}" class="footer-link">Visit Projob</a> &nbsp;&middot;&nbsp;
+          &copy; ${year} EazyBuka Technologies Ltd. All rights reserved.<br/>
+          <a href="${appUrl}" class="footer-link">Visit EazyBuka</a> &nbsp;&middot;&nbsp;
           <a href="${appUrl}/help" class="footer-link">Help Center</a> &nbsp;&middot;&nbsp;
           <a href="${appUrl}/privacy" class="footer-link">Privacy Policy</a>
         </p>
         <p class="footer-text" style="margin-top:10px;font-size:11px;color:#cbd5e1;">
-          You're receiving this email because you have a Projob account.<br/>
-          Projob Technologies Ltd &mdash; Lagos, Nigeria.
+          You're receiving this email because you have a EazyBuka account.<br/>
+          EazyBuka Technologies Ltd &mdash; Lagos, Nigeria.
         </p>
       </div>
 
@@ -6870,7 +6870,7 @@ export const sendWelcomeEmail = onDocumentCreated(
     const clientBody = `
           <p class="greeting">Hi ${firstName}! 👋</p>
           <p class="body-text">
-            Welcome to <strong style="color:#0f172a;">Projob</strong> — Nigeria's most trusted platform for booking verified, skilled service professionals.
+            Welcome to <strong style="color:#0f172a;">EazyBuka</strong> — Nigeria's most trusted platform for booking verified, skilled service professionals.
             Your account is live and ready to go.
           </p>
           <p class="body-text">Here's everything waiting for you:</p>
@@ -6915,7 +6915,7 @@ export const sendWelcomeEmail = onDocumentCreated(
     const providerBody = `
           <p class="greeting">Hi ${firstName}! 👋</p>
           <p class="body-text">
-            Welcome to <strong style="color:#0f172a;">Projob for Professionals</strong> — the platform built to help independent service experts build a
+            Welcome to <strong style="color:#0f172a;">EazyBuka for Professionals</strong> — the platform built to help independent service experts build a
             sustainable, verified business with guaranteed payouts and zero payment chasing.
           </p>
           <p class="body-text">Follow these steps to start receiving bookings:</p>
@@ -6938,7 +6938,7 @@ export const sendWelcomeEmail = onDocumentCreated(
               <div class="feature-icon" style="font-weight:800;font-size:13px;">03</div>
               <div class="feature-text">
                 <span class="feature-label">Get Verified</span>
-                Submit your credentials for Projob verification. A verified badge earns you priority placement and significantly higher booking rates.
+                Submit your credentials for EazyBuka verification. A verified badge earns you priority placement and significantly higher booking rates.
               </div>
             </div>
             <div class="feature-item">
@@ -6953,26 +6953,26 @@ export const sendWelcomeEmail = onDocumentCreated(
             <a href="${appUrl}/dashboard" class="cta-btn">Set Up Your Profile &rarr;</a>
           </div>
           <div class="security-note">
-            &#128176; <strong>Zero setup fee &mdash; guaranteed payouts.</strong> Escrow funds unlock automatically upon job confirmation, transferred directly into your Projob wallet.
+            &#128176; <strong>Zero setup fee &mdash; guaranteed payouts.</strong> Escrow funds unlock automatically upon job confirmation, transferred directly into your EazyBuka wallet.
           </div>
         `;
 
     const html = buildBaseEmail({
       preheader: isProvider ?
-        `Welcome to Projob, ${firstName}! Set up your profile and start accepting bookings today.` :
-        `Welcome to Projob, ${firstName}! Browse expert professionals and book your first service.`,
-      headerTitle: isProvider ? `Welcome Aboard, ${firstName}!` : `Welcome to Projob, ${firstName}!`,
+        `Welcome to EazyBuka, ${firstName}! Set up your profile and start accepting bookings today.` :
+        `Welcome to EazyBuka, ${firstName}! Browse expert professionals and book your first service.`,
+      headerTitle: isProvider ? `Welcome Aboard, ${firstName}!` : `Welcome to EazyBuka, ${firstName}!`,
       headerEmoji: isProvider ? "🚀" : "🎉",
       bodyHtml: isProvider ? providerBody : clientBody,
     });
 
     try {
       await sendMailWithRetry({
-        from: "Projob <eazybuka@gmail.com>",
+        from: "EazyBuka <eazybuka@gmail.com>",
         to: email,
         subject: isProvider ?
-          "Welcome to Projob! Your provider account is ready 🚀" :
-          "Welcome to Projob! Let's get you started 🎉",
+          "Welcome to EazyBuka! Your provider account is ready 🚀" :
+          "Welcome to EazyBuka! Let's get you started 🎉",
         html,
       });
       logger.log(`✅ Welcome email (${role}) sent to ${email}`);
@@ -7021,7 +7021,7 @@ export const sendPhoneVerifiedEmail = onCall<SendPhoneVerifiedEmailData>(
     const bodyHtml = `
           <p class="greeting">Hi ${firstName},</p>
           <p class="body-text">
-            Your phone number has been <strong style="color:#166534;">successfully verified</strong> on Projob.
+            Your phone number has been <strong style="color:#166534;">successfully verified</strong> on EazyBuka.
             Your account is now fully active and secured.
           </p>
           <div class="info-card">
@@ -7048,12 +7048,12 @@ export const sendPhoneVerifiedEmail = onCall<SendPhoneVerifiedEmailData>(
             <a href="${appUrl}/help" style="color:#92400e;font-weight:700;">contact our support team</a> immediately to secure your account.
           </div>
           <p class="body-text" style="margin-top:20px;font-size:13px;color:#94a3b8;">
-            Projob will <strong>never</strong> ask for your OTP, password, or payment details over email or phone.
+            EazyBuka will <strong>never</strong> ask for your OTP, password, or payment details over email or phone.
           </p>
         `;
 
     const html = buildBaseEmail({
-      preheader: `Your Projob phone number ${phoneNumber} has been verified successfully.`,
+      preheader: `Your EazyBuka phone number ${phoneNumber} has been verified successfully.`,
       headerTitle: "Phone Number Verified",
       headerEmoji: "✅",
       bodyHtml,
@@ -7061,9 +7061,9 @@ export const sendPhoneVerifiedEmail = onCall<SendPhoneVerifiedEmailData>(
 
     try {
       await sendMailWithRetry({
-        from: "Projob Security <eazybuka@gmail.com>",
+        from: "EazyBuka Security <eazybuka@gmail.com>",
         to: email,
-        subject: "Your phone number has been verified ✅ — Projob",
+        subject: "Your phone number has been verified ✅ — EazyBuka",
         html,
       });
       logger.log(`✅ Phone verified email sent to ${email}`);
@@ -7105,15 +7105,15 @@ export const sendProviderVerifiedEmail = onDocumentUpdated(
           <p class="greeting">Congratulations, ${firstName}! &#127881;</p>
           <p class="body-text">
             We've reviewed your credentials and are thrilled to confirm that your
-            <strong style="color:#0f172a;">Projob Provider account is now fully verified</strong>.
-            Your profile now displays the trusted Projob Verified badge.
+            <strong style="color:#0f172a;">EazyBuka Provider account is now fully verified</strong>.
+            Your profile now displays the trusted EazyBuka Verified badge.
           </p>
           <div class="feature-list">
             <div class="feature-item">
               <div class="feature-icon">&#9989;</div>
               <div class="feature-text">
                 <span class="feature-label">Verified Badge Active</span>
-                Your profile now carries the Projob Verified mark — instantly boosting client confidence and your booking conversion rate.
+                Your profile now carries the EazyBuka Verified mark — instantly boosting client confidence and your booking conversion rate.
               </div>
             </div>
             <div class="feature-item">
@@ -7134,7 +7134,7 @@ export const sendProviderVerifiedEmail = onDocumentUpdated(
               <div class="feature-icon">&#11088;</div>
               <div class="feature-text">
                 <span class="feature-label">Collect Verified Reviews</span>
-                Only verified providers can receive official Projob client reviews — the most trusted social proof on the platform.
+                Only verified providers can receive official EazyBuka client reviews — the most trusted social proof on the platform.
               </div>
             </div>
           </div>
@@ -7147,7 +7147,7 @@ export const sendProviderVerifiedEmail = onDocumentUpdated(
         `;
 
     const html = buildBaseEmail({
-      preheader: `Great news ${firstName} — your Projob provider account has been verified! Start accepting bookings now.`,
+      preheader: `Great news ${firstName} — your EazyBuka provider account has been verified! Start accepting bookings now.`,
       headerTitle: "Your Account is Verified!",
       headerEmoji: "🏅",
       bodyHtml,
@@ -7155,9 +7155,9 @@ export const sendProviderVerifiedEmail = onDocumentUpdated(
 
     try {
       await sendMailWithRetry({
-        from: "Projob Team <eazybuka@gmail.com>",
+        from: "EazyBuka Team <eazybuka@gmail.com>",
         to: email,
-        subject: `You're now a Verified Projob Provider 🏅 — ${firstName}, start accepting bookings!`,
+        subject: `You're now a Verified EazyBuka Provider 🏅 — ${firstName}, start accepting bookings!`,
         html,
       });
       logger.log(`✅ Provider verified email sent to ${email}`);
@@ -7209,7 +7209,7 @@ export const sendPasswordResetLink = onCall<SendPasswordResetLinkData>(
     const bodyHtml = `
           <p class="greeting">Hi there,</p>
           <p class="body-text">
-            We received a request to reset the password for the Projob account associated with
+            We received a request to reset the password for the EazyBuka account associated with
             <strong style="color:#0f172a;">${email}</strong>.
           </p>
           <p class="body-text">
@@ -7230,7 +7230,7 @@ export const sendPasswordResetLink = onCall<SendPasswordResetLinkData>(
             <p style="font-size:12px;font-weight:700;color:#94a3b8;text-transform:uppercase;letter-spacing:1px;margin-bottom:14px;">What happens next</p>
             <div style="display:flex;align-items:flex-start;gap:14px;padding:10px 0;border-bottom:1px solid #f1f5f9;">
               <div style="width:28px;height:28px;border-radius:50%;background:linear-gradient(135deg,#FFDB58,#F59E0B);font-size:12px;font-weight:800;color:#0f172a;text-align:center;line-height:28px;flex-shrink:0;">1</div>
-              <div style="font-size:14px;color:#334155;line-height:1.6;padding-top:4px;">Click the button above to open a secure Projob page where you can enter your new password.</div>
+              <div style="font-size:14px;color:#334155;line-height:1.6;padding-top:4px;">Click the button above to open a secure EazyBuka page where you can enter your new password.</div>
             </div>
             <div style="display:flex;align-items:flex-start;gap:14px;padding:10px 0;border-bottom:1px solid #f1f5f9;">
               <div style="width:28px;height:28px;border-radius:50%;background:linear-gradient(135deg,#FFDB58,#F59E0B);font-size:12px;font-weight:800;color:#0f172a;text-align:center;line-height:28px;flex-shrink:0;">2</div>
@@ -7246,12 +7246,12 @@ export const sendPasswordResetLink = onCall<SendPasswordResetLinkData>(
             &#x26A0;&#xFE0F; <strong>Didn't request this?</strong> You can safely ignore this email. Your password won't change and this link expires automatically in 1 hour.
           </div>
           <div class="security-note" style="background:#f0fdf4;border:1px solid #bbf7d0;border-radius:10px;padding:14px 18px;margin-top:12px;font-size:13px;color:#166534;line-height:1.6;">
-            &#128737; <strong>Security reminder:</strong> Projob will <em>never</em> ask for your password, OTP, or payment details over email or phone. If you receive such a request, please report it immediately.
+            &#128737; <strong>Security reminder:</strong> EazyBuka will <em>never</em> ask for your password, OTP, or payment details over email or phone. If you receive such a request, please report it immediately.
           </div>
         `;
 
     const html = buildBaseEmail({
-      preheader: "Reset your Projob password — your secure link is inside. Expires in 1 hour.",
+      preheader: "Reset your EazyBuka password — your secure link is inside. Expires in 1 hour.",
       headerTitle: "Password Reset Request",
       headerEmoji: "🔐",
       bodyHtml,
@@ -7259,9 +7259,9 @@ export const sendPasswordResetLink = onCall<SendPasswordResetLinkData>(
 
     try {
       await sendMailWithRetry({
-        from: "Projob Security <eazybuka@gmail.com>",
+        from: "EazyBuka Security <eazybuka@gmail.com>",
         to: email,
-        subject: "Reset your Projob password 🔐",
+        subject: "Reset your EazyBuka password 🔐",
         html,
       });
       logger.log(`✅ Password reset email sent to ${email}`);
@@ -8085,9 +8085,9 @@ export const emailAdminAlert = onDocumentCreated(
         .map(([k, v]) => `<tr><td style="padding:2px 12px 2px 0;color:#666">${k}</td><td>${String(typeof v === "object" ? JSON.stringify(v) : v)}</td></tr>`)
         .join("");
       await sendMailWithRetry({
-        from: "Projob Alerts <eazybuka@gmail.com>",
+        from: "EazyBuka Alerts <eazybuka@gmail.com>",
         to: to.join(","),
-        subject: `[Projob alert] ${alert.subject}`,
+        subject: `[EazyBuka alert] ${alert.subject}`,
         html: `<p>${alert.message}</p>${details ? `<table style="font-size:13px">${details}</table>` : ""}` +
           `<p style="color:#666;font-size:12px">Repeats within the hour are counted on admin_alerts/${snap.id}, not emailed again.</p>`,
       });

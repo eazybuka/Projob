@@ -47,7 +47,7 @@ const Login = () => {
                     </h2>
                 </div>
                 <p className="text-xs text-gray-500">
-                    Enter your administrative email and password to access the ProJob dashboard.
+                    Enter your administrative email and password to access the EazyBuka dashboard.
                 </p>
             </div>
 
@@ -72,7 +72,7 @@ const Login = () => {
                             autoComplete="email"
                             value={email}
                             onChange={(e) => setEmail(e.target.value)}
-                            placeholder="admin@projob.ng"
+                            placeholder="eazybuka@gmail.com"
                             className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-xs text-gray-900 placeholder:text-gray-400 focus:outline-hidden focus:ring-2 focus:ring-amber-400/30 focus:border-amber-400 transition-all font-medium"
                         />
                     </div>

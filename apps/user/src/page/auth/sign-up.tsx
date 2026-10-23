@@ -595,7 +595,7 @@ export function SignUpPage() {
                 cameraEnabled: cameraGranted,
             });
 
-            toast.success("Setup complete! Welcome to Projob 🎉");
+            toast.success("Setup complete! Welcome to EazyBuka 🎉");
             setTimeout(() => {
                 navigate("/dashboard", { replace: true });
             }, 600);
@@ -789,7 +789,7 @@ export function SignUpPage() {
                                     Create your account
                                 </h1>
                                 <p className="text-sm text-gray-500">
-                                    Join Projob to book verified local pros and track services live.
+                                    Join EazyBuka to book verified local pros and track services live.
                                 </p>
                             </div>
 
@@ -1090,7 +1090,7 @@ export function SignUpPage() {
 
                 {/* Footer */}
                 <div className="w-full max-w-md mx-auto flex items-center justify-between text-[11px] text-gray-400 border-t border-gray-100 pt-4">
-                    <span>© {new Date().getFullYear()} Projob Technologies</span>
+                    <span>© {new Date().getFullYear()} EazyBuka Technologies</span>
                     <span className="flex items-center gap-1 text-gray-500">
                         <Sparkles className="w-3 h-3 text-amber-500" />
                         Guaranteed Security

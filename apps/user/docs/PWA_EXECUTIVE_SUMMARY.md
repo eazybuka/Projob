@@ -1,6 +1,6 @@
 # PWA Enhancements — Executive Summary
 
-**Prepared for**: EasyBuka Product & Engineering Leadership  
+**Prepared for**: EazyBuka Product & Engineering Leadership  
 **Date**: 2024  
 **Author**: Architecture & Design Team  
 **Status**: Ready for Review & Approval
@@ -9,7 +9,7 @@
 
 ## The Opportunity
 
-EasyBuka's user app is built on a modern stack (Vite + React 19, Firebase) with basic PWA support. The current setup has precaching and background push, but lacks:
+EazyBuka's user app is built on a modern stack (Vite + React 19, Firebase) with basic PWA support. The current setup has precaching and background push, but lacks:
 
 - **Sophisticated install prompts** (e.g., Twitter, Gmail, Messenger)
 - **Permission-aware notification UX** (before native browser prompt)
@@ -17,7 +17,7 @@ EasyBuka's user app is built on a modern stack (Vite + React 19, Firebase) with 
 - **Transparent update flow** (users control when to upgrade)
 - **Production monitoring** (metrics, error tracking)
 
-**Market context**: Leading services apps (Uber, Airbnb, DoorDash) drive 20–40% higher DAU when PWA-installed vs. web-only. EasyBuka can achieve similar uplift by delivering a first-class app experience without native app store friction.
+**Market context**: Leading services apps (Uber, Airbnb, DoorDash) drive 20–40% higher DAU when PWA-installed vs. web-only. EazyBuka can achieve similar uplift by delivering a first-class app experience without native app store friction.
 
 ---
 
@@ -272,7 +272,7 @@ docs/
 | **Uber** | 30–40% | Full app-like experience, deep linking |
 | **Airbnb** | 12–18% | Install, search cache, booking offline |
 
-**EasyBuka target**: 5–10% in Month 1 (conservative); 15–25% by Month 6 (aggressive).
+**EazyBuka target**: 5–10% in Month 1 (conservative); 15–25% by Month 6 (aggressive).
 
 ---
 

@@ -1,11 +1,11 @@
-# Build Plan — Projob (User App)
+# Build Plan — EazyBuka (User App)
 
 ## Core Principle
 
 Full page UI is built first (with mock/static data) and verified visually, **then** logic is
 wired to it step by step. Every feature must be visible and testable before the next.
 
-> **Status of this project.** Unlike a greenfield build, most of Projob's UI **and** logic is
+> **Status of this project.** Unlike a greenfield build, most of EazyBuka's UI **and** logic is
 > already built for the two live features (**Services**, **Field Experts**) and the shared
 > **Payments/Orders** backend. So this plan is a **completion plan**: it records what exists,
 > what's partial, and the exact remaining work to make each feature production-ready. New

@@ -2,7 +2,7 @@
 
 ## Overview
 
-EasyBuka now supports offline-first functionality for Cloud Functions callables. When users go offline and attempt to call a Cloud Function (e.g., booking a service, sending a message), the call is automatically queued to IndexedDB and synced when the user reconnects.
+EazyBuka now supports offline-first functionality for Cloud Functions callables. When users go offline and attempt to call a Cloud Function (e.g., booking a service, sending a message), the call is automatically queued to IndexedDB and synced when the user reconnects.
 
 This guide covers:
 - How offline sync works

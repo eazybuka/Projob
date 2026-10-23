@@ -1,4 +1,4 @@
-# PWA Implementation Guide — EasyBuka (Projob)
+# PWA Implementation Guide — EazyBuka
 
 **Quick Reference**: Detailed step-by-step instructions for executing the PWA Enhancements spec.
 
@@ -404,7 +404,7 @@ export default function InstallPromptSheet() {
         <div className="flex items-start gap-4">
           <Download className="w-6 h-6 text-amber-400 flex-shrink-0 mt-1" />
           <div className="flex-1">
-            <h2 className="text-lg font-bold text-gray-900">Install Projob?</h2>
+            <h2 className="text-lg font-bold text-gray-900">Install EazyBuka?</h2>
             <p className="text-sm text-gray-600 mt-2">
               Browse faster, get notifications offline, and book from anywhere.
             </p>
@@ -478,7 +478,7 @@ export default function UpdatePrompt() {
       <div className="flex items-start gap-3">
         <AlertCircle className="w-5 h-5 text-amber-400 flex-shrink-0 mt-1" />
         <div className="flex-1">
-          <h3 className="font-semibold text-gray-900">Projob Updated</h3>
+          <h3 className="font-semibold text-gray-900">EazyBuka Updated</h3>
           <p className="text-sm text-gray-600 mt-1">
             New features & improvements are ready. Reload to get them.
           </p>
@@ -865,7 +865,7 @@ Update the `onBackgroundMessage` handler:
 onBackgroundMessage(messaging, (payload) => {
   console.log("[sw] Received background message:", payload);
 
-  const notificationTitle = payload.notification?.title || "Projob";
+  const notificationTitle = payload.notification?.title || "EazyBuka";
   const notificationOptions: NotificationOptions = {
     body: payload.notification?.body || "",
     icon: "/icons/pwa-192x192.png",
@@ -1239,8 +1239,8 @@ Update the manifest section in the VitePWA plugin:
 
 ```typescript
 manifest: {
-  name: 'Projob – Book Services & Experts Near You',
-  short_name: 'Projob',
+  name: 'EazyBuka – Book Services & Experts Near You',
+  short_name: 'EazyBuka',
   description: 'Book verified field experts, services, courses and events. Find, chat, and pay securely.',
   theme_color: '#FFDB58',
   background_color: '#ffffff',
@@ -1330,7 +1330,7 @@ export default function OfflinePage() {
           You're Offline
         </h1>
         <p className="text-gray-600 mb-6">
-          Check your internet connection to continue using Projob.
+          Check your internet connection to continue using EazyBuka.
         </p>
         <button
           onClick={() => window.location.reload()}
@@ -1408,7 +1408,7 @@ test.describe('PWA Features', () => {
     });
 
     await page.waitForTimeout(500);
-    const prompt = page.locator('text=Install Projob');
+    const prompt = page.locator('text=Install EazyBuka');
     await expect(prompt).toBeVisible();
   });
 
@@ -1438,7 +1438,7 @@ test.describe('PWA Features', () => {
     });
 
     await page.waitForTimeout(500);
-    const prompt = page.locator('text=Projob Updated');
+    const prompt = page.locator('text=EazyBuka Updated');
     await expect(prompt).toBeVisible();
   });
 });

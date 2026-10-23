@@ -2,7 +2,7 @@
 
 **As of:** 2026-09-28  
 **Status:** Design proposal  
-**Scope:** EasyBuka (Projob) field-expert consultation booking system
+**Scope:** EazyBuka field-expert consultation booking system
 
 ---
 
@@ -711,7 +711,7 @@ If you think you'll be late, contact [Expert] in the chat.
 
 Confirm you received this by [Time]. See you soon!
 
-— EasyBuka
+— EazyBuka
 ```
 
 ### 2. Call Join Page (Consultation-Call.tsx)

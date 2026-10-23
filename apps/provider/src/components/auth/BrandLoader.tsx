@@ -1,5 +1,5 @@
 import React from "react";
-import { RiSparklingFill } from "react-icons/ri";
+import { RiShoppingBag3Fill } from "react-icons/ri";
 
 interface BrandLoaderProps {
     message?: string;
@@ -63,7 +63,7 @@ export const BrandLoader: React.FC<BrandLoaderProps> = ({
                     style={{ animationDuration: "2s" }}
                 >
                     <div className="absolute inset-0 rounded-2xl bg-white/20 opacity-0 hover:opacity-100 transition-opacity" />
-                    <RiSparklingFill className={`${cfg.icon} text-gray-950 animate-pulse`} />
+                    <RiShoppingBag3Fill className={`${cfg.icon} text-gray-950 animate-pulse`} />
                 </div>
             </div>
 

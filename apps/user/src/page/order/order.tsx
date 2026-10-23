@@ -356,7 +356,7 @@ function OrderPage() {
                                     No Marketplace Purchases Yet
                                 </h3>
                                 <p className="text-xs text-gray-500 max-w-sm mx-auto">
-                                    Shop genuine hardware, spare parts, and tools with guaranteed Projob Escrow protection.
+                                    Shop genuine hardware, spare parts, and tools with guaranteed EazyBuka Escrow protection.
                                 </p>
                                 <Button
                                     onClick={() => navigate("/marketplace")}

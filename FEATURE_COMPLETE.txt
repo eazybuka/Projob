@@ -2,7 +2,7 @@
 ║         MESSAGING ACCESS CONTROL — FEATURE COMPLETE ✅                    ║
 ╚════════════════════════════════════════════════════════════════════════════╝
 
-PROJECT:      EasyBuka (Projob) — Marketplace App
+PROJECT:      EazyBuka — Marketplace App
 FEATURE:      Messaging Access Control for Resolved Services
 DATE:         2026-10-01
 STATUS:       ✅ PRODUCTION READY

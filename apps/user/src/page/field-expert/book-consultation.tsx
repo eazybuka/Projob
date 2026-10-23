@@ -272,7 +272,7 @@ export default function BookConsultationPage() {
             });
 
             if (result.data?.success) {
-                toast.success("Consultation booked and confirmed with Projob Wallet!");
+                toast.success("Consultation booked and confirmed with EazyBuka Wallet!");
                 const returnedOrderId = result.data.orderId || result.data.trackOrderId;
                 navigate(returnedOrderId ? `/order/consultation/${returnedOrderId}` : "/order");
             } else {
@@ -683,7 +683,7 @@ export default function BookConsultationPage() {
                             </p>
 
                             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                                {/* Projob Wallet Option */}
+                                {/* EazyBuka Wallet Option */}
                                 <div
                                     onClick={() => setPaymentMethod("wallet")}
                                     className={`p-4 rounded-xl border-2 cursor-pointer transition-all ${
@@ -697,7 +697,7 @@ export default function BookConsultationPage() {
                                             <div className="w-8 h-8 rounded-lg bg-amber-100 text-amber-700 flex items-center justify-center">
                                                 <Wallet className="w-4 h-4" />
                                             </div>
-                                            <span className="font-extrabold text-sm text-slate-900">Projob Wallet</span>
+                                            <span className="font-extrabold text-sm text-slate-900">EazyBuka Wallet</span>
                                         </div>
                                         <div className={`w-5 h-5 rounded-full border flex items-center justify-center ${
                                             paymentMethod === "wallet" ? "border-amber-500 bg-amber-500 text-white" : "border-slate-300"
@@ -866,7 +866,7 @@ export default function BookConsultationPage() {
                                 </Button>
 
                                 <p className="text-[11px] text-slate-400 text-center leading-tight">
-                                    By completing payment, you accept Projob's Consultation Policies and Escrow Terms.
+                                    By completing payment, you accept EazyBuka's Consultation Policies and Escrow Terms.
                                 </p>
                             </CardContent>
                         </Card>

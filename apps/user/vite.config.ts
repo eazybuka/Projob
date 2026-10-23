@@ -25,9 +25,9 @@ export default defineConfig({
             ],
             manifest: {
                 id: '/',
-                name: 'Projob',
-                short_name: 'Projob',
-                description: 'Projob - book nearby services, field experts, courses and events.',
+                name: 'EazyBuka',
+                short_name: 'EazyBuka',
+                description: 'EazyBuka - book nearby services, field experts, courses and events.',
                 theme_color: '#FFDB58',
                 background_color: '#ffffff',
                 display: 'standalone',

@@ -1,4 +1,4 @@
-# EasyBuka (Projob) — Scope
+# EazyBuka — Scope
 
 **Workflow:** Medium (Design → Build → Verify → Test)
 

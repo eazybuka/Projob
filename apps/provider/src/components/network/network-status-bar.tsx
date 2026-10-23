@@ -3,7 +3,7 @@ import { useNetworkStatus } from "@/hooks/use-network-status"
 import { Wifi, WifiOff, RefreshCw } from "lucide-react"
 
 /**
- * World-Class Uber/Bolt style Network Status Floating Pill for Projob Provider
+ * World-Class Uber/Bolt style Network Status Floating Pill for EazyBuka Provider
  * Displays seamless offline warnings with live reconnect testing,
  * and a celebratory "Back Online" indicator that dismisses automatically.
  */

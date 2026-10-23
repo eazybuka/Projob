@@ -210,7 +210,7 @@ export function WalletPage() {
             {/* Header */}
             <Header leftSide={<h1 className="text-2xl font-bold text-gray-900">My Wallet</h1>} />
             <p className="text-sm text-gray-500 -mt-3 mb-6">
-                Manage your funds, view live balance, and enjoy instant checkout across all Projob services.
+                Manage your funds, view live balance, and enjoy instant checkout across all EazyBuka services.
             </p>
 
             {/* Top Cards Grid */}
@@ -469,7 +469,7 @@ export function WalletPage() {
                     <DialogHeader>
                         <DialogTitle className="text-lg font-bold flex items-center gap-2">
                             <Wallet className="w-5 h-5 text-amber-500" />
-                            Top Up Projob Wallet
+                            Top Up EazyBuka Wallet
                         </DialogTitle>
                         <DialogDescription className="text-xs">
                             Add funds to your wallet instantly using Paystack (Card, Bank Transfer, USSD).
@@ -592,7 +592,7 @@ export function WalletPage() {
                                     {Number(selectedTx.amount || 0).toLocaleString("en-NG")}
                                 </h2>
                                 <p className="text-xs text-gray-600 font-medium mt-1">
-                                    {selectedTx.title || "Projob Wallet Activity"}
+                                    {selectedTx.title || "EazyBuka Wallet Activity"}
                                 </p>
                             </div>
 

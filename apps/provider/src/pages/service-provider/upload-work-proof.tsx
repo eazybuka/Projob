@@ -1291,7 +1291,7 @@ export default function UploadWorkProofPage() {
                             <span>Privacy & Compliance Guarantee</span>
                         </div>
                         <p className="text-[11px] text-gray-500 leading-relaxed">
-                            EasyBuka stores all documents with 256-bit bank encryption. Credentials are only used to verify your provider identity in full accordance with NDPR guidelines.
+                            EazyBuka stores all documents with 256-bit bank encryption. Credentials are only used to verify your provider identity in full accordance with NDPR guidelines.
                         </p>
                     </div>
                 </div>

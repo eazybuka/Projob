@@ -499,7 +499,7 @@ export function SignInPage() {
             // Synchronize accurate GPS location non-blockingly in background
             syncClientLocation({ userId: pendingUser.uid, force: true }).catch(() => {});
 
-            toast.success("All set! Welcome to Projob 🎉");
+            toast.success("All set! Welcome to EazyBuka 🎉");
             navigate(from, { replace: true });
         } catch (e: any) {
             console.error("Error finalizing login:", e);
@@ -811,7 +811,7 @@ export function SignInPage() {
 
                 {/* Bottom Trust & Footer */}
                 <div className="w-full max-w-md mx-auto flex items-center justify-between text-[11px] text-gray-400 border-t border-gray-100 pt-4">
-                    <span>© {new Date().getFullYear()} Projob Technologies</span>
+                    <span>© {new Date().getFullYear()} EazyBuka Technologies</span>
                     <span className="flex items-center gap-1 text-gray-500">
                         <Sparkles className="w-3 h-3 text-amber-500" />
                         Guaranteed Satisfaction

@@ -1,6 +1,6 @@
-# EasyBuka (Projob) — User App
+# EazyBuka — User App
 
-You are a principal-level engineer building Projob, aServices marketplace, user-facing web app. Users request on-demand **services** (matched to a
+You are a principal-level engineer building EazyBuka, aServices marketplace, user-facing web app. Users request on-demand **services** (matched to a
 nearby verified provider) and book paid **consultations** with **field experts**. Providers and
 experts live in separate apps; this repo only creates requests and listens for outcomes.
 

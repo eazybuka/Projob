@@ -34,7 +34,7 @@ const DELIVERY_PIN_MAX_ATTEMPTS = 5;
 const FALLBACK_MARKETPLACE_COUPONS: Record<string, {discountType: "percentage" | "fixed"; discountValue: number; minOrderAmount: number}> = {
   WELCOME10: {discountType: "percentage", discountValue: 10, minOrderAmount: 3000},
   SAVE1000: {discountType: "fixed", discountValue: 1000, minOrderAmount: 10000},
-  PROJOB5: {discountType: "percentage", discountValue: 5, minOrderAmount: 2000},
+  EAZYBUKA5: {discountType: "percentage", discountValue: 5, minOrderAmount: 2000},
 };
 
 /**
@@ -569,7 +569,7 @@ export const adminSettleProductOrder = onCall(
             .credit(userWalletAccount(order.buyerId), toKobo(amount))
             .entries,
           actor: {type: "admin", id: request.auth!.uid},
-          reason: String(notes || "") || "Refunded by EasyBuka support",
+          reason: String(notes || "") || "Refunded by EazyBuka support",
           refs: {orderId: orderRef.id},
           wallets: [{
             uid: order.buyerId,
@@ -577,7 +577,7 @@ export const adminSettleProductOrder = onCall(
             record: {
               type: "marketplace_refund",
               title: `Refund: Marketplace Order #${order.orderNumber || orderRef.id.slice(-6).toUpperCase()}`,
-              description: String(notes || "Refunded by EasyBuka support"),
+              description: String(notes || "Refunded by EazyBuka support"),
               orderId: orderRef.id,
               reason: `admin:${request.auth!.uid}`,
             },

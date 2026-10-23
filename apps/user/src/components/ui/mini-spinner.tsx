@@ -1,5 +1,5 @@
 import React from "react";
-import { RiSparklingFill } from "react-icons/ri";
+import { RiShoppingBag3Fill } from "react-icons/ri";
 
 interface MiniSpinnerProps {
     /** Visual size of the spinner */
@@ -45,7 +45,7 @@ export const MiniSpinner: React.FC<MiniSpinnerProps> = ({
             />
             {/* Brand sparkle center */}
             <span className={`relative z-10 flex items-center justify-center ${cfg.inner} rounded-md bg-gradient-to-br from-amber-400 to-yellow-500 shadow-sm shadow-amber-500/30`}>
-                <RiSparklingFill className={`${cfg.icon} text-gray-900`} />
+                <RiShoppingBag3Fill className={`${cfg.icon} text-gray-900`} />
             </span>
         </span>
     );

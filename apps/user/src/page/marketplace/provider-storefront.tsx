@@ -188,7 +188,7 @@ export default function ProviderStorefrontPage() {
     const handleShare = () => {
         if (navigator.share) {
             navigator.share({
-                title: `${storeName} on EasyBuka Marketplace`,
+                title: `${storeName} on EazyBuka Marketplace`,
                 url: window.location.href,
             });
         } else {

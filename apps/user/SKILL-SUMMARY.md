@@ -1,7 +1,7 @@
-# Skill Summary — Projob (`.claude/skills`)
+# Skill Summary — EazyBuka (`.claude/skills`)
 
 A plain-language guide to the nine skills installed in this project, what each one does,
-and how we use them while building **Projob**.
+and how we use them while building **EazyBuka**.
 
 > The skills live under `.claude/skills/` as symlinks into `.agents/skills/`. They are **one
 > connected workflow system**, not nine standalone tools. Each skill owns one job and hands off
@@ -82,7 +82,7 @@ to match what the repo now shows. Surgical edits only; it will not rewrite your 
 
 ---
 
-## How this maps to Projob right now
+## How this maps to EazyBuka right now
 
 Two important realities:
 
@@ -96,7 +96,7 @@ Two important realities:
    decision (ask questions → recommend ZEGOCLOUD + Firestore → write it into the docs) is literally
    the `/architect` job. `context/build-plan.md` is a hand-made `/scope`.
 
-### Which skill for which Projob task
+### Which skill for which EazyBuka task
 
 | Your situation | Skill to use |
 | --- | --- |

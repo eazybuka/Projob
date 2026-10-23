@@ -47,7 +47,7 @@ export function UpdatePrompt({
                 </span>
               </div>
               <p className="text-xs text-muted-foreground mt-0.5">
-                Projob has downloaded the latest release
+                EazyBuka has downloaded the latest release
               </p>
             </div>
           </div>

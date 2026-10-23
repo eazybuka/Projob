@@ -199,7 +199,7 @@ export default function ProviderProductsPage() {
                         <span>Marketplace Products & Inventory</span>
                     </h1>
                     <p className="text-xs sm:text-sm text-gray-500 mt-1">
-                        Showcase and sell your tools, parts, and equipment directly to EasyBuka clients.
+                        Showcase and sell your tools, parts, and equipment directly to EazyBuka clients.
                     </p>
                 </div>
 

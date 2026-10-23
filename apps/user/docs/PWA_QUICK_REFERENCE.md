@@ -194,7 +194,7 @@ store: 'queued-actions'
 ```typescript
 onBackgroundMessage(messaging, (payload) => {
   self.registration.showNotification(
-    payload.notification?.title || 'Projob',
+    payload.notification?.title || 'EazyBuka',
     {
       body: payload.notification?.body || '',
       icon: '/icons/pwa-192x192.png',
@@ -259,8 +259,8 @@ VitePWA({
   registerType: 'autoUpdate',
   injectRegister: null,
   manifest: {
-    name: 'Projob',
-    short_name: 'Projob',
+    name: 'EazyBuka',
+    short_name: 'EazyBuka',
     description: 'Book services & experts near you.',
     theme_color: '#FFDB58',
     background_color: '#ffffff',

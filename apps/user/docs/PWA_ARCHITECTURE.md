@@ -342,12 +342,12 @@ App
 │  └─ Shows "You're offline" sticky bar
 │
 ├─ <InstallPromptSheet />
-│  └─ Bottom sheet: "Install Projob?"
+│  └─ Bottom sheet: "Install EazyBuka?"
 │     ├─ [Install] button
 │     └─ [Not now] button (triggers 30-day dismissal)
 │
 ├─ <UpdatePrompt />
-│  └─ Top-right notification: "Projob Updated"
+│  └─ Top-right notification: "EazyBuka Updated"
 │     ├─ [Update] button
 │     └─ [Later] button
 │

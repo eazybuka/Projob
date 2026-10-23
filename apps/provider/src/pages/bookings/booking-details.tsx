@@ -924,8 +924,8 @@ function OrderDetailsPage() {
                                 </h4>
                                 <p className="text-xs text-emerald-800 mt-0.5">
                                     {order.disputeResolution
-                                        ? `An admin reviewed the dispute in your favor. Your escrow payout of ${formatCurrency(order.payoutAmount || order.pricing?.providerTotalPayout || 0)} has been released to your Projob wallet.`
-                                        : `Client approved the service! Your escrow payout of ${formatCurrency(order.payoutAmount || order.pricing?.providerTotalPayout || 0)} has been released to your Projob wallet.`}
+                                        ? `An admin reviewed the dispute in your favor. Your escrow payout of ${formatCurrency(order.payoutAmount || order.pricing?.providerTotalPayout || 0)} has been released to your EazyBuka wallet.`
+                                        : `Client approved the service! Your escrow payout of ${formatCurrency(order.payoutAmount || order.pricing?.providerTotalPayout || 0)} has been released to your EazyBuka wallet.`}
                                 </p>
                             </div>
                         </div>
@@ -998,7 +998,7 @@ function OrderDetailsPage() {
                             <div className="rounded-2xl bg-emerald-50/80 border border-emerald-200 p-3 flex items-center gap-2.5 text-xs text-emerald-900">
                                 <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" />
                                 <span className="text-[11px] leading-relaxed">
-                                    Funds are held safely in EasyBuka Escrow and disbursed directly upon client satisfaction.
+                                    Funds are held safely in EazyBuka Escrow and disbursed directly upon client satisfaction.
                                 </span>
                             </div>
                         </CardContent>

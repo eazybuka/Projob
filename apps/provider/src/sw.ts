@@ -1,6 +1,6 @@
 /// <reference lib="webworker" />
 //
-// Combined service worker for the EasyBuka Provider app.
+// Combined service worker for the EazyBuka Provider app.
 //
 // This single worker replaces the old `public/firebase-messaging-sw.js` and
 // does two jobs:

@@ -73,7 +73,7 @@ const DISPUTE_CATEGORIES = [
         id: "other",
         label: "Other Issue / Unresolved Dispute",
         icon: HelpCircle,
-        desc: "Any other problem requiring Projob support intervention.",
+        desc: "Any other problem requiring EazyBuka support intervention.",
     },
 ];
 
@@ -169,7 +169,7 @@ export const ReportDisputeModal: React.FC<ReportDisputeModalProps> = ({
                                 <ShieldAlert className="w-5 h-5" />
                             </span>
                             <span className="text-[11px] font-black uppercase tracking-wider">
-                                Projob Buyer Protection
+                                EazyBuka Buyer Protection
                             </span>
                         </div>
                         <Badge className="bg-white/20 text-white border-white/20 font-mono text-[10px] font-bold">
@@ -297,7 +297,7 @@ export const ReportDisputeModal: React.FC<ReportDisputeModalProps> = ({
                             <p className="text-[11px] text-amber-800/90 mt-0.5 leading-relaxed">
                                 1. Payout to <strong>{order.providerName}</strong> is frozen.<br />
                                 2. The seller is notified to provide a replacement, correct shipment, or refund.<br />
-                                3. If unresolved within 48 hours, Projob Admin steps in to execute a full wallet refund.
+                                3. If unresolved within 48 hours, EazyBuka Admin steps in to execute a full wallet refund.
                             </p>
                         </div>
                     </div>

@@ -1463,7 +1463,7 @@ export default function ConsultationDetailsPage() {
                                             You rated this consultation {order.rating}/5. Thanks for your feedback!
                                         </p>
                                         <p className="text-xs text-slate-500 mt-0.5">
-                                            Your rating helps {order.expertName || "the expert"} build verified reputation across EasyBuka.
+                                            Your rating helps {order.expertName || "the expert"} build verified reputation across EazyBuka.
                                         </p>
                                     </div>
                                 </div>
