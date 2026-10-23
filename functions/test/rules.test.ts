@@ -120,6 +120,7 @@ before(async () => {
   await seed("productOrderSecrets/po1", {buyerId: "B", deliveryPin: "1234"});
   await seed("ledger_accounts/user:B:wallet", {balanceKobo: 100000});
   await seed("admin_alerts/a1", {kind: "rate_limited", count: 1});
+  await seed("marketplace_coupons/c1", {code: "WELCOME10", discountType: "percentage", discountValue: 10, isActive: true});
 });
 
 describe("event tickets", () => {
@@ -266,5 +267,14 @@ describe("money", () => {
     assert.equal(await get("S", "admin_alerts/a1"), DENY);
     assert.equal(await update("A", "admin_alerts/a1", {count: 0}), DENY);
     assert.equal(await create("B", "rate_limits/withdrawal:B:60", {count: 0}), DENY);
+  });
+
+  it("coupons are read by anyone and written only by admins", async () => {
+    assert.equal(await get(null, "marketplace_coupons/c1"), ALLOW);
+    assert.equal(await query("B", "marketplace_coupons", {code: "WELCOME10", isActive: true}), ALLOW);
+    assert.equal(await create("S", "marketplace_coupons/forged", {code: "FREE100", discountType: "percentage", discountValue: 100, isActive: true}), DENY);
+    assert.equal(await update("B", "marketplace_coupons/c1", {discountValue: 100}), DENY);
+    assert.equal(await del("S", "marketplace_coupons/c1"), DENY);
+    assert.equal(await create("A", "marketplace_coupons/admin", {code: "ADMIN5", discountType: "percentage", discountValue: 5, isActive: true}), ALLOW);
   });
 });

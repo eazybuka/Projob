@@ -1,0 +1,183 @@
+# Marketplace Promoters (Affiliate Codes)
+
+**Date:** 2026-10-23
+**Status:** Plan, not built yet
+**Goal:** Providers can hire outside people ("promoters") to sell their products. Each promoter gets a promo code and a share link, and earns a commission on every delivered order that uses them. A promoter doesn't have to be a customer or a provider.
+
+---
+
+## 1. What exists today (and what it lacks)
+
+| Area | Today | Gap |
+|---|---|---|
+| Coupons | `marketplace_coupons` (code, discountType, discountValue, minOrderAmount, maxDiscountAmount, validUntil) is read in `placeProductOrder` (`functions/src/payments/marketplace.ts`) | No owner and no commission. The discount is split across every seller in the cart, so seller A's code also discounts seller B. |
+| Hardcoded coupons | `FALLBACK_MARKETPLACE_COUPONS` (WELCOME10, SAVE1000, EAZYBUKA5) in `marketplace.ts` | They live in code. Move them to Firestore as platform-funded coupons. |
+| **Coupon security** | `firestore.rules`: `match /marketplace_coupons` has `allow write: if isSignedIn()` | **Any signed-in user can create a 100% coupon right now.** Fix this first, separately from the feature. |
+| Referrals | `referralCode` is stored at signup (`createUserCollections` in `index.ts`) | Nothing reads it and nothing pays out. |
+| Roles | `users.role` is locked to `'client'` on create; providers have their own app | No role for someone who is neither. |
+| Payouts | Escrow is released to the seller in `stageProductEscrowRelease`, then held for 48h (`recordEarningsHold`) | No third party gets a share. Withdrawing to a bank is provider-only (`withdrawal-callables.ts`). |
+
+---
+
+## 2. Concepts
+
+- **Promoter**: anyone with an EazyBuka login who has a `promoters/{uid}` profile. Being a promoter is an add-on to the account, not a `role` value, so a customer or provider can also promote, and a promoter-only person never sees the customer or provider apps.
+- **Campaign**: a provider's offer, e.g. "10% commission on these products, buyers get 5% off, until 31 Dec".
+- **Promo code**: one per promoter per campaign, e.g. `TOLU-AMAKA`. The share link is the same code in a URL: `https://<user app>/marketplace?ref=TOLU-AMAKA`.
+- **Attribution**: the code a buyer typed or arrived with is saved on each seller order it applies to.
+- **Commission**: paid only when the order's escrow is released (the order is delivered), held for the same 48h as seller earnings, and cancelled if the order is refunded.
+
+### Who pays
+
+| Money | Paid by | Why |
+|---|---|---|
+| Buyer discount on a promoter code | The provider who runs the campaign | It's their sale, so it comes out of their payout |
+| Promoter commission | The provider | Same reason. Worked out on the order subtotal **after** the discount, never on shipping |
+| Platform-wide coupons (the old fallback codes) | EazyBuka (`PLATFORM_ACCOUNTS`, a new `marketingExpense` account) | Platform marketing |
+
+The order invariant is unchanged: payout to the provider = what the buyer paid − platform fee − commission. Payout can never go below zero. Campaign limits enforce this (see §5).
+
+---
+
+## 3. Data model (all in Firestore, nothing in code)
+
+### `promoters/{uid}`
+```ts
+{
+  uid: string;
+  displayName: string;
+  phone: string; email: string;
+  status: "pending" | "active" | "suspended";   // admin approves, like provider verification
+  handle: string;                               // unique, used as the code prefix, e.g. "TOLU"
+  socials?: { platform: string; url: string }[];
+  payout: { bankCode: string; accountNumber: string; accountName: string; verified: boolean } | null;
+  stats: { clicks: number; orders: number; deliveredOrders: number; earned: number; pending: number };
+  createdAt, updatedAt
+}
+```
+
+### `promo_campaigns/{campaignId}` (written by the provider through a callable)
+```ts
+{
+  providerId: string;
+  title: string;
+  productScope: { type: "all" } | { type: "products"; productIds: string[] };
+  buyerDiscount: { type: "percentage" | "fixed" | "none"; value: number; maxAmount?: number };
+  commission:    { type: "percentage" | "fixed"; value: number; maxAmount?: number };
+  minOrderAmount?: number;
+  joinMode: "open" | "invite_only";             // open = any active promoter can join from the board
+  startsAt, endsAt?: Timestamp;
+  budgetCap?: number;                           // stop paying commission after ₦X in total
+  status: "draft" | "active" | "paused" | "ended";
+  stats: { orders, revenue, commissionPaid, commissionPending };
+}
+```
+
+### `promo_codes/{CODE}` (the document ID is the upper-case code, so codes are unique)
+```ts
+{
+  code: string;
+  kind: "promoter" | "platform";                // platform = the old WELCOME10-type coupons
+  campaignId?: string; providerId?: string; promoterId?: string;
+  // platform codes keep the current coupon fields:
+  discountType?, discountValue?, minOrderAmount?, maxDiscountAmount?, validUntil?,
+  usageLimit?: number; perBuyerLimit?: number; usedCount: number;
+  isActive: boolean;
+}
+```
+`marketplace_coupons` is migrated into `promo_codes` with `kind: "platform"`. During rollout the old collection is still read as a fallback.
+
+### `promo_invites/{id}`
+`{ campaignId, providerId, promoterId | inviteEmail | invitePhone, status: "pending"|"accepted"|"declined" }`
+
+### `promo_attributions/{orderId}` (backend writes only)
+`{ orderId, checkoutId, code, campaignId, promoterId, providerId, eligibleSubtotal, discountAmount, commissionAmount, status: "pending"|"held"|"paid"|"reversed", journalIds }`
+
+### On `product_orders` (new fields)
+`promoCode`, `promoterId`, `campaignId`, `promoDiscount`, `commissionAmount`.
+
+### Settings
+`platform_settings/promoters`: `{ maxCommissionPercent: 30, holdHours: 48, minWithdrawal: 1000, attributionWindowDays: 7, autoApprovePromoters: false }`. Admin edits it. Every limit lives here, not in code.
+
+---
+
+## 4. Flows
+
+### 4.1 Becoming a promoter (no customer or provider account needed)
+1. On a "Become a promoter" page (`/promote/join` in the user app) they sign up with phone OTP or Google, the same signup the user app has now. This creates the normal account in the background, but a promoter-only person never has to shop.
+2. The callable `registerPromoter` creates `promoters/{uid}` with status `pending`.
+3. An admin approves the promoter by hand (`autoApprovePromoters: false`).
+4. The promoter adds bank details, which are checked with Paystack Resolve Account, just like provider withdrawals.
+
+**Where promoters log in (decided):** a **Promote** section inside the user app (`/promote/*`): dashboard, campaigns, codes, earnings, withdraw. Signing in through `/promote` and having an active promoter profile opens the promoter dashboard instead of the marketplace home. Customers who also promote switch between the two from the menu. That means one app to build and deploy, and promoters log in the way everyone already does. If the section gets large enough later, it can be split into its own app, because it only talks to the backend through callables.
+
+### 4.2 Provider sets up a campaign (provider app → Marketplace → Promoters)
+- Create, edit, pause or end a campaign (callable `upsertPromoCampaign`, which checks the limits in §5).
+- Invite a promoter by handle, email or phone, or set the campaign to `open` so promoters can join from a campaign board.
+- View each promoter's results: clicks, orders, revenue, commission owed and commission paid.
+
+### 4.3 Promoter joins and shares
+- Accept an invite or join an open campaign → callable `joinPromoCampaign` → creates `promo_codes/{HANDLE-SUFFIX}`.
+- Copy the code or the share link. Clicks are counted through a callable `trackPromoClick` (rate-limited, with no buyer data stored).
+
+### 4.4 Buyer checks out
+- The `?ref=` link stores the code in `localStorage` for `attributionWindowDays`, and the checkout pre-fills it. The buyer can always remove it or type another one.
+- `placeProductOrder` (server-side, as today):
+  1. Looks up `promo_codes/{code}`. If `kind:"promoter"`, the campaign must be active, within its dates, under budget, and **not owned by the buyer or the promoter themselves**.
+  2. Applies the discount **only to that provider's order, and only to products in scope**. Other sellers in the cart are untouched (unlike the current split).
+  3. Calculates `commissionAmount` on the eligible subtotal after the discount and caps it with `maxAmount`.
+  4. Writes the promo fields on that order, and a `promo_attributions` doc with status `pending`.
+- One code per checkout, as today.
+
+### 4.5 Money
+- **On delivery** (`stageProductEscrowRelease`): split the escrow into platform fee + **promoter pending** + provider pending, all in one journal. Then call `recordEarningsHold` for the promoter as well. Attribution → `held`.
+- **When the hold ends**: the existing hold-release job moves it to the promoter's withdrawable balance. Attribution → `paid`.
+- **On refund** (`adminSettleProductOrder` refund) before release: nothing was paid, so the attribution → `reversed`. A refund after release follows the existing adjustments flow (`adjustments.ts`) and claws back the commission.
+- **Withdrawal**: `requestWithdrawal` currently allows providers only. Also allow `promoters/{uid}.status == "active"` with verified bank details.
+- Ledger: add a `promoterPendingAccount(uid)` / `promoterAvailableAccount(uid)` pair alongside the provider accounts in `ledger/`. Reconciliation (`reconciliation.ts`) needs to know about them.
+
+### 4.6 Admin (admin app)
+- Approve or suspend promoters, see every campaign, turn off a code, edit `platform_settings/promoters`.
+- Manage platform codes (replacing the hardcoded fallback list).
+- Report: commission owed, held, paid and reversed, by provider and by promoter.
+
+---
+
+## 5. Rules and limits (checked on the server)
+
+- commission % ≤ `maxCommissionPercent`, and buyer discount % + commission % ≤ 90%, so the provider always gets something.
+- Fixed commission + fixed discount must not exceed the cheapest in-scope product price.
+- Self-referral is blocked: buyer ≠ promoter, buyer ≠ provider, promoter ≠ provider.
+- The `budgetCap` check runs inside the order transaction. When the cap is reached, the code still gives the discount only if the provider chose that; otherwise the code is rejected.
+- Per-buyer limit on each code (optional), counted from `promo_attributions`.
+- Firestore rules: `promo_codes`, `promo_attributions` and campaign `stats` are **backend-write only**. Providers read their own campaigns and promoters read their own codes and attributions. Public reads only through a callable `validatePromoCode`, which returns the discount preview without exposing commission details.
+
+---
+
+## 6. Build order
+
+1. ~~**Security fix (ship now):** lock `marketplace_coupons` writes to admins, plus a rules test.~~ Done on 2026-10-23.
+2. `promo_codes` collection and migration script for the platform coupons; remove `FALLBACK_MARKETPLACE_COUPONS`; per-seller discount scoping in `placeProductOrder`.
+3. Promoter profile, `registerPromoter`, admin approval.
+4. Campaigns and codes in the provider app; `joinPromoCampaign`.
+5. Attribution at checkout, then the ledger split on release, the hold, and reversals (with `test:ledger` coverage).
+6. The user app's `/promote` section and the withdrawal change.
+7. Click tracking, the open campaign board, and reports.
+
+## 7. Tests
+
+- Ledger: release with commission balances to zero; refund before release pays no commission; a clawback after release.
+- Rules: nobody but the backend writes codes or attributions; promoters can't read other promoters' data.
+- Checkout: a code only discounts its own seller's in-scope items; self-referral is rejected; an expired campaign is rejected.
+
+## 8. Decisions
+
+Decided on 2026-10-23:
+
+1. **Promoter portal:** a section inside the user app (`/promote/*`), not a separate app.
+2. **Commission:** paid entirely by the provider, out of their payout. EazyBuka doesn't add any.
+3. **Promoter approval:** an admin approves each one by hand at launch.
+
+Still open:
+
+4. Can a provider promote another provider's products (as a promoter)? Recommended yes, but not their own.
