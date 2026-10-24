@@ -34,6 +34,7 @@ import { toast } from "sonner";
 import { z } from "zod";
 import { fieldErrors, nigerianPhone, personName } from "@/lib/validation";
 import { matchCity, matchRegion, useGeoRegions, useShippingQuote } from "@/lib/shipping";
+import { clearSavedRefCode, getSavedRefCode } from "@/lib/promo-ref";
 
 /** Recipient and delivery details. Street, city and state only matter for delivery. */
 const checkoutSchema = z
@@ -59,7 +60,7 @@ const OTHER_CITY = "__other";
 type AppliedCoupon = {
     code: string;
     title: string;
-    discountType: "percentage" | "fixed";
+    discountType: "percentage" | "fixed" | "none";
     discountValue: number;
     discountAmount: number;
     eligibleSubtotal: number;
@@ -164,15 +165,9 @@ export default function MarketplaceCheckoutPage() {
         }
     }, [savedAddress, regions, stateCode]);
 
-    const handleApplyCoupon = async (e: React.FormEvent) => {
-        e.preventDefault();
-        const parsedCode = couponSchema.safeParse(couponCode);
-        if (!parsedCode.success) {
-            toast.error(parsedCode.error.issues[0]?.message || "Enter a valid promo code");
-            return;
-        }
-        const code = parsedCode.data.toUpperCase();
-
+    // `quiet` is for a code saved from a promoter's share link: if it no
+    // longer applies, it's dropped without bothering the buyer.
+    const applyCode = async (code: string, quiet = false) => {
         setValidatingCoupon(true);
         try {
             // The server works out the discount on this cart, the same way
@@ -190,18 +185,35 @@ export default function MarketplaceCheckoutPage() {
                 })),
             });
             setAppliedCoupon(coupon);
+            setCouponCode(coupon.code);
             toast.success(`Coupon "${coupon.code}" applied!`);
         } catch (err) {
             console.error("Error applying coupon:", err);
-            toast.error((err as { message?: string })?.message || "Failed to validate coupon");
+            if (quiet) {
+                clearSavedRefCode();
+                setCouponCode("");
+            } else {
+                toast.error((err as { message?: string })?.message || "Failed to validate coupon");
+            }
         } finally {
             setValidatingCoupon(false);
         }
     };
 
+    const handleApplyCoupon = async (e: React.FormEvent) => {
+        e.preventDefault();
+        const parsedCode = couponSchema.safeParse(couponCode);
+        if (!parsedCode.success) {
+            toast.error(parsedCode.error.issues[0]?.message || "Enter a valid promo code");
+            return;
+        }
+        await applyCode(parsedCode.data.toUpperCase());
+    };
+
     const handleRemoveCoupon = () => {
         setAppliedCoupon(null);
         setCouponCode("");
+        clearSavedRefCode();
         toast.info("Coupon removed");
     };
 
@@ -221,10 +233,14 @@ export default function MarketplaceCheckoutPage() {
         variantId: item.variantId || null,
         quantity: item.quantity || 1,
     })), [productItems]);
-    // A discount was worked out for the cart as it was; drop it if that changes.
+    // A discount was worked out for the cart as it was; drop it if that
+    // changes. A code saved from a share link is (re)applied to the new cart.
     const cartSignature = JSON.stringify(quoteItems);
     useEffect(() => {
         setAppliedCoupon(null);
+        const saved = getSavedRefCode();
+        if (saved && quoteItems.length > 0) applyCode(saved, true);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [cartSignature]);
     const { quote, loading: quoteLoading, error: quoteError, retry: retryQuote } = useShippingQuote({
         items: quoteItems,
@@ -324,6 +340,9 @@ export default function MarketplaceCheckoutPage() {
                 origin: window.location.origin,
             });
             const { orderId, orderIds, authorization_url } = result.data;
+
+            // The share link has done its job.
+            if (appliedCoupon) clearSavedRefCode();
 
             // Clear product items from cart
             for (const item of productItems) {
@@ -683,10 +702,12 @@ export default function MarketplaceCheckoutPage() {
                                                 {appliedCoupon.code}
                                             </span>
                                             <p className="text-[10px] text-emerald-700">
-                                                {appliedCoupon.discountType === "percentage"
+                                                {appliedCoupon.discountType === "none"
+                                                    ? "Promoter code applied"
+                                                    : appliedCoupon.discountType === "percentage"
                                                     ? `${appliedCoupon.discountValue}% off`
                                                     : `₦${Number(appliedCoupon.discountValue).toLocaleString("en-NG")} off`}
-                                                {appliedCoupon.eligibleSubtotal < itemsSubtotal && " selected items"}
+                                                {appliedCoupon.discountType !== "none" && appliedCoupon.eligibleSubtotal < itemsSubtotal && " selected items"}
                                             </p>
                                         </div>
                                     </div>

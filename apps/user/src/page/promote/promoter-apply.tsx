@@ -1,27 +1,26 @@
-import { useEffect, useState } from "react";
-import { doc, onSnapshot } from "firebase/firestore";
+import { useState } from "react";
 import { httpsCallable } from "firebase/functions";
 import { CheckCircle2, Clock, Megaphone, Plus, ShieldAlert, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { z } from "zod";
-import { db, functions } from "@/config/firebase";
+import { functions } from "@/config/firebase";
 import { useAuth } from "@/context/auth-context";
-import { Header } from "@/components/ui/header";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { BrandLoader } from "@/components/auth/BrandLoader";
 
 // Become a promoter (spec 0007 §4.1): apply with a handle, then wait for an
-// admin to approve. The profile is created by registerPromoter; this page only
-// reads promoters/{uid}, which updates live when the admin decides.
+// admin to approve. The profile is created by registerPromoter; the /promote
+// page passes in the live promoters/{uid} doc, so this updates when the admin
+// decides.
 
-type Promoter = {
+export type Promoter = {
     status: "pending" | "active" | "suspended";
     handle: string;
     displayName: string;
     suspendedReason?: string | null;
+    stats?: { orders?: number; deliveredOrders?: number; earned?: number; pending?: number };
 };
 type Social = { platform: string; url: string };
 
@@ -34,25 +33,13 @@ const applySchema = z.object({
     })).max(5),
 });
 
-export default function PromoteJoinPage() {
+/** The application form (no profile yet), or the application's status. */
+export function PromoterApply({ promoter }: { promoter: Promoter | null }) {
     const { user } = useAuth();
-    const [promoter, setPromoter] = useState<Promoter | null | undefined>(undefined);
     const [handle, setHandle] = useState("");
     const [displayName, setDisplayName] = useState(user?.displayName || "");
     const [socials, setSocials] = useState<Social[]>([{ platform: "", url: "" }]);
     const [submitting, setSubmitting] = useState(false);
-
-    useEffect(() => {
-        if (!user?.uid) return;
-        return onSnapshot(
-            doc(db, "promoters", user.uid),
-            (snap) => setPromoter(snap.exists() ? (snap.data() as Promoter) : null),
-            (err) => {
-                console.error("Error loading promoter profile:", err);
-                setPromoter(null);
-            }
-        );
-    }, [user?.uid]);
 
     const handleApply = async (e: React.FormEvent) => {
         e.preventDefault();
@@ -82,19 +69,7 @@ export default function PromoteJoinPage() {
         setSocials(socials.map((s, j) => (j === i ? { ...s, ...patch } : s)));
 
     return (
-        <div className="w-full flex flex-col gap-6 pb-20 px-2.5 sm:px-4 md:px-6">
-            <Header
-                leftSide={
-                    <div>
-                        <h1 className="text-2xl font-bold text-gray-900">Become a Promoter</h1>
-                        <p className="text-sm text-gray-500">Share providers&apos; products with your own code and earn a commission on every delivered order.</p>
-                    </div>
-                }
-                EnableProfile
-            />
-
-            {promoter === undefined && <BrandLoader size="md" message="Loading..." />}
-
+        <>
             {promoter && (
                 <Card className="max-w-xl">
                     <CardContent className="p-5 space-y-3">
@@ -105,7 +80,7 @@ export default function PromoteJoinPage() {
                         )}
                         {promoter.status === "active" && (
                             <StatusLine icon={<CheckCircle2 className="h-5 w-5 text-emerald-600" />} title="You're an approved promoter">
-                                Campaigns from providers will appear here soon. Your codes will start with <span className="font-mono font-bold">{promoter.handle}</span>.
+                                Your codes start with <span className="font-mono font-bold">{promoter.handle}</span>.
                             </StatusLine>
                         )}
                         {promoter.status === "suspended" && (
@@ -161,7 +136,7 @@ export default function PromoteJoinPage() {
                     </CardContent>
                 </Card>
             )}
-        </div>
+        </>
     );
 }
 

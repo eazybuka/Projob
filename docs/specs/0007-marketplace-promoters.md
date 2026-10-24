@@ -1,7 +1,7 @@
 # Marketplace Promoters (Affiliate Codes)
 
 **Date:** 2026-10-23
-**Status:** In progress (build steps 1–5 done, see §6)
+**Status:** In progress (build steps 1–6 done, see §6)
 **Goal:** Providers can hire outside people ("promoters") to sell their products. Each promoter gets a promo code and a share link, and earns a commission on every delivered order that uses them. A promoter doesn't have to be a customer or a provider.
 
 ---
@@ -137,7 +137,7 @@ The order invariant is unchanged: payout to the provider = what the buyer paid �
 - **On delivery** (`stageProductEscrowRelease`): split the escrow into platform fee + **promoter pending** + provider pending, all in one journal. Then call `recordEarningsHold` for the promoter as well. Attribution → `held`.
 - **When the hold ends**: the existing hold-release job moves it to the promoter's withdrawable balance. Attribution → `paid`.
 - **On refund** (`adminSettleProductOrder` refund) before release: nothing was paid, so the attribution → `reversed`. A refund after release follows the existing adjustments flow (`adjustments.ts`) and claws back the commission.
-- **Withdrawal**: `requestWithdrawal` currently allows providers only. Also allow `promoters/{uid}.status == "active"` with verified bank details.
+- **Withdrawal**: `requestWithdrawal` allows providers, and promoters with `promoters/{uid}.status == "active"`. A promoter who isn't a provider can withdraw only the commission they've earned (`stats.earned` minus their withdrawals that weren't rejected or failed), so card top-ups can't be cashed out through the wallet. The bank checks are the same as for providers.
 - Ledger: add a `promoterPendingAccount(uid)` / `promoterAvailableAccount(uid)` pair alongside the provider accounts in `ledger/`. Reconciliation (`reconciliation.ts`) needs to know about them.
 
 ### 4.6 Admin (admin app)
@@ -165,7 +165,7 @@ The order invariant is unchanged: payout to the provider = what the buyer paid �
 3. ~~Promoter profile, `registerPromoter`, admin approval.~~ Done on 2026-10-24 (`functions/src/promoters/profiles.ts`; handles reserved in `promoter_handles/{HANDLE}`; `setPromoterStatus` approves, turns down, suspends or reinstates with a reason; admin Marketplace > Promoters; user app `/promote/join`). Bank details come with withdrawals in step 6.
 4. ~~Campaigns and codes in the provider app; `joinPromoCampaign`.~~ Done on 2026-10-24 (`functions/src/promoters/campaigns.ts`: `upsertPromoCampaign`, `invitePromoter`, `respondPromoInvite`, `joinPromoCampaign`, `removePromoterFromCampaign`; provider app Marketplace > Promoters). The promoter side of invites and joining is in the user app in step 6.
 5. ~~Attribution at checkout, then the ledger split on release, the hold, and reversals (with `test:ledger` coverage).~~ Done on 2026-10-24 (`functions/src/promoters/attribution.ts`; `promoter:{uid}:pending` and `platform:marketing_expense` ledger accounts; promoter holds in `earning_holds` with `holderType: "promoter"`; platform codes now funded by EazyBuka). Not done: clawing back commission after release (there is no refund flow for delivered product orders yet; admins use ledger adjustments), and `usageLimit` / `perBuyerLimit`.
-6. The user app's `/promote` section and the withdrawal change.
+6. ~~The user app's `/promote` section and the withdrawal change.~~ Done on 2026-10-24 (`apps/user/src/page/promote/`: apply/status, then a dashboard with overview, codes and share links, invites, open campaigns, earnings and withdraw; `?ref=` links remembered 7 days in `src/lib/promo-ref.ts` and applied at checkout; a member can read the campaigns they're in). The open campaign board from step 7 is included, as "Find campaigns".
 7. Click tracking, the open campaign board, and reports.
 
 ## 7. Tests
