@@ -14,7 +14,9 @@ import {
 import { ref, uploadBytes, getDownloadURL } from "firebase/storage";
 import { db, storage } from "@/config/firebase";
 import { useAuth } from "@/context/auth-context";
-import { type Product, type ProductCategory, type ProductVariant, type ProductCondition, DEFAULT_PRODUCT_CATEGORIES } from "@easybuka/shared";
+import { type Product, type ProductCategory, type ProductVariant, type ProductCondition, type ShippingProfile, DEFAULT_PRODUCT_CATEGORIES } from "@easybuka/shared";
+import { z } from "zod";
+import { fetchProviderProfiles, useShippingReference } from "@/lib/shipping";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import {
@@ -31,6 +33,64 @@ import {
     Tag,
 } from "lucide-react";
 import { toast } from "sonner";
+
+const MAX_PRICE = 100_000_000;
+// "" from an empty input means "not set"; anything else must parse as a number.
+const optionalNumber = (s: string) => (s.trim() === "" ? undefined : Number(s));
+
+/**
+ * Every field on the product form. Built per render because the shipping
+ * fee cap and whether a flat fee is needed depend on loaded data.
+ */
+function makeProductSchema(opts: { maxShippingFee: number; needsFlatFee: boolean }) {
+    return z
+        .object({
+            title: z.string().trim().min(3, "Title must be at least 3 characters").max(120, "Title must be at most 120 characters"),
+            brand: z.string().trim().max(60, "Brand must be at most 60 characters"),
+            categoryId: z.string().min(1, "Choose a department"),
+            subcategoryId: z.string(),
+            condition: z.enum(["new", "refurbished", "used_like_new", "used_good", "used_fair"]),
+            price: z.number({ error: "Enter a price" }).positive("Price must be more than ₦0").max(MAX_PRICE, "Price is too high"),
+            compareAtPrice: z.number({ error: "Compare price must be a number" }).positive("Compare price must be more than ₦0").max(MAX_PRICE).optional(),
+            stock: z.number({ error: "Enter the stock" }).int("Stock must be a whole number").min(0, "Stock can't be negative").max(1_000_000),
+            lowStockThreshold: z.number({ error: "Low stock alert must be a number" }).int("Whole number only").min(0, "Can't be negative").max(1_000_000).optional(),
+            description: z.string().trim().min(10, "Description must be at least 10 characters").max(5000, "Description must be at most 5,000 characters"),
+            tags: z.array(z.string().max(30, "Each tag must be at most 30 characters")).max(20, "At most 20 tags"),
+            images: z.array(z.url("Each image must be a valid link")).max(20, "At most 20 photos"),
+            hasVariants: z.boolean(),
+            variants: z.array(z.object({
+                title: z.string().trim().min(1, "Each option needs a name").max(60, "Option names must be at most 60 characters"),
+                price: z.number({ error: "Each option needs a price" }).positive("Option price must be more than ₦0").max(MAX_PRICE),
+                stock: z.number({ error: "Each option needs a stock" }).int("Option stock must be a whole number").min(0, "Option stock can't be negative"),
+            })),
+            shippingProfileId: z.string(),
+            freeShipping: z.boolean(),
+            shippingFee: z.number({ error: "Enter the delivery fee" }).int("Whole naira only").min(0, "Fee can't be negative")
+                .max(opts.maxShippingFee, `Fee can't be more than ₦${opts.maxShippingFee.toLocaleString("en-NG")}`).optional(),
+            estimatedDeliveryDays: z.string().trim().max(60, "At most 60 characters"),
+            pickupAvailable: z.boolean(),
+            pickupAddress: z.string().trim().max(200, "Pickup address must be at most 200 characters"),
+            status: z.enum(["active", "draft"]),
+        })
+        .superRefine((v, ctx) => {
+            if (v.compareAtPrice !== undefined && v.compareAtPrice <= v.price) {
+                ctx.addIssue({ code: "custom", path: ["compareAtPrice"], message: "Compare price must be higher than the price" });
+            }
+            if (v.hasVariants && v.variants.length === 0) {
+                ctx.addIssue({ code: "custom", path: ["variants"], message: "Add at least one option or turn options off" });
+            }
+            if (opts.needsFlatFee && !v.freeShipping && v.shippingFee === undefined) {
+                ctx.addIssue({ code: "custom", path: ["shippingFee"], message: "Enter the delivery fee" });
+            }
+            if (v.pickupAvailable && !v.pickupAddress) {
+                ctx.addIssue({ code: "custom", path: ["pickupAddress"], message: "Enter the pickup address" });
+            }
+        });
+}
+
+function FieldError({ errors, name }: { errors: Record<string, string>; name: string }) {
+    return errors[name] ? <p className="text-[11px] font-semibold text-red-600">{errors[name]}</p> : null;
+}
 
 export default function ProviderEditProductPage() {
     const { id } = useParams<{ id: string }>();
@@ -68,9 +128,21 @@ export default function ProviderEditProductPage() {
     const [estimatedDeliveryDays, setEstimatedDeliveryDays] = useState("1 - 3 business days");
     const [pickupAvailable, setPickupAvailable] = useState(true);
     const [pickupAddress, setPickupAddress] = useState("");
+    // "" = the provider's default delivery price list
+    const [shippingProfileId, setShippingProfileId] = useState("");
+    const [profiles, setProfiles] = useState<ShippingProfile[]>([]);
+    const { regions, settings } = useShippingReference();
 
     // Status
     const [status, setStatus] = useState<"active" | "draft">("active");
+    const [errors, setErrors] = useState<Record<string, string>>({});
+
+    useEffect(() => {
+        if (!user?.uid) return;
+        fetchProviderProfiles(user.uid)
+            .then(setProfiles)
+            .catch((err) => console.error("Error loading shipping profiles:", err));
+    }, [user?.uid]);
 
     // Fetch categories from database (merging with defaults)
     useEffect(() => {
@@ -126,6 +198,7 @@ export default function ProviderEditProductPage() {
                         setEstimatedDeliveryDays(data.shipping.estimatedDeliveryDays || "1 - 3 business days");
                         setPickupAvailable(Boolean(data.shipping.pickupAvailable));
                         setPickupAddress(data.shipping.pickupAddress || "");
+                        setShippingProfileId(data.shipping.profileId || "");
                     }
                     setStatus(data.status === "draft" ? "draft" : "active");
                 } else {
@@ -223,10 +296,43 @@ export default function ProviderEditProductPage() {
             return;
         }
 
-        if (!title.trim() || !price || !categoryId) {
-            toast.error("Please fill in Title, Category, and Price");
+        const schema = makeProductSchema({ maxShippingFee: settings.maxShippingFee, needsFlatFee: profiles.length === 0 });
+        const parsed = schema.safeParse({
+            title,
+            brand,
+            categoryId,
+            subcategoryId,
+            condition,
+            price: optionalNumber(price),
+            compareAtPrice: optionalNumber(compareAtPrice),
+            stock: optionalNumber(stock),
+            lowStockThreshold: optionalNumber(lowStockThreshold),
+            description,
+            tags: tagsText.split(",").map((t) => t.trim().toLowerCase()).filter(Boolean),
+            images,
+            hasVariants,
+            variants: hasVariants ? variants.map((v) => ({ title: v.title, price: Number(v.price), stock: Number(v.stock) })) : [],
+            shippingProfileId,
+            freeShipping,
+            shippingFee: profiles.length === 0 && !freeShipping ? optionalNumber(shippingFee) : undefined,
+            estimatedDeliveryDays,
+            pickupAvailable,
+            pickupAddress,
+            status,
+        });
+        if (!parsed.success) {
+            const next: Record<string, string> = {};
+            for (const issue of parsed.error.issues) {
+                // Variant rows share one message slot; the first problem is enough.
+                const key = issue.path[0] === "variants" ? "variants" : issue.path.join(".");
+                if (!next[key]) next[key] = issue.message;
+            }
+            setErrors(next);
+            toast.error(parsed.error.issues[0]?.message || "Please check the form");
             return;
         }
+        setErrors({});
+        const v = parsed.data;
 
         setSaving(true);
 
@@ -239,15 +345,12 @@ export default function ProviderEditProductPage() {
             const selSubcat = selCategory?.subcategories?.find((s) => s.id === subcategoryId);
             const subcategoryName = selSubcat ? selSubcat.name : "";
 
-            const numPrice = Number(price);
-            const numCompare = compareAtPrice ? Number(compareAtPrice) : undefined;
-            const numStock = Number(stock) || 0;
-            const numThreshold = Number(lowStockThreshold) || 3;
+            const numStock = v.stock;
 
-            const tags = tagsText
-                .split(",")
-                .map((t) => t.trim().toLowerCase())
-                .filter(Boolean);
+            // Where the product ships from: the chosen (or default) price list's origin.
+            const profile = profiles.find((p) => p.id === v.shippingProfileId) || profiles.find((p) => p.isDefault) || profiles[0];
+            const originRegion = regions.find((r) => r.code === profile?.origin?.stateCode);
+            const originCity = originRegion?.cities.find((c) => c.id === profile?.origin?.cityId);
 
             const docId = isNew ? doc(collection(db, "products")).id : id;
 
@@ -266,46 +369,52 @@ export default function ProviderEditProductPage() {
                 providerEmail,
                 providerProfileImage,
                 providerVerified: true,
-                title: title.trim(),
-                slug: title
-                    .trim()
+                title: v.title,
+                slug: v.title
                     .toLowerCase()
                     .replace(/[^a-z0-9]+/g, "-"),
-                brand: brand.trim(),
-                categoryId,
+                brand: v.brand,
+                categoryId: v.categoryId,
                 categoryName,
-                subcategoryId: subcategoryId || null,
+                subcategoryId: v.subcategoryId || null,
                 subcategoryName: subcategoryName || null,
-                condition,
-                price: numPrice,
-                compareAtPrice: numCompare,
+                condition: v.condition,
+                price: v.price,
+                // null, not undefined: this Firestore client rejects undefined values.
+                compareAtPrice: v.compareAtPrice ?? null,
                 stock: numStock,
-                lowStockThreshold: numThreshold,
-                soldCount: 0,
-                description: description.trim(),
-                tags,
-                images,
-                thumbnailUrl: thumbnailUrl || images[0] || "",
-                hasVariants,
-                variants: hasVariants ? variants : [],
+                lowStockThreshold: v.lowStockThreshold ?? 3,
+                description: v.description,
+                tags: v.tags,
+                images: v.images,
+                thumbnailUrl: thumbnailUrl || v.images[0] || "",
+                hasVariants: v.hasVariants,
+                variants: v.hasVariants ?
+                    variants.map((variant, i) => ({ ...variant, title: v.variants[i].title, price: v.variants[i].price, stock: v.variants[i].stock })) :
+                    [],
                 shipping: {
-                    freeShipping,
-                    shippingFee: freeShipping ? 0 : Number(shippingFee) || 0,
-                    estimatedDeliveryDays,
-                    pickupAvailable,
-                    pickupAddress: pickupAddress.trim(),
+                    profileId: v.shippingProfileId || null,
+                    freeShipping: v.freeShipping,
+                    // Only used while the provider has no delivery price list.
+                    shippingFee: v.freeShipping ? 0 : v.shippingFee ?? (Number(shippingFee) || 0),
+                    estimatedDeliveryDays: v.estimatedDeliveryDays,
+                    pickupAvailable: v.pickupAvailable,
+                    pickupAddress: v.pickupAddress,
                     nationwideDelivery: true,
                 },
                 location: {
-                    state: uData.state || "Lagos",
-                    city: uData.city || "Ikeja",
-                    address: pickupAddress.trim() || uData.address || "",
+                    state: originRegion?.name || uData.state || "",
+                    city: originCity?.name || uData.city || "",
+                    ...(originRegion ? { stateCode: originRegion.code } : {}),
+                    address: v.pickupAddress || uData.address || "",
                 },
                 status: numStock === 0 ? "out_of_stock" : status,
                 updatedAt: serverTimestamp(),
             };
 
             if (isNew) {
+                // Only on create: an edit must not reset sales or reviews.
+                (productPayload as any).soldCount = 0;
                 (productPayload as any).rating = 5.0;
                 (productPayload as any).reviewCount = 0;
                 (productPayload as any).createdAt = serverTimestamp();
@@ -358,7 +467,7 @@ export default function ProviderEditProductPage() {
                     </p>
                 </div>
 
-                <form onSubmit={handleSave} className="space-y-6">
+                <form onSubmit={handleSave} noValidate className="space-y-6">
                     {/* SECTION 1: BASIC DETAILS */}
                     <div className="space-y-3">
                         <h3 className="font-extrabold text-sm text-gray-950 border-b border-slate-100 pb-2">
@@ -375,6 +484,7 @@ export default function ProviderEditProductPage() {
                                 placeholder="e.g. Bosch Professional 18V Cordless Hammer Drill Kit"
                                 className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-xs text-gray-900 focus:outline-hidden focus:ring-1 focus:ring-amber-400 font-medium"
                             />
+                            <FieldError errors={errors} name="title" />
                         </div>
 
                         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
@@ -387,6 +497,7 @@ export default function ProviderEditProductPage() {
                                     placeholder="e.g. Bosch, Fluke, Mastercraft"
                                     className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs text-gray-900 focus:outline-hidden focus:ring-1 focus:ring-amber-400"
                                 />
+                                <FieldError errors={errors} name="brand" />
                             </div>
 
                             <div className="space-y-1">
@@ -409,6 +520,7 @@ export default function ProviderEditProductPage() {
                                         </option>
                                     ))}
                                 </select>
+                                <FieldError errors={errors} name="categoryId" />
                             </div>
 
                             <div className="space-y-1">
@@ -462,6 +574,7 @@ export default function ProviderEditProductPage() {
                                     placeholder="e.g. 145000"
                                     className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs text-gray-900 focus:outline-hidden focus:ring-1 focus:ring-amber-400 font-bold"
                                 />
+                                <FieldError errors={errors} name="price" />
                             </div>
 
                             <div className="space-y-1">
@@ -473,6 +586,7 @@ export default function ProviderEditProductPage() {
                                     placeholder="e.g. 175000"
                                     className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs text-gray-900 focus:outline-hidden focus:ring-1 focus:ring-amber-400"
                                 />
+                                <FieldError errors={errors} name="compareAtPrice" />
                             </div>
 
                             <div className="space-y-1">
@@ -484,6 +598,7 @@ export default function ProviderEditProductPage() {
                                     onChange={(e) => setStock(e.target.value)}
                                     className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs text-gray-900 focus:outline-hidden focus:ring-1 focus:ring-amber-400"
                                 />
+                                <FieldError errors={errors} name="stock" />
                             </div>
 
                             <div className="space-y-1">
@@ -494,6 +609,7 @@ export default function ProviderEditProductPage() {
                                     onChange={(e) => setLowStockThreshold(e.target.value)}
                                     className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs text-gray-900 focus:outline-hidden focus:ring-1 focus:ring-amber-400"
                                 />
+                                <FieldError errors={errors} name="lowStockThreshold" />
                             </div>
                         </div>
                     </div>
@@ -513,6 +629,7 @@ export default function ProviderEditProductPage() {
                             </button>
                         </div>
 
+                        <FieldError errors={errors} name="images" />
                         {/* Dropzone */}
                         <div className="p-5 rounded-2xl border-2 border-dashed border-slate-200 bg-slate-50/60 text-center space-y-2">
                             <UploadCloud className="w-8 h-8 text-amber-600 mx-auto" />
@@ -595,6 +712,7 @@ export default function ProviderEditProductPage() {
                                 placeholder="Describe condition, specifications, components included in package, warranty, and tips..."
                                 className="w-full p-3 rounded-xl bg-slate-50 border border-slate-200 text-xs text-gray-900 focus:outline-hidden focus:ring-1 focus:ring-amber-400 leading-relaxed"
                             />
+                            <FieldError errors={errors} name="description" />
                         </div>
 
                         <div className="space-y-1">
@@ -606,6 +724,7 @@ export default function ProviderEditProductPage() {
                                 placeholder="e.g. drill, cordless, bosch, powertools, 18v (comma separated)"
                                 className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs text-gray-900 focus:outline-hidden focus:ring-1 focus:ring-amber-400"
                             />
+                            <FieldError errors={errors} name="tags" />
                         </div>
                     </div>
 
@@ -627,15 +746,47 @@ export default function ProviderEditProductPage() {
                                     <span>Offer Free Delivery</span>
                                 </label>
 
-                                {!freeShipping && (
+                                {!freeShipping && profiles.length > 0 && (
+                                    <div className="space-y-1 pt-1">
+                                        <label className="text-[11px] font-bold text-gray-600">Delivery price list</label>
+                                        <select
+                                            value={shippingProfileId}
+                                            onChange={(e) => setShippingProfileId(e.target.value)}
+                                            className="w-full px-3 py-1.5 rounded-lg bg-white border border-slate-200 text-xs cursor-pointer"
+                                        >
+                                            <option value="">
+                                                Default ({profiles.find((p) => p.isDefault)?.name || profiles[0].name})
+                                            </option>
+                                            {profiles.filter((p) => !p.isDefault).map((p) => (
+                                                <option key={p.id} value={p.id}>{p.name}</option>
+                                            ))}
+                                        </select>
+                                        <p className="text-[11px] text-gray-500">
+                                            Buyers pay by where they are.{" "}
+                                            <button type="button" onClick={() => navigate("/marketplace/shipping")} className="font-bold text-amber-700 cursor-pointer">
+                                                Edit delivery prices
+                                            </button>
+                                        </p>
+                                    </div>
+                                )}
+
+                                {!freeShipping && profiles.length === 0 && (
                                     <div className="space-y-1 pt-1">
                                         <label className="text-[11px] font-bold text-gray-600">Standard Shipping Fee (₦)</label>
                                         <input
                                             type="number"
+                                            min={0}
                                             value={shippingFee}
                                             onChange={(e) => setShippingFee(e.target.value)}
                                             className="w-full px-3 py-1.5 rounded-lg bg-white border border-slate-200 text-xs"
                                         />
+                                        <FieldError errors={errors} name="shippingFee" />
+                                        <p className="text-[11px] text-gray-500">
+                                            Same fee everywhere in Nigeria.{" "}
+                                            <button type="button" onClick={() => navigate("/marketplace/shipping")} className="font-bold text-amber-700 cursor-pointer">
+                                                Set prices by location
+                                            </button>
+                                        </p>
                                     </div>
                                 )}
                             </div>
@@ -661,11 +812,14 @@ export default function ProviderEditProductPage() {
                                             placeholder="Shop number, plaza name, street, city"
                                             className="w-full px-3 py-1.5 rounded-lg bg-white border border-slate-200 text-xs"
                                         />
+                                        <FieldError errors={errors} name="pickupAddress" />
                                     </div>
                                 )}
                             </div>
                         </div>
                     </div>
+
+                    <FieldError errors={errors} name="variants" />
 
                     {/* STATUS & ACTIONS */}
                     <div className="flex flex-col sm:flex-row items-center justify-between gap-4 pt-4 border-t border-slate-100">
