@@ -45,14 +45,6 @@ function notDeliveredMessage(sellerName: string, state: string, quote: SellerShi
   return `${sellerName} doesn't deliver to ${state || "your location"}. Remove their items or choose pickup.`;
 }
 
-// Promo codes the checkout page has always honoured when no matching
-// marketplace_coupons document exists.
-const FALLBACK_MARKETPLACE_COUPONS: Record<string, {discountType: "percentage" | "fixed"; discountValue: number; minOrderAmount: number}> = {
-  WELCOME10: {discountType: "percentage", discountValue: 10, minOrderAmount: 3000},
-  SAVE1000: {discountType: "fixed", discountValue: 1000, minOrderAmount: 10000},
-  EAZYBUKA5: {discountType: "percentage", discountValue: 5, minOrderAmount: 2000},
-};
-
 /**
  * Release a paid product order's escrow to the seller: escrow → seller's
  * pending earnings (held 48 hours) and the platform's fee. Call it inside a
@@ -179,17 +171,20 @@ export const placeProductOrder = onCall(
     if (code) {
       const couponSnap = await db().collection("marketplace_coupons")
         .where("code", "==", code).where("isActive", "==", true).limit(1).get();
-      if (!couponSnap.empty) {
-        const c = couponSnap.docs[0].data();
-        const validUntil = c.validUntil?.toMillis ? c.validUntil.toMillis() : null;
-        if (validUntil && validUntil < Date.now()) throw new HttpsError("failed-precondition", `Coupon "${code}" has expired`);
-        coupon = {code, discountType: c.discountType, discountValue: Number(c.discountValue) || 0,
-          minOrderAmount: Number(c.minOrderAmount) || 0, maxDiscountAmount: Number(c.maxDiscountAmount) || 0};
-      } else if (FALLBACK_MARKETPLACE_COUPONS[code]) {
-        coupon = {code, ...FALLBACK_MARKETPLACE_COUPONS[code]};
-      } else {
-        throw new HttpsError("invalid-argument", `Invalid promo code: "${code}"`);
+      // Only admin-managed coupons exist; there are no built-in codes.
+      if (couponSnap.empty) throw new HttpsError("invalid-argument", `Invalid promo code: "${code}"`);
+      const c = couponSnap.docs[0].data();
+      const validUntil = c.validUntil?.toMillis ? c.validUntil.toMillis() : null;
+      if (validUntil && validUntil < Date.now()) throw new HttpsError("failed-precondition", `Coupon "${code}" has expired`);
+      const discountValue = Number(c.discountValue) || 0;
+      const usable = (c.discountType === "percentage" && discountValue > 0 && discountValue <= 100) ||
+        (c.discountType === "fixed" && discountValue > 0);
+      if (!usable) {
+        logger.error(`❌ Coupon ${code} is misconfigured (${c.discountType} ${c.discountValue}); refusing it`);
+        throw new HttpsError("failed-precondition", `Coupon "${code}" can't be used right now`);
       }
+      coupon = {code, discountType: c.discountType, discountValue,
+        minOrderAmount: Number(c.minOrderAmount) || 0, maxDiscountAmount: Number(c.maxDiscountAmount) || 0};
     }
 
     const buyerDoc = await db().collection("users").doc(buyerId).get();

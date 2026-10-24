@@ -37,6 +37,7 @@ import {
 import toast from "react-hot-toast";
 import CategoryModal, { PRESET_ICONS } from "./components/CategoryModal";
 import ShippingAdminPanel from "../../components/shipping/ShippingAdminPanel";
+import CouponsAdminPanel from "../../components/coupons/CouponsAdminPanel";
 
 export default function MarketplaceAdminPage() {
     const [products, setProducts] = useState([]);
@@ -360,7 +361,20 @@ export default function MarketplaceAdminPage() {
                 >
                     Shipping & Delivery
                 </button>
+                <button
+                    onClick={() => setActiveTab("coupons")}
+                    className={`py-3 px-4 font-bold text-xs border-b-2 transition-all cursor-pointer ${
+                        activeTab === "coupons"
+                            ? "border-amber-500 text-amber-900 font-black"
+                            : "border-transparent text-gray-500 hover:text-gray-900"
+                    }`}
+                >
+                    Coupons
+                </button>
             </div>
+
+            {/* TAB 5: COUPONS */}
+            {activeTab === "coupons" && <CouponsAdminPanel />}
 
             {/* TAB 4: SHIPPING & DELIVERY */}
             {activeTab === "shipping" && <ShippingAdminPanel products={products} />}

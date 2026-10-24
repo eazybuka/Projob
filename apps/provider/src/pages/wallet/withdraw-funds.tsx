@@ -286,19 +286,10 @@ function WithdrawFundsPage() {
                 accountNumber,
                 accountName: resolvedAccountName,
             };
-
-            // Save account if requested
-            if (saveAccountCheckbox && providerId) {
-                try {
-                    await addDoc(collection(db, "wallets", providerId, "bankAccounts"), {
-                        ...targetBankDetails,
-                        createdAt: serverTimestamp(),
-                    });
-                } catch (saveErr) {
-                    console.error("Error saving bank account:", saveErr);
-                }
-            }
         }
+        // Saved only once the withdrawal is accepted, and never twice.
+        const shouldSaveAccount = selectedAccountId === "new" && saveAccountCheckbox && !!providerId &&
+            !savedAccounts.some((a) => a.accountNumber === targetBankDetails.accountNumber && a.bankCode === targetBankDetails.bankCode);
 
         setSubmitting(true);
         try {
@@ -313,6 +304,16 @@ function WithdrawFundsPage() {
             });
 
             if (res.data?.success) {
+                if (shouldSaveAccount && providerId) {
+                    try {
+                        await addDoc(collection(db, "wallets", providerId, "bankAccounts"), {
+                            ...targetBankDetails,
+                            createdAt: serverTimestamp(),
+                        });
+                    } catch (saveErr) {
+                        console.error("Error saving bank account:", saveErr);
+                    }
+                }
                 toast.success("Withdrawal request submitted successfully!");
                 navigate("/wallet");
             } else {
