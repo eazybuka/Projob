@@ -36,6 +36,7 @@ import {
 } from "lucide-react";
 import toast from "react-hot-toast";
 import CategoryModal, { PRESET_ICONS } from "./components/CategoryModal";
+import ShippingAdminPanel from "../../components/shipping/ShippingAdminPanel";
 
 export default function MarketplaceAdminPage() {
     const [products, setProducts] = useState([]);
@@ -349,7 +350,20 @@ export default function MarketplaceAdminPage() {
                 >
                     Departments & Categories ({categories.length})
                 </button>
+                <button
+                    onClick={() => setActiveTab("shipping")}
+                    className={`py-3 px-4 font-bold text-xs border-b-2 transition-all cursor-pointer ${
+                        activeTab === "shipping"
+                            ? "border-amber-500 text-amber-900 font-black"
+                            : "border-transparent text-gray-500 hover:text-gray-900"
+                    }`}
+                >
+                    Shipping & Delivery
+                </button>
             </div>
+
+            {/* TAB 4: SHIPPING & DELIVERY */}
+            {activeTab === "shipping" && <ShippingAdminPanel products={products} />}
 
             {/* TAB 1: PRODUCT LISTINGS */}
             {activeTab === "products" && (
