@@ -13,7 +13,7 @@ import { db } from "../../config/firebase";
 
 const inputClass = "w-full px-3 py-2 rounded-xl bg-gray-50 border border-gray-200 text-xs text-gray-900 focus:outline-none focus:ring-1 focus:ring-amber-400";
 const naira = (n) => `₦${Number(n || 0).toLocaleString("en-NG")}`;
-const EMPTY = { id: null, code: "", title: "", discountType: "percentage", discountValue: "", minOrderAmount: "", maxDiscountAmount: "", validUntil: "", isActive: true };
+const EMPTY = { id: null, code: "", title: "", discountType: "percentage", discountValue: "", minOrderAmount: "", maxDiscountAmount: "", usageLimit: "", perBuyerLimit: "", validUntil: "", isActive: true };
 
 const toDateInput = (ts) => (ts?.toDate ? ts.toDate().toISOString().slice(0, 10) : "");
 const isExpired = (c) => c.validUntil?.toMillis && c.validUntil.toMillis() < Date.now();
@@ -34,6 +34,9 @@ function validate(f, coupons) {
     if (f.discountType === "fixed" && !Number.isInteger(value)) return "Fixed discounts must be whole naira";
     for (const [key, label] of [["minOrderAmount", "Minimum order"], ["maxDiscountAmount", "Maximum discount"]]) {
         if (f[key] !== "" && (!Number.isInteger(Number(f[key])) || Number(f[key]) < 0)) return `${label} must be a whole naira amount`;
+    }
+    for (const [key, label] of [["usageLimit", "Total uses"], ["perBuyerLimit", "Uses per buyer"]]) {
+        if (f[key] !== "" && (!Number.isInteger(Number(f[key])) || Number(f[key]) < 1)) return `${label} must be a whole number of at least 1`;
     }
     if (f.discountType === "fixed" && f.minOrderAmount !== "" && Number(f.minOrderAmount) > 0 && value >= Number(f.minOrderAmount)) {
         return "A fixed discount should be smaller than the minimum order";
@@ -81,6 +84,9 @@ export default function CouponsAdminPanel() {
             discountValue: Number(form.discountValue),
             minOrderAmount: Number(form.minOrderAmount) || 0,
             maxDiscountAmount: form.discountType === "percentage" ? Number(form.maxDiscountAmount) || 0 : 0,
+            // Empty = no limit. Total uses count paid checkouts (refunds don't give one back).
+            usageLimit: Number(form.usageLimit) || null,
+            perBuyerLimit: Number(form.perBuyerLimit) || null,
             // The coupon works through the end of the chosen day.
             validUntil: form.validUntil ? Timestamp.fromDate(new Date(`${form.validUntil}T23:59:59`)) : null,
             isActive: form.isActive,
@@ -187,6 +193,14 @@ export default function CouponsAdminPanel() {
                             <input type="number" min={0} value={form.minOrderAmount} onChange={(e) => setForm({ ...form, minOrderAmount: e.target.value })} placeholder="None" className={inputClass} />
                         </div>
                         <div className="space-y-1">
+                            <label className="text-xs font-bold text-gray-700">Total uses (optional)</label>
+                            <input type="number" min={1} value={form.usageLimit} onChange={(e) => setForm({ ...form, usageLimit: e.target.value })} placeholder="No limit" className={inputClass} />
+                        </div>
+                        <div className="space-y-1">
+                            <label className="text-xs font-bold text-gray-700">Uses per buyer (optional)</label>
+                            <input type="number" min={1} value={form.perBuyerLimit} onChange={(e) => setForm({ ...form, perBuyerLimit: e.target.value })} placeholder="No limit" className={inputClass} />
+                        </div>
+                        <div className="space-y-1">
                             <label className="text-xs font-bold text-gray-700">Last day it works (optional)</label>
                             <input type="date" value={form.validUntil} onChange={(e) => setForm({ ...form, validUntil: e.target.value })} className={inputClass} />
                         </div>
@@ -217,6 +231,8 @@ export default function CouponsAdminPanel() {
                                 {describe(c)}
                                 {c.minOrderAmount ? ` · min order ${naira(c.minOrderAmount)}` : ""}
                                 {c.validUntil?.toDate ? ` · until ${c.validUntil.toDate().toLocaleDateString("en-NG")}` : ""}
+                                {` · used ${c.usedCount || 0}${c.usageLimit ? ` of ${c.usageLimit}` : ""}`}
+                                {c.perBuyerLimit ? ` · ${c.perBuyerLimit} per buyer` : ""}
                             </p>
                         </div>
                         <div className="flex items-center gap-3">
@@ -230,6 +246,8 @@ export default function CouponsAdminPanel() {
                                     discountValue: String(c.discountValue ?? ""),
                                     minOrderAmount: c.minOrderAmount ? String(c.minOrderAmount) : "",
                                     maxDiscountAmount: c.maxDiscountAmount ? String(c.maxDiscountAmount) : "",
+                                    usageLimit: c.usageLimit ? String(c.usageLimit) : "",
+                                    perBuyerLimit: c.perBuyerLimit ? String(c.perBuyerLimit) : "",
                                     validUntil: toDateInput(c.validUntil),
                                     isActive: c.isActive !== false,
                                 })}

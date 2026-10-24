@@ -168,11 +168,11 @@ The order invariant is unchanged: payout to the provider = what the buyer paid â
 6. ~~The user app's `/promote` section and the withdrawal change.~~ Done on 2026-10-24 (`apps/user/src/page/promote/`: apply/status, then a dashboard with overview, codes and share links, invites, open campaigns, earnings and withdraw; `?ref=` links remembered 7 days in `src/lib/promo-ref.ts` and applied at checkout; a member can read the campaigns they're in). The open campaign board from step 7 is included, as "Find campaigns".
 7. ~~Click tracking, the open campaign board, and reports.~~ Done on 2026-10-24: `trackPromoClick` (anyone, rate-limited per account or IP, no buyer data, once per browser from the app), clicks/orders/sales/commission per campaign and per promoter in the provider app, and the admin Marketplace > Commission report (owed/held/paid/reversed overall, by provider and by promoter; end any campaign; switch off any code; edit `maxCommissionPercent` and `autoApprovePromoters`). The board was built in step 6.
 
-**Left out, on purpose or for later:**
-- `holdHours`, `minWithdrawal` and `attributionWindowDays` are still fixed in code (48h, â‚¦1,000, 7 days); the admin settings screen only shows settings the backend reads.
-- Clawing back commission after delivery (no refund flow for delivered product orders yet).
-- `usageLimit` / `perBuyerLimit` on codes.
-- Two simultaneous promoter withdrawals can both pass the earned-commission check (rate limits make this unlikely).
+**Follow-ups, done on 2026-10-24:**
+- `holdHours` (promoter holds; seller earnings stay at 48h), `minWithdrawal` (promoters) and `attributionWindowDays` (user app) come from `platform_settings/promoters`, edited in admin Marketplace > Commission. Out-of-range values fall back to the defaults. Signed-in users can read the document.
+- `adminRefundDeliveredProductOrder` refunds a delivered order in full to the buyer's wallet. It takes the seller's payout and the promoter's commission back from their holds (which are cancelled) or, once paid out, from their wallets. It takes the platform fee back from commission revenue and returns any platform top-up to marketing expense. If a wallet no longer has its share, nothing moves and the admin settles that order with a ledger adjustment.
+- `usageLimit` (paid checkouts, counted on `promo_codes.usedCount`, enforced in the checkout transaction; refunds don't give a use back) and `perBuyerLimit` (paid, unrefunded checkouts). Platform codes set both in admin Coupons. Campaigns set `perBuyerLimit` in the provider app, and it covers every promoter's code in the campaign.
+- Promoter withdrawals re-check the earned-commission limit inside the withdrawal transaction, reading the promoter's profile first so simultaneous requests take turns. This runs after the Paystack bank check, so it isn't covered by the emulator tests.
 
 ## 7. Tests
 

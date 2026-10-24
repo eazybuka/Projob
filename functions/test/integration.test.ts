@@ -585,3 +585,125 @@ describe("share-link clicks", () => {
   });
 });
 
+describe("promoter settings, usage limits and refunds after delivery", () => {
+  const order = (uid: string, couponCode: string | null, productId = "hat") => call(fns.placeProductOrder, uid, {
+    items: [{productId, variantId: null, quantity: 1}],
+    couponCode, deliveryOption: "pickup", shippingAddress: address, paymentMethod: "wallet",
+  });
+  const doc = async (path: string) => (await db.doc(path).get()).data();
+  const balance = (account: string) => getAccountBalanceKobo(db, account);
+  const deliver = (orderId: string) => call(fns.confirmProductOrderReceived, "pbuyer", {orderId});
+  const endHolds = async (orderId: string) => {
+    const holds = await db.collection(EARNING_HOLDS).where("orderId", "==", orderId).get();
+    await Promise.all(holds.docs.map((d) => d.ref.update({releaseAt: Timestamp.fromMillis(Date.now() - 1000)})));
+    await releaseDueHolds(db);
+  };
+  const refund = (orderId: string) => call(fns.adminRefundDeliveredProductOrder, ADMIN_UID, {orderId, reason: "Item arrived broken"});
+  let campaignId = "";
+  let codeS = "";
+  let codeK = "";
+
+  before(async () => {
+    await db.collection("users").doc("qbuyer").set({firstName: "Quinn", email: "quinn@example.com", role: "client"});
+    await db.collection("wallets").doc("qbuyer").set({userId: "qbuyer", balance: 50000, totalSpending: 0});
+    await db.collection("products").doc("hat").set({providerId: "amaka", providerName: "Amaka Stores", title: "Hat", price: 5000, stock: 50, status: "active"});
+    await db.collection("products").doc("pin").set({providerId: "abuja_seller", providerName: "Abuja Lights", title: "Pin", price: 400, stock: 50, status: "active"});
+    await db.collection("platform_settings").doc("promoters").set({holdHours: 24, minWithdrawal: 3000});
+    campaignId = (await call(fns.upsertPromoCampaign, "amaka", {
+      title: "Hats", status: "active", joinMode: "open", productScope: {type: "products", productIds: ["hat"]},
+      commission: {type: "percentage", value: 10}, buyerDiscount: {type: "percentage", value: 5},
+    })).campaignId;
+    codeS = (await call(fns.joinPromoCampaign, "seller", {campaignId})).code;
+    codeK = (await call(fns.joinPromoCampaign, "kemi", {campaignId})).code;
+  });
+  beforeEach(async () => {
+    const counters = await db.collection("rate_limits").get();
+    await Promise.all(counters.docs.map((d) => d.ref.delete()));
+  });
+  after(async () => {
+    await db.collection("platform_settings").doc("promoters").delete();
+  });
+
+  it("promoter commission is held for the admin's hold length; seller earnings stay at 48 hours", async () => {
+    const {orderId} = await order("pbuyer", codeS);
+    await deliver(orderId);
+    const hours = (h?: FirebaseFirestore.DocumentData) => Math.round((h?.releaseAt.toMillis() - Date.now()) / 3_600_000);
+    assert.equal(hours(await doc(`${EARNING_HOLDS}/product_order:${orderId}:release:promoter`)), 24);
+    assert.equal(hours(await doc(`${EARNING_HOLDS}/product_order:${orderId}:release`)), 48);
+  });
+
+  it("a promoter's withdrawal minimum comes from the settings", async () => {
+    const bankDetails = {bankName: "Test Bank", bankCode: "999", accountNumber: "0123456789", accountName: "Ola Promo"};
+    await assert.rejects(call(fns.requestWithdrawal, "ola", {amount: 2000, bankDetails}), /Minimum withdrawal amount is ₦3,000/);
+  });
+
+  it("a refund after delivery takes the shares back from the holds", async () => {
+    const {orderId} = await order("pbuyer", codeS);
+    await deliver(orderId); // 4,750 paid: 4,275 to the seller, 475 to the promoter
+    const buyerBefore = await balance(userWalletAccount("pbuyer"));
+    const sellerBefore = await balance(providerPendingAccount("amaka"));
+    const promoterBefore = await balance(promoterPendingAccount("seller"));
+    await refund(orderId);
+    assert.equal(await balance(userWalletAccount("pbuyer")) - buyerBefore, 475_000);
+    assert.equal(sellerBefore - await balance(providerPendingAccount("amaka")), 427_500);
+    assert.equal(promoterBefore - await balance(promoterPendingAccount("seller")), 47_500);
+    assert.equal((await doc(`${EARNING_HOLDS}/product_order:${orderId}:release`))?.status, "reversed");
+    assert.equal((await doc(`${EARNING_HOLDS}/product_order:${orderId}:release:promoter`))?.status, "reversed");
+    assert.deepEqual([(await doc(`product_orders/${orderId}`))?.paymentStatus, (await doc(`promo_attributions/${orderId}`))?.status],
+      ["refunded", "reversed"]);
+    await assert.rejects(refund(orderId), /Only delivered orders/);
+  });
+
+  it("after the holds end it takes them back from the wallets, or refuses if the money has gone", async () => {
+    const paidOut = await order("pbuyer", codeS);
+    await deliver(paidOut.orderId);
+    await endHolds(paidOut.orderId);
+    const sellerWallet = await balance(userWalletAccount("amaka"));
+    const promoterWallet = await balance(userWalletAccount("seller"));
+    await refund(paidOut.orderId);
+    assert.equal(sellerWallet - await balance(userWalletAccount("amaka")), 427_500);
+    assert.equal(promoterWallet - await balance(userWalletAccount("seller")), 47_500);
+    assert.equal((await doc(`promo_campaigns/${campaignId}`))?.stats.commissionPaid, 0); // paid out, then taken back
+
+    // Kemi earns 475 and spends 400 of it, so it can't be taken back.
+    const spent = await order("pbuyer", codeK);
+    await deliver(spent.orderId);
+    await endHolds(spent.orderId);
+    await order("kemi", null, "pin");
+    const buyerBefore = await balance(userWalletAccount("pbuyer"));
+    await assert.rejects(refund(spent.orderId), /promoter's wallet has only ₦75 of the ₦475/);
+    assert.equal(await balance(userWalletAccount("pbuyer")), buyerBefore);
+    assert.equal((await doc(`product_orders/${spent.orderId}`))?.paymentStatus, "escrow_released");
+  });
+
+  it("a code's total uses are limited", async () => {
+    await db.collection("promo_codes").doc("ONCE").set({code: "ONCE", kind: "platform", isActive: true, discountType: "fixed", discountValue: 100, usageLimit: 1, usedCount: 0});
+    await order("pbuyer", "ONCE");
+    await assert.rejects(order("qbuyer", "ONCE", "pin"), /has been used up/);
+    assert.equal((await doc("promo_codes/ONCE"))?.usedCount, 1);
+  });
+
+  it("a buyer's uses are limited, and a refunded order gives the use back", async () => {
+    await db.collection("promo_codes").doc("MINE1").set({code: "MINE1", kind: "platform", isActive: true, discountType: "fixed", discountValue: 100, perBuyerLimit: 1});
+    const first = await order("pbuyer", "MINE1");
+    await assert.rejects(order("pbuyer", "MINE1"), /already used "MINE1"/);
+    await call(fns.adminSettleProductOrder, ADMIN_UID, {orderId: first.orderId, resolution: "refund", notes: "Changed mind"});
+    await order("pbuyer", "MINE1");
+  });
+
+  it("a campaign's per-buyer limit covers every promoter's code in it", async () => {
+    await call(fns.upsertPromoCampaign, "amaka", {
+      campaignId, title: "Hats", status: "active", joinMode: "open", productScope: {type: "products", productIds: ["hat"]},
+      commission: {type: "percentage", value: 10}, buyerDiscount: {type: "percentage", value: 5}, perBuyerLimit: 1,
+    });
+    // pbuyer already has orders in this campaign that weren't refunded (one with Kemi's code).
+    await assert.rejects(order("pbuyer", codeS), /already used/);
+    await order("qbuyer", codeS);
+  });
+
+  it("the trial balance still balances", async () => {
+    const tb = await computeTrialBalance(db);
+    assert.ok(tb.balanced, `trial balance off: debit ${tb.debitNormalKobo} vs credit ${tb.creditNormalKobo}`);
+  });
+});
+

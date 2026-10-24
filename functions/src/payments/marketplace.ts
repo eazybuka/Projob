@@ -4,9 +4,11 @@ import * as logger from "firebase-functions/logger";
 import axios from "axios";
 import {onCall} from "firebase-functions/https";
 import {HttpsError} from "firebase-functions/v2/https";
-import {PLATFORM_ACCOUNTS, postJournal, promoterPendingAccount, providerPendingAccount, userWalletAccount} from "./ledger/index.js";
+import {
+  LEDGER_COLLECTIONS, PLATFORM_ACCOUNTS, postJournal, promoterPendingAccount, providerPendingAccount, userWalletAccount,
+} from "./ledger/index.js";
 import {EntryBuilder, WalletLeg, escrowAccountFor, moveMoney, toKobo} from "./wallets.js";
-import {recordEarningsHold} from "./holds.js";
+import {EARNING_HOLDS, recordEarningsHold} from "./holds.js";
 import {PaymentFlaggedError, PurposeHandler, chargeLedgerEntries, fulfillPayment, purposeOf, registerPurposeHandler} from "./fulfillment.js";
 import {newPaymentReference} from "./paystack/client.js";
 import {resolveCallbackUrl} from "./callback-url.js";
@@ -16,10 +18,11 @@ import {
   quoteSellerShipping, resolveDestination, shippingLineOf,
 } from "./shipping.js";
 import {sendInAppNotificationAndPush} from "../shared/notifications.js";
-import {PromoCode, allocatePromoDiscount, commissionFor, loadPromoCode, normaliseCode} from "./promo-codes.js";
+import {PROMO_CODES, PromoCode, allocatePromoDiscount, commissionFor, loadPromoCode, normaliseCode} from "./promo-codes.js";
 import {PROMO_CAMPAIGNS} from "../promoters/campaigns.js";
+import {loadPromoterSettings} from "../promoters/profiles.js";
 import {
-  PROMO_ATTRIBUTIONS, hasPromoter, stageAttributionHeld, stageAttributionPaid, stageAttributionReversed,
+  PROMO_ATTRIBUTIONS, hasPromoter, stageAttributionClawedBack, stageAttributionHeld, stageAttributionPaid, stageAttributionReversed,
 } from "../promoters/attribution.js";
 
 // Firestore, resolved when called: index.ts initialises the app after these imports load.
@@ -81,6 +84,8 @@ async function stageProductEscrowRelease(
   const journalId = `product_order:${orderRef.id}:release`;
   const adminId = reason.startsWith("admin:") ? reason.slice("admin:".length) : null;
   const orderLabel = order.orderNumber || orderRef.id.slice(-6).toUpperCase();
+  // Plain read (not part of the transaction): the admin's promoter hold length.
+  const promoterHoldHours = commissionKobo > 0 ? (await loadPromoterSettings(db())).holdHours : 0;
 
   if (totalKobo + topUpKobo > 0) {
     const builder = new EntryBuilder();
@@ -115,7 +120,7 @@ async function stageProductEscrowRelease(
         record: {
           type: "promoter_commission",
           title: `Commission: Order #${orderLabel}`,
-          description: `Your code ${order.couponCode || ""} sold this order; held for 48 hours`.replace("  ", " "),
+          description: `Your code ${order.couponCode || ""} sold this order; held for ${promoterHoldHours} hours`.replace("  ", " "),
           orderId: orderRef.id,
           amount: commissionAmount,
           direction: "credit",
@@ -149,6 +154,7 @@ async function stageProductEscrowRelease(
         holdId: `${journalId}:promoter`,
         providerId: promoterId,
         holderType: "promoter",
+        holdMs: promoterHoldHours * 60 * 60 * 1000,
         campaignId: String(order.campaignId),
         amountNaira: commissionAmount,
         orderId: orderRef.id,
@@ -287,6 +293,14 @@ export const placeProductOrder = onCall(
       }
 
       const allocation = coupon ? allocatePromoDiscount(coupon, lines.map((l) => l.item)) : null;
+
+      // A code's total uses are counted per paid checkout on its promo_codes
+      // document, so the limit holds even when buyers check out at once.
+      const codeRef = coupon?.inPromoCodes ? db().collection(PROMO_CODES).doc(coupon.code) : null;
+      if (codeRef && coupon?.usageLimit) {
+        const usedCount = Number((await t.get(codeRef)).data()?.usedCount) || 0;
+        if (usedCount >= coupon.usageLimit) throw new HttpsError("failed-precondition", `Coupon "${coupon.code}" has been used up`);
+      }
       const discountBySeller = allocation?.byProvider || new Map<string, number>();
 
       // A promoter code covers one seller. Its commission comes out of that
@@ -466,6 +480,10 @@ export const placeProductOrder = onCall(
           attempts: 0,
           createdAt: admin.firestore.FieldValue.serverTimestamp(),
         });
+      }
+
+      if (paid && codeRef) {
+        t.update(codeRef, {usedCount: admin.firestore.FieldValue.increment(1)});
       }
 
       if (paid) {
@@ -834,6 +852,127 @@ export const adminSettleProductOrder = onCall(
 );
 
 /**
+ * Admin refund of an order that was already delivered (escrow released). The
+ * buyer gets back everything they paid, into their wallet, and each share of
+ * the release is taken back from wherever it now is:
+ *   seller payout and promoter commission → from their 48-hour hold if it
+ *     hasn't ended (the hold is cancelled), otherwise from their wallet;
+ *   platform fee → from commission revenue; EazyBuka's own top-up for a
+ *     platform code → back to marketing expense.
+ * If a wallet no longer holds its share (already withdrawn), nothing moves
+ * and the admin is told to settle the rest with a ledger adjustment.
+ */
+export const adminRefundDeliveredProductOrder = onCall(
+  {region: "us-central1", cors: true},
+  async (request) => {
+    await guardMoneyCall(request, "admin_money");
+    if (!(await verifyAdminAuth(request))) throw new HttpsError("permission-denied", "Unauthorized: Admin privileges required");
+    const adminId = request.auth!.uid;
+    const orderId = String(request.data?.orderId || "");
+    const reason = String(request.data?.reason || "").trim().slice(0, 300);
+    if (!orderId) throw new HttpsError("invalid-argument", "orderId is required");
+    if (!reason) throw new HttpsError("invalid-argument", "Give a reason; the buyer, seller and promoter see it");
+
+    const orderRef = db().collection("product_orders").doc(orderId);
+    let refunded = 0;
+    await db().runTransaction(async (t) => {
+      // ---- reads ----
+      const order = (await t.get(orderRef)).data();
+      if (!order) throw new HttpsError("not-found", "Order not found");
+      if (order.paymentStatus !== "escrow_released" || !order.settlementJournalId) {
+        throw new HttpsError("failed-precondition", `Only delivered orders can be refunded here (this one is '${order.paymentStatus}')`);
+      }
+      const journalId = String(order.settlementJournalId);
+      const promoterId = hasPromoter(order) ? String(order.promoterId) : null;
+      const totalKobo = toKobo(order.totalAmount);
+      const payoutKobo = toKobo(order.payoutAmount);
+      const commissionKobo = promoterId ? toKobo(order.commissionPaidOut) : 0;
+      const feeKobo = toKobo(order.platformFee);
+      const topUpKobo = order.discountFundedBy === "platform" ? toKobo(order.discountAmount) : 0;
+      if (payoutKobo + commissionKobo + feeKobo !== totalKobo + topUpKobo) {
+        throw new HttpsError("failed-precondition", "This order's settlement doesn't add up; refund it with a ledger adjustment instead");
+      }
+
+      const [sellerHold, promoterHold] = await Promise.all([
+        t.get(db().collection(EARNING_HOLDS).doc(journalId)),
+        promoterId ? t.get(db().collection(EARNING_HOLDS).doc(`${journalId}:promoter`)) : Promise.resolve(null),
+      ]);
+      const sellerHeld = sellerHold.data()?.status === "held";
+      const promoterHeld = promoterHold?.data()?.status === "held";
+      const sellerAccount = sellerHeld ? providerPendingAccount(order.providerId) : userWalletAccount(order.providerId);
+      const promoterAccount = promoterId ? (promoterHeld ? promoterPendingAccount(promoterId) : userWalletAccount(promoterId)) : null;
+
+      // Check the money is still there, to say so plainly instead of the ledger refusing.
+      const balances = await Promise.all([sellerAccount, ...(promoterAccount ? [promoterAccount] : [])]
+        .map((id) => t.get(db().collection(LEDGER_COLLECTIONS.accounts).doc(id))));
+      const short = [
+        {who: "seller", held: sellerHeld, need: payoutKobo, have: Number(balances[0].data()?.balanceKobo) || 0},
+        ...(promoterAccount ? [{who: "promoter", held: promoterHeld, need: commissionKobo, have: Number(balances[1].data()?.balanceKobo) || 0}] : []),
+      ].find((b) => b.need > b.have);
+      if (short) {
+        const where = short.held ? "held earnings" : "wallet";
+        throw new HttpsError("failed-precondition",
+          `The ${short.who}'s ${where} has only ₦${(short.have / 100).toLocaleString("en-NG")} ` +
+          `of the ₦${(short.need / 100).toLocaleString("en-NG")} to take back. ` +
+          "Nothing was refunded; settle this order with a ledger adjustment.");
+      }
+
+      // ---- money ----
+      const refundJournalId = `product_order:${orderId}:refund_after_delivery`;
+      const builder = new EntryBuilder();
+      if (payoutKobo > 0) builder.debit(sellerAccount, payoutKobo);
+      if (commissionKobo > 0 && promoterAccount) builder.debit(promoterAccount, commissionKobo);
+      if (feeKobo > 0) builder.debit(PLATFORM_ACCOUNTS.commissionRevenue.accountId, feeKobo);
+      if (topUpKobo > 0) builder.credit(PLATFORM_ACCOUNTS.marketingExpense.accountId, topUpKobo);
+      if (totalKobo > 0) builder.credit(userWalletAccount(order.buyerId), totalKobo);
+      const label = order.orderNumber || orderId.slice(-6).toUpperCase();
+      const takeBack = (uid: string, kobo: number, held: boolean, title: string): WalletLeg => ({
+        uid,
+        ...(held ? {} : {balanceDelta: -kobo / 100}),
+        counters: {...(held ? {heldEarnings: -kobo / 100} : {}), totalEarnings: -kobo / 100},
+        record: {type: "marketplace_refund_clawback", title, description: reason, orderId, amount: kobo / 100, direction: "debit"},
+      });
+      const wallets: WalletLeg[] = [{
+        uid: order.buyerId,
+        balanceDelta: totalKobo / 100,
+        record: {type: "marketplace_refund", title: `Refund: Marketplace Order #${label}`, description: reason, orderId},
+      }];
+      if (payoutKobo > 0) wallets.push(takeBack(order.providerId, payoutKobo, sellerHeld, `Refund taken back: Order #${label}`));
+      if (commissionKobo > 0 && promoterId) wallets.push(takeBack(promoterId, commissionKobo, promoterHeld, `Commission taken back: Order #${label}`));
+
+      await moveMoney(db(), t, {
+        journalId: refundJournalId,
+        type: "marketplace_refund_after_delivery",
+        description: `Delivered marketplace order ${label} refunded`,
+        entries: builder.entries,
+        actor: {type: "admin", id: adminId},
+        reason,
+        refs: {orderId},
+        wallets,
+      });
+
+      // ---- writes ----
+      if (sellerHeld) t.update(sellerHold.ref, {status: "reversed", reversedAt: admin.firestore.FieldValue.serverTimestamp()});
+      if (promoterHeld && promoterHold) t.update(promoterHold.ref, {status: "reversed", reversedAt: admin.firestore.FieldValue.serverTimestamp()});
+      stageAttributionClawedBack(t, orderId, order, commissionKobo / 100, !promoterHeld, refundJournalId);
+      t.update(orderRef, {
+        paymentStatus: "refunded",
+        refundedAfterDelivery: true,
+        refundAmount: totalKobo / 100,
+        refundJournalId,
+        adminNotes: reason,
+        adminRefundedAt: admin.firestore.FieldValue.serverTimestamp(),
+        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+      });
+      refunded = totalKobo / 100;
+    });
+
+    logger.log(`🧾 Admin ${adminId} refunded delivered product order ${orderId}: ₦${refunded}`);
+    return {success: true, amount: refunded};
+  }
+);
+
+/**
  * Fulfil a marketplace card checkout: move every seller order in it from
  * awaiting_payment to escrow_held, take the items out of stock, and hold the
  * money in escrow on the ledger. Escrow is released per order on delivery
@@ -869,6 +1008,9 @@ const fulfillMarketplacePayment: PurposeHandler = async (t, {db, reference, paym
   }
   const productIds = [...wantedByProduct.keys()];
   const productSnaps = await Promise.all(productIds.map((id) => t.get(db.collection("products").doc(id))));
+  // One use of the checkout's code, if it has a promo_codes document.
+  const usedCode = orders.map((o) => o.couponCode).find(Boolean);
+  const usedCodeSnap = usedCode ? await t.get(db.collection(PROMO_CODES).doc(String(usedCode))) : null;
   productSnaps.forEach((snap, i) => {
     const stock = Number(snap.data()?.stock);
     if (!snap.exists) throw new PaymentFlaggedError(`Product ${productIds[i]} no longer exists; this charge needs a refund`);
@@ -888,6 +1030,7 @@ const fulfillMarketplacePayment: PurposeHandler = async (t, {db, reference, paym
 
   // ---- writes ----
   orders.forEach((order, i) => stageAttributionPaid(t, orderIds[i], order));
+  if (usedCodeSnap?.exists) t.update(usedCodeSnap.ref, {usedCount: admin.firestore.FieldValue.increment(1)});
   for (const ref of orderRefs) {
     t.update(ref, {
       paymentStatus: "escrow_held",

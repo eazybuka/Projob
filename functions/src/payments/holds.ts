@@ -32,6 +32,8 @@ export interface HoldInput {
   campaignId?: string;
   /** Needed when one journal records two holds (seller and promoter). */
   holdId?: string;
+  /** How long to hold, if not the standard 48 hours (promoters: platform_settings/promoters.holdHours). */
+  holdMs?: number;
   amountNaira: number;
   orderId?: string;
   description: string;
@@ -55,7 +57,7 @@ export function recordEarningsHold(db: Firestore, t: Transaction, hold: HoldInpu
     description: hold.description,
     sourceJournalId: hold.journalId,
     status: "held",
-    releaseAt: Timestamp.fromMillis(Date.now() + PROVIDER_EARNINGS_HOLD_MS),
+    releaseAt: Timestamp.fromMillis(Date.now() + (hold.holdMs ?? PROVIDER_EARNINGS_HOLD_MS)),
     createdAt: FieldValue.serverTimestamp(),
   });
 }

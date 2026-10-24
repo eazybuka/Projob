@@ -1,6 +1,6 @@
 // Promoter share links (spec 0007 §4.4): `?ref=CODE` on any page saves the
-// code so checkout can apply it, for the spec's attribution window
-// (platform_settings/promoters.attributionWindowDays, 7 days). Storage can be
+// code so checkout can apply it, for the admin's attribution window
+// (platform_settings/promoters.attributionWindowDays, 7 days by default). Storage can be
 // missing or blocked (private mode); then the link simply isn't remembered.
 // Each code's visit is also reported once per browser (trackPromoClick), for
 // the promoter's click count; that never gets in the visitor's way.
@@ -11,7 +11,6 @@ import { functions } from "@/config/firebase";
 const KEY = "eazybuka.promoRef";
 const COUNTED_KEY = "eazybuka.promoRefCounted";
 const countedThisLoad = new Set<string>();
-const WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 const CODE_PATTERN = /^[A-Z0-9_-]{3,30}$/;
 
 /** Save `?ref=CODE` from the current URL, if there is a valid one, and count the visit. */
@@ -45,11 +44,12 @@ function countClick(code: string): void {
     httpsCallable(functions, "trackPromoClick")({ code }).catch((err) => console.warn("Couldn't count promo link visit:", err));
 }
 
-/** The saved share-link code, or null if there is none or it's older than the window. */
-export function getSavedRefCode(): string | null {
+/** The saved share-link code, or null if there is none or it's older than the window (in days). */
+export function getSavedRefCode(windowDays = 7): string | null {
     try {
         const saved = JSON.parse(localStorage.getItem(KEY) || "null") as { code?: string; savedAt?: number } | null;
-        if (saved?.code && CODE_PATTERN.test(saved.code) && Date.now() - Number(saved.savedAt) < WINDOW_MS) return saved.code;
+        const windowMs = windowDays * 24 * 60 * 60 * 1000;
+        if (saved?.code && CODE_PATTERN.test(saved.code) && Date.now() - Number(saved.savedAt) < windowMs) return saved.code;
         localStorage.removeItem(KEY);
     } catch {
         // Storage unavailable or unreadable.

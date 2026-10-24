@@ -29,6 +29,7 @@ type Campaign = {
     endsAt: Timestamp | null;
     budgetCap: number | null;
     afterBudget: "reject" | "discount_only";
+    perBuyerLimit?: number | null;
     stats?: { promoters?: number; clicks?: number; orders?: number; revenue?: number; commissionPaid?: number; commissionPending?: number };
 };
 type Member = {
@@ -52,6 +53,7 @@ type Form = {
     endsAt: string;
     budgetCap: string;
     afterBudget: "reject" | "discount_only";
+    perBuyerLimit: string;
 };
 
 const inputClass = "w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs text-gray-900 focus:outline-hidden focus:ring-1 focus:ring-amber-400";
@@ -66,7 +68,7 @@ const EMPTY: Form = {
     title: "", joinMode: "invite_only", scope: "all", productIds: [],
     commissionType: "percentage", commissionValue: "10", commissionCap: "",
     discountType: "none", discountValue: "", discountCap: "",
-    minOrderAmount: "", endsAt: "", budgetCap: "", afterBudget: "reject",
+    minOrderAmount: "", endsAt: "", budgetCap: "", afterBudget: "reject", perBuyerLimit: "",
 };
 
 const describeAmount = (a: Amount) =>
@@ -91,6 +93,7 @@ function toForm(c: Campaign): Form {
         endsAt: c.endsAt?.toDate ? c.endsAt.toDate().toISOString().slice(0, 10) : "",
         budgetCap: c.budgetCap ? String(c.budgetCap) : "",
         afterBudget: c.afterBudget || "reject",
+        perBuyerLimit: c.perBuyerLimit ? String(c.perBuyerLimit) : "",
     };
 }
 
@@ -114,6 +117,7 @@ function toRequest(f: Form, status: CampaignStatus, campaignId: string | null) {
         endsAt: f.endsAt ? new Date(`${f.endsAt}T23:59:59`).getTime() : null,
         budgetCap: num(f.budgetCap),
         afterBudget: f.afterBudget,
+        perBuyerLimit: num(f.perBuyerLimit),
     };
 }
 
@@ -468,6 +472,9 @@ function CampaignEditor({ campaign, products, onCancel, onSaved }: {
                     </Field>
                     <Field label="Last day (optional)">
                         <input type="date" value={form.endsAt} onChange={(e) => set({ endsAt: e.target.value })} className={inputClass} />
+                    </Field>
+                    <Field label="Orders per buyer (optional)">
+                        <input type="number" min={1} value={form.perBuyerLimit} onChange={(e) => set({ perBuyerLimit: e.target.value })} placeholder="No limit" className={inputClass} />
                     </Field>
                     <Field label="Total commission budget (₦, optional)">
                         <input type="number" min={0} value={form.budgetCap} onChange={(e) => set({ budgetCap: e.target.value })} placeholder="No limit" className={inputClass} />

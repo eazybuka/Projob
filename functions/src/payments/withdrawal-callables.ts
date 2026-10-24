@@ -14,6 +14,7 @@ import {PLATFORM_ACCOUNTS, userWalletAccount} from "./ledger/index.js";
 import {EntryBuilder, historyRowId, moveMoney, toKobo} from "./wallets.js";
 import {decidePayoutApproval, ensureTransferRecipient, loadPayoutPolicy, startTransfer} from "./payouts.js";
 import {guardMoneyCall, verifyAdminAuth} from "./guards.js";
+import {loadPromoterSettings} from "../promoters/profiles.js";
 
 // Firestore, resolved when called: index.ts initialises the app after these imports load.
 const db = () => admin.firestore();
@@ -164,6 +165,30 @@ export const resolveBankAccount = onCall(
 /**
  * Request a withdrawal from wallet to verified Nigerian bank account.
  */
+/**
+ * A promoter who isn't a provider may withdraw only the commission they've
+ * earned and not yet withdrawn (spec 0007): withdrawals that were rejected,
+ * failed or reversed don't count. With a transaction, the profile is read
+ * first so concurrent withdrawals queue behind each other.
+ * @param {FirebaseFirestore.Transaction | null} t The transaction, or null for a plain check.
+ * @param {string} uid The promoter.
+ * @param {number} amount The withdrawal, in naira.
+ */
+async function assertPromoterCanWithdraw(t: FirebaseFirestore.Transaction | null, uid: string, amount: number): Promise<void> {
+  const promoterRef = db().collection("promoters").doc(uid);
+  const pastQuery = db().collection("withdrawals").where("userId", "==", uid);
+  const promoter = (t ? await t.get(promoterRef) : await promoterRef.get()).data();
+  const past = t ? await t.get(pastQuery) : await pastQuery.get();
+  const withdrawn = past.docs
+    .filter((d) => !["rejected", "failed", "reversed"].includes(d.data().status))
+    .reduce((sum, d) => sum + (Number(d.data().amount) || 0), 0);
+  const withdrawable = Math.max(0, (Number(promoter?.stats?.earned) || 0) - withdrawn);
+  if (amount > withdrawable) {
+    throw new HttpsError("failed-precondition",
+      `You can withdraw up to ₦${withdrawable.toLocaleString("en-NG")}, the promoter commission you've earned and not yet withdrawn`);
+  }
+}
+
 export const requestWithdrawal = onCall(
   {region: "us-central1", secrets: ["PAYSTACK_SECRET_KEY"], cors: true},
   async (request) => {
@@ -201,20 +226,18 @@ export const requestWithdrawal = onCall(
     // refunds, but only providers can withdraw to a bank. Approved promoters
     // (spec 0007) can too, but only the commission they've earned, so a card
     // top-up can never be cashed out through the wallet.
-    if (userRole !== "provider") {
+    const promoterOnly = userRole !== "provider";
+    if (promoterOnly) {
       const promoter = (await db().collection("promoters").doc(userId).get()).data();
       if (promoter?.status !== "active") {
         throw new HttpsError("permission-denied", "Only providers and approved promoters can withdraw wallet funds to a bank account");
       }
-      const past = await db().collection("withdrawals").where("userId", "==", userId).get();
-      const withdrawn = past.docs
-        .filter((d) => !["rejected", "failed", "reversed"].includes(d.data().status))
-        .reduce((sum, d) => sum + (Number(d.data().amount) || 0), 0);
-      const withdrawable = Math.max(0, (Number(promoter.stats?.earned) || 0) - withdrawn);
-      if (parsedAmount > withdrawable) {
-        throw new HttpsError("failed-precondition",
-          `You can withdraw up to ₦${withdrawable.toLocaleString("en-NG")}, the promoter commission you've earned and not yet withdrawn`);
+      const {minWithdrawal} = await loadPromoterSettings(db());
+      if (parsedAmount < minWithdrawal) {
+        throw new HttpsError("invalid-argument", `Minimum withdrawal amount is ₦${minWithdrawal.toLocaleString("en-NG")}`);
       }
+      // Checked here to fail fast, and again inside the transaction below.
+      await assertPromoterCanWithdraw(null, userId, parsedAmount);
     }
 
     // Never trust the client's account name: resolve the account with
@@ -292,6 +315,11 @@ export const requestWithdrawal = onCall(
 
     try {
       await db().runTransaction(async (t) => {
+        // Reading (and below, writing) the promoter's profile in this
+        // transaction makes two withdrawals at once take turns, so they
+        // can't both fit under the same earnings.
+        if (promoterOnly) await assertPromoterCanWithdraw(t, userId, parsedAmount);
+
         // Wallet → payouts in transit until the money reaches the bank.
         const amountKobo = toKobo(parsedAmount);
         const moved = await moveMoney(db(), t, {
@@ -342,6 +370,9 @@ export const requestWithdrawal = onCall(
 
         t.set(topWithdrawalRef, withdrawalRecord);
         t.set(userWithdrawalRef, withdrawalRecord);
+        if (promoterOnly) {
+          t.update(db().collection("promoters").doc(userId), {lastWithdrawalAt: admin.firestore.FieldValue.serverTimestamp()});
+        }
       });
 
 

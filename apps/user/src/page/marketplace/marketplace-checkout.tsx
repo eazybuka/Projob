@@ -117,6 +117,19 @@ export default function MarketplaceCheckoutPage() {
     const [couponCode, setCouponCode] = useState<string>("");
     const [appliedCoupon, setAppliedCoupon] = useState<AppliedCoupon | null>(null);
     const [validatingCoupon, setValidatingCoupon] = useState<boolean>(false);
+    // How long a share link counts, from the admin's promoter settings; null until read.
+    const [refWindowDays, setRefWindowDays] = useState<number | null>(null);
+    useEffect(() => {
+        getDoc(doc(db, "platform_settings", "promoters"))
+            .then((snap) => {
+                const days = Number(snap.data()?.attributionWindowDays);
+                setRefWindowDays(Number.isInteger(days) && days >= 1 && days <= 90 ? days : 7);
+            })
+            .catch((err) => {
+                console.error("Error loading promoter settings:", err);
+                setRefWindowDays(7);
+            });
+    }, []);
 
     // Fetch user wallet balance and profile details
     useEffect(() => {
@@ -238,10 +251,10 @@ export default function MarketplaceCheckoutPage() {
     const cartSignature = JSON.stringify(quoteItems);
     useEffect(() => {
         setAppliedCoupon(null);
-        const saved = getSavedRefCode();
+        const saved = refWindowDays === null ? null : getSavedRefCode(refWindowDays);
         if (saved && quoteItems.length > 0) applyCode(saved, true);
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [cartSignature]);
+    }, [cartSignature, refWindowDays]);
     const { quote, loading: quoteLoading, error: quoteError, retry: retryQuote } = useShippingQuote({
         items: quoteItems,
         stateCode,

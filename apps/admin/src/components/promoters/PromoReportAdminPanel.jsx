@@ -62,7 +62,7 @@ export default function PromoReportAdminPanel() {
     const [attributions, setAttributions] = useState([]);
     const [campaigns, setCampaigns] = useState([]);
     const [promoterNames, setPromoterNames] = useState({});
-    const [settings, setSettings] = useState({ maxCommissionPercent: 30, autoApprovePromoters: false });
+    const [settings, setSettings] = useState({ maxCommissionPercent: 30, holdHours: 48, minWithdrawal: 1000, attributionWindowDays: 7, autoApprovePromoters: false });
     const [codeQuery, setCodeQuery] = useState("");
     const [foundCode, setFoundCode] = useState(null);
 
@@ -95,14 +95,25 @@ export default function PromoReportAdminPanel() {
     }, [attributions]);
 
     const saveSettings = async () => {
-        const max = Number(settings.maxCommissionPercent);
-        if (!Number.isInteger(max) || max < 1 || max > 50) {
-            toast.error("The commission limit is a whole percentage from 1 to 50");
-            return;
+        // Same ranges as the backend, which falls back to the default for anything outside them.
+        const checks = [
+            ["maxCommissionPercent", 1, 50, "The commission limit is a whole percentage from 1 to 50"],
+            ["holdHours", 0, 720, "The hold is 0 to 720 whole hours"],
+            ["minWithdrawal", 1000, 1000000, "The minimum withdrawal is ₦1,000 to ₦1,000,000"],
+            ["attributionWindowDays", 1, 90, "Links are remembered for 1 to 90 days"],
+        ];
+        const values = {};
+        for (const [key, min, max, message] of checks) {
+            const n = Number(settings[key]);
+            if (!Number.isInteger(n) || n < min || n > max) {
+                toast.error(message);
+                return;
+            }
+            values[key] = n;
         }
         try {
             await setDoc(doc(db, "platform_settings", "promoters"), {
-                maxCommissionPercent: max,
+                ...values,
                 autoApprovePromoters: !!settings.autoApprovePromoters,
                 updatedAt: serverTimestamp(),
             }, { merge: true });
@@ -232,6 +243,16 @@ export default function PromoReportAdminPanel() {
                         <input type="number" min={1} max={50} value={settings.maxCommissionPercent}
                             onChange={(e) => setSettings({ ...settings, maxCommissionPercent: e.target.value })} className={`${inputClass} w-20`} />
                     </label>
+                    {[
+                        ["holdHours", "Hours a promoter's commission is held after delivery"],
+                        ["minWithdrawal", "Smallest promoter withdrawal (₦)"],
+                        ["attributionWindowDays", "Days a share link is remembered"],
+                    ].map(([key, label]) => (
+                        <label key={key} className="flex items-center justify-between gap-3 text-[11px] text-gray-700">
+                            {label}
+                            <input type="number" value={settings[key]} onChange={(e) => setSettings({ ...settings, [key]: e.target.value })} className={`${inputClass} w-24`} />
+                        </label>
+                    ))}
                     <label className="flex items-center gap-2 text-[11px] text-gray-700 cursor-pointer">
                         <input type="checkbox" checked={!!settings.autoApprovePromoters}
                             onChange={(e) => setSettings({ ...settings, autoApprovePromoters: e.target.checked })} className="accent-amber-500" />

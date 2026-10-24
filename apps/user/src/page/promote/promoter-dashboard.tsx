@@ -47,7 +47,8 @@ const STATUS_LABEL: Record<string, string> = {
     paid: "Paid to your wallet",
     reversed: "Cancelled",
 };
-const MIN_WITHDRAWAL = 1000;
+// Used until platform_settings/promoters.minWithdrawal is read.
+const DEFAULT_MIN_WITHDRAWAL = 1000;
 
 async function copy(text: string, what: string) {
     try {
@@ -290,13 +291,17 @@ function WithdrawCommission({ uid, earned, balance }: { uid: string; earned: num
     const [bankId, setBankId] = useState("");
     const [amount, setAmount] = useState("");
     const [sending, setSending] = useState(false);
+    const [minWithdrawal, setMinWithdrawal] = useState(DEFAULT_MIN_WITHDRAWAL);
 
     const load = useCallback(async () => {
         try {
-            const [bankSnap, withdrawalSnap] = await Promise.all([
+            const [bankSnap, withdrawalSnap, settingsSnap] = await Promise.all([
                 getDocs(collection(db, "wallets", uid, "bankAccounts")),
                 getDocs(collection(db, "wallets", uid, "withdrawal")),
+                getDoc(doc(db, "platform_settings", "promoters")),
             ]);
+            const min = Number(settingsSnap.data()?.minWithdrawal);
+            setMinWithdrawal(Number.isInteger(min) && min >= DEFAULT_MIN_WITHDRAWAL ? min : DEFAULT_MIN_WITHDRAWAL);
             const list = bankSnap.docs.map((d) => ({ id: d.id, ...d.data() }) as BankAccount);
             setBanks(list);
             setBankId((current) => current || list.find((b) => b.isDefault)?.id || list[0]?.id || "");
@@ -321,8 +326,8 @@ function WithdrawCommission({ uid, earned, balance }: { uid: string; earned: num
         e.preventDefault();
         const n = Number(amount);
         const bank = banks.find((b) => b.id === bankId);
-        if (!Number.isInteger(n) || n < MIN_WITHDRAWAL) {
-            toast.error(`Withdraw at least ${naira(MIN_WITHDRAWAL)}, in whole naira`);
+        if (!Number.isInteger(n) || n < minWithdrawal) {
+            toast.error(`Withdraw at least ${naira(minWithdrawal)}, in whole naira`);
             return;
         }
         if (!bank) {
@@ -376,9 +381,9 @@ function WithdrawCommission({ uid, earned, balance }: { uid: string; earned: num
                         </div>
                         <div className="space-y-1.5">
                             <Label htmlFor="amount">Amount (₦)</Label>
-                            <Input id="amount" type="number" min={MIN_WITHDRAWAL} step={1} value={amount} onChange={(e) => setAmount(e.target.value)} placeholder={`At least ${MIN_WITHDRAWAL}`} />
+                            <Input id="amount" type="number" min={minWithdrawal} step={1} value={amount} onChange={(e) => setAmount(e.target.value)} placeholder={`At least ${minWithdrawal}`} />
                         </div>
-                        <Button type="submit" disabled={sending || withdrawable < MIN_WITHDRAWAL} className="w-full bg-[#FFDB58] hover:bg-[#f5cf3f] text-gray-950 font-bold">
+                        <Button type="submit" disabled={sending || withdrawable < minWithdrawal} className="w-full bg-[#FFDB58] hover:bg-[#f5cf3f] text-gray-950 font-bold">
                             {sending ? "Sending…" : "Withdraw to bank"}
                         </Button>
                     </form>
