@@ -103,7 +103,7 @@ export const registerPromoter = onCall(
         uid,
         displayName,
         phone: user.phoneNumber || user.phone || request.auth?.token?.phone_number || "",
-        email: user.email || request.auth?.token?.email || "",
+        email: String(user.email || request.auth?.token?.email || "").toLowerCase(),
         status,
         handle,
         socials,

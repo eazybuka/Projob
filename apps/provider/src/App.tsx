@@ -77,6 +77,7 @@ import ProviderProductsPage from "@/pages/marketplace/products.tsx";
 import ProviderEditProductPage from "@/pages/marketplace/edit-product.tsx";
 import ProviderOrdersPage from "@/pages/marketplace/orders.tsx";
 import ProviderShippingPage from "@/pages/marketplace/shipping.tsx";
+import ProviderPromotersPage from "@/pages/marketplace/promoters.tsx";
 import {useAuth} from "@/context/auth-context.tsx";
 import ProtectedRoute from "@/components/protected-route.tsx";
 import PublicRoute from "@/components/public-route.tsx";
@@ -572,6 +573,7 @@ function App() {
                             <Route path={'products/:id/edit'} element={<ProviderEditProductPage />} />
                             <Route path={'orders'} element={<ProviderOrdersPage />} />
                             <Route path={'shipping'} element={<ProviderShippingPage />} />
+                            <Route path={'promoters'} element={<ProviderPromotersPage />} />
                         </Route>
 
 

@@ -333,3 +333,87 @@ describe("promoter profiles", () => {
   });
 });
 
+describe("promo campaigns", () => {
+  const terms = (over: object = {}) => ({
+    title: "Festive sale", status: "active", joinMode: "open", productScope: {type: "all"},
+    commission: {type: "percentage", value: 10}, buyerDiscount: {type: "percentage", value: 5}, ...over,
+  });
+  let openId = "";
+  let inviteOnlyId = "";
+
+  before(async () => {
+    await db.collection("users").doc("amaka").set({firstName: "Amaka", businessName: "Amaka Stores", email: "amaka@example.com", role: "provider"});
+    await db.collection("products").doc("bag").set({providerId: "amaka", providerName: "Amaka Stores", title: "Bag", price: 10000, stock: 5, status: "active"});
+    await db.collection("products").doc("purse").set({providerId: "amaka", providerName: "Amaka Stores", title: "Purse", price: 2000, stock: 5, status: "active"});
+    // Amaka and Seyi (another provider) are approved promoters too; Kemi was auto-approved above.
+    await db.collection("promoters").doc("amaka").set({uid: "amaka", handle: "AMAKA", status: "active", email: "amaka@example.com"});
+    await db.collection("promoters").doc("seller").set({uid: "seller", handle: "SEYI", status: "active", email: "seyi@example.com"});
+    await db.collection("promoter_handles").doc("SEYI").set({uid: "seller"});
+  });
+
+  it("only providers create campaigns, for their own products", async () => {
+    await assert.rejects(call(fns.upsertPromoCampaign, "shopper", terms()), /Only providers/);
+    await assert.rejects(call(fns.upsertPromoCampaign, "amaka", terms({productScope: {type: "products", productIds: ["lamp"]}})),
+      /your own products/);
+  });
+
+  it("keeps discount and commission inside the limits", async () => {
+    await assert.rejects(call(fns.upsertPromoCampaign, "amaka", terms({commission: {type: "percentage", value: 40}})), /from 1 to 30/);
+    await assert.rejects(call(fns.upsertPromoCampaign, "amaka", terms({buyerDiscount: {type: "percentage", value: 70}, commission: {type: "percentage", value: 25}})),
+      /at most 90%/);
+    // A fixed 500 off plus a fixed 1,500 commission is the whole 2,000 purse.
+    await assert.rejects(call(fns.upsertPromoCampaign, "amaka", terms({buyerDiscount: {type: "fixed", value: 500}, commission: {type: "fixed", value: 1500}})),
+      /cheapest product/);
+  });
+
+  it("a promoter joins an open campaign and gets a code", async () => {
+    openId = (await call(fns.upsertPromoCampaign, "amaka", terms())).campaignId;
+    const res = await call(fns.joinPromoCampaign, "kemi", {campaignId: openId});
+    assert.equal(res.code, "KEMI-AMAKA");
+    const code = (await db.collection("promo_codes").doc("KEMI-AMAKA").get()).data();
+    assert.deepEqual([code?.kind, code?.campaignId, code?.providerId, code?.promoterId, code?.isActive], ["promoter", openId, "amaka", "kemi", true]);
+    const member = (await db.collection("promo_campaigns").doc(openId).collection("members").doc("kemi").get()).data();
+    assert.deepEqual([member?.code, member?.joinedVia, member?.status], ["KEMI-AMAKA", "open", "active"]);
+    assert.equal((await db.collection("promo_campaigns").doc(openId).get()).data()?.stats.promoters, 1);
+    await assert.rejects(call(fns.joinPromoCampaign, "kemi", {campaignId: openId}), /already in this campaign/);
+  });
+
+  it("another provider can promote it, but nobody promotes their own", async () => {
+    assert.equal((await call(fns.joinPromoCampaign, "seller", {campaignId: openId})).code, "SEYI-AMAKA");
+    await assert.rejects(call(fns.joinPromoCampaign, "amaka", {campaignId: openId}), /your own products/);
+    await assert.rejects(call(fns.joinPromoCampaign, "tolu", {campaignId: openId}), /Only approved promoters/);
+  });
+
+  it("invite-only campaigns are joined by accepting an invite", async () => {
+    inviteOnlyId = (await call(fns.upsertPromoCampaign, "amaka", terms({title: "VIP", joinMode: "invite_only"}))).campaignId;
+    await assert.rejects(call(fns.joinPromoCampaign, "kemi", {campaignId: inviteOnlyId}), /invite-only/);
+    await assert.rejects(call(fns.invitePromoter, "amaka", {campaignId: inviteOnlyId, promoter: "TOLU"}), /No approved promoter/);
+    await assert.rejects(call(fns.invitePromoter, "seller", {campaignId: inviteOnlyId, promoter: "KEMI"}), /Campaign not found/);
+
+    const invite = await call(fns.invitePromoter, "amaka", {campaignId: inviteOnlyId, promoter: "Kemi@Example.com"});
+    assert.equal(invite.handle, "KEMI");
+    await assert.rejects(call(fns.invitePromoter, "amaka", {campaignId: inviteOnlyId, promoter: "kemi"}), /already has an invite/);
+    await assert.rejects(call(fns.respondPromoInvite, "seller", {inviteId: invite.inviteId, accept: true}), /Invite not found/);
+
+    // KEMI-AMAKA is taken by the open campaign, so this one gets the next free code.
+    const res = await call(fns.respondPromoInvite, "kemi", {inviteId: invite.inviteId, accept: true});
+    assert.equal(res.code, "KEMI-AMAKA2");
+    assert.equal((await db.collection("promo_invites").doc(invite.inviteId).get()).data()?.status, "accepted");
+    await assert.rejects(call(fns.respondPromoInvite, "kemi", {inviteId: invite.inviteId, accept: false}), /already accepted/);
+  });
+
+  it("a removed promoter's code stops working and they can't rejoin", async () => {
+    await assert.rejects(call(fns.removePromoterFromCampaign, "seller", {campaignId: openId, promoterId: "kemi"}), /Campaign not found/);
+    await call(fns.removePromoterFromCampaign, "amaka", {campaignId: openId, promoterId: "kemi"});
+    assert.equal((await db.collection("promo_codes").doc("KEMI-AMAKA").get()).data()?.isActive, false);
+    assert.equal((await db.collection("promo_campaigns").doc(openId).get()).data()?.stats.promoters, 1);
+    await assert.rejects(call(fns.joinPromoCampaign, "kemi", {campaignId: openId}), /removed you/);
+  });
+
+  it("paused and ended campaigns can't be joined, and ended ones can't be edited", async () => {
+    await call(fns.upsertPromoCampaign, "amaka", {...terms(), campaignId: openId, status: "paused"});
+    await assert.rejects(call(fns.joinPromoCampaign, "kemi", {campaignId: openId}), /isn't running/);
+    await call(fns.upsertPromoCampaign, "amaka", {...terms(), campaignId: openId, status: "ended"});
+    await assert.rejects(call(fns.upsertPromoCampaign, "amaka", {...terms(), campaignId: openId, status: "active"}), /has ended/);
+  });
+});
