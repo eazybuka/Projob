@@ -26,6 +26,7 @@ export const RATE_RULES = {
   withdrawal: [{windowSeconds: 60, max: 3}, {windowSeconds: 86400, max: 10}],
   bank_lookup: [{windowSeconds: 60, max: 10}, {windowSeconds: 86400, max: 50}],
   delivery_pin: [{windowSeconds: 60, max: 10}, {windowSeconds: 3600, max: 30}],
+  shipping_quote: [{windowSeconds: 60, max: 30}, {windowSeconds: 3600, max: 300}],
   admin_money: [{windowSeconds: 60, max: 30}, {windowSeconds: 86400, max: 500}],
   admin_reconcile: [{windowSeconds: 600, max: 3}],
   event_cancel: [{windowSeconds: 3600, max: 5}],

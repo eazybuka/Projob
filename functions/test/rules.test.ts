@@ -14,7 +14,7 @@ const host = process.env.FIRESTORE_EMULATOR_HOST;
 const base = `http://${host}/v1/projects/${PROJECT}/databases/(default)/documents`;
 
 type Who = "B" | "O" | "S" | "A" | "owner" | null;
-type Value = string | number | boolean;
+type Value = string | number | boolean | Value[] | {[k: string]: Value};
 
 /**
  * @param {object} o Any JSON value.
@@ -52,8 +52,17 @@ function headers(who: Who): Record<string, string> {
  * @return {object} Firestore REST fields.
  */
 function fields(o: Record<string, Value>): object {
-  return Object.fromEntries(Object.entries(o).map(([k, v]) => [k,
-    typeof v === "number" ? {integerValue: String(v)} : typeof v === "boolean" ? {booleanValue: v} : {stringValue: v}]));
+  return Object.fromEntries(Object.entries(o).map(([k, v]) => [k, value(v)]));
+}
+
+/**
+ * @param {Value} v A plain value.
+ * @return {object} It as a Firestore REST value.
+ */
+function value(v: Value): object {
+  if (Array.isArray(v)) return {arrayValue: {values: v.map(value)}};
+  if (typeof v === "object") return {mapValue: {fields: fields(v)}};
+  return typeof v === "number" ? {integerValue: String(v)} : typeof v === "boolean" ? {booleanValue: v} : {stringValue: v};
 }
 
 /**
@@ -121,7 +130,25 @@ before(async () => {
   await seed("ledger_accounts/user:B:wallet", {balanceKobo: 100000});
   await seed("admin_alerts/a1", {kind: "rate_limited", count: 1});
   await seed("marketplace_coupons/c1", {code: "WELCOME10", discountType: "percentage", discountValue: 10, isActive: true});
+  await seed("geo_regions/LA", {code: "LA", name: "Lagos", isActive: true});
+  await seed("shipping_zones/south_west", {name: "South-West", stateCodes: ["LA", "OG"], isActive: true});
+  await seed("platform_settings/marketplace", {minShippingFee: 0, maxShippingFee: 50000, legacyFlatFee: 2500});
+  await seed("platform_settings/secret", {note: "admins only"});
+  await seed("shipping_profiles/sp1", shippingProfile("S"));
 });
+
+/**
+ * @param {string} providerId The owner.
+ * @return {Record<string, Value>} A valid shipping profile.
+ */
+function shippingProfile(providerId: string): Record<string, Value> {
+  return {
+    providerId, name: "Default", isDefault: true,
+    origin: {stateCode: "FC", cityId: "abuja_municipal"},
+    rates: [{id: "r1", destination: {type: "rest_of_country"}, fee: 6000, etaMinDays: 3, etaMaxDays: 6}],
+    pickup: {available: false},
+  };
+}
 
 describe("event tickets", () => {
   it("are read only by the buyer, the organiser and admins", async () => {
@@ -276,5 +303,31 @@ describe("money", () => {
     assert.equal(await update("B", "marketplace_coupons/c1", {discountValue: 100}), DENY);
     assert.equal(await del("S", "marketplace_coupons/c1"), DENY);
     assert.equal(await create("A", "marketplace_coupons/admin", {code: "ADMIN5", discountType: "percentage", discountValue: 5, isActive: true}), ALLOW);
+  });
+
+  it("shipping reference data is read by anyone and written only by admins", async () => {
+    assert.equal(await get(null, "geo_regions/LA"), ALLOW);
+    assert.equal(await get(null, "shipping_zones/south_west"), ALLOW);
+    assert.equal(await get(null, "platform_settings/marketplace"), ALLOW);
+    assert.equal(await get("S", "platform_settings/secret"), DENY);
+    assert.equal(await update("S", "geo_regions/LA", {name: "Lagos Republic"}), DENY);
+    assert.equal(await update("S", "shipping_zones/south_west", {stateCodes: ["LA", "KN"]}), DENY);
+    assert.equal(await update("S", "platform_settings/marketplace", {maxShippingFee: 9999999}), DENY);
+    assert.equal(await update("A", "platform_settings/marketplace", {minShippingFee: 0}), ALLOW);
+  });
+
+  it("shipping profiles are public and written only by their provider", async () => {
+    assert.equal(await get(null, "shipping_profiles/sp1"), ALLOW);
+    assert.equal(await create("O", "shipping_profiles/mine", shippingProfile("O")), ALLOW);
+    assert.equal(await create("O", "shipping_profiles/forged", shippingProfile("S")), DENY);
+    assert.equal(await update("O", "shipping_profiles/sp1", {name: "Hijacked"}), DENY);
+    assert.equal(await update("S", "shipping_profiles/sp1", {name: "Bulky items"}), ALLOW);
+    assert.equal(await update("S", "shipping_profiles/sp1", {providerId: "O"}), DENY);
+    assert.equal(await create("O", "shipping_profiles/extra", {...shippingProfile("O"), paidOut: true}), DENY);
+    assert.equal(await create("O", "shipping_profiles/noorigin", {...shippingProfile("O"), origin: "Abuja"}), DENY);
+    const tooMany = Array.from({length: 101}, (_, i) => ({id: `r${i}`, destination: {type: "rest_of_country"}, fee: 1000, etaMinDays: 1, etaMaxDays: 2}));
+    assert.equal(await create("O", "shipping_profiles/huge", {...shippingProfile("O"), rates: tooMany}), DENY);
+    assert.equal(await del("O", "shipping_profiles/sp1"), DENY);
+    assert.equal(await del("O", "shipping_profiles/mine"), ALLOW);
   });
 });
