@@ -43,8 +43,19 @@ export type PromoterSettings = typeof DEFAULT_PROMOTER_SETTINGS;
  * @return {Promise<PromoterSettings>} The admin's settings over the defaults.
  */
 export async function loadPromoterSettings(firestore: FirebaseFirestore.Firestore): Promise<PromoterSettings> {
-  const snap = await firestore.collection("platform_settings").doc("promoters").get();
-  return {...DEFAULT_PROMOTER_SETTINGS, ...(snap.data() || {})};
+  const raw = (await firestore.collection("platform_settings").doc("promoters").get()).data() || {};
+  // A missing or nonsensical value falls back to the default rather than breaking payouts.
+  const pick = (key: keyof PromoterSettings, min: number, max: number) => {
+    const n = Number(raw[key]);
+    return Number.isInteger(n) && n >= min && n <= max ? n : DEFAULT_PROMOTER_SETTINGS[key] as number;
+  };
+  return {
+    maxCommissionPercent: pick("maxCommissionPercent", 1, 50),
+    holdHours: pick("holdHours", 0, 720),
+    minWithdrawal: pick("minWithdrawal", 1000, 1_000_000),
+    attributionWindowDays: pick("attributionWindowDays", 1, 90),
+    autoApprovePromoters: raw.autoApprovePromoters === true,
+  };
 }
 
 /**

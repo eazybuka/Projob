@@ -171,6 +171,24 @@ export default function MarketplaceAdminPage() {
         }
     };
 
+    // Delivered orders: the buyer is refunded in full and the seller's payout,
+    // any promoter commission and EazyBuka's share are taken back (from the
+    // 48-hour holds, or from wallets once paid out).
+    const handleAdminRefundDelivered = async (order) => {
+        const reason = window.prompt(
+            `Refund delivered order ₦${order.totalAmount.toLocaleString("en-NG")} to ${order.buyerName}? ` +
+            "The seller's payout and any promoter commission are taken back. Reason (the buyer, seller and promoter see it):"
+        )?.trim();
+        if (!reason) return;
+        try {
+            await httpsCallable(functions, "adminRefundDeliveredProductOrder")({ orderId: order.id, reason });
+            toast.success("Delivered order refunded to the buyer's wallet");
+        } catch (err) {
+            console.error("Admin refund after delivery error:", err);
+            toast.error(err.message || "Failed to refund the order");
+        }
+    };
+
     // Category CRUD Actions
     const handleOpenCreateCategory = () => {
         setEditingCategory(null);
@@ -606,6 +624,14 @@ export default function MarketplaceAdminPage() {
                                                         Refund Buyer
                                                     </button>
                                                 </div>
+                                            ) : ord.paymentStatus === "escrow_released" ? (
+                                                <button
+                                                    onClick={() => handleAdminRefundDelivered(ord)}
+                                                    className="px-2.5 py-1 rounded-lg border border-rose-300 text-rose-700 hover:bg-rose-50 font-bold text-[10px] cursor-pointer"
+                                                    title="Refund the buyer and take back the seller's payout and any commission"
+                                                >
+                                                    Refund after delivery
+                                                </button>
                                             ) : (
                                                 <span className="text-[10px] text-gray-400 italic">Settled</span>
                                             )}

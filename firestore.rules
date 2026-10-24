@@ -817,6 +817,11 @@ service cloud.firestore {
     match /platform_settings/marketplace {
       allow read: if true;
     }
+    // Promoter limits (spec 0007): the apps show the minimum withdrawal and
+    // how long share links last. Only admins write (the catch-all).
+    match /platform_settings/promoters {
+      allow read: if isSignedIn();
+    }
 
     // A provider's delivery price lists. Public, because buyers see the fees.
     // Rules can't check every rate row, so placeProductOrder ignores badly

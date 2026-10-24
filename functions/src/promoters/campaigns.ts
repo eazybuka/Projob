@@ -44,6 +44,8 @@ export interface CampaignTerms {
   endsAt: number | null;
   budgetCap: number | null;
   afterBudget: "reject" | "discount_only";
+  /** Most paid orders one buyer may place with any of the campaign's codes. */
+  perBuyerLimit: number | null;
 }
 
 const ts = (ms: number | null) => (ms == null ? null : admin.firestore.Timestamp.fromMillis(ms));
@@ -127,13 +129,17 @@ export function checkCampaignTerms(raw: any, settings: PromoterSettings, cheapes
     throw new HttpsError("invalid-argument", "A commission budget must be at least ₦1,000");
   }
   const afterBudget = raw?.afterBudget === "discount_only" ? "discount_only" : "reject";
+  const perBuyerLimit = raw?.perBuyerLimit == null || raw.perBuyerLimit === "" || Number(raw.perBuyerLimit) === 0 ? null : Number(raw.perBuyerLimit);
+  if (perBuyerLimit != null && (!Number.isInteger(perBuyerLimit) || perBuyerLimit < 1 || perBuyerLimit > 100)) {
+    throw new HttpsError("invalid-argument", "Uses per buyer must be a whole number from 1 to 100");
+  }
 
   return {
     title,
     productScope: raw?.productScope?.type === "products" ?
       {type: "products", productIds: [...new Set((raw.productScope.productIds || []).map(String))] as string[]} :
       {type: "all"},
-    buyerDiscount, commission, minOrderAmount, joinMode, startsAt, endsAt, budgetCap, afterBudget,
+    buyerDiscount, commission, minOrderAmount, joinMode, startsAt, endsAt, budgetCap, afterBudget, perBuyerLimit,
   };
 }
 

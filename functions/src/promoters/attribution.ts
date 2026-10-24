@@ -137,3 +137,27 @@ export function stageAttributionReversed(t: FirebaseFirestore.Transaction, order
   t.set(db().collection(PROMO_ATTRIBUTIONS).doc(orderId), {status: "reversed", reversedAt: now(), updatedAt: now()}, {merge: true});
   if (wasPaid) bumpStats(t, order, {orders: -1, revenue: -attributedRevenue(order), pending: -(Number(order.commissionAmount) || 0)});
 }
+
+/**
+ * A delivered order was refunded and its commission taken back, from the
+ * promoter's hold or, once paid out, from their wallet.
+ * @param {FirebaseFirestore.Transaction} t The transaction.
+ * @param {string} orderId The order.
+ * @param {OrderPromo} order The order's data.
+ * @param {number} amount The commission taken back, in naira.
+ * @param {boolean} wasPaidOut Whether the hold had already ended.
+ * @param {string} journalId The refund journal.
+ */
+export function stageAttributionClawedBack(
+  t: FirebaseFirestore.Transaction, orderId: string, order: OrderPromo, amount: number, wasPaidOut: boolean, journalId: string
+): void {
+  if (!hasPromoter(order)) return;
+  t.set(db().collection(PROMO_ATTRIBUTIONS).doc(orderId), {
+    status: "reversed", reversedAt: now(), clawedBack: amount, updatedAt: now(),
+    journalIds: admin.firestore.FieldValue.arrayUnion(journalId),
+  }, {merge: true});
+  bumpStats(t, order, {
+    orders: -1, revenue: -attributedRevenue(order), delivered: -1,
+    ...(wasPaidOut ? {paid: -amount} : {pending: -amount}),
+  });
+}

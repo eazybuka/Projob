@@ -146,6 +146,7 @@ before(async () => {
   await seed("shipping_zones/south_west", {name: "South-West", stateCodes: ["LA", "OG"], isActive: true});
   await seed("platform_settings/marketplace", {minShippingFee: 0, maxShippingFee: 50000, legacyFlatFee: 2500});
   await seed("platform_settings/secret", {note: "admins only"});
+  await seed("platform_settings/promoters", {minWithdrawal: 1000, attributionWindowDays: 7});
   await seed("shipping_profiles/sp1", shippingProfile("S"));
 });
 
@@ -357,6 +358,13 @@ describe("money", () => {
     assert.equal(await get("S", "promo_invites/vip_P"), ALLOW);
     assert.equal(await get("B", "promo_invites/vip_P"), DENY);
     assert.equal(await update("P", "promo_invites/vip_P", {status: "accepted"}), DENY);
+  });
+
+  it("promoter settings are read by signed-in users and written only by admins", async () => {
+    assert.equal(await get("B", "platform_settings/promoters"), ALLOW);
+    assert.equal(await get(null, "platform_settings/promoters"), DENY);
+    assert.equal(await update("P", "platform_settings/promoters", {minWithdrawal: 1}), DENY);
+    assert.equal(await update("A", "platform_settings/promoters", {minWithdrawal: 2000}), ALLOW);
   });
 
   it("promo attributions are read by their seller and promoter only", async () => {

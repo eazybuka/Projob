@@ -43,7 +43,15 @@ export interface PromoCode {
   providerId: string | null;
   productIds: string[] | null;
   promoter: PromoterTerms | null;
+  /** Whether the code has a promo_codes document (old marketplace_coupons codes don't). */
+  inPromoCodes: boolean;
+  /** Most paid checkouts the code may ever be used on; refunds don't give a use back. */
+  usageLimit: number | null;
+  /** Most paid, unrefunded checkouts one buyer may use it on (for a promoter code: the whole campaign). */
+  perBuyerLimit: number | null;
 }
+
+const limit = (n: unknown) => (Number.isInteger(Number(n)) && Number(n) > 0 ? Number(n) : null);
 
 /** One cart line, as far as a discount is concerned. */
 export interface PromoLine {
@@ -97,6 +105,9 @@ function toPromoCode(code: string, c: FirebaseFirestore.DocumentData, kind: "pla
     providerId: c.providerId ? String(c.providerId) : null,
     productIds: Array.isArray(c.productIds) && c.productIds.length ? c.productIds.map(String) : null,
     promoter: null,
+    inPromoCodes: false,
+    usageLimit: limit(c.usageLimit),
+    perBuyerLimit: limit(c.perBuyerLimit),
   };
 }
 
@@ -151,6 +162,9 @@ async function loadPromoterCode(
       budgetCap: Number(campaign.budgetCap) || null,
       afterBudget: campaign.afterBudget === "discount_only" ? "discount_only" : "reject",
     },
+    inPromoCodes: true,
+    usageLimit: limit(c.usageLimit),
+    perBuyerLimit: limit(campaign.perBuyerLimit),
   };
 }
 
@@ -172,6 +186,33 @@ export function commissionFor(terms: PromoterTerms, eligibleSubtotal: number, di
 }
 
 /**
+ * Refuse a code this buyer has already used as often as allowed. Only paid
+ * checkouts that weren't refunded count: for a platform code, the buyer's
+ * orders with it; for a promoter code, their orders in the whole campaign
+ * (whichever promoter's code they used).
+ * @param {FirebaseFirestore.Firestore} db Firestore.
+ * @param {PromoCode} promo The code.
+ * @param {string} buyerId The buyer.
+ */
+export async function assertBuyerUnderLimit(db: FirebaseFirestore.Firestore, promo: PromoCode, buyerId: string): Promise<void> {
+  if (!promo.perBuyerLimit) return;
+  let used: number;
+  if (promo.promoter) {
+    const snap = await db.collection("promo_attributions")
+      .where("buyerId", "==", buyerId).where("campaignId", "==", promo.promoter.campaignId).get();
+    used = new Set(snap.docs.filter((d) => ["pending", "held", "paid"].includes(d.data().status)).map((d) => d.data().checkoutId)).size;
+  } else {
+    const snap = await db.collection("product_orders").where("buyerId", "==", buyerId).where("couponCode", "==", promo.code).get();
+    used = new Set(snap.docs.filter((d) => ["escrow_held", "escrow_released"].includes(d.data().paymentStatus)).map((d) => d.data().checkoutId)).size;
+  }
+  if (used >= promo.perBuyerLimit) {
+    throw new HttpsError("failed-precondition", promo.perBuyerLimit === 1 ?
+      `You've already used "${promo.code}"` :
+      `You've already used "${promo.code}" ${used} times, the most allowed`);
+  }
+}
+
+/**
  * Look up a code a buyer entered and check it can be used.
  * @param {FirebaseFirestore.Firestore} db Firestore.
  * @param {unknown} rawCode What the buyer typed.
@@ -185,9 +226,14 @@ export async function loadPromoCode(db: FirebaseFirestore.Firestore, rawCode: un
   const snap = await db.collection(PROMO_CODES).doc(code).get();
   if (snap.exists) {
     const c = snap.data() || {};
-    if (c.kind === "promoter") return loadPromoterCode(db, code, c, buyerId);
-    if (c.kind !== "platform") throw new HttpsError("invalid-argument", `Invalid promo code: "${code}"`);
-    return toPromoCode(code, c, "platform");
+    if (c.kind !== "promoter" && c.kind !== "platform") throw new HttpsError("invalid-argument", `Invalid promo code: "${code}"`);
+    const promo = c.kind === "promoter" ? await loadPromoterCode(db, code, c, buyerId) : {...toPromoCode(code, c, "platform"), inPromoCodes: true};
+    // Checked again, for certain, in the checkout transaction.
+    if (promo.usageLimit && (Number(c.usedCount) || 0) >= promo.usageLimit) {
+      throw new HttpsError("failed-precondition", `Coupon "${code}" has been used up`);
+    }
+    if (buyerId) await assertBuyerUnderLimit(db, promo, buyerId);
+    return promo;
   }
 
   const legacy = await db.collection(LEGACY_COUPONS).where("code", "==", code).where("isActive", "==", true).limit(1).get();
