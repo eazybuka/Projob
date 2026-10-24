@@ -20,6 +20,17 @@ import { useAuth } from "@/context/auth-context";
 import { useOfflineSync } from "@/hooks/use-offline-sync";
 import { callOfflineAware, isOfflineQueuedResult } from "@/lib/offline-callable";
 import { toast } from "sonner";
+import { z } from "zod";
+import { fieldErrors, nigerianPhone } from "@/lib/validation";
+
+const bookingSchema = z.object({
+    preferredDate: z.string().min(1, "Choose a preferred date"),
+    preferredTime: z.string().min(1, "Choose a preferred time"),
+    address: z.string().trim().min(5, "Enter the service address (at least 5 characters)").max(200, "Address must be at most 200 characters"),
+    phone: nigerianPhone,
+    promoCode: z.string().trim().max(30, "Promo codes are at most 30 characters"),
+    additionalNotes: z.string().trim().max(1000, "Notes must be at most 1,000 characters"),
+});
 import { Card, CardContent } from "@/components/ui/card";
 import {
     AlertCircle,
@@ -73,6 +84,7 @@ function BookServicePage() {
     const [cartItems, setCartItems] = useState<CartItem[]>([]);
     const [loading, setLoading] = useState(true);
     const [submitting, setSubmitting] = useState(false);
+    const [errors, setErrors] = useState<Record<string, string>>({});
 
     // Form data
     const [preferredDate, setPreferredDate] = useState('');
@@ -239,10 +251,13 @@ function BookServicePage() {
 
     const handleSubmitRequest = async () => {
         // Validation
-        if (!preferredDate || !preferredTime || !address || !phone) {
-            toast.error('Please fill in all required fields');
+        const parsed = bookingSchema.safeParse({ preferredDate, preferredTime, address, phone, promoCode, additionalNotes });
+        if (!parsed.success) {
+            setErrors(fieldErrors(parsed.error));
+            toast.error(parsed.error.issues[0]?.message || 'Please fill in all required fields');
             return;
         }
+        setErrors({});
 
         if (!user?.uid) {
             toast.error('Please login to continue');
@@ -502,6 +517,7 @@ function BookServicePage() {
                                         disabled={submitting}
                                         className="h-11 rounded-xl border-slate-200 text-sm font-medium focus-visible:ring-amber-400 cursor-pointer"
                                     />
+                                    {errors.preferredDate && <p className="text-[11px] font-semibold text-red-600 mt-1">{errors.preferredDate}</p>}
                                 </div>
 
                                 <div className="space-y-1.5">
@@ -515,6 +531,7 @@ function BookServicePage() {
                                         disabled={submitting}
                                         className="h-11 rounded-xl border-slate-200 text-sm font-medium focus-visible:ring-amber-400 cursor-pointer"
                                     />
+                                    {errors.preferredTime && <p className="text-[11px] font-semibold text-red-600 mt-1">{errors.preferredTime}</p>}
                                 </div>
                             </div>
 
@@ -568,6 +585,7 @@ function BookServicePage() {
                                     disabled={submitting}
                                     className="rounded-xl border-slate-200 text-sm focus-visible:ring-amber-400"
                                 />
+                                {errors.address && <p className="text-[11px] font-semibold text-red-600 mt-1">{errors.address}</p>}
                             </div>
 
                             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -584,6 +602,7 @@ function BookServicePage() {
                                             className="pl-10 h-11 rounded-xl border-slate-200 text-sm focus-visible:ring-amber-400"
                                         />
                                     </div>
+                                    {errors.phone && <p className="text-[11px] font-semibold text-red-600 mt-1">{errors.phone}</p>}
                                 </div>
 
                                 <div className="space-y-1.5">
@@ -598,6 +617,7 @@ function BookServicePage() {
                                             className="pl-10 h-11 rounded-xl border-slate-200 text-sm focus-visible:ring-amber-400 uppercase"
                                         />
                                     </div>
+                                    {errors.promoCode && <p className="text-[11px] font-semibold text-red-600 mt-1">{errors.promoCode}</p>}
                                 </div>
                             </div>
 
@@ -611,6 +631,7 @@ function BookServicePage() {
                                     disabled={submitting}
                                     className="rounded-xl border-slate-200 text-sm focus-visible:ring-amber-400"
                                 />
+                                {errors.additionalNotes && <p className="text-[11px] font-semibold text-red-600 mt-1">{errors.additionalNotes}</p>}
 
                                 {/* Quick suggestion tags */}
                                 <div className="flex flex-wrap items-center gap-1.5 pt-1">

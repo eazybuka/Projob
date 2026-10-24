@@ -8,6 +8,7 @@ import {useAuth} from "@/context/auth-context.tsx";
 import {auth, db, storage} from "@/config/firebase.ts";
 import {doc, getDoc, updateDoc, setDoc, GeoPoint, serverTimestamp} from "firebase/firestore";
 import {toast} from "sonner";
+import { imageFile } from "@/lib/validation";
 import {ref, uploadBytes, getDownloadURL, deleteObject} from "firebase/storage";
 import {updateProfile} from "firebase/auth";
 import { FirebaseError } from "firebase/app";
@@ -89,13 +90,9 @@ function SettingsPage() {
     }, [user?.uid]);
 
     const handlePhotoSelect = (file: File) => {
-        if (!file.type.startsWith("image/")) {
-            toast.error("Please select a valid image file");
-            return;
-        }
-
-        if (file.size > 5 * 1024 * 1024) {
-            toast.error("Image size must be less than 5MB");
+        const parsedPhoto = imageFile.safeParse(file);
+        if (!parsedPhoto.success) {
+            toast.error(parsedPhoto.error.issues[0].message);
             return;
         }
 

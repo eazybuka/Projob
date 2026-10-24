@@ -30,6 +30,14 @@ import {
     Camera,
 } from "lucide-react";
 import { toast } from "sonner";
+import { z } from "zod";
+import { imageFilesError } from "@/lib/validation";
+
+const disputeDetailsSchema = z
+    .string()
+    .trim()
+    .min(15, "Please provide a bit more detail (at least 15 characters) so support can assist you quickly.")
+    .max(2000, "Keep the details under 2,000 characters");
 
 interface ReportDisputeModalProps {
     isOpen: boolean;
@@ -97,6 +105,11 @@ export const ReportDisputeModal: React.FC<ReportDisputeModalProps> = ({
             toast.error("You can upload up to 3 dispute evidence photos.");
             return;
         }
+        const fileError = imageFilesError(Array.from(files));
+        if (fileError) {
+            toast.error(fileError);
+            return;
+        }
 
         setUploadingImage(true);
         try {
@@ -127,8 +140,9 @@ export const ReportDisputeModal: React.FC<ReportDisputeModalProps> = ({
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault();
 
-        if (details.trim().length < 15) {
-            toast.error("Please provide a bit more detail (at least 15 characters) so support can assist you quickly.");
+        const parsedDetails = disputeDetailsSchema.safeParse(details);
+        if (!parsedDetails.success) {
+            toast.error(parsedDetails.error.issues[0].message);
             return;
         }
 

@@ -53,6 +53,9 @@ import {
     Check,
 } from "lucide-react";
 import { toast } from "sonner";
+import { otpCode } from "@/lib/validation";
+
+const completionCode = otpCode(6, "Please enter the 6-digit code provided by the customer.");
 import type { Order } from "@/pages/bookings/bookings.tsx";
 import { useProviderLocationTracker } from "@/hooks/useProviderLocationTracker.ts";
 import { ProviderTrackingMap } from "@/components/map/provider-tracking-map.tsx";
@@ -318,11 +321,12 @@ function OrderDetailsPage() {
         if (e) e.preventDefault();
         if (!order || !id) return;
 
-        const cleanOtp = otpInput.trim();
-        if (!cleanOtp) {
-            toast.error("Please enter the 6-digit code provided by the customer.");
+        const parsedOtp = completionCode.safeParse(otpInput);
+        if (!parsedOtp.success) {
+            toast.error(parsedOtp.error.issues[0].message);
             return;
         }
+        const cleanOtp = parsedOtp.data;
 
         try {
             setVerifyingOtp(true);

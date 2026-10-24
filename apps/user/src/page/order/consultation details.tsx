@@ -29,6 +29,11 @@ import {
     XCircle,
 } from "lucide-react";
 import { toast } from "sonner";
+import { freeText } from "@/lib/validation";
+
+const disputeReasonSchema = freeText(15, 2000, "Please explain what went wrong (at least 15 characters).");
+const reviewCommentSchema = freeText(0, 1000, "");
+const cancelReasonSchema = freeText(0, 500, "");
 import {
     Breadcrumb,
     BreadcrumbItem,
@@ -346,8 +351,9 @@ export default function ConsultationDetailsPage() {
 
     const handleDispute = async () => {
         if (!id) return;
-        if (!disputeReason.trim()) {
-            toast.error("Please explain what went wrong.");
+        const parsedReason = disputeReasonSchema.safeParse(disputeReason);
+        if (!parsedReason.success) {
+            toast.error(parsedReason.error.issues[0].message);
             return;
         }
         try {
@@ -372,6 +378,11 @@ export default function ConsultationDetailsPage() {
         if (!id) return;
         if (expertStars < 1 || sessionStars < 1) {
             toast.error("Please rate both the expert and the session quality.");
+            return;
+        }
+        const parsedComment = reviewCommentSchema.safeParse(comment);
+        if (!parsedComment.success) {
+            toast.error(parsedComment.error.issues[0].message);
             return;
         }
         try {
@@ -457,7 +468,12 @@ export default function ConsultationDetailsPage() {
         try {
             setCancellingEnRoute(true);
             const cancelFn = httpsCallable(functions, "cancelPhysicalConsultationEnRoute");
-            await cancelFn({ orderId: id, reason: cancelReason.trim() || "Client cancelled trip" });
+            const parsedCancel = cancelReasonSchema.safeParse(cancelReason);
+            if (!parsedCancel.success) {
+                toast.error(parsedCancel.error.issues[0].message);
+                return;
+            }
+            await cancelFn({ orderId: id, reason: parsedCancel.data || "Client cancelled trip" });
             setShowCancelEnRouteDialog(false);
             toast.success("Consultation cancelled. Transport allowance released to expert; remainder credited to your wallet.");
         } catch (err: any) {

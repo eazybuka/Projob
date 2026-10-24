@@ -39,6 +39,23 @@ import { db, storage } from '@/config/firebase';
 import { collection, addDoc, doc, updateDoc, getDoc } from 'firebase/firestore';
 import { ref, uploadBytes, getDownloadURL } from 'firebase/storage';
 import { toast } from "sonner";
+import { z } from "zod";
+import { documentFile, futureDate, notFutureDate, requiredFile } from "@/lib/validation";
+
+const verifySchema = z.object({
+    idNumber: z
+        .string()
+        .trim()
+        .min(4, "Please provide your ID Number.")
+        .max(30, "ID Number must be at most 30 characters")
+        .regex(/^[A-Za-z0-9 -]+$/, "ID Number can only contain letters, numbers and dashes"),
+    govIdFile: requiredFile("Please upload your Government Identity document."),
+    proofFile: requiredFile("Please upload your Proof of Address."),
+    passportFile: requiredFile("Please upload your Passport Photograph."),
+    // Dates are optional on this form, but must make sense when given.
+    govIdExpiryDate: z.union([z.literal(""), futureDate("", "Government ID appears expired. Please upload an active ID document.")]),
+    utilityBillDate: z.union([z.literal(""), notFutureDate("", "Utility bill issue date cannot be in the future.")]),
+});
 import { performOCR } from "@/lib/utils";
 import {
     Dialog,
@@ -103,14 +120,9 @@ export default function VerifyPage() {
         setter: React.Dispatch<React.SetStateAction<UploadedDoc>>,
         type: 'govId' | 'address' | 'passport'
     ) => {
-        if (file.size > 5 * 1024 * 1024) {
-            toast.error("File exceeds 5MB size limit. Please upload a smaller file.");
-            return;
-        }
-
-        const validTypes = ['image/jpeg', 'image/jpg', 'image/png', 'application/pdf'];
-        if (!validTypes.includes(file.type)) {
-            toast.error("Please upload a valid image (JPG, PNG) or PDF document.");
+        const parsedFile = documentFile.safeParse(file);
+        if (!parsedFile.success) {
+            toast.error(parsedFile.error.issues[0].message);
             return;
         }
 
@@ -165,25 +177,20 @@ export default function VerifyPage() {
             return;
         }
 
-        if (!idNumber.trim()) {
-            toast.error("Please provide your ID Number.");
+        const parsed = verifySchema.safeParse({
+            idNumber,
+            govIdFile: govId.file,
+            proofFile: proofOfAddress.file,
+            passportFile: passportPhoto.file,
+            govIdExpiryDate: govIdExpiryDate || "",
+            utilityBillDate: utilityBillDate || "",
+        });
+        if (!parsed.success) {
+            toast.error(parsed.error.issues[0]?.message || "Please check the form");
             return;
         }
-
-        if (!govId.file) {
-            toast.error("Please upload your Government Identity document.");
-            return;
-        }
-
-        if (!proofOfAddress.file) {
-            toast.error("Please upload your Proof of Address.");
-            return;
-        }
-
-        if (!passportPhoto.file) {
-            toast.error("Please upload your Passport Photograph.");
-            return;
-        }
+        // The schema already required these; this narrows the types for the uploads below.
+        if (!govId.file || !proofOfAddress.file || !passportPhoto.file) return;
 
         setIsSubmitting(true);
 

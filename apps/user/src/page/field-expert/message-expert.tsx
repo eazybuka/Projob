@@ -27,6 +27,7 @@ import {
     ChevronUp,
 } from "lucide-react";
 import { toast } from "sonner";
+import { chatMessage } from "@/lib/validation";
 import { auth, db } from "@/config/firebase";
 import { useConversation, type ConversationSeed, type ChatMessage } from "@/hooks/use-conversation";
 import { Button } from "@/components/ui/button.tsx";
@@ -268,8 +269,14 @@ function MessageExpertPage() {
     }, [messages.length, peerTyping]);
 
     const handleSend = async (textToSend?: string) => {
-        const text = (textToSend || draft).trim();
-        if (!text || sending) return;
+        const parsedText = chatMessage.safeParse(textToSend || draft);
+        if (!parsedText.success) {
+            // Blank is just ignored; anything else (too long) is explained.
+            if ((textToSend || draft).trim()) toast.error(parsedText.error.issues[0].message);
+            return;
+        }
+        const text = parsedText.data;
+        if (sending) return;
 
         setSending(true);
         if (!textToSend) setDraft("");

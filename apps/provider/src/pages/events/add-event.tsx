@@ -23,6 +23,14 @@ import { useNavigate } from "react-router-dom";
 import { ProgressBar } from "@/components/ui/progress-bars.tsx";
 import { useEventCreation } from "@/context/event-creation-context";
 import { toast } from "sonner";
+import { z } from "zod";
+
+const eventBasicsSchema = z.object({
+    title: z.string().trim().min(3, "Please enter an event name (at least 3 characters)").max(100, "Event name must be at most 100 characters"),
+    category: z.string().min(1, "Please select an event category"),
+    providerName: z.string().trim().max(80, "Organiser name must be at most 80 characters"),
+    description: z.string().trim().min(20, "Please enter a short description for your event (at least 20 characters)").max(5000, "Description must be at most 5,000 characters"),
+});
 import type { EventCategory, EventType } from "@easybuka/shared";
 
 const EVENT_CATEGORIES: { label: string; value: EventCategory }[] = [
@@ -43,16 +51,14 @@ function AddEventPage() {
     const { eventData, updateEventData } = useEventCreation();
 
     const handleContinue = () => {
-        if (!eventData.title?.trim()) {
-            toast.error("Please enter an event name");
-            return;
-        }
-        if (!eventData.category) {
-            toast.error("Please select an event category");
-            return;
-        }
-        if (!eventData.description?.trim()) {
-            toast.error("Please enter a short description for your event");
+        const parsed = eventBasicsSchema.safeParse({
+            title: eventData.title || "",
+            category: eventData.category || "",
+            providerName: eventData.providerName || "",
+            description: eventData.description || "",
+        });
+        if (!parsed.success) {
+            toast.error(parsed.error.issues[0]?.message || "Please check the form");
             return;
         }
         navigate("/events/add-event/step-2");

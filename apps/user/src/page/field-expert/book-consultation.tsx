@@ -45,6 +45,23 @@ import {
 } from "lucide-react";
 import { BrandLoader } from "@/components/auth/BrandLoader";
 import { toast } from "sonner";
+import { z } from "zod";
+import { fieldErrors, nigerianPhone } from "@/lib/validation";
+
+const consultationBookingSchema = z
+    .object({
+        date: z.date({ error: "Please select a session date." }),
+        time: z.string().min(1, "Please select a session time."),
+        consultationType: z.enum(["physical", "online"]),
+        address: z.string().trim().max(200, "Address must be at most 200 characters"),
+        contactNumber: nigerianPhone,
+        promoCode: z.string().trim().max(30, "Promo codes are at most 30 characters"),
+    })
+    .superRefine((v, ctx) => {
+        if (v.consultationType === "physical" && v.address.length < 5) {
+            ctx.addIssue({ code: "custom", path: ["address"], message: "Please enter your address for the physical meetup." });
+        }
+    });
 import { minutesToTimeStr, earliestStartMinutes, validateBookingTime } from "@/lib/curfew";
 import { formatNaira } from "@/lib/consultation-pricing.ts";
 import { getAccuratePosition } from "@/lib/geolocation.ts";
@@ -102,6 +119,19 @@ export default function BookConsultationPage() {
     const [paymentMethod, setPaymentMethod] = useState<"wallet" | "paystack">("wallet");
     const [paying, setPaying] = useState(false);
     const [error, setError] = useState<string | null>(null);
+    const [errors, setErrors] = useState<Record<string, string>>({});
+
+    // Both payment buttons run the same checks; the first problem also shows in the banner.
+    const validateBooking = (): boolean => {
+        const parsed = consultationBookingSchema.safeParse({ date, time, consultationType, address, contactNumber, promoCode });
+        if (!parsed.success) {
+            setErrors(fieldErrors(parsed.error));
+            setError(parsed.error.issues[0]?.message || "Please check the booking details.");
+            return false;
+        }
+        setErrors({});
+        return true;
+    };
 
     // ── Live Wallet balance listener ──────────────────────────────────────────
     useEffect(() => {
@@ -236,13 +266,7 @@ export default function BookConsultationPage() {
     const handlePayWithWallet = async () => {
         setError(null);
         if (!req) return;
-        if (!date) { setError("Please select a session date."); return; }
-        if (!time) { setError("Please select a session time."); return; }
-        if (!contactNumber.trim()) { setError("Please enter your contact phone number."); return; }
-        if (consultationType === "physical" && !address.trim()) {
-            setError("Please enter your address for the physical consultation meetup.");
-            return;
-        }
+        if (!validateBooking() || !date) return;
 
         if (consultationType === "physical") {
             const curfew = validateBookingTime({ dateStr: toDateStr(date), timeStr: time, mode: "start-by" });
@@ -291,14 +315,7 @@ export default function BookConsultationPage() {
     const handleProceedToPaystack = async () => {
         setError(null);
         if (!req) return;
-        if (!date) { setError("Please select a session date."); return; }
-        if (!time) { setError("Please select a session time."); return; }
-        if (!contactNumber.trim()) { setError("Please enter a contact phone number."); return; }
-
-        if (consultationType === "physical" && !address.trim()) {
-            setError("Please enter your address for the physical meetup.");
-            return;
-        }
+        if (!validateBooking() || !date) return;
 
         if (consultationType === "physical") {
             const curfew = validateBookingTime({ dateStr: toDateStr(date), timeStr: time, mode: "start-by" });
@@ -580,6 +597,7 @@ export default function BookConsultationPage() {
                                         onChange={(e) => setTime(e.target.value)}
                                         className="h-11 rounded-xl border-slate-200 text-sm"
                                     />
+                                    {errors.time && <p className="text-[11px] font-semibold text-red-600 mt-1">{errors.time}</p>}
                                     {consultationType === "physical" && (
                                         <p className="text-[11px] text-amber-700 font-semibold flex items-center gap-1 mt-1">
                                             <Clock className="w-3 h-3" />
@@ -651,6 +669,7 @@ export default function BookConsultationPage() {
                                             className="h-11 pl-10 rounded-xl border-slate-200 text-sm"
                                         />
                                     </div>
+                                    {errors.address && <p className="text-[11px] font-semibold text-red-600 mt-1">{errors.address}</p>}
                                 </div>
                             )}
 
@@ -668,6 +687,7 @@ export default function BookConsultationPage() {
                                         className="h-11 pl-10 rounded-xl border-slate-200 text-sm"
                                     />
                                 </div>
+                                {errors.contactNumber && <p className="text-[11px] font-semibold text-red-600 mt-1">{errors.contactNumber}</p>}
                             </div>
                         </CardContent>
                     </Card>
@@ -761,6 +781,7 @@ export default function BookConsultationPage() {
                                         onChange={(e) => setPromoCode(e.target.value)}
                                     />
                                 </div>
+                                {errors.promoCode && <p className="text-[11px] font-semibold text-red-600 mt-1">{errors.promoCode}</p>}
                                 <Button variant="outline" className="h-10 px-4 rounded-xl border-slate-200 font-bold text-xs">
                                     Apply
                                 </Button>

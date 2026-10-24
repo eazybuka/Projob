@@ -16,6 +16,26 @@ import { Card, CardContent } from "@/components/ui/card.tsx";
 import { ProgressBar } from "@/components/ui/progress-bars.tsx";
 import { useEventCreation } from "@/context/event-creation-context";
 import { toast } from "sonner";
+import { z } from "zod";
+
+const ticketTierSchema = z
+    .object({
+        name: z.string().trim().min(2, "Please enter a ticket tier name").max(60, "Tier name must be at most 60 characters"),
+        description: z.string().trim().max(300, "Description must be at most 300 characters"),
+        type: z.enum(["paid", "free"]),
+        price: z.number({ error: "Please enter a valid price for this paid ticket" }),
+        totalStock: z.number({ error: "Please enter available ticket quantity" }).int("Quantity must be a whole number").min(1, "Please enter available ticket quantity").max(100000, "At most 100,000 tickets"),
+        maxPerOrder: z.number({ error: "Enter the most tickets one buyer can take" }).int("Whole number only").min(1, "At least 1 per order").max(100, "At most 100 per order"),
+        perks: z.array(z.string().trim().min(1).max(80, "Each perk must be at most 80 characters")).max(20, "At most 20 perks"),
+    })
+    .superRefine((v, ctx) => {
+        if (v.type === "paid" && !(Number.isInteger(v.price) && v.price >= 100)) {
+            ctx.addIssue({ code: "custom", path: ["price"], message: "Paid tickets must cost at least ₦100 (whole naira)" });
+        }
+        if (v.maxPerOrder > v.totalStock) {
+            ctx.addIssue({ code: "custom", path: ["maxPerOrder"], message: "Max per order can't be more than the tickets available" });
+        }
+    });
 import type { TicketTier, TicketTierType } from "@easybuka/shared";
 
 function AddEventPage3() {
@@ -42,22 +62,23 @@ function AddEventPage3() {
     const [showAddTierModal, setShowAddTierModal] = useState(false);
 
     const handleAddTier = () => {
-        if (!editingTier.name?.trim()) {
-            toast.error("Please enter a ticket tier name");
-            return;
-        }
-        if (editingTier.type === "paid" && (!editingTier.price || editingTier.price <= 0)) {
-            toast.error("Please enter a valid price for this paid ticket");
-            return;
-        }
-        if (!editingTier.totalStock || editingTier.totalStock <= 0) {
-            toast.error("Please enter available ticket quantity");
+        const parsed = ticketTierSchema.safeParse({
+            name: editingTier.name || "",
+            description: editingTier.description || "",
+            type: editingTier.type || "paid",
+            price: editingTier.type === "free" ? 0 : Number(editingTier.price),
+            totalStock: Number(editingTier.totalStock),
+            maxPerOrder: Number(editingTier.maxPerOrder) || 5,
+            perks: editingTier.perks || [],
+        });
+        if (!parsed.success) {
+            toast.error(parsed.error.issues[0]?.message || "Please check the form");
             return;
         }
 
         const newTier: TicketTier = {
             id: `tier_${Date.now()}`,
-            name: editingTier.name,
+            name: parsed.data.name,
             description: editingTier.description || "",
             type: (editingTier.type as TicketTierType) || "paid",
             price: editingTier.type === "free" ? 0 : Number(editingTier.price),

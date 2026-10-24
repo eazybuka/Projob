@@ -1,4 +1,7 @@
 import React, { useState, useEffect, useRef } from "react";
+import { otpCode } from "@/lib/validation";
+
+const signInCode = otpCode(6);
 import { ShieldCheck, Phone, ArrowLeft, RefreshCw, CheckCircle2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { BrandLoader } from "./BrandLoader";
@@ -63,7 +66,7 @@ export const OtpVerificationScreen: React.FC<OtpVerificationScreenProps> = ({
 
         if (index === 5 && cleanVal) {
             const completeCode = next.join("");
-            if (completeCode.length === 6) {
+            if (signInCode.safeParse(completeCode).success) {
                 onVerify(completeCode);
             }
         }
@@ -91,7 +94,7 @@ export const OtpVerificationScreen: React.FC<OtpVerificationScreenProps> = ({
         }
         setDigits(next);
 
-        if (clean.length === 6) {
+        if (signInCode.safeParse(clean).success) {
             inputRefs.current[5]?.focus();
             onVerify(clean);
         } else {

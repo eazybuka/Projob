@@ -37,6 +37,104 @@ import {
     ArrowLeft
 } from "lucide-react";
 import { toast } from "sonner";
+import { z } from "zod";
+import { imageFile, videoFile } from "@/lib/validation";
+
+// The whole course is checked before publishing; the first problem is shown
+// and the form jumps to the step it belongs to.
+const answerOptions = z
+    .array(z.string().trim().min(1, "Fill in every answer option").max(200, "Answer options must be at most 200 characters"))
+    .min(2, "Each question needs at least 2 answer options")
+    .max(6, "At most 6 answer options");
+
+const quizQuestionSchema = z
+    .object({
+        question: z.string().trim().min(5, "Each question needs at least 5 characters").max(500, "Questions must be at most 500 characters"),
+        options: answerOptions,
+        correctOptionIndex: z.number().int().min(0, "Pick the correct answer"),
+        timestampSeconds: z.number().int().min(0, "Timestamps can't be negative").optional(),
+        explanation: z.string().trim().max(500, "Explanations must be at most 500 characters").optional(),
+    })
+    .refine((q) => q.correctOptionIndex < q.options.length, { path: ["correctOptionIndex"], message: "Pick the correct answer" });
+
+const courseSchema = z
+    .object({
+        title: z.string().trim().min(5, "Please provide a course title (at least 5 characters)").max(120, "Course title must be at most 120 characters"),
+        category: z.string().min(1, "Please select a course category"),
+        price: z.string().trim().min(1, "Please enter a valid course price").transform(Number)
+            .pipe(z.number({ error: "Please enter a valid course price" }).int("Use a whole naira amount").min(100, "Course price must be at least ₦100").max(10_000_000, "Course price is too high")),
+        level: z.enum(["Beginner", "Intermediate", "Advanced"]),
+        description: z.string().trim().min(20, "Describe the course (at least 20 characters)").max(5000, "Description must be at most 5,000 characters"),
+        modules: z
+            .array(z.object({
+                title: z.string().trim().min(3, "Each module needs a title").max(120, "Module titles must be at most 120 characters"),
+                description: z.string().trim().max(1000, "Module descriptions must be at most 1,000 characters").optional(),
+                lessons: z
+                    .array(z.object({
+                        title: z.string().trim().min(3, "Each lesson needs a title").max(120, "Lesson titles must be at most 120 characters"),
+                        durationMinutes: z.number({ error: "Enter the lesson length in minutes" }).int("Whole minutes only").min(1, "Lessons must be at least 1 minute").max(600, "Lessons must be at most 600 minutes"),
+                        videoUrl: z.union([z.literal(""), z.url("Lesson video links must be valid URLs")]),
+                        notes: z.string().max(5000, "Lesson notes must be at most 5,000 characters").optional(),
+                        inVideoQuestions: z.array(quizQuestionSchema),
+                    }))
+                    .min(1, "Each module needs at least one lesson"),
+                quizQuestions: z.array(quizQuestionSchema).optional(),
+            }))
+            .min(1, "Please add at least one module and lesson"),
+        examTitle: z.string().trim().max(120, "Exam title must be at most 120 characters"),
+        examDurationMinutes: z.number({ error: "Enter the exam length" }).int("Whole minutes only").min(5, "Exams must be at least 5 minutes").max(300, "Exams must be at most 300 minutes"),
+        passingScorePercentage: z.number({ error: "Enter the pass mark" }).int("Whole percent only").min(1, "Pass mark must be at least 1%").max(100, "Pass mark can't be over 100%"),
+        scheduleType: z.enum(["anytime", "specific_days"]),
+        selectedDays: z.array(z.string()),
+        examQuestions: z
+            .array(z.object({
+                question: z.string().trim().min(5, "Each exam question needs at least 5 characters").max(500, "Exam questions must be at most 500 characters"),
+                type: z.enum(["multiple_choice", "single_choice", "open_ended"]),
+                options: z.array(z.string()).optional(),
+                correctOptionIndex: z.number().int().optional(),
+                points: z.number({ error: "Give each exam question points" }).int("Whole points only").min(1, "Each exam question is worth at least 1 point").max(100, "At most 100 points per question"),
+                explanation: z.string().trim().max(500, "Explanations must be at most 500 characters").optional(),
+            }).superRefine((q, ctx) => {
+                if (q.type === "open_ended") return;
+                const options = answerOptions.safeParse(q.options ?? []);
+                if (!options.success) ctx.addIssue({ code: "custom", path: ["options"], message: options.error.issues[0].message });
+                else if (q.correctOptionIndex === undefined || q.correctOptionIndex < 0 || q.correctOptionIndex >= (q.options ?? []).length) {
+                    ctx.addIssue({ code: "custom", path: ["correctOptionIndex"], message: "Pick the correct answer" });
+                }
+            }))
+            .min(1, "Add at least one exam question"),
+        certificateTitle: z.string().trim().min(3, "Enter the certificate title").max(120, "Certificate title must be at most 120 characters"),
+        instructorSignatureName: z.string().trim().min(2, "Enter the name to sign the certificate").max(80, "Signature name must be at most 80 characters"),
+    })
+    .superRefine((v, ctx) => {
+        if (v.scheduleType === "specific_days" && v.selectedDays.length === 0) {
+            ctx.addIssue({ code: "custom", path: ["selectedDays"], message: "Pick at least one day students can take the exam" });
+        }
+    });
+
+const STEP_OF_FIELD: Record<string, 1 | 2 | 3 | 4> = {
+    title: 1, category: 1, price: 1, level: 1, description: 1,
+    modules: 2,
+    examTitle: 3, examDurationMinutes: 3, passingScorePercentage: 3, scheduleType: 3, selectedDays: 3, examQuestions: 3,
+    certificateTitle: 4, instructorSignatureName: 4,
+};
+
+/**
+ * @param path A zod issue path, e.g. ["modules", 0, "lessons", 1, "title"].
+ * @returns Where in the course it is, e.g. "Module 1, lesson 2: ".
+ */
+function describeCoursePath(path: PropertyKey[]): string {
+    const parts: string[] = [];
+    for (let i = 0; i < path.length - 1; i++) {
+        const next = path[i + 1];
+        if (typeof next !== "number") continue;
+        if (path[i] === "modules") parts.push(`Module ${next + 1}`);
+        if (path[i] === "lessons") parts.push(`lesson ${next + 1}`);
+        if (path[i] === "quizQuestions" || path[i] === "inVideoQuestions") parts.push(`question ${next + 1}`);
+        if (path[i] === "examQuestions") parts.push(`Exam question ${next + 1}`);
+    }
+    return parts.length ? `${parts.join(", ")}: ` : "";
+}
 
 const DAYS_OF_WEEK = [
     "Monday",
@@ -139,6 +237,11 @@ function UploadCoursePage() {
     const handleTrailerUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
         const file = e.target.files?.[0];
         if (!file) return;
+        const parsedFile = videoFile.safeParse(file);
+        if (!parsedFile.success) {
+            toast.error(parsedFile.error.issues[0].message);
+            return;
+        }
 
         const effectiveUid = user?.uid || auth.currentUser?.uid;
         if (!effectiveUid) {
@@ -162,6 +265,11 @@ function UploadCoursePage() {
     const handleThumbnailUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
         const file = e.target.files?.[0];
         if (!file) return;
+        const parsedFile = imageFile.safeParse(file);
+        if (!parsedFile.success) {
+            toast.error(parsedFile.error.issues[0].message);
+            return;
+        }
 
         const effectiveUid = user?.uid || auth.currentUser?.uid;
         if (!effectiveUid) {
@@ -395,27 +503,26 @@ function UploadCoursePage() {
 
     // Final Publish Handler
     const handlePublishCourse = async () => {
-        if (!title.trim()) {
-            toast.error("Please provide a course title");
-            setCurrentStep(1);
-            return;
-        }
-
-        if (!category) {
-            toast.error("Please select a course category");
-            setCurrentStep(1);
-            return;
-        }
-
-        if (!price || Number(price) <= 0) {
-            toast.error("Please enter a valid course price");
-            setCurrentStep(1);
-            return;
-        }
-
-        if (modules.length === 0) {
-            toast.error("Please add at least one module and lesson");
-            setCurrentStep(2);
+        const parsed = courseSchema.safeParse({
+            title,
+            category,
+            price: String(price ?? ""),
+            level,
+            description,
+            modules,
+            examTitle,
+            examDurationMinutes: Number(examDurationMinutes),
+            passingScorePercentage: Number(passingScorePercentage),
+            scheduleType,
+            selectedDays,
+            examQuestions,
+            certificateTitle,
+            instructorSignatureName,
+        });
+        if (!parsed.success) {
+            const issue = parsed.error.issues[0];
+            toast.error(`${describeCoursePath(issue.path)}${issue.message}`);
+            setCurrentStep(STEP_OF_FIELD[String(issue.path[0])] ?? 1);
             return;
         }
 
@@ -826,6 +933,11 @@ function UploadCoursePage() {
                                                             onChange={async (e) => {
                                                                 const file = e.target.files?.[0];
                                                                 if (!file) return;
+                                                                const parsedVideo = videoFile.safeParse(file);
+                                                                if (!parsedVideo.success) {
+                                                                    toast.error(parsedVideo.error.issues[0].message);
+                                                                    return;
+                                                                }
                                                                 const effectiveUid = user?.uid || auth.currentUser?.uid;
                                                                 if (!effectiveUid) {
                                                                     toast.error("Please log in first");

@@ -34,6 +34,24 @@ import {
     FileText,
 } from "lucide-react";
 import { toast } from "sonner";
+import { z } from "zod";
+import { fieldErrors, optionalNigerianPhone } from "@/lib/validation";
+
+const dispatchSchema = z
+    .object({
+        customCourierName: z.string().trim().max(60, "Courier name must be at most 60 characters"),
+        riderName: z.string().trim().max(80, "Rider name must be at most 80 characters"),
+        riderPhone: optionalNigerianPhone,
+        trackingNumber: z.string().trim().max(60, "Tracking number must be at most 60 characters"),
+        estimatedDelivery: z.string().trim().max(80, "At most 80 characters"),
+        pickupAddress: z.string().trim().max(200, "Address must be at most 200 characters"),
+        dispatchNotes: z.string().trim().max(500, "Notes must be at most 500 characters"),
+    })
+    .superRefine((v, ctx) => {
+        if (!v.riderPhone && !v.trackingNumber) {
+            ctx.addIssue({ code: "custom", path: ["riderPhone"], message: "Give the rider's phone number or a tracking number" });
+        }
+    });
 
 interface DispatchOrderModalProps {
     isOpen: boolean;
@@ -66,6 +84,7 @@ export const DispatchOrderModal: React.FC<DispatchOrderModalProps> = ({
     const [estimatedDelivery, setEstimatedDelivery] = useState("Same Day Delivery (2 - 5 hrs)");
     const [dispatchNotes, setDispatchNotes] = useState("");
     const [submitting, setSubmitting] = useState(false);
+    const [errors, setErrors] = useState<Record<string, string>>({});
     const [copiedAddress, setCopiedAddress] = useState(false);
 
     useEffect(() => {
@@ -107,10 +126,13 @@ export const DispatchOrderModal: React.FC<DispatchOrderModalProps> = ({
                 ? customCourierName.trim() || "Express Delivery"
                 : selectedCourierPreset;
 
-        if (!riderPhone.trim() && !trackingNumber.trim()) {
-            toast.error("Please provide at least a Dispatch Rider Phone Number or Tracking Number.");
+        const parsed = dispatchSchema.safeParse({ customCourierName, riderName, riderPhone, trackingNumber, estimatedDelivery, pickupAddress, dispatchNotes });
+        if (!parsed.success) {
+            setErrors(fieldErrors(parsed.error));
+            toast.error(parsed.error.issues[0]?.message || "Please check the dispatch details");
             return;
         }
+        setErrors({});
 
         setSubmitting(true);
         try {
@@ -235,13 +257,16 @@ export const DispatchOrderModal: React.FC<DispatchOrderModalProps> = ({
                         </div>
 
                         {selectedCourierPreset === "Custom / Other" && (
-                            <Input
-                                placeholder="Enter courier company name..."
-                                value={customCourierName}
-                                onChange={(e) => setCustomCourierName(e.target.value)}
-                                className="text-xs h-10 rounded-xl mt-2"
-                                required
-                            />
+                            <>
+                                <Input
+                                    placeholder="Enter courier company name..."
+                                    value={customCourierName}
+                                    onChange={(e) => setCustomCourierName(e.target.value)}
+                                    className="text-xs h-10 rounded-xl mt-2"
+                                    required
+                                />
+                                {errors.customCourierName && <p className="text-[11px] font-semibold text-red-600 mt-1">{errors.customCourierName}</p>}
+                            </>
                         )}
                     </div>
 
@@ -259,6 +284,7 @@ export const DispatchOrderModal: React.FC<DispatchOrderModalProps> = ({
                                 onChange={(e) => setRiderName(e.target.value)}
                                 className="text-xs h-10 rounded-xl"
                             />
+                            {errors.riderName && <p className="text-[11px] font-semibold text-red-600 mt-1">{errors.riderName}</p>}
                         </div>
 
                         <div className="space-y-1.5">
@@ -277,6 +303,7 @@ export const DispatchOrderModal: React.FC<DispatchOrderModalProps> = ({
                                 onChange={(e) => setRiderPhone(e.target.value)}
                                 className="text-xs h-10 rounded-xl"
                             />
+                            {errors.riderPhone && <p className="text-[11px] font-semibold text-red-600 mt-1">{errors.riderPhone}</p>}
                         </div>
                     </div>
 
@@ -303,6 +330,7 @@ export const DispatchOrderModal: React.FC<DispatchOrderModalProps> = ({
                                 onChange={(e) => setTrackingNumber(e.target.value)}
                                 className="text-xs font-mono h-10 rounded-xl font-bold"
                             />
+                            {errors.trackingNumber && <p className="text-[11px] font-semibold text-red-600 mt-1">{errors.trackingNumber}</p>}
                         </div>
 
                         <div className="space-y-1.5">
@@ -317,6 +345,7 @@ export const DispatchOrderModal: React.FC<DispatchOrderModalProps> = ({
                                 onChange={(e) => setEstimatedDelivery(e.target.value)}
                                 className="text-xs h-10 rounded-xl"
                             />
+                            {errors.estimatedDelivery && <p className="text-[11px] font-semibold text-red-600 mt-1">{errors.estimatedDelivery}</p>}
                         </div>
                     </div>
 
@@ -333,6 +362,7 @@ export const DispatchOrderModal: React.FC<DispatchOrderModalProps> = ({
                             onChange={(e) => setPickupAddress(e.target.value)}
                             className="text-xs h-10 rounded-xl"
                         />
+                        {errors.pickupAddress && <p className="text-[11px] font-semibold text-red-600 mt-1">{errors.pickupAddress}</p>}
                     </div>
 
                     {/* Dispatch Notes / Gate Pass Instructions */}
@@ -349,6 +379,7 @@ export const DispatchOrderModal: React.FC<DispatchOrderModalProps> = ({
                             rows={2}
                             className="text-xs rounded-xl resize-none"
                         />
+                        {errors.dispatchNotes && <p className="text-[11px] font-semibold text-red-600 mt-1">{errors.dispatchNotes}</p>}
                     </div>
 
                     {/* Escrow Delivery PIN Reminder Notice */}

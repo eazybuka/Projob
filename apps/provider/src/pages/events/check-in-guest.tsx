@@ -2,6 +2,9 @@ import { useEffect, useRef, useState } from "react";
 import { useParams, useNavigate } from "react-router-dom";
 import { BrowserMultiFormatReader } from "@zxing/library";
 import { toast } from "sonner";
+import { z } from "zod";
+
+const ticketCodeSchema = z.string().trim().min(4, "Enter the ticket code").max(40, "Ticket codes are at most 40 characters").regex(/^[A-Za-z0-9-]+$/, "Ticket codes only use letters, numbers and dashes");
 import {
     Breadcrumb,
     BreadcrumbItem,
@@ -195,9 +198,13 @@ function CheckInGuestPage() {
 
     const handleManualCheckIn = async (e: React.FormEvent) => {
         e.preventDefault();
-        if (!manualSearch.trim()) return;
+        const parsedCode = ticketCodeSchema.safeParse(manualSearch);
+        if (!parsedCode.success) {
+            if (manualSearch.trim()) toast.error(parsedCode.error.issues[0].message);
+            return;
+        }
         setIsManualChecking(true);
-        await handleProcessScannedCode(manualSearch.trim());
+        await handleProcessScannedCode(parsedCode.data);
         setManualSearch("");
         setIsManualChecking(false);
     };

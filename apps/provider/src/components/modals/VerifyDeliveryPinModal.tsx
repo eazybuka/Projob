@@ -15,6 +15,9 @@ import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { KeyRound, ShieldCheck, CheckCircle2, Wallet, User } from "lucide-react";
 import { toast } from "sonner";
+import { z } from "zod";
+
+const pinSchema = z.string().trim().regex(/^\d{4}$/, "Please enter the complete 4-digit PIN.");
 
 interface VerifyDeliveryPinModalProps {
     isOpen: boolean;
@@ -39,12 +42,12 @@ export const VerifyDeliveryPinModal: React.FC<VerifyDeliveryPinModalProps> = ({
 
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault();
-        const trimmed = pin.trim();
-
-        if (trimmed.length < 4) {
-            toast.error("Please enter the complete 4-digit PIN.");
+        const parsedPin = pinSchema.safeParse(pin);
+        if (!parsedPin.success) {
+            toast.error(parsedPin.error.issues[0].message);
             return;
         }
+        const trimmed = parsedPin.data;
 
         setSubmitting(true);
         try {

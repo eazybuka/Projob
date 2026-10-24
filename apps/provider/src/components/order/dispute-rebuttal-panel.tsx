@@ -3,6 +3,14 @@ import { Timestamp } from "firebase/firestore";
 import { httpsCallable } from "firebase/functions";
 import { ref, uploadBytes, getDownloadURL } from "firebase/storage";
 import { toast } from "sonner";
+import { z } from "zod";
+import { imageFilesError } from "@/lib/validation";
+
+const rebuttalSchema = z
+    .string()
+    .trim()
+    .min(15, "Describe what happened (at least 15 characters)")
+    .max(2000, "Keep your response under 2,000 characters");
 import { auth, functions, storage } from "@/config/firebase";
 import { Button } from "@/components/ui/button.tsx";
 import { Textarea } from "@/components/ui/textarea.tsx";
@@ -62,6 +70,12 @@ export function DisputeRebuttalPanel({ orderId, disputedAt, disputeRebuttal }: D
 
     const handleFilesSelected = (e: React.ChangeEvent<HTMLInputElement>) => {
         const picked = Array.from(e.target.files || []);
+        const fileError = imageFilesError(picked);
+        if (fileError) {
+            toast.error(fileError);
+            e.target.value = "";
+            return;
+        }
         setFiles((prev) => [...prev, ...picked].slice(0, MAX_EVIDENCE_FILES));
         e.target.value = "";
     };
@@ -71,8 +85,9 @@ export function DisputeRebuttalPanel({ orderId, disputedAt, disputeRebuttal }: D
     };
 
     const handleSubmit = async () => {
-        if (!text.trim()) {
-            toast.error("Please describe what happened before submitting.");
+        const parsedText = rebuttalSchema.safeParse(text);
+        if (!parsedText.success) {
+            toast.error(parsedText.error.issues[0].message);
             return;
         }
         try {

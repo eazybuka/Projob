@@ -1,4 +1,6 @@
 import { useEffect, useState, useRef } from "react";
+import { toast } from "sonner";
+import { chatMessage } from "@/lib/validation";
 import {
     Sheet,
     SheetContent,
@@ -185,8 +187,13 @@ export function OrderChatDrawer({
 
     // 3. Send message
     const handleSendMessage = async (textToSend?: string) => {
-        const content = (textToSend || draft).trim();
-        if (!content || !orderId || sending || locked) return;
+        const parsedContent = chatMessage.safeParse(textToSend || draft);
+        if (!parsedContent.success) {
+            if ((textToSend || draft).trim()) toast.error(parsedContent.error.issues[0].message);
+            return;
+        }
+        const content = parsedContent.data;
+        if (!orderId || sending || locked) return;
 
         setSending(true);
         try {

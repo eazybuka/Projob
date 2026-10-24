@@ -1,6 +1,7 @@
 import { useState, useRef } from "react";
 import { X, Image as ImageIcon } from "lucide-react";
 import { toast } from "sonner";
+import { imageFile } from "@/lib/validation";
 
 interface ProfilePhotoUploadProps {
     onPhotoSelected: (file: File) => void;
@@ -22,13 +23,9 @@ export function ProfilePhotoUpload({
     const handleFileChange = (file: File | null) => {
         if (!file) return;
 
-        if (!file.type.startsWith("image/")) {
-            toast.error("Please select a valid image file");
-            return;
-        }
-
-        if (file.size > 5 * 1024 * 1024) {
-            toast.error("Image size must be less than 5MB");
+        const parsedPhoto = imageFile.safeParse(file);
+        if (!parsedPhoto.success) {
+            toast.error(parsedPhoto.error.issues[0].message);
             return;
         }
 

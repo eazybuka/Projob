@@ -24,6 +24,9 @@ import {
     Wallet,
 } from "lucide-react";
 import { toast } from "sonner";
+import { otpCode } from "@/lib/validation";
+
+const doorstepCode = otpCode(4, "Please enter a valid 4-digit Doorstep Code.");
 import { watInstant } from "@easybuka/shared";
 import {
     Breadcrumb,
@@ -284,11 +287,12 @@ export default function ConsultationDetailsPage() {
 
     // Verify doorstep OTP code
     const handleVerifyOtp = async () => {
-        const cleanOtp = enteredOtp.trim();
-        if (cleanOtp.length !== 4) {
-            toast.error("Please enter a valid 4-digit Doorstep Code.");
+        const parsedOtp = doorstepCode.safeParse(enteredOtp);
+        if (!parsedOtp.success) {
+            toast.error(parsedOtp.error.issues[0].message);
             return;
         }
+        const cleanOtp = parsedOtp.data;
         if (!orderId) return;
 
         setVerifyingOtp(true);

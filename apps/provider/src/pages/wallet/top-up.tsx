@@ -18,14 +18,20 @@ import { httpsCallable } from "firebase/functions";
 import { toast } from "sonner";
 import { Wallet, CreditCard } from "lucide-react";
 import { MiniSpinner } from "@/components/ui/mini-spinner";
+import { z } from "zod";
+import { TOP_UP_MIN, nairaAmount } from "@/lib/validation";
 
 const PRESETS = [2000, 5000, 10000, 20000, 50000, 100000];
+
+const topUpSchema = z.object({ amount: nairaAmount({ min: TOP_UP_MIN }) });
 
 function TopUpPage() {
     const providerId = auth.currentUser?.uid;
     const [balance, setBalance] = useState<number>(0);
     const [amount, setAmount] = useState<string>("5000");
     const [loading, setLoading] = useState<boolean>(false);
+    const [amountError, setAmountError] = useState<string>("");
+    const amountValid = topUpSchema.safeParse({ amount }).success;
 
     useEffect(() => {
         if (!providerId) return;
@@ -41,11 +47,15 @@ function TopUpPage() {
 
     const handleProceedTopUp = async (e: React.FormEvent) => {
         e.preventDefault();
-        const num = Number(amount);
-        if (!num || isNaN(num) || num < 100) {
-            toast.error("Please enter a valid amount of at least ₦100");
+        const parsed = topUpSchema.safeParse({ amount });
+        if (!parsed.success) {
+            const message = parsed.error.issues[0]?.message || "Enter a valid amount";
+            setAmountError(message);
+            toast.error(message);
             return;
         }
+        setAmountError("");
+        const num = parsed.data.amount;
 
         setLoading(true);
         try {
@@ -119,7 +129,7 @@ function TopUpPage() {
                             <button
                                 key={amt}
                                 type="button"
-                                onClick={() => setAmount(String(amt))}
+                                onClick={() => { setAmount(String(amt)); setAmountError(""); }}
                                 className={`py-2.5 px-3 text-xs font-bold rounded-lg border transition-all ${
                                     amount === String(amt)
                                         ? "border-amber-500 bg-amber-50 text-amber-900 shadow-sm"
@@ -145,11 +155,15 @@ function TopUpPage() {
                             type="number"
                             min="100"
                             value={amount}
-                            onChange={(e) => setAmount(e.target.value)}
+                            onChange={(e) => {
+                                setAmount(e.target.value);
+                                setAmountError("");
+                            }}
                             placeholder="e.g. 15000"
                             className="pl-8 font-bold text-lg bg-white"
                         />
                     </div>
+                    {amountError && <p className="text-[11px] font-semibold text-red-600 mt-1">{amountError}</p>}
                     <span className="text-[11px] text-gray-400 mt-1 block">
                         Minimum top-up is ₦100.
                     </span>
@@ -168,7 +182,7 @@ function TopUpPage() {
 
                 <Button
                     type="submit"
-                    disabled={loading || !Number(amount) || Number(amount) < 100}
+                    disabled={loading || !amountValid}
                     className="w-full bg-[#FFDB58] hover:bg-[#E6C34F] text-gray-950 font-bold h-12 shadow-md transition-all"
                 >
                     {loading ? (
