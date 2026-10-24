@@ -14,6 +14,7 @@ export type Direction = "debit" | "credit";
 export type AccountKind =
   | "user_wallet"
   | "provider_pending"
+  | "promoter_pending"
   | "platform";
 
 export interface AccountInfo {
@@ -48,6 +49,8 @@ export const PLATFORM_ACCOUNTS = {
   payoutsInTransit: {accountId: "platform:payouts_in_transit", normalSide: "credit"},
   /** Liability: card refunds requested from Paystack but not yet confirmed. */
   refundsInTransit: {accountId: "platform:refunds_in_transit", normalSide: "credit"},
+  /** Expense: platform-funded promo discounts (spec 0007), paid to the seller on delivery. */
+  marketingExpense: {accountId: "platform:marketing_expense", normalSide: "debit"},
   /** Equity: offsets the opening balances migrated from the old wallets. */
   openingBalanceEquity: {accountId: "platform:opening_balance_equity", normalSide: "credit"},
 } as const satisfies Record<string, {accountId: string; normalSide: Direction}>;
@@ -88,6 +91,17 @@ export function providerPendingAccount(uid: string): string {
   return `provider:${uid}:pending`;
 }
 
+/**
+ * A promoter's commission inside the 48-hour holding period (spec 0007). Kept
+ * apart from provider earnings even when the promoter is also a provider.
+ * @param {string} uid The promoter's uid.
+ * @return {string} The account id.
+ */
+export function promoterPendingAccount(uid: string): string {
+  assertOwnerId(uid);
+  return `promoter:${uid}:pending`;
+}
+
 const PLATFORM_BY_ID = new Map<string, Direction>(
   Object.values(PLATFORM_ACCOUNTS).map((a) => [a.accountId, a.normalSide])
 );
@@ -103,7 +117,7 @@ export function describeAccount(accountId: string): AccountInfo {
     return {accountId, kind: "platform", normalSide: platformSide, mustStayNonNegative: false, sharded: true};
   }
 
-  const match = /^(user|provider):([^:]+):(wallet|pending)$/.exec(accountId);
+  const match = /^(user|provider|promoter):([^:]+):(wallet|pending)$/.exec(accountId);
   if (match) {
     const [, owner, ownerId, bucket] = match;
     if (OWNER_ID_PATTERN.test(ownerId)) {
@@ -112,6 +126,9 @@ export function describeAccount(accountId: string): AccountInfo {
       }
       if (owner === "provider" && bucket === "pending") {
         return {accountId, kind: "provider_pending", normalSide: "credit", ownerId, mustStayNonNegative: true, sharded: false};
+      }
+      if (owner === "promoter" && bucket === "pending") {
+        return {accountId, kind: "promoter_pending", normalSide: "credit", ownerId, mustStayNonNegative: true, sharded: false};
       }
     }
   }

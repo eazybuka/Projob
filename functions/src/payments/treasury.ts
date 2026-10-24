@@ -17,6 +17,7 @@ import {
   computeTrialBalance,
   describeAccount,
   providerPendingAccount,
+  promoterPendingAccount,
   userWalletAccount,
 } from "./ledger/index.js";
 import {WITHDRAWALS} from "./payouts.js";
@@ -134,6 +135,7 @@ export interface TreasurySummary {
   userWalletsKobo: number;
   /** Provider earnings still inside the 48-hour hold. */
   providerPendingKobo: number;
+  promoterPendingKobo: number;
   paystack: {
     ledgerClearingKobo: number;
     /** Null when Paystack could not be reached. */
@@ -165,10 +167,12 @@ export async function getTreasurySummary(db: Firestore): Promise<TreasurySummary
   }
   let userWalletsKobo = 0;
   let providerPendingKobo = 0;
+  let promoterPendingKobo = 0;
   for (const a of trial.accounts) {
     const kind = describeAccount(a.accountId).kind;
     if (kind === "user_wallet") userWalletsKobo += a.balanceKobo;
     else if (kind === "provider_pending") providerPendingKobo += a.balanceKobo;
+    else if (kind === "promoter_pending") promoterPendingKobo += a.balanceKobo;
   }
 
   const ledgerClearingKobo = platform.paystackClearing;
@@ -187,6 +191,7 @@ export async function getTreasurySummary(db: Firestore): Promise<TreasurySummary
     platform,
     userWalletsKobo,
     providerPendingKobo,
+    promoterPendingKobo,
     paystack: {
       ledgerClearingKobo,
       liveBalanceKobo,
@@ -254,7 +259,8 @@ export async function getAccountLedger(
   const snap = await q.get();
   const docs = snap.docs.slice(0, limit);
 
-  const accountIds = accountId ? [accountId] : [userWalletAccount(ownerId as string), providerPendingAccount(ownerId as string)];
+  const accountIds = accountId ? [accountId] :
+    [userWalletAccount(ownerId as string), providerPendingAccount(ownerId as string), promoterPendingAccount(ownerId as string)];
   const accountSnaps = await db.getAll(...accountIds.map((id) => db.collection(LEDGER_COLLECTIONS.accounts).doc(id)));
   const balances: Record<string, number> = {};
   accountSnaps.forEach((s, i) => {

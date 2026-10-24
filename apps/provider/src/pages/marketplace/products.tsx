@@ -37,6 +37,7 @@ import {
     CheckCircle2,
     Truck,
     MapPin,
+    Megaphone,
     Flame,
     Filter,
     SlidersHorizontal,
@@ -221,6 +222,15 @@ export default function ProviderProductsPage() {
                     >
                         <MapPin className="w-4 h-4 mr-1.5 text-amber-600" />
                         Delivery Prices
+                    </Button>
+
+                    <Button
+                        onClick={() => navigate("/marketplace/promoters")}
+                        variant="outline"
+                        className="font-bold text-xs h-10 rounded-xl border-slate-200"
+                    >
+                        <Megaphone className="w-4 h-4 mr-1.5 text-amber-600" />
+                        Promoters
                     </Button>
 
                     <Button
