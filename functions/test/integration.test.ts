@@ -196,6 +196,32 @@ describe("marketplace shipping by route", () => {
   });
 });
 
+describe("marketplace coupons", () => {
+  const order = (couponCode: string) => call(fns.placeProductOrder, "shopper", {
+    items: [{productId: "lamp", variantId: null, quantity: 1}],
+    couponCode, deliveryOption: "pickup", shippingAddress: address, paymentMethod: "wallet",
+  });
+
+  it("applies an admin-managed coupon", async () => {
+    await db.collection("marketplace_coupons").doc("welcome").set({code: "WELCOME10", discountType: "percentage", discountValue: 10, isActive: true});
+    const res = await order("welcome10");
+    assert.equal(res.totalAmount, 7200); // ₦8,000 − 10%, pickup
+    assert.equal((await wallet("shopper")).balance, 21800);
+  });
+
+  it("refuses codes with no coupon document, even the old built-in ones", async () => {
+    await assert.rejects(order("SAVE1000"), /Invalid promo code/);
+    await assert.rejects(order("EAZYBUKA5"), /Invalid promo code/);
+    assert.equal((await wallet("shopper")).balance, 21800);
+  });
+
+  it("refuses a misconfigured coupon instead of applying it", async () => {
+    await db.collection("marketplace_coupons").doc("broken").set({code: "HALFOFF", discountType: "percentage", discountValue: 150, isActive: true});
+    await assert.rejects(order("HALFOFF"), /can't be used right now/);
+    assert.equal((await wallet("shopper")).balance, 21800);
+  });
+});
+
 describe("holds and the books", () => {
   it("releases matured holds into the seller's wallet", async () => {
     const holds = await db.collection(EARNING_HOLDS).where("providerId", "==", "seller").get();

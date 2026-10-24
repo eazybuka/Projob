@@ -75,6 +75,9 @@ import { httpsCallable } from "firebase/functions";
 import { toast } from "sonner";
 import { z } from "zod";
 import { fieldErrors, imageFile, nubanAccountNumber, optionalNigerianPhone } from "@/lib/validation";
+import { matchCity, matchRegion, useGeoRegions } from "@/lib/shipping";
+
+const OTHER_CITY = "__other";
 
 const profileSchema = z.object({
     firstName: z.string().trim().min(1, "Enter your first name").max(40, "First name must be at most 40 characters"),
@@ -82,7 +85,12 @@ const profileSchema = z.object({
     phoneNumber: optionalNigerianPhone,
     address: z.string().trim().max(200, "Address must be at most 200 characters"),
     city: z.string().trim().max(60, "City must be at most 60 characters"),
-    stateName: z.string().trim().max(60, "State must be at most 60 characters"),
+    stateCode: z.string(),
+    knownStateCodes: z.array(z.string()),
+}).superRefine((v, ctx) => {
+    if (v.stateCode && !v.knownStateCodes.includes(v.stateCode)) {
+        ctx.addIssue({ code: "custom", path: ["stateCode"], message: "Choose a state from the list" });
+    }
 });
 
 const bankSchema = z.object({
@@ -160,8 +168,15 @@ export default function SettingsPage() {
     const [email, setEmail] = useState("");
     const [phoneNumber, setPhoneNumber] = useState("");
     const [address, setAddress] = useState("");
-    const [city, setCity] = useState("");
-    const [stateName, setStateName] = useState("");
+    // Address state/city: a state code, and a listed city id or OTHER_CITY with a typed name.
+    const [stateCode, setStateCode] = useState("");
+    const [cityId, setCityId] = useState("");
+    const [otherCity, setOtherCity] = useState("");
+    const [savedPlace, setSavedPlace] = useState<{ state: string; city: string; stateCode: string; cityId: string } | null>(null);
+    const { regions } = useGeoRegions();
+    const region = regions.find((r) => r.code === stateCode);
+    const listedCity = region?.cities.find((c) => c.id === cityId);
+    const city = cityId === OTHER_CITY ? otherCity.trim() : listedCity?.name || "";
     const [savingProfile, setSavingProfile] = useState(false);
     const [errors, setErrors] = useState<Record<string, string>>({});
     const [profilePhotoFile, setProfilePhotoFile] = useState<File | null>(null);
@@ -179,8 +194,7 @@ export default function SettingsPage() {
                 setEmail(data.email || user.email || "");
                 setPhoneNumber(data.phoneNumber || user.phoneNumber || "");
                 setAddress(data.address || "");
-                setCity(data.city || "");
-                setStateName(data.state || "");
+                setSavedPlace({ state: data.state || "", city: data.city || "", stateCode: data.stateCode || "", cityId: data.cityId || "" });
             } else {
                 setFirstName(user.displayName?.split(" ")[0] || "");
                 setLastName(user.displayName?.split(" ").slice(1).join(" ") || "");
@@ -191,10 +205,28 @@ export default function SettingsPage() {
         return () => unsub();
     }, [user?.uid]);
 
+    useEffect(() => {
+        if (!savedPlace || regions.length === 0) return;
+        const savedRegion = regions.find((r) => r.code === savedPlace.stateCode) || matchRegion(regions, savedPlace.state);
+        setStateCode(savedRegion?.code || "");
+        const savedCity = savedRegion && (savedRegion.cities.find((c) => c.id === savedPlace.cityId) || matchCity(savedRegion, savedPlace.city));
+        if (savedCity) {
+            setCityId(savedCity.id);
+        } else if (savedPlace.city) {
+            setCityId(OTHER_CITY);
+            setOtherCity(savedPlace.city);
+        } else {
+            setCityId("");
+        }
+        setSavedPlace(null);
+    }, [savedPlace, regions]);
+
     const handleSaveProfile = async (e: React.FormEvent) => {
         e.preventDefault();
         if (!user?.uid) return;
-        const parsedProfile = profileSchema.safeParse({ firstName, lastName, phoneNumber, address, city, stateName });
+        const parsedProfile = profileSchema.safeParse({
+            firstName, lastName, phoneNumber, address, city, stateCode, knownStateCodes: regions.map((r) => r.code),
+        });
         if (!parsedProfile.success) {
             setErrors(fieldErrors(parsedProfile.error));
             toast.error(parsedProfile.error.issues[0]?.message || "Please check your profile details");
@@ -221,7 +253,9 @@ export default function SettingsPage() {
                     phoneNumber: phoneNumber.trim(),
                     address: address.trim(),
                     city: city.trim(),
-                    state: stateName.trim(),
+                    state: region?.name || "",
+                    stateCode: region?.code || "",
+                    cityId: listedCity?.id || "",
                     updatedAt: serverTimestamp(),
                 },
                 { merge: true }
@@ -860,25 +894,44 @@ export default function SettingsPage() {
 
                                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                                     <div className="space-y-2">
-                                        <Label htmlFor="city">City / LGA</Label>
-                                        <Input
-                                            id="city"
-                                            value={city}
-                                            onChange={(e) => setCity(e.target.value)}
-                                            placeholder="e.g. Lekki / Eti-Osa"
-                                        />
-                                        {errors.city && <p className="text-[11px] font-semibold text-red-600 mt-1">{errors.city}</p>}
+                                        <Label htmlFor="state">State</Label>
+                                        <select
+                                            id="state"
+                                            value={stateCode}
+                                            onChange={(e) => {
+                                                setStateCode(e.target.value);
+                                                setCityId("");
+                                                setOtherCity("");
+                                            }}
+                                            className="w-full h-9 rounded-md border border-input bg-transparent px-3 text-sm shadow-xs cursor-pointer"
+                                        >
+                                            <option value="">-- Select state --</option>
+                                            {regions.map((r) => <option key={r.code} value={r.code}>{r.name}</option>)}
+                                        </select>
+                                        {errors.stateCode && <p className="text-[11px] font-semibold text-red-600 mt-1">{errors.stateCode}</p>}
                                     </div>
 
                                     <div className="space-y-2">
-                                        <Label htmlFor="state">State</Label>
-                                        <Input
-                                            id="state"
-                                            value={stateName}
-                                            onChange={(e) => setStateName(e.target.value)}
-                                            placeholder="e.g. Lagos"
-                                        />
-                                        {errors.stateName && <p className="text-[11px] font-semibold text-red-600 mt-1">{errors.stateName}</p>}
+                                        <Label htmlFor="city">City / LGA</Label>
+                                        <select
+                                            id="city"
+                                            value={cityId}
+                                            onChange={(e) => setCityId(e.target.value)}
+                                            disabled={!region}
+                                            className="w-full h-9 rounded-md border border-input bg-transparent px-3 text-sm shadow-xs cursor-pointer disabled:opacity-50"
+                                        >
+                                            <option value="">-- Select city --</option>
+                                            {region?.cities.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+                                            <option value={OTHER_CITY}>Other (type it)</option>
+                                        </select>
+                                        {cityId === OTHER_CITY && (
+                                            <Input
+                                                value={otherCity}
+                                                onChange={(e) => setOtherCity(e.target.value)}
+                                                placeholder="Your city or LGA"
+                                            />
+                                        )}
+                                        {errors.city && <p className="text-[11px] font-semibold text-red-600 mt-1">{errors.city}</p>}
                                     </div>
                                 </div>
 

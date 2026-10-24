@@ -98,7 +98,7 @@ export default function MarketplaceCheckoutPage() {
     const [stateCode, setStateCode] = useState("");
     const [cityId, setCityId] = useState("");
     const [otherCity, setOtherCity] = useState("");
-    const [savedAddress, setSavedAddress] = useState<{ state: string; city: string } | null>(null);
+    const [savedAddress, setSavedAddress] = useState<{ state: string; city: string; stateCode?: string; cityId?: string } | null>(null);
     const { regions } = useGeoRegions();
     const region = regions.find((r) => r.code === stateCode);
     const listedCity = region?.cities.find((c) => c.id === cityId);
@@ -126,7 +126,9 @@ export default function MarketplaceCheckoutPage() {
                     setFullName(data.fullName || data.displayName || "");
                     setPhone(data.phoneNumber || data.phone || "");
                     if (data.address) setStreet(data.address);
-                    if (data.state || data.city) setSavedAddress({ state: data.state || "", city: data.city || "" });
+                    if (data.state || data.city || data.stateCode) {
+                        setSavedAddress({ state: data.state || "", city: data.city || "", stateCode: data.stateCode || "", cityId: data.cityId || "" });
+                    }
                 }
 
                 // Check wallet doc
@@ -147,10 +149,10 @@ export default function MarketplaceCheckoutPage() {
     // Fill the dropdowns from the profile address once the states have loaded.
     useEffect(() => {
         if (!savedAddress || regions.length === 0 || stateCode) return;
-        const savedRegion = matchRegion(regions, savedAddress.state);
+        const savedRegion = regions.find((r) => r.code === savedAddress.stateCode) || matchRegion(regions, savedAddress.state);
         if (!savedRegion) return;
         setStateCode(savedRegion.code);
-        const savedCity = matchCity(savedRegion, savedAddress.city);
+        const savedCity = savedRegion.cities.find((c) => c.id === savedAddress.cityId) || matchCity(savedRegion, savedAddress.city);
         if (savedCity) {
             setCityId(savedCity.id);
         } else if (savedAddress.city) {
@@ -177,39 +179,26 @@ export default function MarketplaceCheckoutPage() {
             );
             const snap = await getDocs(couponQuery);
 
-            let coupon: any = null;
-            if (!snap.empty) {
-                coupon = { id: snap.docs[0].id, ...snap.docs[0].data() };
-            } else {
-                if (code === "WELCOME10") {
-                    coupon = {
-                        code: "WELCOME10",
-                        title: "10% Welcome Promo",
-                        discountType: "percentage",
-                        discountValue: 10,
-                        minOrderAmount: 3000,
-                    };
-                } else if (code === "SAVE1000") {
-                    coupon = {
-                        code: "SAVE1000",
-                        title: "₦1,000 Special Deal",
-                        discountType: "fixed",
-                        discountValue: 1000,
-                        minOrderAmount: 10000,
-                    };
-                } else if (code === "EAZYBUKA5") {
-                    coupon = {
-                        code: "EAZYBUKA5",
-                        title: "5% Trade Discount",
-                        discountType: "percentage",
-                        discountValue: 5,
-                        minOrderAmount: 2000,
-                    };
-                }
+            // Only admin-managed coupons exist (Marketplace > Coupons in admin).
+            // Same checks as placeProductOrder, so the preview never shows a
+            // discount the order would refuse.
+            if (snap.empty) {
+                toast.error(`Invalid promo code: "${code}"`);
+                return;
             }
-
-            if (!coupon) {
-                toast.error(`Invalid promo code: "${code}". Try "WELCOME10" or "SAVE1000"`);
+            const coupon = { id: snap.docs[0].id, ...snap.docs[0].data() } as {
+                id: string; code: string; title?: string; discountType: string; discountValue: number;
+                minOrderAmount?: number; maxDiscountAmount?: number; validUntil?: { toMillis: () => number } | null;
+            };
+            if (coupon.validUntil?.toMillis && coupon.validUntil.toMillis() < Date.now()) {
+                toast.error(`Coupon "${code}" has expired`);
+                return;
+            }
+            const value = Number(coupon.discountValue) || 0;
+            const usable = (coupon.discountType === "percentage" && value > 0 && value <= 100) ||
+                (coupon.discountType === "fixed" && value > 0);
+            if (!usable) {
+                toast.error(`Coupon "${code}" can't be used right now`);
                 return;
             }
 
@@ -240,11 +229,16 @@ export default function MarketplaceCheckoutPage() {
         0
     );
 
-    const couponDiscountAmount = appliedCoupon
-        ? appliedCoupon.discountType === "percentage"
+    // Same maths as placeProductOrder: percentage or fixed, capped by the
+    // coupon's maximum discount and by the items subtotal.
+    const couponDiscountAmount = (() => {
+        if (!appliedCoupon) return 0;
+        let discount = appliedCoupon.discountType === "percentage"
             ? Math.round((itemsSubtotal * appliedCoupon.discountValue) / 100)
-            : Number(appliedCoupon.discountValue)
-        : 0;
+            : Math.round(Number(appliedCoupon.discountValue));
+        if (appliedCoupon.maxDiscountAmount) discount = Math.min(discount, Number(appliedCoupon.maxDiscountAmount));
+        return Math.min(Math.max(0, discount), itemsSubtotal);
+    })();
 
     // Delivery fees come from the server (quoteShipping), priced the same way
     // placeProductOrder will charge them: one fee per seller, by destination.
@@ -734,7 +728,7 @@ export default function MarketplaceCheckoutPage() {
                                     <div className="flex gap-2">
                                         <input
                                             type="text"
-                                            placeholder="e.g. WELCOME10, SAVE1000"
+                                            placeholder="Promo code"
                                             value={couponCode}
                                             onChange={(e: React.ChangeEvent<HTMLInputElement>) => setCouponCode(e.target.value)}
                                             className="h-9 px-3 text-xs uppercase tracking-wider rounded-xl border border-slate-200 bg-slate-50 text-gray-900 focus:outline-hidden focus:ring-1 focus:ring-amber-400 flex-1"
@@ -749,9 +743,6 @@ export default function MarketplaceCheckoutPage() {
                                             {validatingCoupon ? "..." : "Apply"}
                                         </Button>
                                     </div>
-                                    <p className="text-[10px] text-gray-500">
-                                        Try code <span className="font-bold text-gray-800">WELCOME10</span> (10% off) or <span className="font-bold text-gray-800">SAVE1000</span>
-                                    </p>
                                 </div>
                             )}
                         </div>

@@ -386,13 +386,6 @@ function EventDetailsPage() {
                                 })}
                             </div>
 
-                            <Button
-                                variant="outline"
-                                className="w-full text-xs font-semibold flex items-center justify-center gap-2 border-dashed"
-                                onClick={() => navigate("/events/create-ticket")}
-                            >
-                                Manage / Add Tiers
-                            </Button>
                         </CardContent>
                     </Card>
                 </div>

@@ -67,13 +67,8 @@ import MessagesInboxPage from "@/pages/messages/inbox.tsx";
 import NotificationsPage from "@/pages/notifications/notifications.tsx";
 import ServicesCourse from "@/pages/field-expert/services-course.tsx";
 import CreateConsultation from "@/pages/field-expert/create-consultation.tsx";
-import CreateTicket from "@/pages/events/create-ticket.tsx";
 import { EventCreationProvider } from "@/context/event-creation-context.tsx";
-import EditEventPage from "@/pages/events/edit-event1.tsx";
-import EditEventPage2 from "@/pages/events/edit-event2.tsx";
-import EditEventPage3 from "@/pages/events/edit-event3.tsx";
 import WalletPage from "@/pages/wallet/wallet.tsx";
-import MoveFundsPage from "@/pages/wallet/move-funds.tsx";
 import WithdrawFundsPage from "@/pages/wallet/withdraw-funds.tsx";
 import TopUpPage from "@/pages/wallet/top-up.tsx";
 import PaymentCallback from "@/pages/payment/payment-callback.tsx";
@@ -531,14 +526,8 @@ function App() {
                             <Route path={'/events/event-details/:id'} element={<EventDetails />}/>
                             <Route path={'/events/check-in-guest'} element={<CheckInGuest />}/>
                             <Route path={'/events/check-in-guest/:id'} element={<CheckInGuest />}/>
-                            <Route path={'/events/create-ticket'} element={<CreateTicket />}/>
 
 
-                            <Route path={'/events/edit-event'}>
-                                <Route index element={<EditEventPage />}/>
-                                <Route path={'/events/edit-event/step-2'} element={<EditEventPage2/>}/>
-                                <Route path={'/events/edit-event/step-3'} element={<EditEventPage3 />}/>
-                            </Route>
 
                         </Route>
 
@@ -595,7 +584,6 @@ function App() {
                         {/*wallet route*/}
                         <Route path={'/wallet'} element={<DashboardLayout />}>
                             <Route index element={<WalletPage/>}/>
-                            <Route path={'move-funds'} element={<MoveFundsPage/>}/>
                             <Route path={'withdraw-funds'} element={<WithdrawFundsPage/>}/>
                             <Route path={'topup-wallet'} element={<TopUpPage/>}/>
 
