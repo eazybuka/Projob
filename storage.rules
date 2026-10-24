@@ -1,106 +1,152 @@
 rules_version = '2';
 
-// NOTE: Reconciled to match the DEPLOYED production Storage rules. The previous
-// committed version denied everything (`if false`), so deploying it would have
-// broken all uploads/downloads. Each path is scoped to its owning user.
+// Each path is scoped to its owning user (the uid is in the path). Every
+// upload is also checked for type and size: the apps check the same limits
+// with zod (src/lib/validation.ts), but only these rules stop someone calling
+// Storage directly. Tests: functions/test/storage-rules.test.ts.
 service firebase.storage {
   match /b/{bucket}/o {
 
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function isUser(userId) {
+      return signedIn() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return signedIn() && (
+        request.auth.uid == 'hrYD5ThwGlR43wNRQtR9hG0Dsv13' ||
+        request.auth.token.admin == true
+      );
+    }
+
+    function maxMB(mb) {
+      return request.resource.size <= mb * 1024 * 1024;
+    }
+
+    function isImage(mb) {
+      return request.resource.contentType.matches('image/.*') && maxMB(mb);
+    }
+
+    // ID, certificate and bill uploads: an image or a PDF.
+    function isDocument(mb) {
+      return (request.resource.contentType.matches('image/.*') ||
+        request.resource.contentType == 'application/pdf') && maxMB(mb);
+    }
+
+    function isVideo(mb) {
+      return request.resource.contentType.matches('video/.*') && maxMB(mb);
+    }
+
     // Service providers' verification documents
     match /verification/{userId}/{allPaths=**} {
-      allow read, write: if request.auth != null && request.auth.uid == userId;
+      allow read, delete: if isUser(userId);
+      allow create, update: if isUser(userId) && isDocument(5);
     }
 
-    // Field experts' verification documents
+    // Provider identity verification (dashboard verify page)
+    match /kyc/{userId}/{allPaths=**} {
+      allow read: if isUser(userId) || isAdmin();
+      allow delete: if isUser(userId);
+      allow create, update: if isUser(userId) && isDocument(5);
+    }
+
+    // Field experts' verification documents and certificates
     match /field-experts/{userId}/{allPaths=**} {
-      allow read, write: if request.auth != null && request.auth.uid == userId;
+      allow read, delete: if isUser(userId);
+      allow create, update: if isUser(userId) && isDocument(5);
     }
 
-    // Courses documents (trailers, thumbnails, and lessons)
+    // Courses (trailers and lesson videos, thumbnails)
     match /courses/{userId}/{allPaths=**} {
       allow read: if true;
-      allow write: if request.auth != null && request.auth.uid == userId;
+      allow delete: if isUser(userId);
+      allow create, update: if isUser(userId) && (isVideo(500) || isImage(5));
     }
 
-    // Consultation documents
+    // Consultation cover images
     match /consultations/{userId}/{allPaths=**} {
-      allow read, write: if request.auth != null && request.auth.uid == userId;
+      allow read, delete: if isUser(userId);
+      allow create, update: if isUser(userId) && isImage(5);
     }
 
-    // Events documents (banners, flyers, media)
+    // Event banners and flyers
     match /events/{userId}/{allPaths=**} {
       allow read: if true;
-      allow write: if request.auth != null && request.auth.uid == userId;
+      allow delete: if isUser(userId);
+      allow create, update: if isUser(userId) && isDocument(5);
     }
 
     // User and provider profile photos
     match /users/{userId}/profile-photo {
       allow read: if true;
-      allow write: if request.auth != null && request.auth.uid == userId;
-      allow delete: if request.auth != null && request.auth.uid == userId;
+      allow delete: if isUser(userId);
+      allow create, update: if isUser(userId) && isImage(5);
     }
 
     // Dispute rebuttal evidence: the assigned provider uploads photos here when
     // responding to a dispute (see submitDisputeRebuttal in functions/src/index.ts).
-    // providerId lives in the path (not looked up from Firestore, matching the
-    // simple ownership pattern above) so the write rule stays a plain uid match.
     match /disputeEvidence/{orderId}/{providerId}/{allPaths=**} {
-      allow read: if request.auth != null && (
-        request.auth.uid == providerId ||
-        request.auth.uid == 'hrYD5ThwGlR43wNRQtR9hG0Dsv13' ||
-        request.auth.token.admin == true
-      );
-      allow write: if request.auth != null && request.auth.uid == providerId;
+      allow read: if isUser(providerId) || isAdmin();
+      allow delete: if isUser(providerId);
+      allow create, update: if isUser(providerId) && isImage(5);
     }
 
-    // Service completion and approval evidence photos: proactive photo capture
-    // during service completion (provider) and approval (user). Each photo is
-    // stored in orders/{orderId}/provider/{uid}/ or orders/{orderId}/user/{uid}/
-    // so the ownership is clear from the path. Photos are uploaded by the user
-    // who captured them. Read access is limited to the capturing user and admins.
+    // Service completion and approval evidence photos, stored under the uid
+    // of whoever captured them. Only admins delete them (they are evidence).
     match /orders/{orderId}/provider/{userId}/{allPaths=**} {
-      allow read: if request.auth != null && (
-        request.auth.uid == userId ||
-        request.auth.token.admin == true
-      );
-      allow write: if request.auth != null && request.auth.uid == userId;
-      allow delete: if request.auth != null && request.auth.token.admin == true;
+      allow read: if isUser(userId) || isAdmin();
+      allow create, update: if isUser(userId) && isImage(10);
+      allow delete: if isAdmin();
     }
 
     match /orders/{orderId}/user/{userId}/{allPaths=**} {
-      allow read: if request.auth != null && (
-        request.auth.uid == userId ||
-        request.auth.token.admin == true
-      );
-      allow write: if request.auth != null && request.auth.uid == userId;
-      allow delete: if request.auth != null && request.auth.token.admin == true;
+      allow read: if isUser(userId) || isAdmin();
+      allow create, update: if isUser(userId) && isImage(10);
+      allow delete: if isAdmin();
     }
 
     // ==========================================
-    // MARKETPLACE STORAGE RULES
+    // MARKETPLACE
     // ==========================================
 
-    // Marketplace Products (photos, thumbnails, variants media, brand logos)
-    match /products/{allPaths=**} {
+    // Product photos: products/{sellerUid}/... Only the seller changes them.
+    match /products/{userId}/{allPaths=**} {
       allow read: if true;
-      allow write, delete: if request.auth != null;
+      allow delete: if isUser(userId) || isAdmin();
+      allow create, update: if isUser(userId) && isImage(5);
     }
 
-    // Marketplace Product Categories (category icons, promotional banners)
+    // Category icons and banners: admin managed.
     match /product-categories/{allPaths=**} {
       allow read: if true;
-      allow write, delete: if request.auth != null;
+      allow delete: if isAdmin();
+      allow create, update: if isAdmin() && isImage(5);
     }
 
-    // Marketplace Product Reviews (customer photos)
+    // Buyer review photos: product_reviews/{orderId}/{buyerUid}/... Public,
+    // because they show on the product page.
+    match /product_reviews/{orderId}/{userId}/{allPaths=**} {
+      allow read: if true;
+      allow delete: if isUser(userId) || isAdmin();
+      allow create, update: if isUser(userId) && isImage(5);
+    }
+
+    // Buyer dispute evidence: product_disputes/{orderId}/{buyerUid}/...
+    match /product_disputes/{orderId}/{userId}/{allPaths=**} {
+      allow read: if isUser(userId) || isAdmin();
+      allow delete: if isAdmin();
+      allow create, update: if isUser(userId) && isImage(5);
+    }
+
+    // Older folders that nothing writes to any more; existing files stay readable.
     match /product-reviews/{allPaths=**} {
       allow read: if true;
-      allow write, delete: if request.auth != null;
     }
-
-    // Marketplace Dispute Evidence (buyer or seller photo proof)
     match /product-disputes/{allPaths=**} {
-      allow read, write, delete: if request.auth != null;
+      allow read: if isAdmin();
     }
   }
 }
