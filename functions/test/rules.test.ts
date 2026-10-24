@@ -137,6 +137,7 @@ before(async () => {
   await seed("promo_campaigns/vip", {providerId: "S", status: "active", joinMode: "invite_only", title: "VIP"});
   await seed("promo_campaigns/open/members/P", {promoterId: "P", code: "PAT-SEYI", status: "active"});
   await seed("promo_invites/vip_P", {campaignId: "vip", providerId: "S", promoterId: "P", status: "pending"});
+  await seed("promo_attributions/po1", {orderId: "po1", providerId: "S", promoterId: "P", buyerId: "B", commissionAmount: 500, status: "pending"});
   await seed("promo_codes/WELCOME10", {code: "WELCOME10", kind: "platform", discountType: "percentage", discountValue: 10, isActive: true});
   await seed("promo_codes/TOLU-AMAKA", {code: "TOLU-AMAKA", kind: "promoter", promoterId: "B", providerId: "S", isActive: true});
   await seed("geo_regions/LA", {code: "LA", name: "Lagos", isActive: true});
@@ -353,6 +354,14 @@ describe("money", () => {
     assert.equal(await get("S", "promo_invites/vip_P"), ALLOW);
     assert.equal(await get("B", "promo_invites/vip_P"), DENY);
     assert.equal(await update("P", "promo_invites/vip_P", {status: "accepted"}), DENY);
+  });
+
+  it("promo attributions are read by their seller and promoter only", async () => {
+    assert.equal(await get("S", "promo_attributions/po1"), ALLOW);
+    assert.equal(await get("P", "promo_attributions/po1"), ALLOW);
+    assert.equal(await get("B", "promo_attributions/po1"), DENY);
+    assert.equal(await update("P", "promo_attributions/po1", {commissionAmount: 5000}), DENY);
+    assert.equal(await create("P", "promo_attributions/forged", {promoterId: "P", commissionAmount: 5000}), DENY);
   });
 
   it("shipping reference data is read by anyone and written only by admins", async () => {

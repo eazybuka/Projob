@@ -5,21 +5,33 @@
 // `heldEarnings`, and records an `earning_holds` document. Every 30 minutes
 // releaseProviderEarnings moves each matured hold into the provider's wallet.
 // The window covers chargebacks and late disputes.
+//
+// Promoter commission (spec 0007) is held the same way, from
+// `promoter:{uid}:pending`: its hold has holderType "promoter" and its
+// providerId is the promoter's uid (the owner of the money).
 // =============================================================================
 
 import {FieldValue, Firestore, Timestamp, Transaction, getFirestore} from "firebase-admin/firestore";
 import * as logger from "firebase-functions/logger";
 import {onSchedule} from "firebase-functions/v2/scheduler";
-import {providerPendingAccount, userWalletAccount} from "./ledger/index.js";
+import {promoterPendingAccount, providerPendingAccount, userWalletAccount} from "./ledger/index.js";
+import {stageAttributionPaidOut} from "../promoters/attribution.js";
 import {EntryBuilder, moveMoney, toKobo} from "./wallets.js";
 
 export const PROVIDER_EARNINGS_HOLD_MS = 48 * 60 * 60 * 1000;
 export const EARNING_HOLDS = "earning_holds";
 
 export interface HoldInput {
-  /** The settlement journal that credited the pending account; also the hold's id. */
+  /** The settlement journal that credited the pending account; also the hold's id unless holdId is given. */
   journalId: string;
+  /** Who the money belongs to: the provider, or the promoter for a promoter hold. */
   providerId: string;
+  /** Defaults to "provider". */
+  holderType?: "provider" | "promoter";
+  /** A promoter hold's campaign, to update its totals on release. */
+  campaignId?: string;
+  /** Needed when one journal records two holds (seller and promoter). */
+  holdId?: string;
   amountNaira: number;
   orderId?: string;
   description: string;
@@ -33,8 +45,10 @@ export interface HoldInput {
  * @param {HoldInput} hold What was held and why.
  */
 export function recordEarningsHold(db: Firestore, t: Transaction, hold: HoldInput): void {
-  t.set(db.collection(EARNING_HOLDS).doc(hold.journalId), {
+  t.set(db.collection(EARNING_HOLDS).doc(hold.holdId || hold.journalId), {
     providerId: hold.providerId,
+    holderType: hold.holderType || "provider",
+    campaignId: hold.campaignId || null,
     amount: hold.amountNaira,
     amountKobo: toKobo(hold.amountNaira),
     orderId: hold.orderId || null,
@@ -59,12 +73,14 @@ export async function releaseHold(db: Firestore, holdId: string): Promise<boolea
     if (!hold || hold.status !== "held") return false;
     const amountKobo = Number(hold.amountKobo) || 0;
     const amountNaira = amountKobo / 100;
+    const isPromoter = hold.holderType === "promoter";
+    const journalId = `hold:${holdId}:release`;
     const entries = new EntryBuilder()
-      .debit(providerPendingAccount(hold.providerId), amountKobo)
+      .debit(isPromoter ? promoterPendingAccount(hold.providerId) : providerPendingAccount(hold.providerId), amountKobo)
       .credit(userWalletAccount(hold.providerId), amountKobo)
       .entries;
     await moveMoney(db, t, {
-      journalId: `hold:${holdId}:release`,
+      journalId,
       type: "earnings_hold_release",
       description: `48-hour hold ended: ${hold.description}`,
       entries,
@@ -76,13 +92,16 @@ export async function releaseHold(db: Firestore, holdId: string): Promise<boolea
         counters: {heldEarnings: -amountNaira},
         record: {
           type: "earnings_released",
-          title: "Earnings now available",
+          title: isPromoter ? "Commission now available" : "Earnings now available",
           description: `${hold.description} — available to withdraw`,
           ...(hold.orderId ? {orderId: String(hold.orderId)} : {}),
         },
       }],
     });
     t.update(holdRef, {status: "released", releasedAt: FieldValue.serverTimestamp()});
+    if (isPromoter && hold.orderId) {
+      stageAttributionPaidOut(t, String(hold.orderId), {promoterId: hold.providerId, campaignId: hold.campaignId}, amountNaira, journalId);
+    }
     return true;
   });
 }

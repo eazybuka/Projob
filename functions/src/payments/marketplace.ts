@@ -4,8 +4,8 @@ import * as logger from "firebase-functions/logger";
 import axios from "axios";
 import {onCall} from "firebase-functions/https";
 import {HttpsError} from "firebase-functions/v2/https";
-import {PLATFORM_ACCOUNTS, postJournal, providerPendingAccount, userWalletAccount} from "./ledger/index.js";
-import {EntryBuilder, escrowAccountFor, moveMoney, toKobo} from "./wallets.js";
+import {PLATFORM_ACCOUNTS, postJournal, promoterPendingAccount, providerPendingAccount, userWalletAccount} from "./ledger/index.js";
+import {EntryBuilder, WalletLeg, escrowAccountFor, moveMoney, toKobo} from "./wallets.js";
 import {recordEarningsHold} from "./holds.js";
 import {PaymentFlaggedError, PurposeHandler, chargeLedgerEntries, fulfillPayment, purposeOf, registerPurposeHandler} from "./fulfillment.js";
 import {newPaymentReference} from "./paystack/client.js";
@@ -16,7 +16,11 @@ import {
   quoteSellerShipping, resolveDestination, shippingLineOf,
 } from "./shipping.js";
 import {sendInAppNotificationAndPush} from "../shared/notifications.js";
-import {PromoCode, allocatePromoDiscount, loadPromoCode, normaliseCode} from "./promo-codes.js";
+import {PromoCode, allocatePromoDiscount, commissionFor, loadPromoCode, normaliseCode} from "./promo-codes.js";
+import {PROMO_CAMPAIGNS} from "../promoters/campaigns.js";
+import {
+  PROMO_ATTRIBUTIONS, hasPromoter, stageAttributionHeld, stageAttributionPaid, stageAttributionReversed,
+} from "../promoters/attribution.js";
 
 // Firestore, resolved when called: index.ts initialises the app after these imports load.
 const db = () => admin.firestore();
@@ -47,9 +51,13 @@ function notDeliveredMessage(sellerName: string, state: string, quote: SellerShi
 }
 
 /**
- * Release a paid product order's escrow to the seller: escrow → seller's
- * pending earnings (held 48 hours) and the platform's fee. Call it inside a
- * transaction after its reads and before its writes.
+ * Release a paid product order's escrow on delivery, in one journal:
+ *   escrow (what the buyer paid) + any platform-funded discount
+ *     → the platform's fee + the promoter's commission + the seller's payout.
+ * The seller's payout and the promoter's commission are each held 48 hours.
+ * Payout = paid − fee − commission (+ the discount, when EazyBuka funded it),
+ * so it can never be more than was collected plus EazyBuka's own top-up.
+ * Call it inside a transaction after its reads and before its writes.
  * @param {FirebaseFirestore.Transaction} t The running transaction.
  * @param {FirebaseFirestore.DocumentReference} orderRef The product order.
  * @param {any} order The order data read in this transaction.
@@ -62,17 +70,59 @@ async function stageProductEscrowRelease(
   order: any,
   reason: string
 ): Promise<number> {
-  const payoutAmount = Math.max(0, (Number(order.totalAmount) || 0) - (Number(order.platformFee) || 0));
-  const journalId = `product_order:${orderRef.id}:release`;
   const totalKobo = toKobo(order.totalAmount);
-  const payoutKobo = toKobo(payoutAmount);
+  const feeKobo = Math.min(toKobo(order.platformFee), totalKobo);
+  const promoterId = hasPromoter(order) ? String(order.promoterId) : null;
+  const commissionKobo = promoterId ? Math.min(toKobo(order.commissionAmount), totalKobo - feeKobo) : 0;
+  const topUpKobo = order.discountFundedBy === "platform" ? toKobo(order.discountAmount) : 0;
+  const payoutKobo = Math.max(0, totalKobo + topUpKobo - feeKobo - commissionKobo);
+  const payoutAmount = payoutKobo / 100;
+  const commissionAmount = commissionKobo / 100;
+  const journalId = `product_order:${orderRef.id}:release`;
   const adminId = reason.startsWith("admin:") ? reason.slice("admin:".length) : null;
+  const orderLabel = order.orderNumber || orderRef.id.slice(-6).toUpperCase();
 
-  if (totalKobo > 0) {
-    const builder = new EntryBuilder()
-      .debit(escrowAccountFor(order), totalKobo)
-      .credit(PLATFORM_ACCOUNTS.commissionRevenue.accountId, totalKobo - payoutKobo);
+  if (totalKobo + topUpKobo > 0) {
+    const builder = new EntryBuilder();
+    if (totalKobo > 0) builder.debit(escrowAccountFor(order), totalKobo);
+    if (topUpKobo > 0) builder.debit(PLATFORM_ACCOUNTS.marketingExpense.accountId, topUpKobo);
+    if (feeKobo > 0) builder.credit(PLATFORM_ACCOUNTS.commissionRevenue.accountId, feeKobo);
+    if (commissionKobo > 0 && promoterId) builder.credit(promoterPendingAccount(promoterId), commissionKobo);
     if (payoutKobo > 0) builder.credit(providerPendingAccount(order.providerId), payoutKobo);
+
+    const wallets: WalletLeg[] = [];
+    if (payoutKobo > 0) {
+      wallets.push({
+        uid: order.providerId,
+        counters: {heldEarnings: payoutAmount, totalEarnings: payoutAmount},
+        record: {
+          type: "marketplace_payout",
+          title: `Marketplace Sale #${orderLabel}`,
+          description: commissionKobo > 0 ?
+            `Escrow released for completed marketplace order, after ₦${commissionAmount.toLocaleString("en-NG")} promoter commission; held for 48 hours` :
+            "Escrow released for completed marketplace order; held for 48 hours",
+          orderId: orderRef.id,
+          amount: payoutAmount,
+          direction: "credit",
+          reason,
+        },
+      });
+    }
+    if (commissionKobo > 0 && promoterId) {
+      wallets.push({
+        uid: promoterId,
+        counters: {heldEarnings: commissionAmount, totalEarnings: commissionAmount},
+        record: {
+          type: "promoter_commission",
+          title: `Commission: Order #${orderLabel}`,
+          description: `Your code ${order.couponCode || ""} sold this order; held for 48 hours`.replace("  ", " "),
+          orderId: orderRef.id,
+          amount: commissionAmount,
+          direction: "credit",
+          reason,
+        },
+      });
+    }
 
     await moveMoney(db(), t, {
       journalId,
@@ -82,19 +132,7 @@ async function stageProductEscrowRelease(
       actor: adminId ? {type: "admin", id: adminId} : {type: "system", id: reason},
       reason: adminId ? "Admin released escrow to the seller" : undefined,
       refs: {orderId: orderRef.id},
-      wallets: payoutKobo > 0 ? [{
-        uid: order.providerId,
-        counters: {heldEarnings: payoutAmount, totalEarnings: payoutAmount},
-        record: {
-          type: "marketplace_payout",
-          title: `Marketplace Sale #${order.orderNumber || orderRef.id.slice(-6).toUpperCase()}`,
-          description: "Escrow released for completed marketplace order; held for 48 hours",
-          orderId: orderRef.id,
-          amount: payoutAmount,
-          direction: "credit",
-          reason,
-        },
-      }] : [],
+      wallets,
     });
     if (payoutKobo > 0) {
       recordEarningsHold(db(), t, {
@@ -102,15 +140,29 @@ async function stageProductEscrowRelease(
         providerId: order.providerId,
         amountNaira: payoutAmount,
         orderId: orderRef.id,
-        description: `Marketplace sale #${order.orderNumber || orderRef.id.slice(-6).toUpperCase()}`,
+        description: `Marketplace sale #${orderLabel}`,
+      });
+    }
+    if (commissionKobo > 0 && promoterId) {
+      recordEarningsHold(db(), t, {
+        journalId,
+        holdId: `${journalId}:promoter`,
+        providerId: promoterId,
+        holderType: "promoter",
+        campaignId: String(order.campaignId),
+        amountNaira: commissionAmount,
+        orderId: orderRef.id,
+        description: `Promoter commission, order #${orderLabel}`,
       });
     }
   }
+  stageAttributionHeld(t, orderRef.id, order, journalId);
 
   t.update(orderRef, {
     deliveryStatus: "completed",
     paymentStatus: "escrow_released",
     payoutAmount,
+    commissionPaidOut: commissionAmount,
     escrowReleasedBy: reason,
     settlementJournalId: journalId,
     completedAt: admin.firestore.FieldValue.serverTimestamp(),
@@ -168,7 +220,7 @@ export const placeProductOrder = onCall(
 
     // Resolve the code before the transaction; it isn't a hot document.
     // Only admin-managed codes exist; there are no built-in ones.
-    const coupon: PromoCode | null = normaliseCode(couponCode) ? await loadPromoCode(db(), couponCode) : null;
+    const coupon: PromoCode | null = normaliseCode(couponCode) ? await loadPromoCode(db(), couponCode, buyerId) : null;
 
     const buyerDoc = await db().collection("users").doc(buyerId).get();
     const buyerEmail = buyerDoc.data()?.email || request.auth.token?.email || "";
@@ -234,9 +286,26 @@ export const placeProductOrder = onCall(
         groups.set(key, [...(groups.get(key) || []), l]);
       }
 
-      const discountBySeller = coupon ?
-        allocatePromoDiscount(coupon, lines.map((l) => l.item)).byProvider :
-        new Map<string, number>();
+      const allocation = coupon ? allocatePromoDiscount(coupon, lines.map((l) => l.item)) : null;
+      const discountBySeller = allocation?.byProvider || new Map<string, number>();
+
+      // A promoter code covers one seller. Its commission comes out of that
+      // seller's payout and counts against the campaign's budget, which only
+      // paid orders use up (see promo_attributions).
+      const promoter = coupon?.promoter || null;
+      let commission = 0;
+      if (promoter && coupon?.providerId && allocation) {
+        const eligible = allocation.eligibleByProvider.get(coupon.providerId) || 0;
+        commission = commissionFor(promoter, eligible, discountBySeller.get(coupon.providerId) || 0);
+        if (promoter.budgetCap) {
+          const stats = (await t.get(db().collection(PROMO_CAMPAIGNS).doc(promoter.campaignId))).data()?.stats || {};
+          const committed = (Number(stats.commissionPending) || 0) + (Number(stats.commissionPaid) || 0);
+          if (committed + commission > promoter.budgetCap) {
+            if (promoter.afterBudget === "reject") throw new HttpsError("failed-precondition", `Coupon "${coupon.code}" has reached its limit`);
+            commission = 0;
+          }
+        }
+      }
 
       const groupList = Array.from(groups.values());
       const profilesBySeller = new Map<string, ShippingProfile[]>();
@@ -268,8 +337,12 @@ export const placeProductOrder = onCall(
           shippingQuote = quote.snapshot;
         }
         const ref = db().collection("product_orders").doc();
+        const promoted = !!promoter && groupLines[0].product.providerId === coupon?.providerId;
         return {
           ref,
+          promoted,
+          commissionAmount: promoted ? commission : 0,
+          promoEligibleSubtotal: promoted ? allocation?.eligibleByProvider.get(coupon?.providerId || "") || 0 : 0,
           orderNumber: groupList.length > 1 ? `${checkoutNumber}-${gi + 1}` : checkoutNumber,
           lines: groupLines,
           providerId: groupLines[0].product.providerId,
@@ -336,8 +409,15 @@ export const placeProductOrder = onCall(
           items: o.lines.map((l) => l.item),
           subtotal: o.subtotal,
           discountAmount: o.discountAmount,
-          // Only the orders the code discounted carry it.
-          couponCode: o.discountAmount > 0 ? coupon?.code || null : null,
+          // Only the orders the code discounted (or a promoter earns on) carry it.
+          couponCode: o.discountAmount > 0 || o.promoted ? coupon?.code || null : null,
+          // Platform codes are EazyBuka's marketing, paid to the seller on
+          // delivery; a promoter campaign's discount is the seller's own.
+          discountFundedBy: o.discountAmount > 0 ? (coupon?.kind === "platform" ? "platform" : "provider") : null,
+          promoterId: o.promoted ? promoter?.promoterId : null,
+          campaignId: o.promoted ? promoter?.campaignId : null,
+          commissionAmount: o.commissionAmount,
+          promoEligibleSubtotal: o.promoEligibleSubtotal,
           shippingFee: o.shippingFee,
           shippingQuote: o.shippingQuote,
           platformFee: 0,
@@ -352,6 +432,31 @@ export const placeProductOrder = onCall(
           createdAt: admin.firestore.FieldValue.serverTimestamp(),
           updatedAt: admin.firestore.FieldValue.serverTimestamp(),
         });
+
+        if (o.promoted && promoter && coupon) {
+          t.set(db().collection(PROMO_ATTRIBUTIONS).doc(o.ref.id), {
+            orderId: o.ref.id,
+            checkoutId,
+            code: coupon.code,
+            campaignId: promoter.campaignId,
+            promoterId: promoter.promoterId,
+            providerId: o.providerId,
+            buyerId,
+            eligibleSubtotal: o.promoEligibleSubtotal,
+            discountAmount: o.discountAmount,
+            commissionAmount: o.commissionAmount,
+            status: "awaiting_payment",
+            journalIds: [],
+            createdAt: admin.firestore.FieldValue.serverTimestamp(),
+            updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+          });
+          if (paid) {
+            stageAttributionPaid(t, o.ref.id, {
+              promoterId: promoter.promoterId, campaignId: promoter.campaignId, commissionAmount: o.commissionAmount,
+              promoEligibleSubtotal: o.promoEligibleSubtotal, discountAmount: o.discountAmount,
+            });
+          }
+        }
 
         // The delivery PIN is readable by the buyer only (db().rules) —
         // the seller must get it from the buyer at handover.
@@ -427,6 +532,12 @@ export const placeProductOrder = onCall(
         paymentStatus: "payment_failed",
         deliveryStatus: "cancelled",
         paymentFailureReason: "init_failed",
+        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+      }).catch(() => undefined)));
+      // Unpaid attributions never counted; just close them (update fails, harmlessly, where there is none).
+      await Promise.all(orderIds.map((id) => db().collection(PROMO_ATTRIBUTIONS).doc(id).update({
+        status: "reversed",
+        reversedAt: admin.firestore.FieldValue.serverTimestamp(),
         updatedAt: admin.firestore.FieldValue.serverTimestamp(),
       }).catch(() => undefined)));
       throw new HttpsError("unavailable", "Could not start card payment. Please try again or pay with your wallet.");
@@ -520,7 +631,7 @@ export const validatePromoCode = onCall(
       throw new HttpsError("invalid-argument", "Invalid product or quantity in cart");
     }
 
-    const promo = await loadPromoCode(db(), code);
+    const promo = await loadPromoCode(db(), code, request.auth.uid);
     const snaps = await db().getAll(...wanted.map((w) => db().collection("products").doc(w.productId)));
     const lines = snaps.flatMap((snap, idx) => {
       const p = snap.data();
@@ -706,6 +817,7 @@ export const adminSettleProductOrder = onCall(
           }],
         });
       }
+      stageAttributionReversed(t, orderRef.id, order, true);
       t.update(orderRef, {
         deliveryStatus: "cancelled",
         paymentStatus: "refunded",
@@ -775,6 +887,7 @@ const fulfillMarketplacePayment: PurposeHandler = async (t, {db, reference, paym
   });
 
   // ---- writes ----
+  orders.forEach((order, i) => stageAttributionPaid(t, orderIds[i], order));
   for (const ref of orderRefs) {
     t.update(ref, {
       paymentStatus: "escrow_held",
@@ -819,6 +932,7 @@ registerPurposeHandler("marketplace", fulfillMarketplacePayment, {
       await db.runTransaction(async (t) => {
         const snap = await t.get(ref);
         if (snap.data()?.paymentStatus !== "awaiting_payment") return;
+        stageAttributionReversed(t, id, snap.data() || {}, false);
         t.update(ref, {
           paymentStatus: "payment_failed",
           deliveryStatus: "cancelled",

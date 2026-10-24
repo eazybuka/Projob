@@ -13,22 +13,36 @@ import {HttpsError} from "firebase-functions/v2/https";
 // A code can be limited to one seller (providerId) and to some of their
 // products (productIds). Its discount then applies only to those items, so a
 // code never discounts another seller's order.
+//
+// Promoter codes (kind "promoter") take their terms from their campaign
+// (promo_campaigns): always one seller, the campaign's products, its buyer
+// discount (possibly none) and the commission the seller pays the promoter.
 // =============================================================================
 
 export const PROMO_CODES = "promo_codes";
 const LEGACY_COUPONS = "marketplace_coupons";
 const CODE_PATTERN = /^[A-Z0-9_-]{3,30}$/;
 
+export interface PromoterTerms {
+  promoterId: string;
+  campaignId: string;
+  commission: {type: "percentage" | "fixed"; value: number; maxAmount: number | null};
+  budgetCap: number | null;
+  afterBudget: "reject" | "discount_only";
+}
+
 export interface PromoCode {
   code: string;
   kind: "platform" | "promoter";
   title: string;
-  discountType: "percentage" | "fixed";
+  /** "none": a promoter code that gives no discount but still earns commission. */
+  discountType: "percentage" | "fixed" | "none";
   discountValue: number;
   minOrderAmount: number;
   maxDiscountAmount: number;
   providerId: string | null;
   productIds: string[] | null;
+  promoter: PromoterTerms | null;
 }
 
 /** One cart line, as far as a discount is concerned. */
@@ -42,6 +56,8 @@ export interface PromoDiscount {
   eligibleSubtotal: number;
   total: number;
   byProvider: Map<string, number>;
+  /** Each seller's covered items, before the discount. */
+  eligibleByProvider: Map<string, number>;
 }
 
 /**
@@ -80,24 +96,96 @@ function toPromoCode(code: string, c: FirebaseFirestore.DocumentData, kind: "pla
     maxDiscountAmount: Number(c.maxDiscountAmount) || 0,
     providerId: c.providerId ? String(c.providerId) : null,
     productIds: Array.isArray(c.productIds) && c.productIds.length ? c.productIds.map(String) : null,
+    promoter: null,
   };
+}
+
+/**
+ * Check a promoter code against its campaign, promoter and membership, and
+ * build it from the campaign's terms.
+ * @param {FirebaseFirestore.Firestore} db Firestore.
+ * @param {string} code The upper-case code.
+ * @param {FirebaseFirestore.DocumentData} c The promo_codes document.
+ * @param {string | null} buyerId Who is checking out.
+ * @return {Promise<PromoCode>} The code.
+ */
+async function loadPromoterCode(
+  db: FirebaseFirestore.Firestore, code: string, c: FirebaseFirestore.DocumentData, buyerId: string | null
+): Promise<PromoCode> {
+  const invalid = () => new HttpsError("invalid-argument", `Invalid promo code: "${code}"`);
+  if (c.isActive !== true || !c.campaignId || !c.promoterId) throw invalid();
+  const campaignRef = db.collection("promo_campaigns").doc(String(c.campaignId));
+  const [campaignSnap, promoterSnap, memberSnap] = await Promise.all([
+    campaignRef.get(), db.collection("promoters").doc(String(c.promoterId)).get(),
+    campaignRef.collection("members").doc(String(c.promoterId)).get(),
+  ]);
+  const campaign = campaignSnap.data();
+  if (!campaign || promoterSnap.data()?.status !== "active" || memberSnap.data()?.status !== "active") throw invalid();
+  const nowMs = Date.now();
+  if (campaign.status !== "active" || (campaign.startsAt?.toMillis && campaign.startsAt.toMillis() > nowMs)) {
+    throw new HttpsError("failed-precondition", `Coupon "${code}" isn't running right now`);
+  }
+  if (campaign.endsAt?.toMillis && campaign.endsAt.toMillis() < nowMs) {
+    throw new HttpsError("failed-precondition", `Coupon "${code}" has expired`);
+  }
+  // A promoter can't earn on their own purchase. (Buyers can't buy their
+  // own products, so the seller is ruled out by placeProductOrder.)
+  if (buyerId && (buyerId === c.promoterId || buyerId === campaign.providerId)) {
+    throw new HttpsError("failed-precondition", "You can't use your own promo code");
+  }
+  const d = campaign.buyerDiscount || {type: "none"};
+  return {
+    code,
+    kind: "promoter",
+    title: String(campaign.title || ""),
+    discountType: d.type === "percentage" || d.type === "fixed" ? d.type : "none",
+    discountValue: Number(d.value) || 0,
+    minOrderAmount: Number(campaign.minOrderAmount) || 0,
+    maxDiscountAmount: Number(d.maxAmount) || 0,
+    providerId: String(campaign.providerId),
+    productIds: campaign.productScope?.type === "products" ? (campaign.productScope.productIds || []).map(String) : null,
+    promoter: {
+      promoterId: String(c.promoterId),
+      campaignId: campaignRef.id,
+      commission: campaign.commission,
+      budgetCap: Number(campaign.budgetCap) || null,
+      afterBudget: campaign.afterBudget === "discount_only" ? "discount_only" : "reject",
+    },
+  };
+}
+
+/**
+ * What a promoter earns on one seller order: the campaign's commission on
+ * the eligible items after the buyer's discount, never on delivery.
+ * @param {PromoterTerms} terms The campaign's terms.
+ * @param {number} eligibleSubtotal The covered items, before discount.
+ * @param {number} discount The buyer's discount on them.
+ * @return {number} The commission, in whole naira.
+ */
+export function commissionFor(terms: PromoterTerms, eligibleSubtotal: number, discount: number): number {
+  const base = Math.max(0, eligibleSubtotal - discount);
+  let n = terms.commission.type === "percentage" ?
+    Math.round((base * terms.commission.value) / 100) :
+    Math.round(terms.commission.value);
+  if (terms.commission.maxAmount) n = Math.min(n, terms.commission.maxAmount);
+  return Math.min(Math.max(0, n), base);
 }
 
 /**
  * Look up a code a buyer entered and check it can be used.
  * @param {FirebaseFirestore.Firestore} db Firestore.
  * @param {unknown} rawCode What the buyer typed.
+ * @param {string | null} buyerId Who is checking out, to refuse their own promoter code.
  * @return {Promise<PromoCode>} The code; throws an HttpsError the buyer can read otherwise.
  */
-export async function loadPromoCode(db: FirebaseFirestore.Firestore, rawCode: unknown): Promise<PromoCode> {
+export async function loadPromoCode(db: FirebaseFirestore.Firestore, rawCode: unknown, buyerId: string | null = null): Promise<PromoCode> {
   const code = normaliseCode(rawCode);
   if (!CODE_PATTERN.test(code)) throw new HttpsError("invalid-argument", `Invalid promo code: "${code}"`);
 
   const snap = await db.collection(PROMO_CODES).doc(code).get();
   if (snap.exists) {
     const c = snap.data() || {};
-    // Promoter codes need their campaign checks and commission, which come
-    // with attribution at checkout (spec 0007 build step 5).
+    if (c.kind === "promoter") return loadPromoterCode(db, code, c, buyerId);
     if (c.kind !== "platform") throw new HttpsError("invalid-argument", `Invalid promo code: "${code}"`);
     return toPromoCode(code, c, "platform");
   }
@@ -131,7 +219,7 @@ export function allocatePromoDiscount(promo: PromoCode, lines: PromoLine[]): Pro
     throw new HttpsError("failed-precondition", `Minimum order of ₦${promo.minOrderAmount.toLocaleString("en-NG")} required for this coupon`);
   }
 
-  let total = promo.discountType === "percentage" ?
+  let total = promo.discountType === "none" ? 0 : promo.discountType === "percentage" ?
     Math.round((eligibleSubtotal * promo.discountValue) / 100) :
     Math.round(promo.discountValue);
   if (promo.maxDiscountAmount) total = Math.min(total, promo.maxDiscountAmount);
@@ -145,5 +233,5 @@ export function allocatePromoDiscount(promo: PromoCode, lines: PromoLine[]): Pro
     byProvider.set(providerId, share);
     left -= share;
   });
-  return {eligibleSubtotal, total, byProvider};
+  return {eligibleSubtotal, total, byProvider, eligibleByProvider: bySeller};
 }

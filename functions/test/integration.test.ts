@@ -9,6 +9,7 @@ import {
   PLATFORM_ACCOUNTS,
   computeTrialBalance,
   getAccountBalanceKobo,
+  promoterPendingAccount,
   providerPendingAccount,
   userWalletAccount,
 } from "../src/payments/ledger/index.js";
@@ -241,7 +242,7 @@ describe("marketplace coupons", () => {
     assert.equal((await wallet("shopper")).balance, 14200);
   });
 
-  it("refuses promoter codes until attribution is built", async () => {
+  it("refuses a promoter code that has no campaign", async () => {
     await db.collection("promo_codes").doc("TOLU-LAMPS").set({code: "TOLU-LAMPS", kind: "promoter", isActive: true,
       discountType: "percentage", discountValue: 10, providerId: "abuja_seller", promoterId: "tolu"});
     await assert.rejects(order("TOLU-LAMPS"), /Invalid promo code/);
@@ -415,5 +416,121 @@ describe("promo campaigns", () => {
     await assert.rejects(call(fns.joinPromoCampaign, "kemi", {campaignId: openId}), /isn't running/);
     await call(fns.upsertPromoCampaign, "amaka", {...terms(), campaignId: openId, status: "ended"});
     await assert.rejects(call(fns.upsertPromoCampaign, "amaka", {...terms(), campaignId: openId, status: "active"}), /has ended/);
+  });
+});
+
+describe("promoter commission at checkout and delivery", () => {
+  const order = (couponCode: string, productId = "bag") => call(fns.placeProductOrder, "pbuyer", {
+    items: [{productId, variantId: null, quantity: 1}],
+    couponCode, deliveryOption: "pickup", shippingAddress: address, paymentMethod: "wallet",
+  });
+  const doc = async (path: string) => (await db.doc(path).get()).data();
+  const campaign = (over: object) => call(fns.upsertPromoCampaign, "amaka", {
+    title: "Launch", status: "active", joinMode: "open", productScope: {type: "all"},
+    commission: {type: "percentage", value: 10}, buyerDiscount: {type: "percentage", value: 5}, ...over,
+  });
+  let campaignId = "";
+  let code = "";
+  let orderId = "";
+
+  before(async () => {
+    await db.collection("users").doc("pbuyer").set({firstName: "Pat", email: "pat@example.com", role: "client"});
+    await db.collection("wallets").doc("pbuyer").set({userId: "pbuyer", balance: 100000, totalSpending: 0});
+    campaignId = (await campaign({})).campaignId;
+    code = (await call(fns.joinPromoCampaign, "seller", {campaignId})).code;
+  });
+  // These tests place more orders a minute than one buyer is allowed.
+  beforeEach(async () => {
+    const counters = await db.collection("rate_limits").get();
+    await Promise.all(counters.docs.map((d) => d.ref.delete()));
+  });
+
+  it("the preview shows the discount, and nobody can use their own code", async () => {
+    const preview = await call(fns.validatePromoCode, "pbuyer", {code, items: [{productId: "bag", quantity: 1}]});
+    assert.deepEqual([preview.discountAmount, preview.eligibleSubtotal], [500, 10000]);
+    assert.equal(preview.commission, undefined);
+    await assert.rejects(call(fns.validatePromoCode, "seller", {code, items: [{productId: "bag", quantity: 1}]}), /your own promo code/);
+  });
+
+  it("an order with a promoter code records the commission the seller will pay", async () => {
+    const res = await order(code);
+    orderId = res.orderId;
+    assert.equal(res.totalAmount, 9500); // 10,000 less 5%
+    const o = await doc(`product_orders/${orderId}`);
+    assert.deepEqual([o?.promoterId, o?.campaignId, o?.commissionAmount, o?.discountFundedBy, o?.couponCode],
+      ["seller", campaignId, 950, "provider", code]); // 10% of 9,500
+    const a = await doc(`promo_attributions/${orderId}`);
+    assert.deepEqual([a?.status, a?.commissionAmount, a?.buyerId], ["pending", 950, "pbuyer"]);
+    const stats = (await doc(`promo_campaigns/${campaignId}`))?.stats;
+    assert.deepEqual([stats.orders, stats.commissionPending], [1, 950]);
+    assert.equal((await doc("promoters/seller"))?.stats.pending, 950);
+  });
+
+  it("on delivery the commission is split off and held 48 hours", async () => {
+    const before = await getAccountBalanceKobo(db, providerPendingAccount("amaka"));
+    await call(fns.confirmProductOrderReceived, "pbuyer", {orderId});
+    assert.equal(await getAccountBalanceKobo(db, providerPendingAccount("amaka")) - before, 855_000); // 9,500 less 950
+    assert.equal(await getAccountBalanceKobo(db, promoterPendingAccount("seller")), 95_000);
+    assert.equal((await doc(`product_orders/${orderId}`))?.payoutAmount, 8550);
+    assert.equal((await doc(`promo_attributions/${orderId}`))?.status, "held");
+    const hold = await doc(`${EARNING_HOLDS}/product_order:${orderId}:release:promoter`);
+    assert.deepEqual([hold?.holderType, hold?.providerId, hold?.amount, hold?.status], ["promoter", "seller", 950, "held"]);
+  });
+
+  it("when the hold ends the commission reaches the promoter's wallet", async () => {
+    const walletBefore = Number((await wallet("seller")).balance) || 0;
+    const holds = await db.collection(EARNING_HOLDS).where("orderId", "==", orderId).get();
+    await Promise.all(holds.docs.map((d) => d.ref.update({releaseAt: Timestamp.fromMillis(Date.now() - 1000)})));
+    await releaseDueHolds(db);
+    assert.equal((Number((await wallet("seller")).balance) || 0) - walletBefore, 950);
+    assert.equal(await getAccountBalanceKobo(db, promoterPendingAccount("seller")), 0);
+    assert.equal((await doc(`promo_attributions/${orderId}`))?.status, "paid");
+    const stats = (await doc(`promo_campaigns/${campaignId}`))?.stats;
+    assert.deepEqual([stats.commissionPending, stats.commissionPaid], [0, 950]);
+    const promoterStats = (await doc("promoters/seller"))?.stats;
+    assert.deepEqual([promoterStats.pending, promoterStats.earned, promoterStats.deliveredOrders], [0, 950, 1]);
+  });
+
+  it("a refund before delivery owes the promoter nothing", async () => {
+    const res = await order(code, "purse");
+    assert.equal((await doc(`product_orders/${res.orderId}`))?.commissionAmount, 190); // 10% of 1,900
+    assert.equal((await doc(`promo_campaigns/${campaignId}`))?.stats.commissionPending, 190);
+    await call(fns.adminSettleProductOrder, ADMIN_UID, {orderId: res.orderId, resolution: "refund", notes: "Out of stock"});
+    assert.equal((await doc(`promo_attributions/${res.orderId}`))?.status, "reversed");
+    const stats = (await doc(`promo_campaigns/${campaignId}`))?.stats;
+    assert.deepEqual([stats.orders, stats.commissionPending], [1, 0]);
+    assert.equal((await doc("promoters/seller"))?.stats.pending, 0);
+  });
+
+  it("a commission budget refuses the code once used up, or keeps only the discount", async () => {
+    const capped = (await campaign({title: "Capped", budgetCap: 1000})).campaignId;
+    const cappedCode = (await call(fns.joinPromoCampaign, "kemi", {campaignId: capped})).code;
+    await order(cappedCode); // 950 of the 1,000 budget
+    await assert.rejects(order(cappedCode), /reached its limit/);
+
+    await call(fns.upsertPromoCampaign, "amaka", {
+      campaignId: capped, title: "Capped", status: "active", joinMode: "open", productScope: {type: "all"},
+      commission: {type: "percentage", value: 10}, buyerDiscount: {type: "percentage", value: 5},
+      budgetCap: 1000, afterBudget: "discount_only",
+    });
+    const res = await order(cappedCode);
+    const o = await doc(`product_orders/${res.orderId}`);
+    assert.deepEqual([o?.discountAmount, o?.commissionAmount], [500, 0]);
+  });
+
+  it("a platform code's discount is paid to the seller by EazyBuka", async () => {
+    await db.collection("promo_codes").doc("EAZY10").set({code: "EAZY10", kind: "platform", isActive: true, discountType: "percentage", discountValue: 10});
+    const res = await order("EAZY10");
+    assert.equal(res.totalAmount, 9000);
+    assert.equal((await doc(`product_orders/${res.orderId}`))?.discountFundedBy, "platform");
+    const before = await getAccountBalanceKobo(db, providerPendingAccount("amaka"));
+    await call(fns.confirmProductOrderReceived, "pbuyer", {orderId: res.orderId});
+    assert.equal(await getAccountBalanceKobo(db, providerPendingAccount("amaka")) - before, 1_000_000); // the full 10,000
+    assert.equal(await getAccountBalanceKobo(db, PLATFORM_ACCOUNTS.marketingExpense.accountId), 100_000);
+  });
+
+  it("the trial balance still balances", async () => {
+    const tb = await computeTrialBalance(db);
+    assert.ok(tb.balanced, `trial balance off: debit ${tb.debitNormalKobo} vs credit ${tb.creditNormalKobo}`);
   });
 });

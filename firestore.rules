@@ -795,6 +795,14 @@ service cloud.firestore {
         (resource.data.providerId == request.auth.uid || resource.data.promoterId == request.auth.uid);
     }
 
+    // Which promoter each order is attributed to and what it owes them
+    // (spec 0007). Written only by checkout and settlement; the promoter and
+    // the seller read their own. Buyers don't see the commission.
+    match /promo_attributions/{orderId} {
+      allow read: if isSignedIn() &&
+        (resource.data.providerId == request.auth.uid || resource.data.promoterId == request.auth.uid);
+    }
+
     // Shipping reference data (spec 0008): states/cities, zones and the
     // platform fee limits. Everyone reads them to fill in address and rate
     // forms; only admins write (through the catch-all at the top).

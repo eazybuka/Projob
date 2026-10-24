@@ -1,7 +1,7 @@
 # Marketplace Promoters (Affiliate Codes)
 
 **Date:** 2026-10-23
-**Status:** In progress (build steps 1–4 done, see §6)
+**Status:** In progress (build steps 1–5 done, see §6)
 **Goal:** Providers can hire outside people ("promoters") to sell their products. Each promoter gets a promo code and a share link, and earns a commission on every delivered order that uses them. A promoter doesn't have to be a customer or a provider.
 
 ---
@@ -95,10 +95,10 @@ The order invariant is unchanged: payout to the provider = what the buyer paid �
 `{ promoterId, handle, displayName, code, status: "active"|"removed", joinedVia: "open"|"invite", stats }`. One per promoter per campaign. A removed promoter's code is switched off and they can't rejoin that campaign. Codes are `HANDLE-SUFFIX`, the suffix being the first word of the provider's name (`TOLU-AMAKA`), with a number added if taken (`TOLU-AMAKA2`).
 
 ### `promo_attributions/{orderId}` (backend writes only)
-`{ orderId, checkoutId, code, campaignId, promoterId, providerId, eligibleSubtotal, discountAmount, commissionAmount, status: "pending"|"held"|"paid"|"reversed", journalIds }`
+`{ orderId, checkoutId, code, campaignId, promoterId, providerId, buyerId, eligibleSubtotal, discountAmount, commissionAmount, status: "awaiting_payment"|"pending"|"held"|"paid"|"reversed", journalIds }`. `awaiting_payment` is a card checkout not paid yet; it counts for nothing. Only paid orders count towards the campaign's totals and budget (`stats.commissionPending` + `stats.commissionPaid`), so abandoned card checkouts never use up a budget. The budget is checked when the order is placed, so card orders paid at the same moment can take it slightly over.
 
 ### On `product_orders` (new fields)
-`promoCode`, `promoterId`, `campaignId`, `promoDiscount`, `commissionAmount`.
+`promoterId`, `campaignId`, `commissionAmount`, `promoEligibleSubtotal`, `discountFundedBy` (`"platform"` | `"provider"`), with the code in the existing `couponCode` and the discount in `discountAmount`. On release: `payoutAmount`, `commissionPaidOut`.
 
 ### Settings
 `platform_settings/promoters`: `{ maxCommissionPercent: 30, holdHours: 48, minWithdrawal: 1000, attributionWindowDays: 7, autoApprovePromoters: false }`. Admin edits it. Every limit lives here, not in code.
@@ -164,7 +164,7 @@ The order invariant is unchanged: payout to the provider = what the buyer paid �
 2. ~~`promo_codes` collection and migration script for the platform coupons; remove `FALLBACK_MARKETPLACE_COUPONS`; per-seller discount scoping in `placeProductOrder`.~~ Done on 2026-10-24. Not in this step: platform-funded discounts (`marketingExpense`) and `usageLimit`/`perBuyerLimit`, which come with the ledger work in step 5.
 3. ~~Promoter profile, `registerPromoter`, admin approval.~~ Done on 2026-10-24 (`functions/src/promoters/profiles.ts`; handles reserved in `promoter_handles/{HANDLE}`; `setPromoterStatus` approves, turns down, suspends or reinstates with a reason; admin Marketplace > Promoters; user app `/promote/join`). Bank details come with withdrawals in step 6.
 4. ~~Campaigns and codes in the provider app; `joinPromoCampaign`.~~ Done on 2026-10-24 (`functions/src/promoters/campaigns.ts`: `upsertPromoCampaign`, `invitePromoter`, `respondPromoInvite`, `joinPromoCampaign`, `removePromoterFromCampaign`; provider app Marketplace > Promoters). The promoter side of invites and joining is in the user app in step 6.
-5. Attribution at checkout, then the ledger split on release, the hold, and reversals (with `test:ledger` coverage).
+5. ~~Attribution at checkout, then the ledger split on release, the hold, and reversals (with `test:ledger` coverage).~~ Done on 2026-10-24 (`functions/src/promoters/attribution.ts`; `promoter:{uid}:pending` and `platform:marketing_expense` ledger accounts; promoter holds in `earning_holds` with `holderType: "promoter"`; platform codes now funded by EazyBuka). Not done: clawing back commission after release (there is no refund flow for delivered product orders yet; admins use ledger adjustments), and `usageLimit` / `perBuyerLimit`.
 6. The user app's `/promote` section and the withdrawal change.
 7. Click tracking, the open campaign board, and reports.
 
