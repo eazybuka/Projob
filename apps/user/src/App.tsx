@@ -2,7 +2,7 @@ import './App.css'
 import { useEffect, useState } from "react";
 import { doc, onSnapshot } from "firebase/firestore";
 import { db } from "@/config/firebase";
-import { BrowserRouter as Router, Navigate, Outlet, Route, Routes, useNavigate } from "react-router-dom";
+import { BrowserRouter as Router, Outlet, Route, Routes, useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 import ProtectedRoute from "@/components/protected-route.tsx";
 import PublicRoute from "@/components/public-route.tsx";
@@ -70,6 +70,7 @@ import ConsultationMatchResult from "@/page/field-expert/consultation-match-resu
 import WalletPage from "@/page/wallet/wallet.tsx";
 import SettingsPage from "@/page/settings/settings.tsx";
 import PromotePage from "@/page/promote/promote.tsx";
+import PromoterJoinPage from "@/page/promote/promoter-join.tsx";
 import { captureRefFromUrl } from "@/lib/promo-ref";
 import { CartProvider, useCart } from "@/context/cart-context.tsx";
 import { WishlistProvider, useWishlist } from "@/context/wishlist-context.tsx";
@@ -595,10 +596,10 @@ function App() {
                                             <Route path={'wishlist'} element={<WishlistPage />} />
                                         </Route>
 
-                                    {/* Promoters (spec 0007): apply, or the dashboard once approved. */}
+                                    {/* Promoters (spec 0007): apply, or the dashboard once approved.
+                                        The public "Become a promoter" page, /promote/join, is below. */}
                                     <Route path={'/promote'} element={<DashboardLayout />}>
                                         <Route index element={<PromotePage />} />
-                                        <Route path={'join'} element={<Navigate to="/promote" replace />} />
                                     </Route>
 
                                     <Route path={'/order'} element={<DashboardLayout />}>
@@ -654,6 +655,9 @@ function App() {
 
                                 {/* Public verification fallback */}
                                 <Route path={'/verify-certificate/:id'} element={<CertificateViewPage />} />
+
+                                {/* Public "Become a promoter" page, signed in or out (spec 0007 §4.1) */}
+                                <Route path={'/promote/join'} element={<PromoterJoinPage />} />
 
                                 {/* 404 Route for unmatched destinations */}
                                 <Route path={'*'} element={<NotFoundPage />} />

@@ -4,7 +4,7 @@ import { z } from "zod";
 import { FaEnvelope, FaRegUser } from "react-icons/fa6";
 import { Eye, EyeOff, Lock, Sparkles, ArrowRight, ShieldCheck } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import {
     Form,
@@ -76,6 +76,9 @@ const formSchema = z.object({
 
 export function SignUpPage() {
     const navigate = useNavigate();
+    const location = useLocation();
+    // Where to go once sign-up is done, e.g. /promote from the promoter page.
+    const from = (location.state as { from?: { pathname?: string } } | null)?.from?.pathname || "/dashboard";
 
     // Steps: 1: Details -> 'google-onboard': Google user onboarding -> 2: Phone Verification -> 2.5: Profile Photo (Optional) -> 3: Permissions
     const [step, setStep] = useState<1 | 'google-onboard' | 2 | 2.5 | 3>(1);
@@ -597,7 +600,7 @@ export function SignUpPage() {
 
             toast.success("Setup complete! Welcome to EazyBuka 🎉");
             setTimeout(() => {
-                navigate("/dashboard", { replace: true });
+                navigate(from, { replace: true });
             }, 600);
         } catch (e: any) {
             console.error("Error finalizing permissions:", e);
@@ -610,7 +613,7 @@ export function SignUpPage() {
 
     const handleSkipPermissions = () => {
         toast.info("You can enable location and notifications anytime in Settings.");
-        navigate("/dashboard", { replace: true });
+        navigate(from, { replace: true });
     };
 
     return (
@@ -622,6 +625,7 @@ export function SignUpPage() {
                     <BrandLogo variant="portal" size="md" onClick={() => navigate("/")} />
                     <Link
                         to="/"
+                        state={location.state}
                         className="text-xs sm:text-sm font-semibold text-amber-700 hover:text-amber-900 transition-colors"
                     >
                         Sign in instead
@@ -1079,8 +1083,14 @@ export function SignUpPage() {
                             <div className="text-center pt-2">
                                 <p className="text-xs sm:text-sm text-gray-500">
                                     Already have an account?{" "}
-                                    <Link to="/" className="text-amber-800 hover:text-amber-950 font-bold underline">
+                                    <Link to="/" state={location.state} className="text-amber-800 hover:text-amber-950 font-bold underline">
                                         Sign in
+                                    </Link>
+                                </p>
+                                <p className="text-xs text-gray-500 mt-2">
+                                    Want to earn by sharing products?{" "}
+                                    <Link to="/promote/join" className="text-amber-800 hover:text-amber-950 font-bold underline">
+                                        Become a promoter
                                     </Link>
                                 </p>
                             </div>
