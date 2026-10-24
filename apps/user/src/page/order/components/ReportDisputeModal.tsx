@@ -5,7 +5,7 @@ import {
     serverTimestamp,
 } from "firebase/firestore";
 import { ref, uploadBytes, getDownloadURL } from "firebase/storage";
-import { db, storage } from "@/config/firebase";
+import { auth, db, storage } from "@/config/firebase";
 import { type ProductOrder } from "@easybuka/shared";
 import {
     Dialog,
@@ -103,7 +103,7 @@ export const ReportDisputeModal: React.FC<ReportDisputeModalProps> = ({
             const uploadPromises = Array.from(files).map(async (file) => {
                 const fileRef = ref(
                     storage,
-                    `product_disputes/${order.id}/${Date.now()}_${file.name.replace(/[^a-zA-Z0-9.]/g, "_")}`
+                    `product_disputes/${order.id}/${auth.currentUser?.uid}/${Date.now()}_${file.name.replace(/[^a-zA-Z0-9.]/g, "_")}`
                 );
                 await uploadBytes(fileRef, file);
                 return await getDownloadURL(fileRef);

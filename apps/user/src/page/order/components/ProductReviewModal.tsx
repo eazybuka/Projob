@@ -78,7 +78,7 @@ export const ProductReviewModal: React.FC<ProductReviewModalProps> = ({
             const uploadPromises = Array.from(files).map(async (file) => {
                 const fileRef = ref(
                     storage,
-                    `product_reviews/${order.id}/${Date.now()}_${file.name.replace(/[^a-zA-Z0-9.]/g, "_")}`
+                    `product_reviews/${order.id}/${user?.uid}/${Date.now()}_${file.name.replace(/[^a-zA-Z0-9.]/g, "_")}`
                 );
                 await uploadBytes(fileRef, file);
                 return await getDownloadURL(fileRef);

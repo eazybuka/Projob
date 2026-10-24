@@ -2,9 +2,15 @@
   "firestore": {
     "rules": "firestore.rules"
   },
+  "storage": {
+    "rules": "storage.rules"
+  },
   "emulators": {
     "firestore": {
       "port": 8282
+    },
+    "storage": {
+      "port": 9299
     },
     "ui": {
       "enabled": false

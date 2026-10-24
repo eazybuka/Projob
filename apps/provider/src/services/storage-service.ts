@@ -66,6 +66,7 @@ const uploadPhotoWithTimeout = async (
   const photoRef = ref(storage, path);
 
   const uploadPromise = uploadBytes(photoRef, photo.blob, {
+    contentType: "image/jpeg",
     customMetadata: {
       deviceSource: photo.deviceSource,
       captureTime: new Date(photo.timestamp).toISOString(),

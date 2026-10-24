@@ -18,7 +18,10 @@ if (!command || !project.startsWith("demo-")) {
   console.error("usage: node scripts/emulator-test.js <config.json> <demo-project> \"<command>\"");
   process.exit(2);
 }
-const port = JSON.parse(fs.readFileSync(path.resolve(configFile), "utf8")).emulators.firestore.port;
+const emulatorConfig = JSON.parse(fs.readFileSync(path.resolve(configFile), "utf8")).emulators;
+const port = emulatorConfig.firestore.port;
+// Start every emulator the config defines (e.g. firestore and storage for the rules tests).
+const only = Object.keys(emulatorConfig).filter((k) => emulatorConfig[k] && emulatorConfig[k].port).join(",");
 const windows = process.platform === "win32";
 
 /**
@@ -70,7 +73,7 @@ function freePort(when) {
 
 if (!freePort("before")) process.exit(1);
 const run = spawnSync(
-  `firebase emulators:exec --config ${configFile} --only firestore --project ${project} "${command}"`,
+  `firebase emulators:exec --config ${configFile} --only ${only} --project ${project} "${command}"`,
   {stdio: "inherit", shell: true}
 );
 freePort("after");
