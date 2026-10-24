@@ -130,6 +130,8 @@ before(async () => {
   await seed("ledger_accounts/user:B:wallet", {balanceKobo: 100000});
   await seed("admin_alerts/a1", {kind: "rate_limited", count: 1});
   await seed("marketplace_coupons/c1", {code: "WELCOME10", discountType: "percentage", discountValue: 10, isActive: true});
+  await seed("promoters/B", {uid: "B", handle: "BISI", status: "pending"});
+  await seed("promoter_handles/BISI", {uid: "B"});
   await seed("promo_codes/WELCOME10", {code: "WELCOME10", kind: "platform", discountType: "percentage", discountValue: 10, isActive: true});
   await seed("promo_codes/TOLU-AMAKA", {code: "TOLU-AMAKA", kind: "promoter", promoterId: "B", providerId: "S", isActive: true});
   await seed("geo_regions/LA", {code: "LA", name: "Lagos", isActive: true});
@@ -317,6 +319,17 @@ describe("money", () => {
     assert.equal(await del("S", "promo_codes/WELCOME10"), DENY);
     assert.equal(await get("A", "promo_codes/WELCOME10"), ALLOW);
     assert.equal(await create("A", "promo_codes/ADMIN5", {code: "ADMIN5", kind: "platform", discountType: "percentage", discountValue: 5, isActive: true}), ALLOW);
+  });
+
+  it("promoter profiles are read by their owner and written only by the backend", async () => {
+    assert.equal(await get("B", "promoters/B"), ALLOW);
+    assert.equal(await get("S", "promoters/B"), DENY);
+    assert.equal(await get(null, "promoters/B"), DENY);
+    assert.equal(await create("S", "promoters/S", {uid: "S", handle: "SEYI", status: "active"}), DENY);
+    assert.equal(await update("B", "promoters/B", {status: "active"}), DENY);
+    assert.equal(await get("B", "promoter_handles/BISI"), DENY);
+    assert.equal(await create("S", "promoter_handles/SEYI", {uid: "S"}), DENY);
+    assert.equal(await get("A", "promoters/B"), ALLOW);
   });
 
   it("shipping reference data is read by anyone and written only by admins", async () => {
