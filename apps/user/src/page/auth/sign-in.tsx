@@ -529,6 +529,7 @@ export function SignInPage() {
                     <BrandLogo variant="portal" size="md" onClick={() => navigate("/")} />
                     <Link
                         to="/sign-up"
+                        state={location.state}
                         className="text-xs sm:text-sm font-semibold text-amber-700 hover:text-amber-900 transition-colors"
                     >
                         Create an account
@@ -800,8 +801,14 @@ export function SignInPage() {
                             <div className="text-center pt-2">
                                 <p className="text-xs sm:text-sm text-gray-500">
                                     Don't have an account?{" "}
-                                    <Link to="/sign-up" className="text-amber-800 hover:text-amber-950 font-bold underline">
+                                    <Link to="/sign-up" state={location.state} className="text-amber-800 hover:text-amber-950 font-bold underline">
                                         Sign up now
+                                    </Link>
+                                </p>
+                                <p className="text-xs text-gray-500 mt-2">
+                                    Want to earn by sharing products?{" "}
+                                    <Link to="/promote/join" className="text-amber-800 hover:text-amber-950 font-bold underline">
+                                        Become a promoter
                                     </Link>
                                 </p>
                             </div>

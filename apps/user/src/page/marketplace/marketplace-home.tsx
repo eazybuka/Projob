@@ -424,6 +424,24 @@ export default function MarketplaceHomePage() {
                     Learn More & Apply
                 </Button>
             </div>
+
+            {/* PROMOTER CALLOUT (spec 0007) */}
+            <div className="p-6 sm:p-8 rounded-3xl bg-white border border-amber-200 flex flex-col md:flex-row items-center justify-between gap-6 shadow-sm">
+                <div className="space-y-1.5 text-center md:text-left">
+                    <h3 className="text-lg sm:text-xl font-black text-gray-900 tracking-tight">
+                        Earn commission sharing products
+                    </h3>
+                    <p className="text-xs sm:text-sm text-gray-600 max-w-xl">
+                        Become an EazyBuka promoter. Share sellers' products with your own promo code and earn on every delivered order.
+                    </p>
+                </div>
+                <Button
+                    onClick={() => navigate("/promote")}
+                    className="bg-[#FFDB58] hover:bg-[#f5cf3f] text-gray-950 font-bold text-xs px-6 py-3 rounded-2xl shrink-0 cursor-pointer shadow-md"
+                >
+                    Become a Promoter
+                </Button>
+            </div>
         </div>
     );
 }
