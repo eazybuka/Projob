@@ -25,6 +25,10 @@ import {
     ArrowRight,
 } from "lucide-react";
 import { toast } from "sonner";
+import { z } from "zod";
+
+const EXAM_ANSWER_MAX = 5000;
+const examAnswerSchema = z.string().max(EXAM_ANSWER_MAX, `Answers can be at most ${EXAM_ANSWER_MAX.toLocaleString("en-NG")} characters`);
 import { BrandLoader } from "@/components/auth/BrandLoader";
 
 function CourseExamPage() {
@@ -196,9 +200,11 @@ function CourseExamPage() {
     };
 
     const handleTextAnswer = (questionId: string, text: string) => {
+        const parsedAnswer = examAnswerSchema.safeParse(text);
+        if (!parsedAnswer.success) toast.error(parsedAnswer.error.issues[0].message);
         setAnswers((prev) => ({
             ...prev,
-            [questionId]: text
+            [questionId]: parsedAnswer.success ? text : text.slice(0, EXAM_ANSWER_MAX)
         }));
     };
 

@@ -25,6 +25,14 @@ import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
 import { Star, Upload, CheckCircle2, ShieldCheck, Image as ImageIcon, X } from "lucide-react";
 import { toast } from "sonner";
+import { z } from "zod";
+import { fieldErrors, imageFilesError } from "@/lib/validation";
+
+const reviewSchema = z.object({
+    rating: z.number().int().min(1, "Choose a star rating").max(5),
+    headline: z.string().trim().max(100, "Headline must be at most 100 characters"),
+    comment: z.string().trim().min(10, "Please share a brief comment (at least 10 characters)").max(1000, "Comment must be at most 1,000 characters"),
+});
 
 interface ProductReviewModalProps {
     isOpen: boolean;
@@ -61,6 +69,7 @@ export const ProductReviewModal: React.FC<ProductReviewModalProps> = ({
     const [images, setImages] = useState<string[]>([]);
     const [uploadingImage, setUploadingImage] = useState<boolean>(false);
     const [submitting, setSubmitting] = useState<boolean>(false);
+    const [errors, setErrors] = useState<Record<string, string>>({});
 
     const selectedItem = order.items.find((i) => i.productId === selectedProductId) || order.items[0];
 
@@ -70,6 +79,11 @@ export const ProductReviewModal: React.FC<ProductReviewModalProps> = ({
 
         if (images.length + files.length > 3) {
             toast.error("You can upload a maximum of 3 review photos.");
+            return;
+        }
+        const fileError = imageFilesError(Array.from(files));
+        if (fileError) {
+            toast.error(fileError);
             return;
         }
 
@@ -105,10 +119,13 @@ export const ProductReviewModal: React.FC<ProductReviewModalProps> = ({
             toast.error("You must be logged in to submit a review.");
             return;
         }
-        if (!comment.trim()) {
-            toast.error("Please share a brief comment about your purchase.");
+        const parsed = reviewSchema.safeParse({ rating, headline, comment });
+        if (!parsed.success) {
+            setErrors(fieldErrors(parsed.error));
+            toast.error(parsed.error.issues[0]?.message || "Please check your review");
             return;
         }
+        setErrors({});
         if (!selectedItem) {
             toast.error("Please select a product to review.");
             return;
@@ -289,6 +306,7 @@ export const ProductReviewModal: React.FC<ProductReviewModalProps> = ({
                             className="text-xs h-10 rounded-xl"
                             maxLength={80}
                         />
+                        {errors.headline && <p className="text-[11px] font-semibold text-red-600 mt-1">{errors.headline}</p>}
                     </div>
 
                     {/* Comment */}
@@ -306,6 +324,7 @@ export const ProductReviewModal: React.FC<ProductReviewModalProps> = ({
                             className="text-xs rounded-xl resize-none"
                             required
                         />
+                        {errors.comment && <p className="text-[11px] font-semibold text-red-600 mt-1">{errors.comment}</p>}
                     </div>
 
                     {/* Photo Attachments */}

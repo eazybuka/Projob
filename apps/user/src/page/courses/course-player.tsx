@@ -50,6 +50,9 @@ import {
     ArrowRight
 } from "lucide-react";
 import { toast } from "sonner";
+import { freeText } from "@/lib/validation";
+
+const gradeDisputeSchema = freeText(20, 2000, "Please describe why you're disputing this grade (at least 20 characters)");
 import { BrandLoader } from "@/components/auth/BrandLoader";
 
 function CoursePlayerPage() {
@@ -121,8 +124,9 @@ function CoursePlayerPage() {
     const [isSubmittingDispute, setIsSubmittingDispute] = useState(false);
 
     const handleSubmitDispute = async () => {
-        if (!enrollment?.id || !disputeReason.trim()) {
-            toast.error("Please describe why you're disputing this grade");
+        const parsedReason = gradeDisputeSchema.safeParse(disputeReason);
+        if (!enrollment?.id || !parsedReason.success) {
+            toast.error(parsedReason.success ? "Please describe why you're disputing this grade" : parsedReason.error.issues[0].message);
             return;
         }
         try {

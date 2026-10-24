@@ -15,6 +15,36 @@ import { File as FileIcon, Upload, Trash2, ArrowLeft } from "lucide-react";
 import { ProgressBar } from "@/components/ui/progress-bars.tsx";
 import { useEventCreation } from "@/context/event-creation-context";
 import { toast } from "sonner";
+import { z } from "zod";
+import { imageFile } from "@/lib/validation";
+
+const eventWhereSchema = z
+    .object({
+        startDateTime: z.string().min(1, "Please specify the event start date and time"),
+        endDateTime: z.string().min(1, "Please specify the event end date and time"),
+        eventType: z.string(),
+        venueName: z.string().trim().max(120, "Venue name must be at most 120 characters"),
+        venueAddress: z.string().trim().max(200, "Venue address must be at most 200 characters"),
+        venueCity: z.string().trim().max(60, "City must be at most 60 characters"),
+        venueState: z.string().trim().max(60, "State must be at most 60 characters"),
+        virtualJoinUrl: z.string().trim().max(500, "Link must be at most 500 characters"),
+        virtualInstructions: z.string().trim().max(1000, "Instructions must be at most 1,000 characters"),
+    })
+    .superRefine((v, ctx) => {
+        if (v.startDateTime && new Date(v.startDateTime) <= new Date()) {
+            ctx.addIssue({ code: "custom", path: ["startDateTime"], message: "The event must start in the future" });
+        }
+        if (v.startDateTime && v.endDateTime && new Date(v.endDateTime) <= new Date(v.startDateTime)) {
+            ctx.addIssue({ code: "custom", path: ["endDateTime"], message: "Event end time must be after the start time" });
+        }
+        if (v.eventType === "physical") {
+            if (!v.venueName || !v.venueAddress) {
+                ctx.addIssue({ code: "custom", path: ["venueName"], message: "Please provide venue name and address for in-person events" });
+            }
+        } else if (!z.url({ protocol: /^https?$/ }).safeParse(v.virtualJoinUrl).success) {
+            ctx.addIssue({ code: "custom", path: ["virtualJoinUrl"], message: "Please provide a valid meeting/stream link (starting with https://)" });
+        }
+    });
 
 function AddEventPage2() {
     const navigate = useNavigate();
@@ -24,12 +54,9 @@ function AddEventPage2() {
     const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
         const file = e.target.files?.[0];
         if (file) {
-            if (!file.type.startsWith("image/")) {
-                toast.error("Please upload an image file (PNG, JPG, WebP)");
-                return;
-            }
-            if (file.size > 5 * 1024 * 1024) {
-                toast.error("Image file size must be under 5MB");
+            const parsedFile = imageFile.safeParse(file);
+            if (!parsedFile.success) {
+                toast.error(parsedFile.error.issues[0].message);
                 return;
             }
             setBannerFile(file);
@@ -37,29 +64,20 @@ function AddEventPage2() {
     };
 
     const handleContinue = () => {
-        if (!eventData.startDateTime) {
-            toast.error("Please specify the event start date and time");
+        const parsed = eventWhereSchema.safeParse({
+            startDateTime: eventData.startDateTime || "",
+            endDateTime: eventData.endDateTime || "",
+            eventType: eventData.eventType || "physical",
+            venueName: eventData.venueName || "",
+            venueAddress: eventData.venueAddress || "",
+            venueCity: eventData.venueCity || "",
+            venueState: eventData.venueState || "",
+            virtualJoinUrl: eventData.virtualJoinUrl || "",
+            virtualInstructions: eventData.virtualInstructions || "",
+        });
+        if (!parsed.success) {
+            toast.error(parsed.error.issues[0]?.message || "Please check the form");
             return;
-        }
-        if (!eventData.endDateTime) {
-            toast.error("Please specify the event end date and time");
-            return;
-        }
-        if (new Date(eventData.endDateTime) <= new Date(eventData.startDateTime)) {
-            toast.error("Event end time must be after the start time");
-            return;
-        }
-
-        if (eventData.eventType === "physical") {
-            if (!eventData.venueName?.trim() || !eventData.venueAddress?.trim()) {
-                toast.error("Please provide venue name and address for in-person events");
-                return;
-            }
-        } else {
-            if (!eventData.virtualJoinUrl?.trim()) {
-                toast.error("Please provide the virtual meeting/stream link");
-                return;
-            }
         }
 
         navigate("/events/add-event/step-3");

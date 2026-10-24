@@ -32,6 +32,10 @@ import { db, functions } from "@/config/firebase";
 import { doc, collection, onSnapshot, query, orderBy } from "firebase/firestore";
 import { httpsCallable } from "firebase/functions";
 import { toast } from "sonner";
+import { z } from "zod";
+import { TOP_UP_MIN, nairaAmount } from "@/lib/validation";
+
+const topUpSchema = z.object({ amount: nairaAmount({ min: TOP_UP_MIN }) });
 
 interface WalletTransaction {
     id: string;
@@ -64,6 +68,8 @@ export function WalletPage() {
     const [topUpOpen, setTopUpOpen] = useState<boolean>(false);
     const [topUpAmount, setTopUpAmount] = useState<string>("5000");
     const [isTopUpLoading, setIsTopUpLoading] = useState<boolean>(false);
+    const [topUpError, setTopUpError] = useState<string>("");
+    const topUpValid = topUpSchema.safeParse({ amount: topUpAmount }).success;
 
     // Filter and Search
     const [filterTab, setFilterTab] = useState<"all" | "credits" | "debits">("all");
@@ -153,11 +159,15 @@ export function WalletPage() {
     }, [transactions]);
 
     const handleInitiateTopUp = async () => {
-        const num = Number(topUpAmount);
-        if (!num || isNaN(num) || num < 100) {
-            toast.error("Please enter a valid amount of at least ₦100");
+        const parsed = topUpSchema.safeParse({ amount: topUpAmount });
+        if (!parsed.success) {
+            const message = parsed.error.issues[0]?.message || "Enter a valid amount";
+            setTopUpError(message);
+            toast.error(message);
             return;
         }
+        setTopUpError("");
+        const num = parsed.data.amount;
 
         setIsTopUpLoading(true);
         try {
@@ -486,7 +496,7 @@ export function WalletPage() {
                                     <button
                                         key={amt}
                                         type="button"
-                                        onClick={() => setTopUpAmount(String(amt))}
+                                        onClick={() => { setTopUpAmount(String(amt)); setTopUpError(""); }}
                                         className={`py-2 px-3 text-xs font-bold rounded-lg border transition-all ${
                                             topUpAmount === String(amt)
                                                 ? "border-amber-500 bg-amber-50 text-amber-900 shadow-sm"
@@ -511,11 +521,15 @@ export function WalletPage() {
                                     type="number"
                                     min="100"
                                     value={topUpAmount}
-                                    onChange={(e) => setTopUpAmount(e.target.value)}
+                                    onChange={(e) => {
+                                        setTopUpAmount(e.target.value);
+                                        setTopUpError("");
+                                    }}
                                     placeholder="e.g. 15000"
                                     className="pl-8 font-semibold text-base"
                                 />
                             </div>
+                            {topUpError && <p className="text-[11px] font-semibold text-red-600 mt-1">{topUpError}</p>}
                             <span className="text-[11px] text-gray-400 mt-1 block">
                                 Minimum top-up amount is ₦100.
                             </span>
@@ -540,7 +554,7 @@ export function WalletPage() {
                         </Button>
                         <Button
                             onClick={handleInitiateTopUp}
-                            disabled={isTopUpLoading || !Number(topUpAmount) || Number(topUpAmount) < 100}
+                            disabled={isTopUpLoading || !topUpValid}
                             className="bg-[#FFDB58] hover:bg-[#E6C34F] text-gray-950 font-bold"
                         >
                             {isTopUpLoading ? (

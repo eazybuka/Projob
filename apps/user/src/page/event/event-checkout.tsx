@@ -19,6 +19,15 @@ import { useAuth } from "@/context/auth-context";
 import { getEventById, initializeTicketPayment, claimFreeTicket } from "@/services/eventService";
 import type { EventDocument, TicketTier } from "@easybuka/shared";
 import { toast } from "sonner";
+import { z } from "zod";
+import { emailAddress, fieldErrors, optionalNigerianPhone, personName } from "@/lib/validation";
+
+const attendeeSchema = z.object({
+    fullName: personName,
+    email: emailAddress,
+    phone: optionalNigerianPhone,
+    totalQuantity: z.number().int().min(1, "Please select at least 1 ticket"),
+});
 
 interface SelectedTierItem {
     tier: TicketTier;
@@ -35,6 +44,7 @@ function EventCheckoutPage() {
     const [selectedItems, setSelectedItems] = useState<SelectedTierItem[]>([]);
     const [isLoading, setIsLoading] = useState(true);
     const [isSubmitting, setIsSubmitting] = useState(false);
+    const [errors, setErrors] = useState<Record<string, string>>({});
 
     // Attendee form fields
     const [fullName, setFullName] = useState(
@@ -92,18 +102,13 @@ function EventCheckoutPage() {
     const grandTotal = subtotal + platformFee + vat;
 
     const handleConfirmOrder = async () => {
-        if (!fullName.trim()) {
-            toast.error("Please enter the attendee full name");
+        const parsed = attendeeSchema.safeParse({ fullName, email, phone, totalQuantity });
+        if (!parsed.success) {
+            setErrors(fieldErrors(parsed.error));
+            toast.error(parsed.error.issues[0]?.message || "Please check the attendee details");
             return;
         }
-        if (!email.trim() || !email.includes("@")) {
-            toast.error("Please enter a valid email address for ticket delivery");
-            return;
-        }
-        if (totalQuantity <= 0) {
-            toast.error("Please select at least 1 ticket");
-            return;
-        }
+        setErrors({});
         if (!id) return;
 
         setIsSubmitting(true);
@@ -220,6 +225,7 @@ function EventCheckoutPage() {
                                         onChange={(e) => setFullName(e.target.value)}
                                         className="mt-1"
                                     />
+                                    {errors.fullName && <p className="text-[11px] font-semibold text-red-600 mt-1">{errors.fullName}</p>}
                                 </div>
 
                                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -232,6 +238,7 @@ function EventCheckoutPage() {
                                             onChange={(e) => setEmail(e.target.value)}
                                             className="mt-1"
                                         />
+                                        {errors.email && <p className="text-[11px] font-semibold text-red-600 mt-1">{errors.email}</p>}
                                     </div>
                                     <div>
                                         <Label className="text-xs font-medium text-gray-700">Phone Number (Optional)</Label>
@@ -241,6 +248,7 @@ function EventCheckoutPage() {
                                             onChange={(e) => setPhone(e.target.value)}
                                             className="mt-1"
                                         />
+                                        {errors.phone && <p className="text-[11px] font-semibold text-red-600 mt-1">{errors.phone}</p>}
                                     </div>
                                 </div>
                             </div>

@@ -49,6 +49,10 @@ import {
     Award,
 } from "lucide-react";
 import { toast } from "sonner";
+import { freeText } from "@/lib/validation";
+
+const disputeReasonSchema = freeText(15, 2000, "Please tell us what went wrong (at least 15 characters).");
+const reviewCommentSchema = freeText(0, 1000, "");
 import type { Order } from "@/page/order/order.tsx";
 import { type CallPeer } from "@/components/call/service-call-screen";
 import { OrderChatDrawer } from "@/components/order/order-chat-drawer.tsx";
@@ -315,8 +319,9 @@ function OrderDetailsPage() {
 
     const handleDispute = async () => {
         if (!id) return;
-        if (!disputeReason.trim()) {
-            toast.error("Please tell us what went wrong.");
+        const parsedReason = disputeReasonSchema.safeParse(disputeReason);
+        if (!parsedReason.success) {
+            toast.error(parsedReason.error.issues[0].message);
             return;
         }
         setPhotoMode("dispute");
@@ -327,6 +332,11 @@ function OrderDetailsPage() {
         if (!id) return;
         if (providerStars < 1 || serviceStars < 1) {
             toast.error("Please rate both the provider and the service.");
+            return;
+        }
+        const parsedComment = reviewCommentSchema.safeParse(comment);
+        if (!parsedComment.success) {
+            toast.error(parsedComment.error.issues[0].message);
             return;
         }
         try {

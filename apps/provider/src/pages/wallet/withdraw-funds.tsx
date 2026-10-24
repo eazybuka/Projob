@@ -24,6 +24,8 @@ import { useNavigate } from "react-router-dom";
 import { auth, db, functions } from "@/config/firebase";
 import { doc, collection, onSnapshot, addDoc, serverTimestamp } from "firebase/firestore";
 import { httpsCallable } from "firebase/functions";
+import { z } from "zod";
+import { WITHDRAWAL_MIN, fieldErrors, nairaAmount, nubanAccountNumber } from "@/lib/validation";
 import { toast } from "sonner";
 import {
     Wallet,
@@ -71,6 +73,36 @@ const FALLBACK_BANKS: BankItem[] = [
     { name: "Taj Bank", code: "302", slug: "taj-bank", id: 20 },
 ];
 
+
+/**
+ * The withdrawal form. The amount is capped at the available balance; a new
+ * bank account must be chosen, 10 digits and verified (name resolved).
+ */
+function makeWithdrawSchema(balance: number) {
+    return z
+        .object({
+            amount: nairaAmount({
+                min: WITHDRAWAL_MIN,
+                max: Math.max(0, balance),
+                maxMessage: `Insufficient balance. Available: ₦${balance.toLocaleString("en-NG")}`,
+            }),
+            accountChoice: z.string(),
+            bankCode: z.string(),
+            accountNumber: z.string(),
+            accountName: z.string(),
+        })
+        .superRefine((v, ctx) => {
+            if (v.accountChoice !== "new") return;
+            if (!v.bankCode) ctx.addIssue({ code: "custom", path: ["bankCode"], message: "Choose your bank" });
+            const nuban = nubanAccountNumber.safeParse(v.accountNumber);
+            if (!nuban.success) {
+                ctx.addIssue({ code: "custom", path: ["accountNumber"], message: nuban.error.issues[0].message });
+            } else if (!v.accountName) {
+                ctx.addIssue({ code: "custom", path: ["accountNumber"], message: "Tap Verify Name to confirm the account" });
+            }
+        });
+}
+
 function WithdrawFundsPage() {
     const navigate = useNavigate();
     const providerId = auth.currentUser?.uid;
@@ -97,6 +129,15 @@ function WithdrawFundsPage() {
     // Amount state
     const [amount, setAmount] = useState<string>("");
     const [submitting, setSubmitting] = useState<boolean>(false);
+    const [errors, setErrors] = useState<Record<string, string>>({});
+    const formValues = {
+        amount,
+        accountChoice: selectedAccountId,
+        bankCode: selectedBankCode,
+        accountNumber,
+        accountName: resolvedAccountName,
+    };
+    const formValid = makeWithdrawSchema(balance).safeParse(formValues).success;
 
     // 1. Listen to provider wallet
     useEffect(() => {
@@ -168,7 +209,7 @@ function WithdrawFundsPage() {
 
     // 3. Resolve Account Name when 10 digits and bank selected
     const handleResolveAccount = async () => {
-        if (!selectedBankCode || accountNumber.length !== 10) {
+        if (!selectedBankCode || !nubanAccountNumber.safeParse(accountNumber).success) {
             toast.error("Please select a bank and enter a valid 10-digit account number");
             return;
         }
@@ -209,17 +250,14 @@ function WithdrawFundsPage() {
 
     const handleSubmitWithdrawal = async (e: React.FormEvent) => {
         e.preventDefault();
-        const numAmount = Number(amount);
-
-        if (!numAmount || isNaN(numAmount) || numAmount < 1000) {
-            toast.error("Minimum withdrawal amount is ₦1,000");
+        const parsed = makeWithdrawSchema(balance).safeParse(formValues);
+        if (!parsed.success) {
+            setErrors(fieldErrors(parsed.error));
+            toast.error(parsed.error.issues[0]?.message || "Please check the form");
             return;
         }
-
-        if (numAmount > balance) {
-            toast.error(`Insufficient balance. Available: ₦${balance.toLocaleString()}`);
-            return;
-        }
+        setErrors({});
+        const numAmount = parsed.data.amount;
 
         let targetBankDetails = {
             bankName: "",
@@ -241,10 +279,6 @@ function WithdrawFundsPage() {
                 accountName: saved.accountName,
             };
         } else {
-            if (!selectedBankCode || !accountNumber || !resolvedAccountName) {
-                toast.error("Please select a bank and verify your 10-digit account number");
-                return;
-            }
             const foundBank = banks.find((b) => b.code === selectedBankCode);
             targetBankDetails = {
                 bankName: foundBank ? foundBank.name : "Nigerian Bank",
@@ -420,6 +454,7 @@ function WithdrawFundsPage() {
                                         </SelectGroup>
                                     </SelectContent>
                                 </Select>
+                                {errors.bankCode && <p className="text-[11px] font-semibold text-red-600 mt-1">{errors.bankCode}</p>}
                             </div>
 
                             <div>
@@ -446,7 +481,7 @@ function WithdrawFundsPage() {
                                         disabled={
                                             isResolving ||
                                             !selectedBankCode ||
-                                            accountNumber.length !== 10
+                                            !nubanAccountNumber.safeParse(accountNumber).success
                                         }
                                         className="shrink-0 text-xs font-semibold border-amber-300 text-amber-800 hover:bg-amber-100"
                                     >
@@ -457,6 +492,7 @@ function WithdrawFundsPage() {
                                         )}
                                     </Button>
                                 </div>
+                                {errors.accountNumber && <p className="text-[11px] font-semibold text-red-600 mt-1">{errors.accountNumber}</p>}
                             </div>
 
                             {/* Verified Account Name Badge */}
@@ -514,6 +550,7 @@ function WithdrawFundsPage() {
                             className="pl-8 font-bold text-lg bg-white"
                         />
                     </div>
+                    {errors.amount && <p className="text-[11px] font-semibold text-red-600 mt-1">{errors.amount}</p>}
 
                     {/* Quick Percentage Chips */}
                     <div className="flex items-center gap-2 mt-2">
@@ -556,13 +593,7 @@ function WithdrawFundsPage() {
 
                 <Button
                     type="submit"
-                    disabled={
-                        submitting ||
-                        !Number(amount) ||
-                        Number(amount) < 1000 ||
-                        Number(amount) > balance ||
-                        (selectedAccountId === "new" && (!selectedBankCode || !resolvedAccountName))
-                    }
+                    disabled={submitting || !formValid}
                     className="w-full bg-[#FFDB58] hover:bg-[#E6C34F] text-gray-950 font-bold h-12 shadow-md transition-all"
                 >
                     {submitting ? (

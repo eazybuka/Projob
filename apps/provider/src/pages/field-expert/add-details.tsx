@@ -53,6 +53,26 @@ import { ref, uploadBytes, getDownloadURL } from "firebase/storage";
 import { db, storage } from "@/config/firebase";
 import { useAuth } from "@/context/auth-context";
 import { toast } from "sonner";
+import { z } from "zod";
+import { documentFile, futureDate, notFutureDate, requiredFile, youtubeUrl } from "@/lib/validation";
+
+const expertDetailsSchema = z.object({
+    certifications: z
+        .array(z.object({
+            name: z.string().trim().min(2, "Please enter certification name").max(100, "Certification names must be at most 100 characters"),
+            date: z.unknown().refine((d) => !!d, "Please select subscription date for all certifications"),
+            file: requiredFile("Please upload certificate document"),
+        }))
+        .min(1, "At least one certification is required"),
+    videoUrl: youtubeUrl,
+    selectedIdType: z.string().min(1, "Please select a government ID type"),
+    governmentIdFile: requiredFile("Please upload your government ID"),
+    govIdExpiryDate: futureDate("Please enter government ID expiry date", "Government ID has expired. Please use a valid, non-expired document."),
+    passportFile: requiredFile("Please upload your passport photograph"),
+    utilityBillFile: requiredFile("Please upload a utility bill"),
+    utilityBillDate: notFutureDate("Please enter utility bill issue date", "Utility bill issue date cannot be in the future."),
+    bio: z.string().trim().min(20, "Please write a professional bio (at least 20 characters)").max(1500, "Bio must be at most 1,500 characters"),
+});
 import { VerificationStepper } from "@/components/verification/verification-stepper";
 import type { ExpertisePayload } from "./select-expertise";
 
@@ -317,10 +337,8 @@ function AddDetailsPage() {
         const file = e.target.files?.[0];
         if (!file) return;
 
-        if (file.size > 5 * 1024 * 1024) { toast.error("File size should not exceed 5MB"); return; }
-
-        const validTypes = ["image/jpeg", "image/jpg", "image/png", "application/pdf"];
-        if (!validTypes.includes(file.type)) { toast.error("Please upload a valid image (JPG, PNG) or PDF file"); return; }
+        const parsedFile = documentFile.safeParse(file);
+        if (!parsedFile.success) { toast.error(parsedFile.error.issues[0].message); return; }
 
         if (file.type.startsWith("image/")) {
             const reader = new FileReader();
@@ -341,10 +359,8 @@ function AddDetailsPage() {
         const file = e.target.files?.[0];
         if (!file) return;
 
-        if (file.size > 5 * 1024 * 1024) { toast.error("File size should not exceed 5MB"); return; }
-
-        const validTypes = ["image/jpeg", "image/jpg", "image/png", "application/pdf"];
-        if (!validTypes.includes(file.type)) { toast.error("Please upload a valid image (JPG, PNG) or PDF file"); return; }
+        const parsedFile = documentFile.safeParse(file);
+        if (!parsedFile.success) { toast.error(parsedFile.error.issues[0].message); return; }
 
         if (file.type.startsWith("image/")) {
             const reader = new FileReader();
@@ -413,31 +429,20 @@ function AddDetailsPage() {
     };
 
     const validateForm = (): boolean => {
-        for (const cert of certifications) {
-            if (!cert.name.trim()) { toast.error("Please enter certification name"); return false; }
-            if (!cert.date) { toast.error("Please select subscription date for all certifications"); return false; }
-            if (!cert.document.file) { toast.error("Please upload certificate document"); return false; }
-        }
-        if (!videoUrl.includes("youtube.com") && !videoUrl.includes("youtu.be")) {
-            toast.error("Please enter a valid YouTube work proof URL");
+        const parsed = expertDetailsSchema.safeParse({
+            certifications: certifications.map((cert) => ({ name: cert.name, date: cert.date, file: cert.document.file })),
+            videoUrl,
+            selectedIdType,
+            governmentIdFile: governmentId.file,
+            govIdExpiryDate,
+            passportFile: passport.file,
+            utilityBillFile: utilityBill.file,
+            utilityBillDate,
+            bio,
+        });
+        if (!parsed.success) {
+            toast.error(parsed.error.issues[0]?.message || "Please check the form");
             return false;
-        }
-        if (!selectedIdType) { toast.error("Please select a government ID type"); return false; }
-        if (!governmentId.file) { toast.error("Please upload your government ID"); return false; }
-        if (!govIdExpiryDate) { toast.error("Please enter government ID expiry date"); return false; }
-        if (!passport.file) { toast.error("Please upload your passport photograph"); return false; }
-        if (!utilityBill.file) { toast.error("Please upload a utility bill"); return false; }
-        if (!utilityBillDate) { toast.error("Please enter utility bill issue date"); return false; }
-        if (!bio.trim()) { toast.error("Please write a professional bio"); return false; }
-
-        const today = new Date();
-        today.setHours(0, 0, 0, 0);
-        if (govIdExpiryDate) {
-            const expiryDate = new Date(govIdExpiryDate);
-            if (expiryDate <= today) {
-                toast.error("Government ID has expired. Please use a valid, non-expired document.");
-                return false;
-            }
         }
         return true;
     };

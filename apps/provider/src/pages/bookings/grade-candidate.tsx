@@ -43,6 +43,13 @@ import {
     ShieldAlert
 } from "lucide-react";
 import { toast } from "sonner";
+import { z } from "zod";
+
+const gradeSchema = z.object({
+    score: z.string().trim().min(1, "Please input a valid grade between 0 and 100").transform(Number)
+        .pipe(z.number({ error: "Please input a valid grade between 0 and 100" }).min(0, "Please input a valid grade between 0 and 100").max(100, "Please input a valid grade between 0 and 100")),
+    feedback: z.string().trim().max(2000, "Feedback must be at most 2,000 characters"),
+});
 
 function GradeCandidatePage() {
     const location = useLocation();
@@ -195,11 +202,12 @@ function GradeCandidatePage() {
     };
 
     const handleApproveGrade = async () => {
-        const numericScore = Number(score);
-        if (isNaN(numericScore) || numericScore < 0 || numericScore > 100) {
-            toast.error("Please input a valid grade between 0 and 100");
+        const parsedGrade = gradeSchema.safeParse({ score, feedback });
+        if (!parsedGrade.success) {
+            toast.error(parsedGrade.error.issues[0].message);
             return;
         }
+        const numericScore = parsedGrade.data.score;
 
         const targetId = activeEnrollmentId || enrollment?.id;
         if (!targetId) {

@@ -73,6 +73,22 @@ import {
 } from "firebase/firestore";
 import { httpsCallable } from "firebase/functions";
 import { toast } from "sonner";
+import { z } from "zod";
+import { fieldErrors, imageFile, nubanAccountNumber, optionalNigerianPhone } from "@/lib/validation";
+
+const profileSchema = z.object({
+    firstName: z.string().trim().min(1, "Enter your first name").max(40, "First name must be at most 40 characters"),
+    lastName: z.string().trim().min(1, "Enter your last name").max(40, "Last name must be at most 40 characters"),
+    phoneNumber: optionalNigerianPhone,
+    address: z.string().trim().max(200, "Address must be at most 200 characters"),
+    city: z.string().trim().max(60, "City must be at most 60 characters"),
+    stateName: z.string().trim().max(60, "State must be at most 60 characters"),
+});
+
+const bankSchema = z.object({
+    bankCode: z.string().min(1, "Choose your bank"),
+    accountNumber: nubanAccountNumber,
+});
 
 interface BankAccount {
     id: string;
@@ -147,6 +163,7 @@ export default function SettingsPage() {
     const [city, setCity] = useState("");
     const [stateName, setStateName] = useState("");
     const [savingProfile, setSavingProfile] = useState(false);
+    const [errors, setErrors] = useState<Record<string, string>>({});
     const [profilePhotoFile, setProfilePhotoFile] = useState<File | null>(null);
     const [uploadingPhoto, setUploadingPhoto] = useState(false);
     const [photoPreviewURL, setPhotoPreviewURL] = useState<string | null>(null);
@@ -177,6 +194,13 @@ export default function SettingsPage() {
     const handleSaveProfile = async (e: React.FormEvent) => {
         e.preventDefault();
         if (!user?.uid) return;
+        const parsedProfile = profileSchema.safeParse({ firstName, lastName, phoneNumber, address, city, stateName });
+        if (!parsedProfile.success) {
+            setErrors(fieldErrors(parsedProfile.error));
+            toast.error(parsedProfile.error.issues[0]?.message || "Please check your profile details");
+            return;
+        }
+        setErrors({});
         try {
             setSavingProfile(true);
             const fullName = `${firstName.trim()} ${lastName.trim()}`.trim();
@@ -213,13 +237,9 @@ export default function SettingsPage() {
     };
 
     const handlePhotoSelect = (file: File) => {
-        if (!file.type.startsWith("image/")) {
-            toast.error("Please select a valid image file");
-            return;
-        }
-
-        if (file.size > 5 * 1024 * 1024) {
-            toast.error("Image size must be less than 5MB");
+        const parsedPhoto = imageFile.safeParse(file);
+        if (!parsedPhoto.success) {
+            toast.error(parsedPhoto.error.issues[0].message);
             return;
         }
 
@@ -386,10 +406,13 @@ export default function SettingsPage() {
     const handleAddBank = async (e: React.FormEvent) => {
         e.preventDefault();
         if (!user?.uid) return;
-        if (!selectedBankCode || accountNumber.length !== 10) {
-            toast.error("Please enter a valid 10-digit account number and select a bank");
+        const parsedBank = bankSchema.safeParse({ bankCode: selectedBankCode, accountNumber });
+        if (!parsedBank.success) {
+            setErrors(fieldErrors(parsedBank.error));
+            toast.error(parsedBank.error.issues[0]?.message || "Please check the bank details");
             return;
         }
+        setErrors({});
 
         const selectedBank = bankList.find((b) => b.code === selectedBankCode);
         const bankName = selectedBank ? selectedBank.name : "Nigerian Bank";
@@ -772,6 +795,7 @@ export default function SettingsPage() {
                                             placeholder="e.g. Samuel"
                                             required
                                         />
+                                        {errors.firstName && <p className="text-[11px] font-semibold text-red-600 mt-1">{errors.firstName}</p>}
                                     </div>
                                     <div className="space-y-2">
                                         <Label htmlFor="lastName">Last Name</Label>
@@ -782,6 +806,7 @@ export default function SettingsPage() {
                                             placeholder="e.g. Adebayo"
                                             required
                                         />
+                                        {errors.lastName && <p className="text-[11px] font-semibold text-red-600 mt-1">{errors.lastName}</p>}
                                     </div>
                                 </div>
 
@@ -815,6 +840,7 @@ export default function SettingsPage() {
                                             />
                                             <Phone className="absolute right-3 top-1/2 -translate-y-1/2 h-4 w-4 text-gray-400" />
                                         </div>
+                                        {errors.phoneNumber && <p className="text-[11px] font-semibold text-red-600 mt-1">{errors.phoneNumber}</p>}
                                     </div>
                                 </div>
 
@@ -829,6 +855,7 @@ export default function SettingsPage() {
                                         />
                                         <Home className="absolute right-3 top-1/2 -translate-y-1/2 h-4 w-4 text-gray-400" />
                                     </div>
+                                    {errors.address && <p className="text-[11px] font-semibold text-red-600 mt-1">{errors.address}</p>}
                                 </div>
 
                                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -840,6 +867,7 @@ export default function SettingsPage() {
                                             onChange={(e) => setCity(e.target.value)}
                                             placeholder="e.g. Lekki / Eti-Osa"
                                         />
+                                        {errors.city && <p className="text-[11px] font-semibold text-red-600 mt-1">{errors.city}</p>}
                                     </div>
 
                                     <div className="space-y-2">
@@ -850,6 +878,7 @@ export default function SettingsPage() {
                                             onChange={(e) => setStateName(e.target.value)}
                                             placeholder="e.g. Lagos"
                                         />
+                                        {errors.stateName && <p className="text-[11px] font-semibold text-red-600 mt-1">{errors.stateName}</p>}
                                     </div>
                                 </div>
 
@@ -949,6 +978,7 @@ export default function SettingsPage() {
                                                 <CheckCircle2 className="absolute right-3 top-1/2 -translate-y-1/2 h-4 w-4 text-green-600" />
                                             )}
                                         </div>
+                                        {errors.accountNumber && <p className="text-[11px] font-semibold text-red-600 mt-1">{errors.accountNumber}</p>}
                                     </div>
 
                                     {/* Verified Account Name Badge */}

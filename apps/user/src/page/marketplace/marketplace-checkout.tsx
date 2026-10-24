@@ -38,6 +38,32 @@ import {
     Tag,
 } from "lucide-react";
 import { toast } from "sonner";
+import { z } from "zod";
+import { fieldErrors, nigerianPhone, personName } from "@/lib/validation";
+
+/** Recipient and delivery details. Street, city and state only matter for delivery. */
+const checkoutSchema = z
+    .object({
+        fullName: personName,
+        phone: nigerianPhone,
+        deliveryOption: z.string(),
+        street: z.string().trim().max(200, "Street address must be at most 200 characters"),
+        city: z.string().trim().max(60, "City must be at most 60 characters"),
+        state: z.string().trim().max(60, "State must be at most 60 characters"),
+    })
+    .superRefine((v, ctx) => {
+        if (v.deliveryOption !== "standard_delivery") return;
+        if (v.street.length < 5) ctx.addIssue({ code: "custom", path: ["street"], message: "Enter the street address (at least 5 characters)" });
+        if (!v.city) ctx.addIssue({ code: "custom", path: ["city"], message: "Enter the city or LGA" });
+        if (!v.state) ctx.addIssue({ code: "custom", path: ["state"], message: "Enter the state" });
+    });
+
+const couponSchema = z
+    .string()
+    .trim()
+    .min(1, "Enter a promo code")
+    .max(30, "Promo codes are at most 30 characters")
+    .regex(/^[A-Za-z0-9_-]+$/, "Promo codes only use letters and numbers");
 
 export default function MarketplaceCheckoutPage() {
     const navigate = useNavigate();
@@ -70,6 +96,7 @@ export default function MarketplaceCheckoutPage() {
     const [paymentMethod, setPaymentMethod] = useState<"wallet" | "paystack">("wallet");
     const [walletBalance, setWalletBalance] = useState<number | null>(null);
     const [submitting, setSubmitting] = useState(false);
+    const [errors, setErrors] = useState<Record<string, string>>({});
 
     // Coupon & Promotion State
     const [couponCode, setCouponCode] = useState<string>("");
@@ -109,8 +136,12 @@ export default function MarketplaceCheckoutPage() {
 
     const handleApplyCoupon = async (e: React.FormEvent) => {
         e.preventDefault();
-        const code = couponCode.trim().toUpperCase();
-        if (!code) return;
+        const parsedCode = couponSchema.safeParse(couponCode);
+        if (!parsedCode.success) {
+            toast.error(parsedCode.error.issues[0]?.message || "Enter a valid promo code");
+            return;
+        }
+        const code = parsedCode.data.toUpperCase();
 
         setValidatingCoupon(true);
         try {
@@ -220,10 +251,13 @@ export default function MarketplaceCheckoutPage() {
             return;
         }
 
-        if (!fullName.trim() || !phone.trim() || (deliveryOption === "standard_delivery" && !street.trim())) {
-            toast.error("Please fill in all recipient and delivery fields");
+        const parsed = checkoutSchema.safeParse({ fullName, phone, deliveryOption, street, city, state });
+        if (!parsed.success) {
+            setErrors(fieldErrors(parsed.error));
+            toast.error(parsed.error.issues[0]?.message || "Please check your delivery details");
             return;
         }
+        setErrors({});
 
         setSubmitting(true);
 
@@ -413,6 +447,7 @@ export default function MarketplaceCheckoutPage() {
                                             className="w-full pl-9 pr-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs text-gray-900 focus:outline-hidden focus:ring-1 focus:ring-amber-400"
                                         />
                                     </div>
+                                    {errors.fullName && <p className="text-[11px] font-semibold text-red-600 mt-1">{errors.fullName}</p>}
                                 </div>
 
                                 <div className="space-y-1">
@@ -428,6 +463,7 @@ export default function MarketplaceCheckoutPage() {
                                             className="w-full pl-9 pr-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs text-gray-900 focus:outline-hidden focus:ring-1 focus:ring-amber-400"
                                         />
                                     </div>
+                                    {errors.phone && <p className="text-[11px] font-semibold text-red-600 mt-1">{errors.phone}</p>}
                                 </div>
                             </div>
 
@@ -443,6 +479,7 @@ export default function MarketplaceCheckoutPage() {
                                             placeholder="House number, street name, landmark"
                                             className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs text-gray-900 focus:outline-hidden focus:ring-1 focus:ring-amber-400"
                                         />
+                                        {errors.street && <p className="text-[11px] font-semibold text-red-600 mt-1">{errors.street}</p>}
                                     </div>
 
                                     <div className="grid grid-cols-2 gap-3">
@@ -455,6 +492,7 @@ export default function MarketplaceCheckoutPage() {
                                                 onChange={(e) => setCity(e.target.value)}
                                                 className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs text-gray-900 focus:outline-hidden focus:ring-1 focus:ring-amber-400"
                                             />
+                                            {errors.city && <p className="text-[11px] font-semibold text-red-600 mt-1">{errors.city}</p>}
                                         </div>
 
                                         <div className="space-y-1">
@@ -466,6 +504,7 @@ export default function MarketplaceCheckoutPage() {
                                                 onChange={(e) => setState(e.target.value)}
                                                 className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs text-gray-900 focus:outline-hidden focus:ring-1 focus:ring-amber-400"
                                             />
+                                            {errors.state && <p className="text-[11px] font-semibold text-red-600 mt-1">{errors.state}</p>}
                                         </div>
                                     </div>
                                 </>

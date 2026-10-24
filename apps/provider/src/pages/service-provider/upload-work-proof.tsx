@@ -30,6 +30,23 @@ import { ref, uploadBytes, getDownloadURL } from 'firebase/storage';
 import { db, storage } from '@/config/firebase';
 import { useAuth } from '@/context/auth-context';
 import { toast } from "sonner";
+import { z } from "zod";
+import { documentFile, futureDate, notFutureDate, requiredFile, youtubeUrl } from "@/lib/validation";
+
+const workProofSchema = z.object({
+    videoUrl: youtubeUrl,
+    selectedIdType: z.string().min(1, "Please select an ID type."),
+    governmentIdFile: requiredFile("Please upload your Government Issued ID."),
+    govIdExpiryDate: futureDate("Please enter or confirm your Government ID expiry date.", "Government ID appears expired. Please upload an active ID document."),
+    passportFile: requiredFile("Please upload your recent passport-sized photograph."),
+    utilityBillFile: requiredFile("Please upload your proof of address (utility bill)."),
+    utilityBillDate: notFutureDate("Please enter your utility bill issue date.", "Utility bill issue date cannot be in the future.")
+        .refine((s) => {
+            const threeMonthsAgo = new Date();
+            threeMonthsAgo.setMonth(threeMonthsAgo.getMonth() - 3);
+            return new Date(s) >= threeMonthsAgo;
+        }, "Utility bill must be issued within the last 3 months."),
+});
 import { performOCR } from "@/lib/utils";
 import { BrandLoader } from "@/components/auth/BrandLoader";
 import { VerificationStepper } from "@/components/verification/verification-stepper";
@@ -256,16 +273,9 @@ export default function UploadWorkProofPage() {
         setDocument: React.Dispatch<React.SetStateAction<DocumentUpload>>,
         documentType: 'govId' | 'passport' | 'utility'
     ) => {
-        // Validate file size (max 5MB)
-        if (file.size > 5 * 1024 * 1024) {
-            toast.error('File size exceeds 5MB limit. Please upload a smaller file.');
-            return;
-        }
-
-        // Validate file type
-        const validTypes = ['image/jpeg', 'image/jpg', 'image/png', 'application/pdf'];
-        if (!validTypes.includes(file.type)) {
-            toast.error('Please upload a valid image (JPG, PNG) or PDF document.');
+        const parsedFile = documentFile.safeParse(file);
+        if (!parsedFile.success) {
+            toast.error(parsedFile.error.issues[0].message);
             return;
         }
 
@@ -403,77 +413,22 @@ export default function UploadWorkProofPage() {
         };
     };
 
-    // Validate dates
-    const validateExpiryDates = (): boolean => {
-        const today = new Date();
-        today.setHours(0, 0, 0, 0);
-
-        if (govIdExpiryDate) {
-            const expiryDate = new Date(govIdExpiryDate);
-            if (expiryDate <= today) {
-                toast.error('Government ID appears expired. Please upload an active ID document.');
-                return false;
-            }
-        }
-
-        if (utilityBillDate) {
-            const billDate = new Date(utilityBillDate);
-            const threeMonthsAgo = new Date();
-            threeMonthsAgo.setMonth(threeMonthsAgo.getMonth() - 3);
-
-            if (billDate < threeMonthsAgo) {
-                toast.error('Utility bill must be issued within the last 3 months.');
-                return false;
-            }
-
-            if (billDate > today) {
-                toast.error('Utility bill issue date cannot be in the future.');
-                return false;
-            }
-        }
-
-        return true;
-    };
-
     // Validate all form fields
     const validateForm = (): boolean => {
-        const ytId = extractYouTubeId(videoUrl);
-        if (!videoUrl || !videoUrl.trim() || !ytId) {
-            toast.error('Please enter a valid YouTube link showcasing your work demonstration.');
+        const parsed = workProofSchema.safeParse({
+            videoUrl,
+            selectedIdType,
+            governmentIdFile: governmentId.file,
+            govIdExpiryDate,
+            passportFile: passport.file,
+            utilityBillFile: utilityBill.file,
+            utilityBillDate,
+        });
+        if (!parsed.success) {
+            toast.error(parsed.error.issues[0]?.message || "Please check the form");
             return false;
         }
-
-        if (!selectedIdType) {
-            toast.error('Please select an ID type.');
-            return false;
-        }
-
-        if (!governmentId.file) {
-            toast.error('Please upload your Government Issued ID.');
-            return false;
-        }
-
-        if (!govIdExpiryDate) {
-            toast.error('Please enter or confirm your Government ID expiry date.');
-            return false;
-        }
-
-        if (!passport.file) {
-            toast.error('Please upload your recent passport-sized photograph.');
-            return false;
-        }
-
-        if (!utilityBill.file) {
-            toast.error('Please upload your proof of address (utility bill).');
-            return false;
-        }
-
-        if (!utilityBillDate) {
-            toast.error('Please enter your utility bill issue date.');
-            return false;
-        }
-
-        return validateExpiryDates();
+        return true;
     };
 
     // Handle final submission

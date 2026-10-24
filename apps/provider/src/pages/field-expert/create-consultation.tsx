@@ -22,6 +22,19 @@ import { useServiceProvider } from "../../hooks/use-service-provider.tsx";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { MiniSpinner } from "@/components/ui/mini-spinner";
 import { toast } from "sonner";
+import { z } from "zod";
+import { imageFile as imageFileSchema } from "@/lib/validation";
+
+const consultationSchema = z.object({
+    title: z.string().trim().min(3, "Please enter a consultation title (at least 3 characters)").max(100, "Title must be at most 100 characters"),
+    category: z.string().min(1, "Please select a category"),
+    price: z.string().trim().min(1, "Please enter a valid price").transform(Number)
+        .pipe(z.number({ error: "Please enter a valid price" }).int("Use a whole naira amount").min(100, "Price must be at least ₦100").max(10_000_000, "Price is too high")),
+    rating: z.string().trim().min(1, "Please enter a rating between 0 and 5").transform(Number)
+        .pipe(z.number({ error: "Please enter a rating between 0 and 5" }).min(0, "Please enter a rating between 0 and 5").max(5, "Please enter a rating between 0 and 5")),
+    image: z.instanceof(File, { error: "Please upload an image" }),
+    bio: z.string().trim().min(20, "Please write a description (at least 20 characters)").max(2000, "Description must be at most 2,000 characters"),
+});
 
 function CreateConsultation() {
     const [imageFile, setImageFile] = useState<File | null>(null);
@@ -60,14 +73,9 @@ function CreateConsultation() {
     const handleImageChange = (event: React.ChangeEvent<HTMLInputElement>) => {
         const file = event.target.files?.[0];
         if (file) {
-            if (!file.type.startsWith('image/')) {
-                toast.error('Please select a valid image file');
-                return;
-            }
-
-            const maxSize = 5 * 1024 * 1024; // 5MB
-            if (file.size > maxSize) {
-                toast.error('Image file must be less than 5MB');
+            const parsedFile = imageFileSchema.safeParse(file);
+            if (!parsedFile.success) {
+                toast.error(parsedFile.error.issues[0].message);
                 return;
             }
 
@@ -76,35 +84,13 @@ function CreateConsultation() {
     };
 
     const handleSubmit = async () => {
-        if (!title.trim()) {
-            toast.error('Please enter a consultation title');
+        const parsed = consultationSchema.safeParse({ title, category, price: String(price ?? ""), rating: String(rating ?? ""), image: imageFile, bio });
+        if (!parsed.success) {
+            toast.error(parsed.error.issues[0]?.message || 'Please check the form');
             return;
         }
-
-        if (!category) {
-            toast.error('Please select a category');
-            return;
-        }
-
-        if (!price || Number(price) <= 0) {
-            toast.error('Please enter a valid price');
-            return;
-        }
-
-        if (!rating || Number(rating) < 0 || Number(rating) > 5) {
-            toast.error('Please enter a rating between 0 and 5');
-            return;
-        }
-
-        if (!imageFile) {
-            toast.error('Please upload an image');
-            return;
-        }
-
-        if (!bio.trim()) {
-            toast.error('Please write a description');
-            return;
-        }
+        // The schema already required an image; this narrows the type for the upload below.
+        if (!imageFile) return;
 
         if (!user?.uid) {
             toast.error('You must be logged in to create a consultation');
