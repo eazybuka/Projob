@@ -29,9 +29,12 @@ type Campaign = {
     endsAt: Timestamp | null;
     budgetCap: number | null;
     afterBudget: "reject" | "discount_only";
-    stats?: { promoters?: number; orders?: number; revenue?: number; commissionPaid?: number; commissionPending?: number };
+    stats?: { promoters?: number; clicks?: number; orders?: number; revenue?: number; commissionPaid?: number; commissionPending?: number };
 };
-type Member = { promoterId: string; handle: string; displayName: string; code: string; status: "active" | "removed"; joinedVia: string };
+type Member = {
+    promoterId: string; handle: string; displayName: string; code: string; status: "active" | "removed"; joinedVia: string;
+    stats?: { clicks?: number; orders?: number; revenue?: number; commissionOwed?: number; commissionPaid?: number };
+};
 type Invite = { id: string; promoterHandle: string; status: string };
 
 type Form = {
@@ -228,7 +231,8 @@ export default function ProviderPromotersPage() {
                                     {c.budgetCap ? ` · budget ${naira(c.budgetCap)}` : ""}
                                 </p>
                                 <p className="text-[11px] text-gray-500">
-                                    {c.stats?.promoters || 0} promoter(s) · {c.stats?.orders || 0} order(s) · commission paid {naira(c.stats?.commissionPaid || 0)}
+                                    {c.stats?.promoters || 0} promoter(s) · {c.stats?.clicks || 0} click(s) · {c.stats?.orders || 0} order(s) · sales {naira(c.stats?.revenue || 0)} ·
+                                    commission owed {naira(c.stats?.commissionPending || 0)} · paid {naira(c.stats?.commissionPaid || 0)}
                                 </p>
                             </div>
                             {c.status !== "ended" && (
@@ -323,6 +327,10 @@ function CampaignPromoters({ campaign, providerId, onChanged }: { campaign: Camp
                             <span className="font-black font-mono text-gray-900">{m.code}</span>
                             <span className="text-gray-600"> · {m.displayName || m.handle}</span>
                             {m.status === "removed" && <span className="ml-2 text-[10px] font-bold text-rose-600">REMOVED</span>}
+                            <p className="text-[11px] text-gray-500">
+                                {m.stats?.clicks || 0} click(s) · {m.stats?.orders || 0} order(s) · sales {naira(m.stats?.revenue || 0)} ·
+                                commission owed {naira(m.stats?.commissionOwed || 0)} · paid {naira(m.stats?.commissionPaid || 0)}
+                            </p>
                         </div>
                         {m.status === "active" && campaign.status !== "ended" && (
                             <button onClick={() => handleRemove(m)} className="text-xs font-bold text-rose-600 cursor-pointer">Remove</button>

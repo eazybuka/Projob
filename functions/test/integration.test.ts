@@ -564,3 +564,24 @@ describe("promoter withdrawals", () => {
     await assert.rejects(withdraw("ola", 2000), /Could not verify this bank account/);
   });
 });
+
+describe("share-link clicks", () => {
+  it("counts a visit for an active promoter code, signed in or not, and ignores others", async () => {
+    const code = (await db.collection("promo_codes").where("promoterId", "==", "seller").where("isActive", "==", true).limit(1).get()).docs[0];
+    const {campaignId} = code.data();
+    const clicks = async () => [
+      (await db.collection("promo_campaigns").doc(campaignId).get()).data()?.stats.clicks || 0,
+      (await db.collection("promo_campaigns").doc(campaignId).collection("members").doc("seller").get()).data()?.stats.clicks || 0,
+      (await db.collection("promoters").doc("seller").get()).data()?.stats.clicks || 0,
+    ];
+    const before = await clicks();
+    await fft.wrap(fns.trackPromoClick as never)({data: {code: code.id.toLowerCase()}, rawRequest: {ip: "10.0.0.1"}} as never);
+    await call(fns.trackPromoClick, "pbuyer", {code: code.id});
+    assert.deepEqual(await clicks(), before.map((n) => n + 2));
+    await call(fns.trackPromoClick, "pbuyer", {code: "KEMI-AMAKA"}); // switched off when Kemi was removed
+    await call(fns.trackPromoClick, "pbuyer", {code: "NOPE-NOPE"});
+    await call(fns.trackPromoClick, "pbuyer", {code: "EAZY10"}); // a platform code
+    assert.deepEqual(await clicks(), before.map((n) => n + 2));
+  });
+});
+

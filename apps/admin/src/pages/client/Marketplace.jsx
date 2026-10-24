@@ -39,6 +39,7 @@ import CategoryModal, { PRESET_ICONS } from "./components/CategoryModal";
 import ShippingAdminPanel from "../../components/shipping/ShippingAdminPanel";
 import CouponsAdminPanel from "../../components/coupons/CouponsAdminPanel";
 import PromotersAdminPanel from "../../components/promoters/PromotersAdminPanel";
+import PromoReportAdminPanel from "../../components/promoters/PromoReportAdminPanel";
 
 export default function MarketplaceAdminPage() {
     const [products, setProducts] = useState([]);
@@ -382,6 +383,16 @@ export default function MarketplaceAdminPage() {
                 >
                     Promoters
                 </button>
+                <button
+                    onClick={() => setActiveTab("commission")}
+                    className={`py-3 px-4 font-bold text-xs border-b-2 transition-all cursor-pointer ${
+                        activeTab === "commission"
+                            ? "border-amber-500 text-amber-900 font-black"
+                            : "border-transparent text-gray-500 hover:text-gray-900"
+                    }`}
+                >
+                    Commission
+                </button>
             </div>
 
             {/* TAB 5: COUPONS */}
@@ -389,6 +400,9 @@ export default function MarketplaceAdminPage() {
 
             {/* TAB 6: PROMOTERS */}
             {activeTab === "promoters" && <PromotersAdminPanel />}
+
+            {/* TAB 7: PROMOTER COMMISSION */}
+            {activeTab === "commission" && <PromoReportAdminPanel />}
 
             {/* TAB 4: SHIPPING & DELIVERY */}
             {activeTab === "shipping" && <ShippingAdminPanel products={products} />}

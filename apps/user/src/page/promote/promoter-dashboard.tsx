@@ -30,7 +30,7 @@ type Campaign = {
     buyerDiscount: Amount;
     endsAt?: Timestamp | null;
 };
-type MyCode = { code: string; campaign: Campaign | null; memberStatus: string };
+type MyCode = { code: string; campaign: Campaign | null; memberStatus: string; clicks: number; orders: number };
 type Invite = { id: string; campaignTitle: string; providerName: string; commission: Amount; buyerDiscount: Amount };
 type Attribution = { id: string; code: string; commissionAmount: number; status: string; createdAt?: Timestamp };
 type BankAccount = { id: string; bankName: string; bankCode: string; accountNumber: string; accountName: string; isDefault?: boolean };
@@ -82,6 +82,8 @@ export function PromoterDashboard({ uid, promoter }: { uid: string; promoter: Pr
                     code: d.id,
                     campaign: campaign.exists() ? ({ id: campaign.id, ...campaign.data() } as Campaign) : null,
                     memberStatus: c.isActive ? String(member.data()?.status || "active") : "removed",
+                    clicks: Number(member.data()?.stats?.clicks) || 0,
+                    orders: Number(member.data()?.stats?.orders) || 0,
                 };
             }));
             setCodes(mine);
@@ -165,7 +167,8 @@ export function PromoterDashboard({ uid, promoter }: { uid: string; promoter: Pr
             </TabsList>
 
             <TabsContent value="overview">
-                <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+                <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
+                    <Stat label="Link clicks" value={String(stats.clicks || 0)} hint="People who opened your links" />
                     <Stat label="Earned" value={naira(stats.earned || 0)} hint="Paid into your wallet" />
                     <Stat label="On hold" value={naira(stats.pending || 0)} hint="Waiting for delivery or the 48-hour hold" />
                     <Stat label="Orders" value={String(stats.orders || 0)} hint={`${stats.deliveredOrders || 0} delivered`} />
@@ -179,7 +182,7 @@ export function PromoterDashboard({ uid, promoter }: { uid: string; promoter: Pr
 
             <TabsContent value="codes" className="space-y-3">
                 {codes.length === 0 && <Empty>No codes yet. Join a campaign under &ldquo;Find campaigns&rdquo; or accept an invite.</Empty>}
-                {codes.map(({ code, campaign, memberStatus }) => {
+                {codes.map(({ code, campaign, memberStatus, clicks, orders }) => {
                     const live = memberStatus === "active" && campaign?.status === "active";
                     const productLinks = campaign?.productScope.type === "products" ? campaign.productScope.productIds : [];
                     return (
@@ -190,6 +193,7 @@ export function PromoterDashboard({ uid, promoter }: { uid: string; promoter: Pr
                                     <Badge variant="outline" className="text-[10px]">
                                         {memberStatus === "removed" ? "Removed by the provider" : live ? "Working" : `Campaign ${campaign?.status || "unavailable"}`}
                                     </Badge>
+                                    <span className="text-[11px] text-gray-500">{clicks} link click(s) · {orders} order(s)</span>
                                 </div>
                                 {campaign && (
                                     <p className="text-xs text-gray-600">

@@ -20,7 +20,7 @@ export type Promoter = {
     handle: string;
     displayName: string;
     suspendedReason?: string | null;
-    stats?: { orders?: number; deliveredOrders?: number; earned?: number; pending?: number };
+    stats?: { clicks?: number; orders?: number; deliveredOrders?: number; earned?: number; pending?: number };
 };
 type Social = { platform: string; url: string };
 
