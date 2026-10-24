@@ -1,7 +1,7 @@
 # Marketplace Shipping Rates by Route
 
 **Date:** 2026-10-23
-**Status:** Backend built (build order steps 1–3, minus the admin screens); provider, checkout and admin UI still to do
+**Status:** Built: backend, provider screens, checkout quote, admin screens and migration script (build order steps 1–6, except removing the legacy flat fee)
 **Goal:** The provider sets their own delivery prices based on where the order goes: within Abuja, Abuja → Lagos, and so on. This replaces the fixed ₦2,500. Places, zones and limits are data the admin manages, not constants in code.
 
 ---
@@ -183,4 +183,11 @@ Decided on 2026-10-24:
 - Rules: `geo_regions`, `shipping_zones`, `platform_settings/marketplace` public read; `shipping_profiles` public read, owner write with shape checks (rate rows aren't checked one by one; the server skips bad rows and clamps fees).
 - Shared types: `packages/shared/src/shipping-types.ts`.
 
-Next: provider shipping-profile screens + product form (step 4), checkout dropdowns + live quote (step 5), admin screens for regions/zones/settings, then migration (step 6).
+Also built since:
+
+- Provider app: Marketplace → Delivery Prices (create/edit price lists, default list), and the product form's price-list picker.
+- User app: checkout state/city dropdowns and a live quote per seller from `quoteShipping`; Pay is blocked when a seller doesn't deliver to the address.
+- Admin app: Marketplace → Shipping & Delivery tab: fee limits, zones, states and cities (city ids never change once saved), and a read-only view of every provider's price lists.
+- `functions/scripts/migrate-shipping-profiles.cjs`: gives every seller with products and no price list a "Default" list with one "Rest of Nigeria" row at today's fee (max of the flat fee and their highest product fee), and notifies them. Dry run by default; `--apply` writes. Sellers whose state can't be worked out are listed and keep the flat fee.
+
+Left: once every seller has a price list, remove `legacyFlatFee` and the old `shippingFee` reads (step 6.4).
