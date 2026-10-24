@@ -11,7 +11,7 @@ import {
 import { httpsCallable } from "firebase/functions";
 import { db, functions } from "@/config/firebase";
 import { useAuth } from "@/context/auth-context";
-import { useCart, type CartItem } from "@/context/cart-context";
+import { useCart } from "@/context/cart-context";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import {
@@ -40,6 +40,7 @@ import {
 import { toast } from "sonner";
 import { z } from "zod";
 import { fieldErrors, nigerianPhone, personName } from "@/lib/validation";
+import { matchCity, matchRegion, useGeoRegions, useShippingQuote } from "@/lib/shipping";
 
 /** Recipient and delivery details. Street, city and state only matter for delivery. */
 const checkoutSchema = z
@@ -48,15 +49,18 @@ const checkoutSchema = z
         phone: nigerianPhone,
         deliveryOption: z.string(),
         street: z.string().trim().max(200, "Street address must be at most 200 characters"),
+        stateCode: z.string(),
+        knownStateCodes: z.array(z.string()),
         city: z.string().trim().max(60, "City must be at most 60 characters"),
-        state: z.string().trim().max(60, "State must be at most 60 characters"),
     })
     .superRefine((v, ctx) => {
         if (v.deliveryOption !== "standard_delivery") return;
         if (v.street.length < 5) ctx.addIssue({ code: "custom", path: ["street"], message: "Enter the street address (at least 5 characters)" });
-        if (!v.city) ctx.addIssue({ code: "custom", path: ["city"], message: "Enter the city or LGA" });
-        if (!v.state) ctx.addIssue({ code: "custom", path: ["state"], message: "Enter the state" });
+        if (!v.knownStateCodes.includes(v.stateCode)) ctx.addIssue({ code: "custom", path: ["stateCode"], message: "Choose your state" });
+        if (v.city.length < 2) ctx.addIssue({ code: "custom", path: ["city"], message: "Choose or type your city / LGA" });
     });
+
+const OTHER_CITY = "__other";
 
 const couponSchema = z
     .string()
@@ -90,8 +94,15 @@ export default function MarketplaceCheckoutPage() {
     const [fullName, setFullName] = useState("");
     const [phone, setPhone] = useState("");
     const [street, setStreet] = useState("");
-    const [city, setCity] = useState("Lagos");
-    const [state, setState] = useState("Lagos");
+    // Delivery destination: a state code, and a listed city id or OTHER_CITY with a typed name.
+    const [stateCode, setStateCode] = useState("");
+    const [cityId, setCityId] = useState("");
+    const [otherCity, setOtherCity] = useState("");
+    const [savedAddress, setSavedAddress] = useState<{ state: string; city: string } | null>(null);
+    const { regions } = useGeoRegions();
+    const region = regions.find((r) => r.code === stateCode);
+    const listedCity = region?.cities.find((c) => c.id === cityId);
+    const city = cityId === OTHER_CITY ? otherCity.trim() : listedCity?.name || "";
     const [deliveryOption, setDeliveryOption] = useState<"standard_delivery" | "pickup">("standard_delivery");
     const [paymentMethod, setPaymentMethod] = useState<"wallet" | "paystack">("wallet");
     const [walletBalance, setWalletBalance] = useState<number | null>(null);
@@ -115,8 +126,7 @@ export default function MarketplaceCheckoutPage() {
                     setFullName(data.fullName || data.displayName || "");
                     setPhone(data.phoneNumber || data.phone || "");
                     if (data.address) setStreet(data.address);
-                    if (data.city) setCity(data.city);
-                    if (data.state) setState(data.state);
+                    if (data.state || data.city) setSavedAddress({ state: data.state || "", city: data.city || "" });
                 }
 
                 // Check wallet doc
@@ -133,6 +143,21 @@ export default function MarketplaceCheckoutPage() {
 
         fetchUser();
     }, [user?.uid]);
+
+    // Fill the dropdowns from the profile address once the states have loaded.
+    useEffect(() => {
+        if (!savedAddress || regions.length === 0 || stateCode) return;
+        const savedRegion = matchRegion(regions, savedAddress.state);
+        if (!savedRegion) return;
+        setStateCode(savedRegion.code);
+        const savedCity = matchCity(savedRegion, savedAddress.city);
+        if (savedCity) {
+            setCityId(savedCity.id);
+        } else if (savedAddress.city) {
+            setCityId(OTHER_CITY);
+            setOtherCity(savedAddress.city);
+        }
+    }, [savedAddress, regions, stateCode]);
 
     const handleApplyCoupon = async (e: React.FormEvent) => {
         e.preventDefault();
@@ -221,19 +246,30 @@ export default function MarketplaceCheckoutPage() {
             : Number(appliedCoupon.discountValue)
         : 0;
 
-    // Mirrors placeProductOrder: one order per seller, each with its own
-    // shipping fee (the highest item fee in that seller's group, min ₦2,500).
-    const sellerGroups = productItems.reduce<Record<string, CartItem[]>>((acc, item) => {
-        const key = item.providerId || "unknown";
-        (acc[key] = acc[key] || []).push(item);
-        return acc;
-    }, {});
-    const shippingFee = deliveryOption === "standard_delivery"
-        ? Object.values(sellerGroups).reduce(
-            (sum, group) => sum + Math.max(...group.map((i) => i.shippingFee || 2500), 2500),
-            0
-        )
-        : 0;
+    // Delivery fees come from the server (quoteShipping), priced the same way
+    // placeProductOrder will charge them: one fee per seller, by destination.
+    const isDelivery = deliveryOption === "standard_delivery";
+    const quoteItems = useMemo(() => productItems.map((item) => ({
+        productId: item.productId as string,
+        variantId: item.variantId || null,
+        quantity: item.quantity || 1,
+    })), [productItems]);
+    const { quote, loading: quoteLoading, error: quoteError, retry: retryQuote } = useShippingQuote({
+        items: quoteItems,
+        stateCode,
+        cityId: cityId === OTHER_CITY ? "" : cityId,
+        city,
+        enabled: isDelivery,
+    });
+    const undeliverable = quote?.sellers.filter((s) => !s.available) || [];
+    const shippingReady = !isDelivery || (!!quote && !quoteLoading && !quoteError);
+    const shippingFee = isDelivery ? quote?.totalShipping ?? 0 : 0;
+    const payBlockedReason = !isDelivery ? null :
+        !stateCode ? "Choose your delivery state to see delivery fees" :
+        quoteLoading || !quote ? "Working out delivery fees…" :
+        quoteError ? "Couldn't work out delivery fees" :
+        undeliverable.length > 0 ? `Remove ${undeliverable.map((s) => s.providerName).join(", ")}'s items or choose pickup` :
+        null;
 
     const totalAmount = Math.max(0, itemsSubtotal - couponDiscountAmount) + shippingFee;
 
@@ -251,13 +287,19 @@ export default function MarketplaceCheckoutPage() {
             return;
         }
 
-        const parsed = checkoutSchema.safeParse({ fullName, phone, deliveryOption, street, city, state });
+        const parsed = checkoutSchema.safeParse({
+            fullName, phone, deliveryOption, street, stateCode, knownStateCodes: regions.map((r) => r.code), city,
+        });
         if (!parsed.success) {
             setErrors(fieldErrors(parsed.error));
             toast.error(parsed.error.issues[0]?.message || "Please check your delivery details");
             return;
         }
         setErrors({});
+        if (payBlockedReason) {
+            toast.error(payBlockedReason);
+            return;
+        }
 
         setSubmitting(true);
 
@@ -275,7 +317,7 @@ export default function MarketplaceCheckoutPage() {
                     items: { productId: string; variantId: string | null; quantity: number }[];
                     couponCode: string | null;
                     deliveryOption: string;
-                    shippingAddress: { fullName: string; phone: string; street: string; city: string; state: string };
+                    shippingAddress: { fullName: string; phone: string; street: string; city: string; state: string; stateCode: string; cityId: string };
                     paymentMethod: "wallet" | "paystack";
                     origin: string;
                 },
@@ -301,8 +343,10 @@ export default function MarketplaceCheckoutPage() {
                     fullName: fullName.trim(),
                     phone: phone.trim(),
                     street: street.trim(),
-                    city: city.trim(),
-                    state: state.trim(),
+                    city,
+                    state: region?.name || "",
+                    stateCode: isDelivery ? stateCode : "",
+                    cityId: isDelivery && cityId !== OTHER_CITY ? cityId : "",
                 },
                 paymentMethod,
                 origin: window.location.origin,
@@ -484,27 +528,48 @@ export default function MarketplaceCheckoutPage() {
 
                                     <div className="grid grid-cols-2 gap-3">
                                         <div className="space-y-1">
-                                            <label className="text-xs font-bold text-gray-700">City / LGA *</label>
-                                            <input
-                                                type="text"
-                                                required
-                                                value={city}
-                                                onChange={(e) => setCity(e.target.value)}
-                                                className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs text-gray-900 focus:outline-hidden focus:ring-1 focus:ring-amber-400"
-                                            />
-                                            {errors.city && <p className="text-[11px] font-semibold text-red-600 mt-1">{errors.city}</p>}
+                                            <label className="text-xs font-bold text-gray-700">State *</label>
+                                            <select
+                                                value={stateCode}
+                                                onChange={(e) => {
+                                                    setStateCode(e.target.value);
+                                                    setCityId("");
+                                                    setOtherCity("");
+                                                }}
+                                                className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs text-gray-900 focus:outline-hidden focus:ring-1 focus:ring-amber-400 cursor-pointer"
+                                            >
+                                                <option value="">-- Select state --</option>
+                                                {regions.map((r) => (
+                                                    <option key={r.code} value={r.code}>{r.name}</option>
+                                                ))}
+                                            </select>
+                                            {errors.stateCode && <p className="text-[11px] font-semibold text-red-600 mt-1">{errors.stateCode}</p>}
                                         </div>
 
                                         <div className="space-y-1">
-                                            <label className="text-xs font-bold text-gray-700">State *</label>
-                                            <input
-                                                type="text"
-                                                required
-                                                value={state}
-                                                onChange={(e) => setState(e.target.value)}
-                                                className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs text-gray-900 focus:outline-hidden focus:ring-1 focus:ring-amber-400"
-                                            />
-                                            {errors.state && <p className="text-[11px] font-semibold text-red-600 mt-1">{errors.state}</p>}
+                                            <label className="text-xs font-bold text-gray-700">City / LGA *</label>
+                                            <select
+                                                value={cityId}
+                                                onChange={(e) => setCityId(e.target.value)}
+                                                disabled={!region}
+                                                className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs text-gray-900 focus:outline-hidden focus:ring-1 focus:ring-amber-400 cursor-pointer"
+                                            >
+                                                <option value="">-- Select city --</option>
+                                                {region?.cities.map((c) => (
+                                                    <option key={c.id} value={c.id}>{c.name}</option>
+                                                ))}
+                                                <option value={OTHER_CITY}>Other (type it)</option>
+                                            </select>
+                                            {cityId === OTHER_CITY && (
+                                                <input
+                                                    type="text"
+                                                    value={otherCity}
+                                                    onChange={(e) => setOtherCity(e.target.value)}
+                                                    placeholder="Your city or LGA"
+                                                    className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs text-gray-900 focus:outline-hidden focus:ring-1 focus:ring-amber-400 mt-1.5"
+                                                />
+                                            )}
+                                            {errors.city && <p className="text-[11px] font-semibold text-red-600 mt-1">{errors.city}</p>}
                                         </div>
                                     </div>
                                 </>
@@ -705,11 +770,45 @@ export default function MarketplaceCheckoutPage() {
                                     <span>-₦{couponDiscountAmount.toLocaleString("en-NG")}</span>
                                 </div>
                             )}
-                            <div className="flex justify-between text-gray-600">
-                                <span>Estimated Shipping / Handling</span>
-                                <span className="font-bold text-gray-900">
-                                    {shippingFee === 0 ? "FREE" : `₦${shippingFee.toLocaleString("en-NG")}`}
-                                </span>
+                            <div className="space-y-1">
+                                <div className="flex justify-between text-gray-600">
+                                    <span>Delivery</span>
+                                    <span className="font-bold text-gray-900">
+                                        {!isDelivery ? "Pickup (FREE)" :
+                                            !stateCode ? "Choose your state" :
+                                            quoteLoading || (!quote && !quoteError) ? "Calculating…" :
+                                            quoteError ? "—" :
+                                            shippingFee === 0 ? "FREE" : `₦${shippingFee.toLocaleString("en-NG")}`}
+                                    </span>
+                                </div>
+                                {isDelivery && quoteError && !quoteLoading && (
+                                    <div className="flex justify-between text-[11px] text-red-600">
+                                        <span>Couldn't work out delivery fees.</span>
+                                        <button type="button" onClick={retryQuote} className="font-bold underline cursor-pointer">Retry</button>
+                                    </div>
+                                )}
+                                {isDelivery && quote && !quoteLoading && quote.sellers.map((s) => (
+                                    <div key={s.providerId} className="pl-2 text-[11px] text-gray-500 space-y-0.5">
+                                        <div className="flex justify-between gap-2">
+                                            <span className="truncate">{s.providerName}</span>
+                                            {s.available ? (
+                                                <span className="shrink-0">
+                                                    {s.fee === 0 ? "FREE" : `₦${s.fee.toLocaleString("en-NG")}`}
+                                                    {s.etaMinDays !== null && s.etaMaxDays !== null && (
+                                                        <> · {s.etaMinDays === s.etaMaxDays ? s.etaMinDays : `${s.etaMinDays}–${s.etaMaxDays}`} days</>
+                                                    )}
+                                                </span>
+                                            ) : (
+                                                <span className="shrink-0 font-bold text-red-600">
+                                                    Doesn't deliver to {region?.name || "this state"}
+                                                </span>
+                                            )}
+                                        </div>
+                                        {s.available && s.freeAbove && s.fee > 0 && (
+                                            <p className="text-emerald-700">Free delivery on orders from this seller over ₦{s.freeAbove.toLocaleString("en-NG")}</p>
+                                        )}
+                                    </div>
+                                ))}
                             </div>
                             <div className="flex justify-between text-gray-600">
                                 <span>Escrow Custody & Protection Fee</span>
@@ -724,11 +823,15 @@ export default function MarketplaceCheckoutPage() {
                         {/* Place Order CTA */}
                         <Button
                             type="submit"
-                            disabled={submitting || (paymentMethod === "wallet" && !canPayWithWallet)}
+                            disabled={submitting || !shippingReady || !!payBlockedReason || (paymentMethod === "wallet" && !canPayWithWallet)}
                             className="w-full bg-[#FFDB58] hover:bg-[#ffd13d] text-gray-950 font-black text-sm h-12 rounded-2xl shadow-md cursor-pointer"
                         >
                             {submitting ? "Securing Escrow..." : `Pay ₦${totalAmount.toLocaleString("en-NG")} into Escrow`}
                         </Button>
+
+                        {payBlockedReason && (
+                            <p className="text-[11px] font-semibold text-center text-amber-700">{payBlockedReason}</p>
+                        )}
 
                         {/* Reassurance Banner */}
                         <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 flex items-start gap-2.5 text-[11px] text-gray-600">
