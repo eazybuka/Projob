@@ -1,3 +1,5 @@
+import type { ShippingQuoteSnapshot } from "./shipping-types.js";
+
 export type ProductCondition = "new" | "refurbished" | "used_like_new" | "used_good" | "used_fair";
 export type ProductStatus = "draft" | "active" | "out_of_stock" | "suspended" | "archived";
 
@@ -13,8 +15,9 @@ export interface ProductVariant {
 }
 
 export interface ProductShippingInfo {
+    profileId?: string | null; // shipping_profiles id; null = the provider's default
     freeShipping: boolean;
-    shippingFee: number;
+    shippingFee: number; // legacy flat fee, read only for providers without a profile
     estimatedDeliveryDays: string;
     pickupAvailable: boolean;
     pickupAddress?: string;
@@ -114,6 +117,8 @@ export interface ProductShippingAddress {
     street: string;
     city: string;
     state: string;
+    stateCode?: string; // geo_regions id, set by the server when the state is recognised
+    cityId?: string | null;
     postalCode?: string;
     deliveryInstructions?: string;
 }
@@ -132,6 +137,7 @@ export interface ProductOrder {
     items: ProductOrderItem[];
     subtotal: number;
     shippingFee: number;
+    shippingQuote?: ShippingQuoteSnapshot | null; // null for sellers on the legacy flat fee
     platformFee: number;
     totalAmount: number;
 

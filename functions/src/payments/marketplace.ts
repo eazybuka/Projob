@@ -11,6 +11,10 @@ import {PaymentFlaggedError, PurposeHandler, chargeLedgerEntries, fulfillPayment
 import {newPaymentReference} from "./paystack/client.js";
 import {resolveCallbackUrl} from "./callback-url.js";
 import {guardMoneyCall, verifyAdminAuth} from "./guards.js";
+import {
+  Destination, ShippingLine, ShippingProfile, SellerShippingQuote, loadShippingReference, profileFromDoc, profilesQuery,
+  quoteSellerShipping, resolveDestination, shippingLineOf,
+} from "./shipping.js";
 import {sendInAppNotificationAndPush} from "../shared/notifications.js";
 
 // Firestore, resolved when called: index.ts initialises the app after these imports load.
@@ -26,8 +30,20 @@ const db = () => admin.firestore();
 // coupon), so a discount can never pay the seller more than was collected.
 // =============================================================================
 
-const MARKETPLACE_MIN_SHIPPING_FEE = 2500;
 const DELIVERY_PIN_MAX_ATTEMPTS = 5;
+
+/**
+ * @param {string} sellerName Who can't deliver.
+ * @param {string} state Where the buyer wants it.
+ * @param {SellerShippingQuote} quote The failed quote.
+ * @return {string} What to tell the buyer.
+ */
+function notDeliveredMessage(sellerName: string, state: string, quote: SellerShippingQuote): string {
+  if (!quote.available && quote.reason === "unknown_destination") {
+    return `We couldn't recognise the delivery state "${state}". Please choose a state from the list.`;
+  }
+  return `${sellerName} doesn't deliver to ${state || "your location"}. Remove their items or choose pickup.`;
+}
 
 // Promo codes the checkout page has always honoured when no matching
 // marketplace_coupons document exists.
@@ -141,6 +157,13 @@ export const placeProductOrder = onCall(
       throw new HttpsError("invalid-argument", "Please fill in all recipient and delivery fields");
     }
 
+    // Shipping reference data is admin-managed and rarely changes, so it's
+    // read outside the transaction; each seller's profiles are read inside.
+    const shippingRef = isDelivery ? await loadShippingReference(db()) : null;
+    const destination: Destination | null = shippingRef ?
+      resolveDestination(shippingRef.regions, {...address, stateCode: shippingAddress?.stateCode, cityId: shippingAddress?.cityId}) :
+      null;
+
     const wanted = items.map((i: any) => ({
       productId: String(i?.productId || ""),
       variantId: i?.variantId ? String(i.variantId) : null,
@@ -246,26 +269,49 @@ export const placeProductOrder = onCall(
         cartDiscount = Math.min(Math.max(0, cartDiscount), cartSubtotal);
       }
 
-      let discountLeft = cartDiscount;
       const groupList = Array.from(groups.values());
+      const profilesBySeller = new Map<string, ShippingProfile[]>();
+      if (shippingRef) {
+        for (const groupLines of groupList) {
+          const providerId = groupLines[0].product.providerId;
+          const snap = await t.get(profilesQuery(db(), providerId));
+          profilesBySeller.set(providerId, snap.docs.map(profileFromDoc));
+        }
+      }
+
+      let discountLeft = cartDiscount;
       const orders = groupList.map((groupLines, gi) => {
         const subtotal = groupLines.reduce((sum, l) => sum + l.item.totalPrice, 0);
         const isLast = gi === groupList.length - 1;
         const discountAmount = isLast ? discountLeft : Math.round((cartDiscount * subtotal) / cartSubtotal);
         discountLeft -= discountAmount;
-        const shippingFee = isDelivery ?
-          Math.max(MARKETPLACE_MIN_SHIPPING_FEE, ...groupLines.map((l) => Number(l.product.shipping?.shippingFee) || MARKETPLACE_MIN_SHIPPING_FEE)) :
-          0;
+        const providerName = groupLines[0].product.providerName || "Verified Provider";
+        let shippingFee = 0;
+        let shippingQuote = null;
+        if (shippingRef) {
+          const quote = quoteSellerShipping({
+            lines: groupLines.map((l) => shippingLineOf(l.product, l.item.quantity)),
+            profiles: profilesBySeller.get(groupLines[0].product.providerId) || [],
+            destination,
+            zones: shippingRef.zones,
+            settings: shippingRef.settings,
+            subtotal: subtotal - discountAmount,
+          });
+          if (!quote.available) throw new HttpsError("failed-precondition", notDeliveredMessage(providerName, address.state, quote));
+          shippingFee = quote.fee;
+          shippingQuote = quote.snapshot;
+        }
         const ref = db().collection("product_orders").doc();
         return {
           ref,
           orderNumber: groupList.length > 1 ? `${checkoutNumber}-${gi + 1}` : checkoutNumber,
           lines: groupLines,
           providerId: groupLines[0].product.providerId,
-          providerName: groupLines[0].product.providerName || "Verified Provider",
+          providerName,
           subtotal,
           discountAmount,
           shippingFee,
+          shippingQuote,
           totalAmount: subtotal - discountAmount + shippingFee,
         };
       });
@@ -326,9 +372,10 @@ export const placeProductOrder = onCall(
           discountAmount: o.discountAmount,
           couponCode: coupon?.code || null,
           shippingFee: o.shippingFee,
+          shippingQuote: o.shippingQuote,
           platformFee: 0,
           totalAmount: o.totalAmount,
-          shippingAddress: address,
+          shippingAddress: destination ? {...address, stateCode: destination.stateCode, cityId: destination.cityId} : address,
           deliveryOption: isDelivery ? "standard_delivery" : String(deliveryOption || "pickup"),
           paymentMethod,
           paymentReference,
@@ -416,6 +463,69 @@ export const placeProductOrder = onCall(
         updatedAt: admin.firestore.FieldValue.serverTimestamp(),
       }).catch(() => undefined)));
       throw new HttpsError("unavailable", "Could not start card payment. Please try again or pay with your wallet.");
+    }
+  }
+);
+
+/**
+ * Checkout preview: the delivery fee and ETA for each seller in the cart, or
+ * that they don't deliver to this address. Uses the same pricing as
+ * placeProductOrder, which recomputes it. `freeAbove` is checked against the
+ * subtotal before any coupon, so it is returned for the app to explain.
+ */
+export const quoteShipping = onCall(
+  {region: "us-central1", cors: true},
+  async (request) => {
+    await guardMoneyCall(request, "shipping_quote");
+    if (!request.auth) throw new HttpsError("unauthenticated", "User must be authenticated");
+    const {items, address} = request.data || {};
+    if (!Array.isArray(items) || items.length === 0 || items.length > 50) {
+      throw new HttpsError("invalid-argument", "Your cart must contain between 1 and 50 items");
+    }
+    const wanted = items.map((i: any) => ({
+      productId: String(i?.productId || ""),
+      variantId: i?.variantId ? String(i.variantId) : null,
+      quantity: Number(i?.quantity) || 1,
+    }));
+    if (wanted.some((i) => !i.productId || !Number.isInteger(i.quantity) || i.quantity < 1 || i.quantity > 100)) {
+      throw new HttpsError("invalid-argument", "Invalid product or quantity in cart");
+    }
+
+    try {
+      const ref = await loadShippingReference(db());
+      const destination = resolveDestination(ref.regions, address || {});
+      const snaps = await db().getAll(...wanted.map((w) => db().collection("products").doc(w.productId)));
+
+      type SellerCart = {providerName: string; subtotal: number; lines: ShippingLine[]};
+      const groups = new Map<string, SellerCart>();
+      snaps.forEach((snap, idx) => {
+        const p = snap.data();
+        if (!p) return;
+        const w = wanted[idx];
+        const variant = w.variantId && Array.isArray(p.variants) ? p.variants.find((v: any) => v.id === w.variantId) : null;
+        const g: SellerCart = groups.get(p.providerId) || {providerName: p.providerName || "Verified Provider", subtotal: 0, lines: []};
+        g.subtotal += (Number(variant ? variant.price : p.price) || 0) * w.quantity;
+        g.lines.push(shippingLineOf(p, w.quantity));
+        groups.set(p.providerId, g);
+      });
+
+      const sellers = await Promise.all(Array.from(groups.entries()).map(async ([providerId, g]) => {
+        const profiles = (await profilesQuery(db(), providerId).get()).docs.map(profileFromDoc);
+        const quote = quoteSellerShipping({lines: g.lines, profiles, destination, zones: ref.zones, settings: ref.settings, subtotal: g.subtotal});
+        return quote.available ?
+          {providerId, providerName: g.providerName, available: true, fee: quote.fee, etaMinDays: quote.etaMinDays,
+            etaMaxDays: quote.etaMaxDays, freeAbove: quote.freeAbove} :
+          {providerId, providerName: g.providerName, available: false, reason: quote.reason};
+      }));
+
+      return {
+        destination,
+        sellers,
+        totalShipping: sellers.reduce((sum, s) => sum + (s.available ? s.fee || 0 : 0), 0),
+      };
+    } catch (err) {
+      logger.error("❌ quoteShipping error:", err);
+      throw new HttpsError("internal", "Could not work out delivery fees. Please try again.");
     }
   }
 );

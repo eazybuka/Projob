@@ -754,5 +754,38 @@ service cloud.firestore {
     match /marketplace_coupons/{couponId} {
       allow read: if true;
     }
+
+    // Shipping reference data (spec 0008): states/cities, zones and the
+    // platform fee limits. Everyone reads them to fill in address and rate
+    // forms; only admins write (through the catch-all at the top).
+    match /geo_regions/{stateCode} {
+      allow read: if true;
+    }
+    match /shipping_zones/{zoneId} {
+      allow read: if true;
+    }
+    match /platform_settings/marketplace {
+      allow read: if true;
+    }
+
+    // A provider's delivery price lists. Public, because buyers see the fees.
+    // Rules can't check every rate row, so placeProductOrder ignores badly
+    // formed rows and clamps every fee to the platform limits.
+    function validShippingProfile() {
+      let d = request.resource.data;
+      return d.keys().hasOnly(['providerId', 'name', 'isDefault', 'origin', 'rates', 'pickup', 'createdAt', 'updatedAt']) &&
+        d.providerId == request.auth.uid &&
+        d.name is string && d.name.size() > 0 && d.name.size() <= 60 &&
+        d.isDefault is bool &&
+        d.origin is map && d.origin.get('stateCode', null) is string &&
+        d.rates is list && d.rates.size() <= 100 &&
+        (!('pickup' in d) || d.pickup is map);
+    }
+    match /shipping_profiles/{profileId} {
+      allow read: if true;
+      allow create: if isSignedIn() && validShippingProfile();
+      allow update: if isSignedIn() && resource.data.get('providerId', '') == request.auth.uid && validShippingProfile();
+      allow delete: if isSignedIn() && resource.data.get('providerId', '') == request.auth.uid;
+    }
   }
 }

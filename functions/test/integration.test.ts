@@ -131,6 +131,71 @@ describe("wallet course purchase on the ledger", () => {
   });
 });
 
+describe("marketplace shipping by route", () => {
+  const lagos = {...address, state: "Lagos", city: "Ikeja"};
+  const kano = {...address, street: "2 Kano Rd", state: "Kano", city: "Kano"};
+
+  before(async () => {
+    await db.collection("geo_regions").doc("LA").set({name: "Lagos", aliases: [], cities: [{id: "ikeja", name: "Ikeja"}], isActive: true});
+    await db.collection("geo_regions").doc("FC").set({name: "Federal Capital Territory", aliases: ["Abuja"], cities: [], isActive: true});
+    await db.collection("geo_regions").doc("KN").set({name: "Kano", aliases: [], cities: [], isActive: true});
+    await db.collection("shipping_zones").doc("south_west").set({name: "South-West", stateCodes: ["LA"], isActive: true});
+    await db.collection("users").doc("shopper").set({firstName: "Bisi", email: "bisi@example.com", role: "client"});
+    await db.collection("wallets").doc("shopper").set({userId: "shopper", balance: 50000, totalSpending: 0});
+    await db.collection("products").doc("lamp").set({
+      providerId: "abuja_seller", providerName: "Abuja Lights", title: "Lamp", price: 8000, stock: 10,
+      status: "active", shipping: {profileId: null, freeShipping: false},
+    });
+    await db.collection("shipping_profiles").doc("abuja_default").set({
+      providerId: "abuja_seller", name: "Default", isDefault: true, origin: {stateCode: "FC", cityId: null},
+      rates: [
+        {id: "sw", destination: {type: "zone", zoneId: "south_west"}, fee: 4500, additionalItemFee: 500, etaMinDays: 2, etaMaxDays: 4},
+        {id: "home", destination: {type: "same_state"}, fee: 1500, etaMinDays: 1, etaMaxDays: 1},
+      ],
+    });
+  });
+
+  it("quoteShipping prices each seller from their profile, and says where they don't deliver", async () => {
+    const items = [{productId: "lamp", quantity: 2}, {productId: "p1", quantity: 1}];
+    const toLagos = await call(fns.quoteShipping, "shopper", {items, address: lagos});
+    assert.deepEqual(toLagos.destination, {stateCode: "LA", cityId: "ikeja"});
+    const lamp = toLagos.sellers.find((s: CallResult) => s.providerId === "abuja_seller");
+    const legacy = toLagos.sellers.find((s: CallResult) => s.providerId === "seller");
+    assert.deepEqual([lamp.available, lamp.fee, lamp.etaMinDays, lamp.etaMaxDays], [true, 5000, 2, 4]);
+    assert.equal(legacy.fee, 2500); // no profile yet: the old flat fee
+    assert.equal(toLagos.totalShipping, 7500);
+
+    const toKano = await call(fns.quoteShipping, "shopper", {items, address: kano});
+    assert.deepEqual(toKano.sellers.find((s: CallResult) => s.providerId === "abuja_seller"),
+      {providerId: "abuja_seller", providerName: "Abuja Lights", available: false, reason: "not_delivered"});
+  });
+
+  it("placeProductOrder charges the route fee and snapshots the quote", async () => {
+    const res = await call(fns.placeProductOrder, "shopper", {
+      items: [{productId: "lamp", variantId: null, quantity: 2}],
+      couponCode: null, deliveryOption: "standard_delivery", shippingAddress: lagos, paymentMethod: "wallet",
+    });
+    assert.equal(res.totalAmount, 21000); // 2 × ₦8,000 + ₦4,500 + ₦500 for the second lamp
+    const order = (await db.collection("product_orders").doc(res.orderId).get()).data();
+    assert.equal(order?.shippingFee, 5000);
+    assert.deepEqual(order?.shippingQuote, {profileId: "abuja_default", rateId: "sw", matchedOn: "zone", fee: 5000, etaMinDays: 2, etaMaxDays: 4});
+    assert.equal(order?.shippingAddress.stateCode, "LA");
+    assert.equal((await wallet("shopper")).balance, 29000);
+  });
+
+  it("refuses delivery where the seller doesn't ship, and charges nothing", async () => {
+    await assert.rejects(call(fns.placeProductOrder, "shopper", {
+      items: [{productId: "lamp", variantId: null, quantity: 1}],
+      couponCode: null, deliveryOption: "standard_delivery", shippingAddress: kano, paymentMethod: "wallet",
+    }), /Abuja Lights doesn't deliver to Kano/);
+    await assert.rejects(call(fns.placeProductOrder, "shopper", {
+      items: [{productId: "lamp", variantId: null, quantity: 1}],
+      couponCode: null, deliveryOption: "standard_delivery", shippingAddress: {...lagos, state: "Atlantis"}, paymentMethod: "wallet",
+    }), /couldn't recognise the delivery state/);
+    assert.equal((await wallet("shopper")).balance, 29000);
+  });
+});
+
 describe("holds and the books", () => {
   it("releases matured holds into the seller's wallet", async () => {
     const holds = await db.collection(EARNING_HOLDS).where("providerId", "==", "seller").get();

@@ -1,7 +1,7 @@
 # Marketplace Shipping Rates by Route
 
 **Date:** 2026-10-23
-**Status:** Plan, not built yet
+**Status:** Backend built (build order steps 1–3, minus the admin screens); provider, checkout and admin UI still to do
 **Goal:** The provider sets their own delivery prices based on where the order goes: within Abuja, Abuja → Lagos, and so on. This replaces the fixed ₦2,500. Places, zones and limits are data the admin manages, not constants in code.
 
 ---
@@ -55,12 +55,12 @@ Example profile for an Abuja seller:
 {
   code: "FC" | "LA" | ...;          // ISO 3166-2:NG codes
   name: "Federal Capital Territory";
-  zoneIds: ["north_central"];
+  aliases: ["FCT", "Abuja"];        // other names buyers type, matched when resolving old addresses
   cities: { id: "abuja_municipal", name: "Abuja Municipal (AMAC)" }[];
   isActive: boolean;
 }
 ```
-Seeded by `functions/scripts/seed-geo-regions.cjs` from `functions/scripts/data/ng-states.json`.
+Seeded by `functions/scripts/seed-geo-regions.cjs` from `functions/scripts/data/ng-states.json`. Which states are in which zone lives only on `shipping_zones.stateCodes` (no `zoneIds` copy here), so the admin edits it in one place. The seed has the main cities/towns per state (all 20 LGAs for Lagos, all 6 area councils for FCT), not every LGA. The address dropdown should allow "Other"; an unmatched city still prices by state.
 
 ### `shipping_zones/{zoneId}` (admin-managed, public read)
 `{ name: "South-West", stateCodes: ["LA","OG","OY","OS","ON","EK"], isActive }`
@@ -169,7 +169,18 @@ Decided on 2026-10-23:
 
 - **v1 prices by state and zone only.** Destination types for v1: `same_state`, `state`, `zone`, `rest_of_country`. `city` and `same_city` stay in the data model, but the provider screens hide them until v2. `geo_regions` still lists cities, because buyers pick one for the delivery address.
 
-Still open:
+Decided on 2026-10-24:
 
-1. Group by the six geopolitical zones by default (recommended), or by states only?
-2. Platform floor on shipping: keep a minimum (e.g. ₦500), or let providers charge ₦0 without ticking "free shipping"?
+- **Zones:** seed the six geopolitical zones; the admin can edit them.
+- **No platform floor:** `minShippingFee` is 0, so a provider can charge ₦0 without ticking "free shipping". The maximum stays at ₦50,000. Free shipping (per product, or `freeAbove`) is never raised by the floor if the admin sets one later.
+- **Free-shipping products** still need a matching rate (the seller must deliver there) but add nothing to the fee. The ETA is the slowest matched rate.
+
+## 10. What's built (backend)
+
+- `functions/src/payments/shipping.ts`: `resolveDestination`, `matchRate`, `quoteSellerShipping` (pure, unit-tested in `functions/test/shipping.test.ts`, `npm run test:unit`) and the Firestore loaders.
+- `quoteShipping` callable (rate limit `shipping_quote`): `{items, address}` → `{destination, sellers: [{providerId, available, fee, etaMinDays, etaMaxDays, freeAbove} | {available: false, reason}], totalShipping}`. `freeAbove` is checked before any coupon here; `placeProductOrder` checks it after the coupon.
+- `placeProductOrder` reads each seller's profiles inside its transaction and refuses orders a seller can't deliver. It stores `shippingQuote` (null for legacy sellers) and the resolved `stateCode`/`cityId` on `shippingAddress`. Sellers without a profile keep `max(legacyFlatFee, product shippingFee)`, the old behaviour.
+- Rules: `geo_regions`, `shipping_zones`, `platform_settings/marketplace` public read; `shipping_profiles` public read, owner write with shape checks (rate rows aren't checked one by one; the server skips bad rows and clamps fees).
+- Shared types: `packages/shared/src/shipping-types.ts`.
+
+Next: provider shipping-profile screens + product form (step 4), checkout dropdowns + live quote (step 5), admin screens for regions/zones/settings, then migration (step 6).

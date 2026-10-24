@@ -8,3 +8,4 @@ export {
 export * from "./course-types.js";
 export * from "./event-types.js";
 export * from "./product-types.js";
+export * from "./shipping-types.js";
