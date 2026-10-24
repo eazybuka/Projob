@@ -130,6 +130,8 @@ before(async () => {
   await seed("ledger_accounts/user:B:wallet", {balanceKobo: 100000});
   await seed("admin_alerts/a1", {kind: "rate_limited", count: 1});
   await seed("marketplace_coupons/c1", {code: "WELCOME10", discountType: "percentage", discountValue: 10, isActive: true});
+  await seed("promo_codes/WELCOME10", {code: "WELCOME10", kind: "platform", discountType: "percentage", discountValue: 10, isActive: true});
+  await seed("promo_codes/TOLU-AMAKA", {code: "TOLU-AMAKA", kind: "promoter", promoterId: "B", providerId: "S", isActive: true});
   await seed("geo_regions/LA", {code: "LA", name: "Lagos", isActive: true});
   await seed("shipping_zones/south_west", {name: "South-West", stateCodes: ["LA", "OG"], isActive: true});
   await seed("platform_settings/marketplace", {minShippingFee: 0, maxShippingFee: 50000, legacyFlatFee: 2500});
@@ -303,6 +305,18 @@ describe("money", () => {
     assert.equal(await update("B", "marketplace_coupons/c1", {discountValue: 100}), DENY);
     assert.equal(await del("S", "marketplace_coupons/c1"), DENY);
     assert.equal(await create("A", "marketplace_coupons/admin", {code: "ADMIN5", discountType: "percentage", discountValue: 5, isActive: true}), ALLOW);
+  });
+
+  it("promo codes are written only by admins and read only by their promoter", async () => {
+    assert.equal(await get(null, "promo_codes/WELCOME10"), DENY);
+    assert.equal(await get("B", "promo_codes/WELCOME10"), DENY);
+    assert.equal(await get("B", "promo_codes/TOLU-AMAKA"), ALLOW);
+    assert.equal(await get("S", "promo_codes/TOLU-AMAKA"), DENY);
+    assert.equal(await create("S", "promo_codes/FREE100", {code: "FREE100", kind: "platform", discountType: "percentage", discountValue: 100, isActive: true}), DENY);
+    assert.equal(await update("B", "promo_codes/TOLU-AMAKA", {discountValue: 100}), DENY);
+    assert.equal(await del("S", "promo_codes/WELCOME10"), DENY);
+    assert.equal(await get("A", "promo_codes/WELCOME10"), ALLOW);
+    assert.equal(await create("A", "promo_codes/ADMIN5", {code: "ADMIN5", kind: "platform", discountType: "percentage", discountValue: 5, isActive: true}), ALLOW);
   });
 
   it("shipping reference data is read by anyone and written only by admins", async () => {

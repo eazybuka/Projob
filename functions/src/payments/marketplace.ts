@@ -16,6 +16,7 @@ import {
   quoteSellerShipping, resolveDestination, shippingLineOf,
 } from "./shipping.js";
 import {sendInAppNotificationAndPush} from "../shared/notifications.js";
+import {PromoCode, allocatePromoDiscount, loadPromoCode, normaliseCode} from "./promo-codes.js";
 
 // Firestore, resolved when called: index.ts initialises the app after these imports load.
 const db = () => admin.firestore();
@@ -165,27 +166,9 @@ export const placeProductOrder = onCall(
       throw new HttpsError("invalid-argument", "Invalid product or quantity in order");
     }
 
-    // Resolve the coupon before the transaction (a query, not a hot document).
-    let coupon: {code: string; discountType: string; discountValue: number; minOrderAmount?: number; maxDiscountAmount?: number} | null = null;
-    const code = String(couponCode || "").trim().toUpperCase();
-    if (code) {
-      const couponSnap = await db().collection("marketplace_coupons")
-        .where("code", "==", code).where("isActive", "==", true).limit(1).get();
-      // Only admin-managed coupons exist; there are no built-in codes.
-      if (couponSnap.empty) throw new HttpsError("invalid-argument", `Invalid promo code: "${code}"`);
-      const c = couponSnap.docs[0].data();
-      const validUntil = c.validUntil?.toMillis ? c.validUntil.toMillis() : null;
-      if (validUntil && validUntil < Date.now()) throw new HttpsError("failed-precondition", `Coupon "${code}" has expired`);
-      const discountValue = Number(c.discountValue) || 0;
-      const usable = (c.discountType === "percentage" && discountValue > 0 && discountValue <= 100) ||
-        (c.discountType === "fixed" && discountValue > 0);
-      if (!usable) {
-        logger.error(`❌ Coupon ${code} is misconfigured (${c.discountType} ${c.discountValue}); refusing it`);
-        throw new HttpsError("failed-precondition", `Coupon "${code}" can't be used right now`);
-      }
-      coupon = {code, discountType: c.discountType, discountValue,
-        minOrderAmount: Number(c.minOrderAmount) || 0, maxDiscountAmount: Number(c.maxDiscountAmount) || 0};
-    }
+    // Resolve the code before the transaction; it isn't a hot document.
+    // Only admin-managed codes exist; there are no built-in ones.
+    const coupon: PromoCode | null = normaliseCode(couponCode) ? await loadPromoCode(db(), couponCode) : null;
 
     const buyerDoc = await db().collection("users").doc(buyerId).get();
     const buyerEmail = buyerDoc.data()?.email || request.auth.token?.email || "";
@@ -243,26 +226,17 @@ export const placeProductOrder = onCall(
       });
 
       // One order per seller: each seller is paid only for their own items and
-      // confirms their own delivery. The coupon is shared across sellers in
-      // proportion to their subtotal (the last seller takes the rounding).
+      // confirms their own delivery. The code's discount comes off only the
+      // sellers (and products) it covers.
       const groups = new Map<string, typeof lines>();
       for (const l of lines) {
         const key = l.product.providerId;
         groups.set(key, [...(groups.get(key) || []), l]);
       }
 
-      const cartSubtotal = lines.reduce((sum, l) => sum + l.item.totalPrice, 0);
-      let cartDiscount = 0;
-      if (coupon) {
-        if (coupon.minOrderAmount && cartSubtotal < coupon.minOrderAmount) {
-          throw new HttpsError("failed-precondition", `Minimum order of ₦${coupon.minOrderAmount.toLocaleString("en-NG")} required for this coupon`);
-        }
-        cartDiscount = coupon.discountType === "percentage" ?
-          Math.round((cartSubtotal * coupon.discountValue) / 100) :
-          Math.round(coupon.discountValue);
-        if (coupon.maxDiscountAmount) cartDiscount = Math.min(cartDiscount, coupon.maxDiscountAmount);
-        cartDiscount = Math.min(Math.max(0, cartDiscount), cartSubtotal);
-      }
+      const discountBySeller = coupon ?
+        allocatePromoDiscount(coupon, lines.map((l) => l.item)).byProvider :
+        new Map<string, number>();
 
       const groupList = Array.from(groups.values());
       const profilesBySeller = new Map<string, ShippingProfile[]>();
@@ -274,12 +248,9 @@ export const placeProductOrder = onCall(
         }
       }
 
-      let discountLeft = cartDiscount;
       const orders = groupList.map((groupLines, gi) => {
         const subtotal = groupLines.reduce((sum, l) => sum + l.item.totalPrice, 0);
-        const isLast = gi === groupList.length - 1;
-        const discountAmount = isLast ? discountLeft : Math.round((cartDiscount * subtotal) / cartSubtotal);
-        discountLeft -= discountAmount;
+        const discountAmount = discountBySeller.get(groupLines[0].product.providerId) || 0;
         const providerName = groupLines[0].product.providerName || "Verified Provider";
         let shippingFee = 0;
         let shippingQuote = null;
@@ -365,7 +336,8 @@ export const placeProductOrder = onCall(
           items: o.lines.map((l) => l.item),
           subtotal: o.subtotal,
           discountAmount: o.discountAmount,
-          couponCode: coupon?.code || null,
+          // Only the orders the code discounted carry it.
+          couponCode: o.discountAmount > 0 ? coupon?.code || null : null,
           shippingFee: o.shippingFee,
           shippingQuote: o.shippingQuote,
           platformFee: 0,
@@ -522,6 +494,51 @@ export const quoteShipping = onCall(
       logger.error("❌ quoteShipping error:", err);
       throw new HttpsError("internal", "Could not work out delivery fees. Please try again.");
     }
+  }
+);
+
+/**
+ * Checkout preview of a promo code: the discount it gives on this cart, worked
+ * out the same way placeProductOrder will. This is the only way buyers read
+ * codes, so a code's terms (and later its commission) are never exposed.
+ */
+export const validatePromoCode = onCall(
+  {region: "us-central1", cors: true},
+  async (request) => {
+    await guardMoneyCall(request, "promo_check");
+    if (!request.auth) throw new HttpsError("unauthenticated", "User must be authenticated");
+    const {code, items} = request.data || {};
+    if (!Array.isArray(items) || items.length === 0 || items.length > 50) {
+      throw new HttpsError("invalid-argument", "Your cart must contain between 1 and 50 items");
+    }
+    const wanted = items.map((i: any) => ({
+      productId: String(i?.productId || ""),
+      variantId: i?.variantId ? String(i.variantId) : null,
+      quantity: Number(i?.quantity) || 1,
+    }));
+    if (wanted.some((i) => !i.productId || !Number.isInteger(i.quantity) || i.quantity < 1 || i.quantity > 100)) {
+      throw new HttpsError("invalid-argument", "Invalid product or quantity in cart");
+    }
+
+    const promo = await loadPromoCode(db(), code);
+    const snaps = await db().getAll(...wanted.map((w) => db().collection("products").doc(w.productId)));
+    const lines = snaps.flatMap((snap, idx) => {
+      const p = snap.data();
+      if (!p) return [];
+      const w = wanted[idx];
+      const variant = w.variantId && Array.isArray(p.variants) ? p.variants.find((v: any) => v.id === w.variantId) : null;
+      return [{providerId: p.providerId, productId: snap.id, totalPrice: (Number(variant ? variant.price : p.price) || 0) * w.quantity}];
+    });
+    const discount = allocatePromoDiscount(promo, lines);
+    return {
+      code: promo.code,
+      title: promo.title,
+      discountType: promo.discountType,
+      discountValue: promo.discountValue,
+      discountAmount: discount.total,
+      eligibleSubtotal: discount.eligibleSubtotal,
+      sellers: Array.from(discount.byProvider.entries()).map(([providerId, amount]) => ({providerId, amount})),
+    };
   }
 );
 

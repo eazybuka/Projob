@@ -27,6 +27,8 @@ export const RATE_RULES = {
   bank_lookup: [{windowSeconds: 60, max: 10}, {windowSeconds: 86400, max: 50}],
   delivery_pin: [{windowSeconds: 60, max: 10}, {windowSeconds: 3600, max: 30}],
   shipping_quote: [{windowSeconds: 60, max: 30}, {windowSeconds: 3600, max: 300}],
+  // Tight enough that promo codes can't be guessed by trying them.
+  promo_check: [{windowSeconds: 60, max: 10}, {windowSeconds: 3600, max: 60}],
   admin_money: [{windowSeconds: 60, max: 30}, {windowSeconds: 86400, max: 500}],
   admin_reconcile: [{windowSeconds: 600, max: 3}],
   event_cancel: [{windowSeconds: 3600, max: 5}],
