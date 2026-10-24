@@ -25,10 +25,6 @@ import { auth, db, functions } from "@/config/firebase";
 import {
     signInWithEmailAndPassword,
     signInWithPhoneNumber,
-    GoogleAuthProvider,
-    signInWithPopup,
-    signInWithRedirect,
-    getRedirectResult,
     signOut,
     setPersistence,
     browserLocalPersistence,
@@ -38,6 +34,7 @@ import {
 import { doc, getDoc, updateDoc } from "firebase/firestore";
 import { httpsCallable } from "firebase/functions";
 import { getVisitorId } from "@/lib/fingerprint";
+import { peekGoogleReturnTo, signInWithGoogle, takeGoogleRedirectResult } from "@/lib/google-auth";
 import { BrandLogo } from "@/components/auth/BrandLogo";
 import { BrandLoader } from "@/components/auth/BrandLoader";
 import { AuthVisualShowcase } from "@/components/auth/AuthVisualShowcase";
@@ -57,7 +54,11 @@ const emailSchema = z.object({
 export function SignInPage() {
     const navigate = useNavigate();
     const location = useLocation();
-    const from = (location.state as { from?: { pathname?: string } } | null)?.from?.pathname || "/dashboard";
+    // Read once: after a Google redirect the router state is gone, so the
+    // destination comes from what signInWithGoogle saved before leaving.
+    const [from] = useState(() =>
+        (location.state as { from?: { pathname?: string } } | null)?.from?.pathname || peekGoogleReturnTo() || "/dashboard");
+    const handledRedirect = useRef(false);
 
     const [authMode, setAuthMode] = useState<"email" | "phone">("email");
     const [loading, setLoading] = useState(false);
@@ -99,15 +100,18 @@ export function SignInPage() {
         setIsIOS(ios);
     }, []);
 
-    // Handle Google redirect result on page load (fallback from popup-blocked)
+    // Handle the Google redirect result on page load (phones and tablets, or a
+    // blocked popup). The ref stops StrictMode's second effect run doing it twice.
     useEffect(() => {
+        if (handledRedirect.current) return;
+        handledRedirect.current = true;
         const handleRedirectResult = async () => {
             try {
-                const result = await getRedirectResult(auth);
-                if (result?.user) {
+                const user = await takeGoogleRedirectResult();
+                if (user) {
                     setLoading(true);
                     setLoadingMessage("Finishing Google sign in...");
-                    await processUserPostLogin(result.user);
+                    await processUserPostLogin(user);
                 }
             } catch (e: any) {
                 if (e.code !== "auth/no-current-user") {
@@ -398,34 +402,19 @@ export function SignInPage() {
                 keepSignedIn ? browserLocalPersistence : browserSessionPersistence
             );
 
-            const provider = new GoogleAuthProvider();
-
-            try {
-                // Try popup first
-                const result = await signInWithPopup(auth, provider);
-                if (!result.user) {
-                    toast.error("Google sign in was cancelled.");
-                    return;
-                }
-                await processUserPostLogin(result.user);
-            } catch (popupError: any) {
-                if (
-                    popupError.code === "auth/popup-blocked" ||
-                    popupError.code === "auth/popup-closed-by-user"
-                ) {
-                    if (popupError.code === "auth/popup-blocked") {
-                        toast.info("Popup was blocked — redirecting to Google sign in...");
-                    }
-                    // Fall back to redirect
-                    await signInWithRedirect(auth, provider);
-                    // Page will reload; result is handled in the useEffect above
-                } else {
-                    throw popupError;
-                }
+            // Popup on desktop, redirect on phones and tablets.
+            const user = await signInWithGoogle(from);
+            if (!user) {
+                // Leaving for Google; the effect above finishes on the way back.
+                setLoadingMessage("Redirecting to Google...");
+                return;
             }
+            await processUserPostLogin(user);
         } catch (e: any) {
             console.error("Google sign in error:", e);
-            toast.error(e.message || "Failed to sign in with Google.");
+            if (e.code !== "auth/popup-closed-by-user" && e.code !== "auth/cancelled-popup-request") {
+                toast.error(e.message || "Failed to sign in with Google.");
+            }
         } finally {
             setLoading(false);
             setLoadingMessage("");

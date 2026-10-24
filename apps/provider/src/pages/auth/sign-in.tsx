@@ -25,8 +25,6 @@ import { auth, db, functions } from "@/config/firebase";
 import {
     signInWithEmailAndPassword,
     signInWithPhoneNumber,
-    GoogleAuthProvider,
-    signInWithPopup,
     signOut,
     setPersistence,
     browserLocalPersistence,
@@ -37,6 +35,7 @@ import { doc, getDoc, updateDoc, setDoc, GeoPoint } from "firebase/firestore";
 import { httpsCallable } from "firebase/functions";
 import { getAccuratePosition } from "@/lib/geolocation";
 import { getVisitorId } from "@/lib/fingerprint";
+import { signInWithGoogle, takeGoogleRedirectResult } from "@/lib/google-auth";
 import { BrandLogo } from "@/components/auth/BrandLogo";
 import { BrandLoader } from "@/components/auth/BrandLoader";
 import { AuthVisualShowcase } from "@/components/auth/AuthVisualShowcase";
@@ -94,6 +93,30 @@ export function SignInPage() {
         const ios = /iPad|iPhone|iPod/.test(userAgent) && !(window as any).MSStream;
         setIsMobile(mobile);
         setIsIOS(ios);
+    }, []);
+
+    // Coming back from a Google redirect (phones and tablets, or a blocked
+    // popup). The ref stops StrictMode's second effect run doing it twice.
+    const handledRedirect = useRef(false);
+    useEffect(() => {
+        if (handledRedirect.current) return;
+        handledRedirect.current = true;
+        (async () => {
+            try {
+                const user = await takeGoogleRedirectResult();
+                if (!user) return;
+                setLoading(true);
+                setLoadingMessage("Finishing Google sign in...");
+                await processProviderPostLogin(user);
+            } catch (e) {
+                console.error("Google redirect sign in error:", e);
+                toast.error((e as { message?: string }).message || "Failed to sign in with Google.");
+            } finally {
+                setLoading(false);
+                setLoadingMessage("");
+            }
+        })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
 
     const setupRecaptcha = () => {
@@ -360,18 +383,18 @@ export function SignInPage() {
                 keepSignedIn ? browserLocalPersistence : browserSessionPersistence
             );
 
-            const provider = new GoogleAuthProvider();
-            const result = await signInWithPopup(auth, provider);
-
-            if (!result.user) {
-                toast.error("Google sign in was cancelled.");
+            // Popup on desktop, redirect on phones and tablets.
+            const user = await signInWithGoogle();
+            if (!user) {
+                // Leaving for Google; the effect above finishes on the way back.
+                setLoadingMessage("Redirecting to Google...");
                 return;
             }
 
-            await processProviderPostLogin(result.user);
+            await processProviderPostLogin(user);
         } catch (e: any) {
             console.error("Google sign in error:", e);
-            if (e.code === "auth/popup-closed-by-user") {
+            if (e.code === "auth/popup-closed-by-user" || e.code === "auth/cancelled-popup-request") {
                 toast.info("Sign-in popup closed.");
             } else {
                 toast.error(e.message || "Failed to sign in with Google.");

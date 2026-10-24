@@ -28,14 +28,14 @@ import {
     updateProfile,
     EmailAuthProvider,
     linkWithCredential,
-    GoogleAuthProvider,
-    signInWithPopup,
 } from "firebase/auth";
 import { httpsCallable } from "firebase/functions";
 import { doc, setDoc } from "firebase/firestore";
 import { ref, uploadBytes, getDownloadURL } from "firebase/storage";
 import { getAccuratePosition } from "@/lib/geolocation";
 import { getVisitorId } from "@/lib/fingerprint";
+import { signInWithGoogle, takeGoogleRedirectResult } from "@/lib/google-auth";
+import type { User } from "firebase/auth";
 import { BrandLogo } from "@/components/auth/BrandLogo";
 import { BrandLoader } from "@/components/auth/BrandLoader";
 import { AuthVisualShowcase } from "@/components/auth/AuthVisualShowcase";
@@ -159,44 +159,50 @@ export function SignUpPage() {
         return verifier;
     };
 
+    const applyGoogleProfile = async (user: User) => {
+        const nameParts = (user.displayName || "").split(" ");
+        const firstName = nameParts[0] || "";
+        const lastName = nameParts.slice(1).join(" ") || "";
+        const email = user.email || "";
+        const photoURL = user.photoURL || undefined;
+
+        // Store Google profile for the onboarding screen
+        setGoogleProfile({ firstName, lastName, email, photoURL });
+
+        // Pre-fill the main form with Google data
+        if (firstName) form.setValue("first_name", firstName);
+        if (lastName) form.setValue("last_name", lastName);
+        if (email) form.setValue("email", email);
+
+        // This sign-in only exists to extract profile info — the real
+        // account is created via phone OTP + password below. Delete
+        // it so it doesn't collide with checkContactAvailability's
+        // email lookup (which would otherwise report the email as
+        // already taken and block registration).
+        await user.delete();
+
+        // Transition to Google onboarding screen
+        setIsGoogleFlow(true);
+        setStep('google-onboard');
+        toast.success("Google account connected! Complete your profile below.");
+    };
+
     const handleGoogleSignUp = async () => {
         try {
             setLoading(true);
             setLoadingMessage("Connecting with Google...");
 
-            const provider = new GoogleAuthProvider();
-            const result = await signInWithPopup(auth, provider);
-
-            if (result.user) {
-                const nameParts = (result.user.displayName || "").split(" ");
-                const firstName = nameParts[0] || "";
-                const lastName = nameParts.slice(1).join(" ") || "";
-                const email = result.user.email || "";
-                const photoURL = result.user.photoURL || undefined;
-
-                // Store Google profile for the onboarding screen
-                setGoogleProfile({ firstName, lastName, email, photoURL });
-
-                // Pre-fill the main form with Google data
-                if (firstName) form.setValue("first_name", firstName);
-                if (lastName) form.setValue("last_name", lastName);
-                if (email) form.setValue("email", email);
-
-                // This sign-in only exists to extract profile info — the real
-                // account is created via phone OTP + password below. Delete
-                // it so it doesn't collide with checkContactAvailability's
-                // email lookup (which would otherwise report the email as
-                // already taken and block registration).
-                await result.user.delete();
-
-                // Transition to Google onboarding screen
-                setIsGoogleFlow(true);
-                setStep('google-onboard');
-                toast.success("Google account connected! Complete your profile below.");
+            // Popup on desktop, redirect on phones and tablets.
+            const user = await signInWithGoogle();
+            if (!user) {
+                // Leaving for Google; the effect below finishes on the way back.
+                setLoadingMessage("Redirecting to Google...");
+                return;
             }
+            await applyGoogleProfile(user);
         } catch (e: any) {
             console.error("Google sign up error:", e);
-            if (e.code !== "auth/popup-closed-by-user") {
+            if (e.code !== "auth/popup-closed-by-user" && e.code !== "auth/cancelled-popup-request") {
                 toast.error(e.message || "Could not connect Google account.");
             }
         } finally {
@@ -204,6 +210,30 @@ export function SignUpPage() {
             setLoadingMessage("");
         }
     };
+
+    // Coming back from a Google redirect (phones and tablets, or a blocked
+    // popup). The ref stops StrictMode's second effect run doing it twice.
+    const handledRedirect = useRef(false);
+    useEffect(() => {
+        if (handledRedirect.current) return;
+        handledRedirect.current = true;
+        (async () => {
+            try {
+                const user = await takeGoogleRedirectResult();
+                if (!user) return;
+                setLoading(true);
+                setLoadingMessage("Connecting with Google...");
+                await applyGoogleProfile(user);
+            } catch (e) {
+                console.error("Google sign up redirect error:", e);
+                toast.error((e as { message?: string }).message || "Could not connect Google account.");
+            } finally {
+                setLoading(false);
+                setLoadingMessage("");
+            }
+        })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, []);
 
     // Google Onboarding: Collect remaining info and proceed to phone OTP
     const handleGoogleOnboardSubmit = async (values: GoogleOnboardFormValues) => {
