@@ -764,6 +764,13 @@ service cloud.firestore {
       allow read: if isSignedIn() && resource.data.promoterId == request.auth.uid;
     }
 
+    // Promoter profiles (spec 0007): written only by registerPromoter /
+    // setPromoterStatus; the promoter reads their own. Handles
+    // (promoter_handles) are backend-only, through the admin catch-all.
+    match /promoters/{uid} {
+      allow read: if isSignedIn() && request.auth.uid == uid;
+    }
+
     // Shipping reference data (spec 0008): states/cities, zones and the
     // platform fee limits. Everyone reads them to fill in address and rate
     // forms; only admins write (through the catch-all at the top).

@@ -16,7 +16,7 @@ import { BrandLoader } from "@/components/auth/BrandLoader.tsx";
 import { SidebarProvider, useSidebar } from "@/components/ui/sidebar.tsx";
 import { AppSidebar } from "@/components/ui/app-sidebar.tsx";
 import { lazy, Suspense } from "react";
-import { FaUserCircle, FaWallet, FaUniversity, FaCog, FaGift, FaSignOutAlt } from "react-icons/fa";
+import { FaUserCircle, FaWallet, FaUniversity, FaCog, FaGift, FaBullhorn, FaSignOutAlt } from "react-icons/fa";
 import {
     RiMenuLine,
     RiCloseLine,
@@ -69,6 +69,7 @@ import PaymentCallback from "@/payment/payment.tsx";
 import ConsultationMatchResult from "@/page/field-expert/consultation-match-result.tsx";
 import WalletPage from "@/page/wallet/wallet.tsx";
 import SettingsPage from "@/page/settings/settings.tsx";
+import PromoteJoinPage from "@/page/promote/join.tsx";
 import { CartProvider, useCart } from "@/context/cart-context.tsx";
 import { WishlistProvider, useWishlist } from "@/context/wishlist-context.tsx";
 import { CartDrawer } from "@/components/cart/CartDrawer.tsx";
@@ -393,6 +394,14 @@ function DashboardHeader() {
                                 <span>Refer and Earn</span>
                             </DropdownMenuItem>
 
+                            <DropdownMenuItem
+                                onClick={() => navigate("/promote/join")}
+                                className="cursor-pointer rounded-xl hover:bg-amber-50/80 py-2.5 text-xs font-medium"
+                            >
+                                <FaBullhorn className="mr-2.5 h-4 w-4 text-amber-600" />
+                                <span>Become a Promoter</span>
+                            </DropdownMenuItem>
+
                             <DropdownMenuSeparator className="my-1.5" />
 
                             <DropdownMenuItem
@@ -580,6 +589,11 @@ function App() {
                                             <Route path={'store/:providerId'} element={<ProviderStorefrontPage />} />
                                             <Route path={'wishlist'} element={<WishlistPage />} />
                                         </Route>
+
+                                    {/* Promoters (spec 0007); the rest of /promote comes in build step 6. */}
+                                    <Route path={'/promote'} element={<DashboardLayout />}>
+                                        <Route path={'join'} element={<PromoteJoinPage />} />
+                                    </Route>
 
                                     <Route path={'/order'} element={<DashboardLayout />}>
                                         <Route index element={<OrderPage/>} />

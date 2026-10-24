@@ -43,6 +43,7 @@ export {initializeCoursePayment, verifyCoursePayment} from "./payments/course-pa
 export {initializeTicketPayment, verifyTicketPayment, claimFreeTicket, validateAndCheckInTicket} from "./payments/tickets.js";
 // Marketplace checkout, card payment, delivery PIN, receipt and admin settlement.
 export {placeProductOrder, quoteShipping, validatePromoCode, confirmProductOrderReceived, verifyProductDeliveryPin, adminSettleProductOrder, verifyMarketplacePayment} from "./payments/marketplace.js";
+export {registerPromoter, setPromoterStatus} from "./promoters/profiles.js";
 // Wallet top-up (card) and paying from the wallet.
 export {initializeWalletTopUp, verifyWalletTopUp, payWithWallet} from "./payments/wallet-callables.js";
 // Provider bank list, account check and withdrawals; admin approve/reject.

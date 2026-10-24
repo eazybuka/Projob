@@ -1,6 +1,6 @@
 // End-to-end money flows through the real callables in src/index.ts, on the
 // Firestore emulator. Run with `npm run test:ledger`.
-import {after, before, describe, it} from "node:test";
+import {after, before, beforeEach, describe, it} from "node:test";
 import assert from "node:assert/strict";
 import {getFirestore, Firestore, Timestamp} from "firebase-admin/firestore";
 import functionsTest from "firebase-functions-test";
@@ -203,6 +203,12 @@ describe("marketplace coupons", () => {
   const platformCode = (code: string, terms: object) =>
     db.collection("promo_codes").doc(code).set({code, kind: "platform", isActive: true, ...terms});
 
+  // These tests place more orders a minute than one buyer is allowed.
+  beforeEach(async () => {
+    const counters = await db.collection("rate_limits").get();
+    await Promise.all(counters.docs.map((d) => d.ref.delete()));
+  });
+
   it("applies an admin-managed promo code", async () => {
     await platformCode("WELCOME10", {discountType: "percentage", discountValue: 10});
     const res = await order("welcome10");
@@ -283,3 +289,47 @@ describe("holds and the books", () => {
     assert.ok(tb.balanced, `trial balance off: debit ${tb.debitNormalKobo} vs credit ${tb.creditNormalKobo}`);
   });
 });
+
+describe("promoter profiles", () => {
+  const promoter = async (uid: string) => (await db.collection("promoters").doc(uid).get()).data();
+
+  before(async () => {
+    await db.collection("users").doc("tolu").set({firstName: "Tolu", lastName: "Ade", email: "tolu@example.com", role: "client"});
+    await db.collection("users").doc("kemi").set({firstName: "Kemi", email: "kemi@example.com", role: "client"});
+  });
+
+  it("a signed-in user applies and waits for approval", async () => {
+    const res = await call(fns.registerPromoter, "tolu", {handle: "tolu", socials: [{platform: "Instagram", url: "https://instagram.com/tolu"}]});
+    assert.deepEqual([res.status, res.handle], ["pending", "TOLU"]);
+    const p = await promoter("tolu");
+    assert.deepEqual([p?.status, p?.displayName, p?.email, p?.payout], ["pending", "Tolu Ade", "tolu@example.com", null]);
+    assert.equal((await db.collection("promoter_handles").doc("TOLU").get()).data()?.uid, "tolu");
+  });
+
+  it("refuses a second application, a taken handle and bad input", async () => {
+    await assert.rejects(call(fns.registerPromoter, "tolu", {handle: "TOLU2"}), /already applied/);
+    await assert.rejects(call(fns.registerPromoter, "kemi", {handle: "Tolu"}), /TOLU is taken/);
+    await assert.rejects(call(fns.registerPromoter, "kemi", {handle: "K"}), /3–15 letters/);
+    await assert.rejects(call(fns.registerPromoter, "kemi", {handle: "KEMI", socials: [{platform: "X", url: "javascript:alert(1)"}]}), /https:\/\//);
+    assert.equal(await promoter("kemi"), undefined);
+  });
+
+  it("only an admin approves, and suspending needs a reason", async () => {
+    await assert.rejects(call(fns.setPromoterStatus, "tolu", {promoterId: "tolu", status: "active"}), /Admin privileges/);
+    await call(fns.setPromoterStatus, ADMIN_UID, {promoterId: "tolu", status: "active"});
+    assert.deepEqual([(await promoter("tolu"))?.status, (await promoter("tolu"))?.approvedBy], ["active", ADMIN_UID]);
+    await assert.rejects(call(fns.setPromoterStatus, ADMIN_UID, {promoterId: "tolu", status: "active"}), /already active/);
+    await assert.rejects(call(fns.setPromoterStatus, ADMIN_UID, {promoterId: "tolu", status: "suspended"}), /Give a reason/);
+    await call(fns.setPromoterStatus, ADMIN_UID, {promoterId: "tolu", status: "suspended", reason: "Spam links"});
+    assert.deepEqual([(await promoter("tolu"))?.status, (await promoter("tolu"))?.suspendedReason], ["suspended", "Spam links"]);
+  });
+
+  it("approves on sign-up when the admin turns on auto-approval", async () => {
+    await db.collection("platform_settings").doc("promoters").set({autoApprovePromoters: true});
+    const res = await call(fns.registerPromoter, "kemi", {handle: "KEMI"});
+    assert.equal(res.status, "active");
+    assert.equal((await promoter("kemi"))?.approvedBy, "auto");
+    await db.collection("platform_settings").doc("promoters").delete();
+  });
+});
+

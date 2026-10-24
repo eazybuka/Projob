@@ -1,7 +1,7 @@
 # Marketplace Promoters (Affiliate Codes)
 
 **Date:** 2026-10-23
-**Status:** In progress (build steps 1–2 done, see §6)
+**Status:** In progress (build steps 1–3 done, see §6)
 **Goal:** Providers can hire outside people ("promoters") to sell their products. Each promoter gets a promo code and a share link, and earns a commission on every delivered order that uses them. A promoter doesn't have to be a customer or a provider.
 
 ---
@@ -158,7 +158,7 @@ The order invariant is unchanged: payout to the provider = what the buyer paid �
 
 1. ~~**Security fix (ship now):** lock `marketplace_coupons` writes to admins, plus a rules test.~~ Done on 2026-10-23.
 2. ~~`promo_codes` collection and migration script for the platform coupons; remove `FALLBACK_MARKETPLACE_COUPONS`; per-seller discount scoping in `placeProductOrder`.~~ Done on 2026-10-24. Not in this step: platform-funded discounts (`marketingExpense`) and `usageLimit`/`perBuyerLimit`, which come with the ledger work in step 5.
-3. Promoter profile, `registerPromoter`, admin approval.
+3. ~~Promoter profile, `registerPromoter`, admin approval.~~ Done on 2026-10-24 (`functions/src/promoters/profiles.ts`; handles reserved in `promoter_handles/{HANDLE}`; `setPromoterStatus` approves, turns down, suspends or reinstates with a reason; admin Marketplace > Promoters; user app `/promote/join`). Bank details come with withdrawals in step 6.
 4. Campaigns and codes in the provider app; `joinPromoCampaign`.
 5. Attribution at checkout, then the ledger split on release, the hold, and reversals (with `test:ledger` coverage).
 6. The user app's `/promote` section and the withdrawal change.
