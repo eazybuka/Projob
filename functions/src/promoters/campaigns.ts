@@ -3,6 +3,7 @@ import * as logger from "firebase-functions/logger";
 import {onCall} from "firebase-functions/https";
 import {HttpsError} from "firebase-functions/v2/https";
 import {PROMO_CODES} from "../payments/promo-codes.js";
+import {guardMoneyCall} from "../payments/guards.js";
 import {sendInAppNotificationAndPush} from "../shared/notifications.js";
 import {PROMOTERS, PromoterSettings, loadPromoterSettings} from "./profiles.js";
 
@@ -416,6 +417,32 @@ export const removePromoterFromCampaign = onCall(
       t.update(db().collection(PROMO_CODES).doc(m.code), {isActive: false, updatedAt: admin.firestore.FieldValue.serverTimestamp()});
       t.update(campaignRef, {"stats.promoters": admin.firestore.FieldValue.increment(-1)});
     });
+    return {success: true};
+  }
+);
+
+/**
+ * Count a visit through a promoter's share link (spec 0007 §4.3). Anyone may
+ * call it, signed in or not; it stores no buyer data, only adds one to the
+ * code's campaign, membership and promoter. Rate-limited per account or IP,
+ * and the app sends each code at most once per browser. Unknown or inactive
+ * codes are ignored without saying so.
+ */
+export const trackPromoClick = onCall(
+  {region: "us-central1", cors: true},
+  async (request) => {
+    await guardMoneyCall(request, "promo_click");
+    const code = String(request.data?.code || "").trim().toUpperCase();
+    if (!/^[A-Z0-9_-]{3,30}$/.test(code)) return {success: true};
+    const c = (await db().collection(PROMO_CODES).doc(code).get()).data();
+    if (c?.kind !== "promoter" || c.isActive !== true || !c.campaignId || !c.promoterId) return {success: true};
+    const one = {stats: {clicks: admin.firestore.FieldValue.increment(1)}};
+    const campaignRef = db().collection(PROMO_CAMPAIGNS).doc(String(c.campaignId));
+    const batch = db().batch();
+    batch.set(campaignRef, one, {merge: true});
+    batch.set(campaignRef.collection("members").doc(String(c.promoterId)), one, {merge: true});
+    batch.set(db().collection(PROMOTERS).doc(String(c.promoterId)), one, {merge: true});
+    await batch.commit();
     return {success: true};
   }
 );

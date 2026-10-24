@@ -1,7 +1,7 @@
 # Marketplace Promoters (Affiliate Codes)
 
 **Date:** 2026-10-23
-**Status:** In progress (build steps 1–6 done, see §6)
+**Status:** Built (all build steps done on 2026-10-24, see §6 for what's left out)
 **Goal:** Providers can hire outside people ("promoters") to sell their products. Each promoter gets a promo code and a share link, and earns a commission on every delivered order that uses them. A promoter doesn't have to be a customer or a provider.
 
 ---
@@ -166,7 +166,13 @@ The order invariant is unchanged: payout to the provider = what the buyer paid �
 4. ~~Campaigns and codes in the provider app; `joinPromoCampaign`.~~ Done on 2026-10-24 (`functions/src/promoters/campaigns.ts`: `upsertPromoCampaign`, `invitePromoter`, `respondPromoInvite`, `joinPromoCampaign`, `removePromoterFromCampaign`; provider app Marketplace > Promoters). The promoter side of invites and joining is in the user app in step 6.
 5. ~~Attribution at checkout, then the ledger split on release, the hold, and reversals (with `test:ledger` coverage).~~ Done on 2026-10-24 (`functions/src/promoters/attribution.ts`; `promoter:{uid}:pending` and `platform:marketing_expense` ledger accounts; promoter holds in `earning_holds` with `holderType: "promoter"`; platform codes now funded by EazyBuka). Not done: clawing back commission after release (there is no refund flow for delivered product orders yet; admins use ledger adjustments), and `usageLimit` / `perBuyerLimit`.
 6. ~~The user app's `/promote` section and the withdrawal change.~~ Done on 2026-10-24 (`apps/user/src/page/promote/`: apply/status, then a dashboard with overview, codes and share links, invites, open campaigns, earnings and withdraw; `?ref=` links remembered 7 days in `src/lib/promo-ref.ts` and applied at checkout; a member can read the campaigns they're in). The open campaign board from step 7 is included, as "Find campaigns".
-7. Click tracking, the open campaign board, and reports.
+7. ~~Click tracking, the open campaign board, and reports.~~ Done on 2026-10-24: `trackPromoClick` (anyone, rate-limited per account or IP, no buyer data, once per browser from the app), clicks/orders/sales/commission per campaign and per promoter in the provider app, and the admin Marketplace > Commission report (owed/held/paid/reversed overall, by provider and by promoter; end any campaign; switch off any code; edit `maxCommissionPercent` and `autoApprovePromoters`). The board was built in step 6.
+
+**Left out, on purpose or for later:**
+- `holdHours`, `minWithdrawal` and `attributionWindowDays` are still fixed in code (48h, ₦1,000, 7 days); the admin settings screen only shows settings the backend reads.
+- Clawing back commission after delivery (no refund flow for delivered product orders yet).
+- `usageLimit` / `perBuyerLimit` on codes.
+- Two simultaneous promoter withdrawals can both pass the earned-commission check (rate limits make this unlikely).
 
 ## 7. Tests
 

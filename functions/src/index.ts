@@ -44,7 +44,7 @@ export {initializeTicketPayment, verifyTicketPayment, claimFreeTicket, validateA
 // Marketplace checkout, card payment, delivery PIN, receipt and admin settlement.
 export {placeProductOrder, quoteShipping, validatePromoCode, confirmProductOrderReceived, verifyProductDeliveryPin, adminSettleProductOrder, verifyMarketplacePayment} from "./payments/marketplace.js";
 export {registerPromoter, setPromoterStatus} from "./promoters/profiles.js";
-export {upsertPromoCampaign, joinPromoCampaign, invitePromoter, respondPromoInvite, removePromoterFromCampaign} from "./promoters/campaigns.js";
+export {upsertPromoCampaign, joinPromoCampaign, invitePromoter, respondPromoInvite, removePromoterFromCampaign, trackPromoClick} from "./promoters/campaigns.js";
 // Wallet top-up (card) and paying from the wallet.
 export {initializeWalletTopUp, verifyWalletTopUp, payWithWallet} from "./payments/wallet-callables.js";
 // Provider bank list, account check and withdrawals; admin approve/reject.
