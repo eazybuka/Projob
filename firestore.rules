@@ -779,7 +779,9 @@ service cloud.firestore {
       allow read: if isSignedIn() && (
         resource.data.providerId == request.auth.uid ||
         (resource.data.status == "active" && resource.data.joinMode == "open" &&
-          get(/databases/$(database)/documents/promoters/$(request.auth.uid)).data.status == "active")
+          get(/databases/$(database)/documents/promoters/$(request.auth.uid)).data.status == "active") ||
+        // A member reads the campaigns they promote, invite-only ones included.
+        exists(/databases/$(database)/documents/promo_campaigns/$(campaignId)/members/$(request.auth.uid))
       );
 
       match /members/{promoterId} {

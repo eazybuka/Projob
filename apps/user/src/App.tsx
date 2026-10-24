@@ -2,7 +2,7 @@ import './App.css'
 import { useEffect, useState } from "react";
 import { doc, onSnapshot } from "firebase/firestore";
 import { db } from "@/config/firebase";
-import { BrowserRouter as Router, Outlet, Route, Routes, useNavigate } from "react-router-dom";
+import { BrowserRouter as Router, Navigate, Outlet, Route, Routes, useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 import ProtectedRoute from "@/components/protected-route.tsx";
 import PublicRoute from "@/components/public-route.tsx";
@@ -69,7 +69,8 @@ import PaymentCallback from "@/payment/payment.tsx";
 import ConsultationMatchResult from "@/page/field-expert/consultation-match-result.tsx";
 import WalletPage from "@/page/wallet/wallet.tsx";
 import SettingsPage from "@/page/settings/settings.tsx";
-import PromoteJoinPage from "@/page/promote/join.tsx";
+import PromotePage from "@/page/promote/promote.tsx";
+import { captureRefFromUrl } from "@/lib/promo-ref";
 import { CartProvider, useCart } from "@/context/cart-context.tsx";
 import { WishlistProvider, useWishlist } from "@/context/wishlist-context.tsx";
 import { CartDrawer } from "@/components/cart/CartDrawer.tsx";
@@ -395,11 +396,11 @@ function DashboardHeader() {
                             </DropdownMenuItem>
 
                             <DropdownMenuItem
-                                onClick={() => navigate("/promote/join")}
+                                onClick={() => navigate("/promote")}
                                 className="cursor-pointer rounded-xl hover:bg-amber-50/80 py-2.5 text-xs font-medium"
                             >
                                 <FaBullhorn className="mr-2.5 h-4 w-4 text-amber-600" />
-                                <span>Become a Promoter</span>
+                                <span>Promoter Dashboard</span>
                             </DropdownMenuItem>
 
                             <DropdownMenuSeparator className="my-1.5" />
@@ -511,6 +512,10 @@ function PwaOverlayManager() {
     );
 }
 
+// A promoter's share link (?ref=CODE) is remembered before any redirect, such
+// as to sign-in, drops the query string.
+captureRefFromUrl();
+
 function App() {
     return (
         <>
@@ -590,9 +595,10 @@ function App() {
                                             <Route path={'wishlist'} element={<WishlistPage />} />
                                         </Route>
 
-                                    {/* Promoters (spec 0007); the rest of /promote comes in build step 6. */}
+                                    {/* Promoters (spec 0007): apply, or the dashboard once approved. */}
                                     <Route path={'/promote'} element={<DashboardLayout />}>
-                                        <Route path={'join'} element={<PromoteJoinPage />} />
+                                        <Route index element={<PromotePage />} />
+                                        <Route path={'join'} element={<Navigate to="/promote" replace />} />
                                     </Route>
 
                                     <Route path={'/order'} element={<DashboardLayout />}>

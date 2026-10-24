@@ -534,3 +534,33 @@ describe("promoter commission at checkout and delivery", () => {
     assert.ok(tb.balanced, `trial balance off: debit ${tb.debitNormalKobo} vs credit ${tb.creditNormalKobo}`);
   });
 });
+
+describe("promoter withdrawals", () => {
+  const bankDetails = {bankName: "Test Bank", bankCode: "999", accountNumber: "0123456789", accountName: "Ola Promo"};
+  const withdraw = (uid: string, amount: number) => call(fns.requestWithdrawal, uid, {amount, bankDetails});
+
+  before(async () => {
+    await db.collection("users").doc("ola").set({firstName: "Ola", lastName: "Promo", email: "ola@example.com", role: "client"});
+    await db.collection("promoters").doc("ola").set({uid: "ola", handle: "OLA", status: "active", stats: {earned: 5000}});
+    await db.collection("withdrawals").doc("wth_ola_1").set({userId: "ola", amount: 3000, status: "pending"});
+    await db.collection("withdrawals").doc("wth_ola_2").set({userId: "ola", amount: 4000, status: "rejected"});
+  });
+  beforeEach(async () => {
+    const counters = await db.collection("rate_limits").get();
+    await Promise.all(counters.docs.map((d) => d.ref.delete()));
+  });
+
+  it("a customer who isn't a promoter still can't withdraw", async () => {
+    await assert.rejects(withdraw("pbuyer", 1000), /providers and approved promoters/);
+  });
+
+  it("a promoter can't withdraw more than the commission they've earned", async () => {
+    // Earned 5,000; 3,000 is already on its way and the rejected 4,000 doesn't count.
+    await assert.rejects(withdraw("ola", 2500), /up to ₦2,000/);
+  });
+
+  it("a promoter's withdrawal within their earnings goes on to the bank checks", async () => {
+    // Past the promoter limit; the test bank account then can't be verified with Paystack.
+    await assert.rejects(withdraw("ola", 2000), /Could not verify this bank account/);
+  });
+});

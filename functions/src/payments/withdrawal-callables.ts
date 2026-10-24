@@ -198,9 +198,23 @@ export const requestWithdrawal = onCall(
     const userRole = userData.role;
 
     // Customer wallets are closed-loop: customers can top up, pay and receive
-    // refunds, but only providers can withdraw to a bank.
+    // refunds, but only providers can withdraw to a bank. Approved promoters
+    // (spec 0007) can too, but only the commission they've earned, so a card
+    // top-up can never be cashed out through the wallet.
     if (userRole !== "provider") {
-      throw new HttpsError("permission-denied", "Only providers can withdraw wallet funds to a bank account");
+      const promoter = (await db().collection("promoters").doc(userId).get()).data();
+      if (promoter?.status !== "active") {
+        throw new HttpsError("permission-denied", "Only providers and approved promoters can withdraw wallet funds to a bank account");
+      }
+      const past = await db().collection("withdrawals").where("userId", "==", userId).get();
+      const withdrawn = past.docs
+        .filter((d) => !["rejected", "failed", "reversed"].includes(d.data().status))
+        .reduce((sum, d) => sum + (Number(d.data().amount) || 0), 0);
+      const withdrawable = Math.max(0, (Number(promoter.stats?.earned) || 0) - withdrawn);
+      if (parsedAmount > withdrawable) {
+        throw new HttpsError("failed-precondition",
+          `You can withdraw up to ₦${withdrawable.toLocaleString("en-NG")}, the promoter commission you've earned and not yet withdrawn`);
+      }
     }
 
     // Never trust the client's account name: resolve the account with

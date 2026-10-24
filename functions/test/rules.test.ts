@@ -137,6 +137,8 @@ before(async () => {
   await seed("promo_campaigns/vip", {providerId: "S", status: "active", joinMode: "invite_only", title: "VIP"});
   await seed("promo_campaigns/open/members/P", {promoterId: "P", code: "PAT-SEYI", status: "active"});
   await seed("promo_invites/vip_P", {campaignId: "vip", providerId: "S", promoterId: "P", status: "pending"});
+  await seed("promo_campaigns/vip2", {providerId: "S", status: "active", joinMode: "invite_only", title: "VIP 2"});
+  await seed("promo_campaigns/vip2/members/P", {promoterId: "P", code: "PAT-SEYI2", status: "active"});
   await seed("promo_attributions/po1", {orderId: "po1", providerId: "S", promoterId: "P", buyerId: "B", commissionAmount: 500, status: "pending"});
   await seed("promo_codes/WELCOME10", {code: "WELCOME10", kind: "platform", discountType: "percentage", discountValue: 10, isActive: true});
   await seed("promo_codes/TOLU-AMAKA", {code: "TOLU-AMAKA", kind: "promoter", promoterId: "B", providerId: "S", isActive: true});
@@ -342,6 +344,7 @@ describe("money", () => {
     assert.equal(await get("S", "promo_campaigns/vip"), ALLOW);
     assert.equal(await get("P", "promo_campaigns/open"), ALLOW);
     assert.equal(await get("P", "promo_campaigns/vip"), DENY);
+    assert.equal(await get("P", "promo_campaigns/vip2"), ALLOW); // a member
     assert.equal(await get("B", "promo_campaigns/open"), DENY); // pending promoter
     assert.equal(await get("O", "promo_campaigns/open"), DENY); // not a promoter
     assert.equal(await create("S", "promo_campaigns/forged", {providerId: "S", status: "active"}), DENY);
