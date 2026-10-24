@@ -36,6 +36,7 @@ import {
     AlertTriangle,
     CheckCircle2,
     Truck,
+    MapPin,
     Flame,
     Filter,
     SlidersHorizontal,
@@ -211,6 +212,15 @@ export default function ProviderProductsPage() {
                     >
                         <Truck className="w-4 h-4 mr-1.5 text-amber-600" />
                         Customer Orders
+                    </Button>
+
+                    <Button
+                        onClick={() => navigate("/marketplace/shipping")}
+                        variant="outline"
+                        className="font-bold text-xs h-10 rounded-xl border-slate-200"
+                    >
+                        <MapPin className="w-4 h-4 mr-1.5 text-amber-600" />
+                        Delivery Prices
                     </Button>
 
                     <Button
