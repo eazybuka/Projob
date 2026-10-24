@@ -751,8 +751,17 @@ service cloud.firestore {
     // Coupons cut what buyers pay, so only admins create or edit them
     // (through the catch-all at the top). Checkout reads them to preview a
     // discount; placeProductOrder re-reads them server-side.
+    // Old collection, still read by placeProductOrder for codes that have no
+    // promo_codes document yet (spec 0007). Retire it once migrated.
     match /marketplace_coupons/{couponId} {
       allow read: if true;
+    }
+
+    // Promo codes (spec 0007), keyed by the upper-case code. Only admins (the
+    // catch-all) and the backend write them. Buyers never read them: checkout
+    // asks validatePromoCode. A promoter can read their own codes.
+    match /promo_codes/{code} {
+      allow read: if isSignedIn() && resource.data.promoterId == request.auth.uid;
     }
 
     // Shipping reference data (spec 0008): states/cities, zones and the

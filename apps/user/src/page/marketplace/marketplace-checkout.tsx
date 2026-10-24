@@ -1,13 +1,6 @@
 import React, { useState, useEffect, useMemo } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
-import {
-    collection,
-    doc,
-    getDoc,
-    query,
-    where,
-    getDocs,
-} from "firebase/firestore";
+import { doc, getDoc } from "firebase/firestore";
 import { httpsCallable } from "firebase/functions";
 import { db, functions } from "@/config/firebase";
 import { useAuth } from "@/context/auth-context";
@@ -62,6 +55,16 @@ const checkoutSchema = z
 
 const OTHER_CITY = "__other";
 
+/** What validatePromoCode says a code gives on this cart. */
+type AppliedCoupon = {
+    code: string;
+    title: string;
+    discountType: "percentage" | "fixed";
+    discountValue: number;
+    discountAmount: number;
+    eligibleSubtotal: number;
+};
+
 const couponSchema = z
     .string()
     .trim()
@@ -111,7 +114,7 @@ export default function MarketplaceCheckoutPage() {
 
     // Coupon & Promotion State
     const [couponCode, setCouponCode] = useState<string>("");
-    const [appliedCoupon, setAppliedCoupon] = useState<any | null>(null);
+    const [appliedCoupon, setAppliedCoupon] = useState<AppliedCoupon | null>(null);
     const [validatingCoupon, setValidatingCoupon] = useState<boolean>(false);
 
     // Fetch user wallet balance and profile details
@@ -172,46 +175,25 @@ export default function MarketplaceCheckoutPage() {
 
         setValidatingCoupon(true);
         try {
-            const couponQuery = query(
-                collection(db, "marketplace_coupons"),
-                where("code", "==", code),
-                where("isActive", "==", true)
-            );
-            const snap = await getDocs(couponQuery);
-
-            // Only admin-managed coupons exist (Marketplace > Coupons in admin).
-            // Same checks as placeProductOrder, so the preview never shows a
-            // discount the order would refuse.
-            if (snap.empty) {
-                toast.error(`Invalid promo code: "${code}"`);
-                return;
-            }
-            const coupon = { id: snap.docs[0].id, ...snap.docs[0].data() } as {
-                id: string; code: string; title?: string; discountType: string; discountValue: number;
-                minOrderAmount?: number; maxDiscountAmount?: number; validUntil?: { toMillis: () => number } | null;
-            };
-            if (coupon.validUntil?.toMillis && coupon.validUntil.toMillis() < Date.now()) {
-                toast.error(`Coupon "${code}" has expired`);
-                return;
-            }
-            const value = Number(coupon.discountValue) || 0;
-            const usable = (coupon.discountType === "percentage" && value > 0 && value <= 100) ||
-                (coupon.discountType === "fixed" && value > 0);
-            if (!usable) {
-                toast.error(`Coupon "${code}" can't be used right now`);
-                return;
-            }
-
-            if (coupon.minOrderAmount && itemsSubtotal < coupon.minOrderAmount) {
-                toast.error(`Minimum order of ₦${coupon.minOrderAmount.toLocaleString("en-NG")} required for this coupon`);
-                return;
-            }
-
+            // The server works out the discount on this cart, the same way
+            // placeProductOrder will, including which sellers' items it covers.
+            const validateFn = httpsCallable<
+                { code: string; items: { productId: string; variantId: string | null; quantity: number }[] },
+                AppliedCoupon
+            >(functions, "validatePromoCode");
+            const { data: coupon } = await validateFn({
+                code,
+                items: productItems.map((item) => ({
+                    productId: item.productId as string,
+                    variantId: item.variantId || null,
+                    quantity: item.quantity || 1,
+                })),
+            });
             setAppliedCoupon(coupon);
             toast.success(`Coupon "${coupon.code}" applied!`);
         } catch (err) {
             console.error("Error applying coupon:", err);
-            toast.error("Failed to validate coupon");
+            toast.error((err as { message?: string })?.message || "Failed to validate coupon");
         } finally {
             setValidatingCoupon(false);
         }
@@ -229,16 +211,7 @@ export default function MarketplaceCheckoutPage() {
         0
     );
 
-    // Same maths as placeProductOrder: percentage or fixed, capped by the
-    // coupon's maximum discount and by the items subtotal.
-    const couponDiscountAmount = (() => {
-        if (!appliedCoupon) return 0;
-        let discount = appliedCoupon.discountType === "percentage"
-            ? Math.round((itemsSubtotal * appliedCoupon.discountValue) / 100)
-            : Math.round(Number(appliedCoupon.discountValue));
-        if (appliedCoupon.maxDiscountAmount) discount = Math.min(discount, Number(appliedCoupon.maxDiscountAmount));
-        return Math.min(Math.max(0, discount), itemsSubtotal);
-    })();
+    const couponDiscountAmount = appliedCoupon ? Math.min(appliedCoupon.discountAmount, itemsSubtotal) : 0;
 
     // Delivery fees come from the server (quoteShipping), priced the same way
     // placeProductOrder will charge them: one fee per seller, by destination.
@@ -248,6 +221,11 @@ export default function MarketplaceCheckoutPage() {
         variantId: item.variantId || null,
         quantity: item.quantity || 1,
     })), [productItems]);
+    // A discount was worked out for the cart as it was; drop it if that changes.
+    const cartSignature = JSON.stringify(quoteItems);
+    useEffect(() => {
+        setAppliedCoupon(null);
+    }, [cartSignature]);
     const { quote, loading: quoteLoading, error: quoteError, retry: retryQuote } = useShippingQuote({
         items: quoteItems,
         stateCode,
@@ -708,6 +686,7 @@ export default function MarketplaceCheckoutPage() {
                                                 {appliedCoupon.discountType === "percentage"
                                                     ? `${appliedCoupon.discountValue}% off`
                                                     : `₦${Number(appliedCoupon.discountValue).toLocaleString("en-NG")} off`}
+                                                {appliedCoupon.eligibleSubtotal < itemsSubtotal && " selected items"}
                                             </p>
                                         </div>
                                     </div>

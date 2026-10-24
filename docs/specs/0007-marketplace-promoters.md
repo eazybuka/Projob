@@ -1,7 +1,7 @@
 # Marketplace Promoters (Affiliate Codes)
 
 **Date:** 2026-10-23
-**Status:** Plan, not built yet
+**Status:** In progress (build steps 1–2 done, see §6)
 **Goal:** Providers can hire outside people ("promoters") to sell their products. Each promoter gets a promo code and a share link, and earns a commission on every delivered order that uses them. A promoter doesn't have to be a customer or a provider.
 
 ---
@@ -10,9 +10,9 @@
 
 | Area | Today | Gap |
 |---|---|---|
-| Coupons | `marketplace_coupons` (code, discountType, discountValue, minOrderAmount, maxDiscountAmount, validUntil) is read in `placeProductOrder` (`functions/src/payments/marketplace.ts`) | No owner and no commission. The discount is split across every seller in the cart, so seller A's code also discounts seller B. |
-| Hardcoded coupons | `FALLBACK_MARKETPLACE_COUPONS` (WELCOME10, SAVE1000, EAZYBUKA5) in `marketplace.ts` | They live in code. Move them to Firestore as platform-funded coupons. |
-| **Coupon security** | `firestore.rules`: `match /marketplace_coupons` has `allow write: if isSignedIn()` | **Any signed-in user can create a 100% coupon right now.** Fix this first, separately from the feature. |
+| Codes | `promo_codes/{CODE}` (kind `platform`), read by `loadPromoCode` in `functions/src/payments/promo-codes.ts`. Admins manage them in Marketplace > Coupons; checkout previews a code with `validatePromoCode`. A code can be limited to one seller (`providerId`) and some products (`productIds`), and then only discounts those items. | No promoter codes, owner or commission yet. Platform codes still come out of the seller's payout, not EazyBuka's (see "Who pays"). |
+| Old coupons | `marketplace_coupons` is still read when a code has no `promo_codes` document. The built-in WELCOME10 / SAVE1000 / EAZYBUKA5 are gone from code; `functions/scripts/migrate-legacy-coupons.cjs` copies everything into `promo_codes`. | Retire the old collection (and its public read rule) once migrated. |
+| Coupon security | Only admins write `promo_codes` and `marketplace_coupons` (rules tests cover it). Buyers can't read `promo_codes`. | Done. |
 | Referrals | `referralCode` is stored at signup (`createUserCollections` in `index.ts`) | Nothing reads it and nothing pays out. |
 | Roles | `users.role` is locked to `'client'` on create; providers have their own app | No role for someone who is neither. |
 | Payouts | Escrow is released to the seller in `stageProductEscrowRelease`, then held for 48h (`recordEarningsHold`) | No third party gets a share. Withdrawing to a bank is provider-only (`withdrawal-callables.ts`). |
@@ -157,7 +157,7 @@ The order invariant is unchanged: payout to the provider = what the buyer paid �
 ## 6. Build order
 
 1. ~~**Security fix (ship now):** lock `marketplace_coupons` writes to admins, plus a rules test.~~ Done on 2026-10-23.
-2. `promo_codes` collection and migration script for the platform coupons; remove `FALLBACK_MARKETPLACE_COUPONS`; per-seller discount scoping in `placeProductOrder`.
+2. ~~`promo_codes` collection and migration script for the platform coupons; remove `FALLBACK_MARKETPLACE_COUPONS`; per-seller discount scoping in `placeProductOrder`.~~ Done on 2026-10-24. Not in this step: platform-funded discounts (`marketingExpense`) and `usageLimit`/`perBuyerLimit`, which come with the ledger work in step 5.
 3. Promoter profile, `registerPromoter`, admin approval.
 4. Campaigns and codes in the provider app; `joinPromoCampaign`.
 5. Attribution at checkout, then the ledger split on release, the hold, and reversals (with `test:ledger` coverage).
@@ -178,6 +178,6 @@ Decided on 2026-10-23:
 2. **Commission:** paid entirely by the provider, out of their payout. EazyBuka doesn't add any.
 3. **Promoter approval:** an admin approves each one by hand at launch.
 
-Still open:
+Decided on 2026-10-24:
 
-4. Can a provider promote another provider's products (as a promoter)? Recommended yes, but not their own.
+4. **Providers as promoters:** yes. A provider can become a promoter and earn commission on other providers' products, but never on their own (promoter ≠ provider, §5).

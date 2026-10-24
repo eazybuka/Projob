@@ -1,8 +1,11 @@
-// Checkout used to honour three built-in promo codes when no coupon document
-// existed. placeProductOrder now only accepts admin-managed coupons
-// (marketplace_coupons), so this creates documents for those codes, with the
-// same terms, wherever none exist yet. Admins can then edit or switch them off
-// in Marketplace > Coupons. Codes that already have a document are left alone.
+// Moves marketplace promo codes into promo_codes/{CODE} (spec 0007), as
+// platform codes with the same terms:
+//   1. every marketplace_coupons document, and
+//   2. the three codes checkout used to honour with no document at all
+//      (WELCOME10, SAVE1000, EAZYBUKA5), unless either collection has them.
+// Codes that already have a promo_codes document are left alone, and the old
+// documents are not deleted: placeProductOrder still falls back to them.
+// Admins then edit or switch codes off in Marketplace > Coupons.
 //
 // Dry run by default; nothing is written until you pass --apply.
 //
@@ -20,28 +23,49 @@ if (process.env.FIRESTORE_EMULATOR_HOST) {
 }
 const db = admin.firestore();
 
-const LEGACY = [
+const BUILT_IN = [
   {code: "WELCOME10", title: "10% Welcome Promo", discountType: "percentage", discountValue: 10, minOrderAmount: 3000},
   {code: "SAVE1000", title: "₦1,000 Special Deal", discountType: "fixed", discountValue: 1000, minOrderAmount: 10000},
   {code: "EAZYBUKA5", title: "5% Trade Discount", discountType: "percentage", discountValue: 5, minOrderAmount: 2000},
 ];
+const CODE_PATTERN = /^[A-Z0-9_-]{3,30}$/;
 
 async function main() {
   console.log(apply ? "APPLIED" : "DRY RUN (nothing written; pass --apply to write)");
-  for (const c of LEGACY) {
-    const existing = await db.collection("marketplace_coupons").where("code", "==", c.code).limit(1).get();
-    if (!existing.empty) {
-      console.log(`  - ${c.code}: already has a document (${existing.docs[0].id}), left alone`);
+  const legacy = await db.collection("marketplace_coupons").get();
+  const sources = legacy.docs.map((d) => ({from: `marketplace_coupons/${d.id}`, data: d.data()}));
+  for (const c of BUILT_IN) {
+    if (!sources.some((s) => String(s.data.code || "").toUpperCase() === c.code)) {
+      sources.push({from: "built-in", data: {...c, maxDiscountAmount: 0, validUntil: null, isActive: true}});
+    }
+  }
+
+  for (const {from, data} of sources) {
+    const code = String(data.code || "").trim().toUpperCase();
+    if (!CODE_PATTERN.test(code)) {
+      console.log(`  - ${from}: code "${data.code}" can't be a promo code ID, skipped (fix it by hand)`);
       continue;
     }
-    console.log(`  - ${c.code}: ${apply ? "created" : "would create"} (${c.title}, min order ₦${c.minOrderAmount.toLocaleString("en-NG")})`);
+    const ref = db.collection("promo_codes").doc(code);
+    if ((await ref.get()).exists) {
+      console.log(`  - ${code}: already in promo_codes, left alone`);
+      continue;
+    }
+    console.log(`  - ${code}: ${apply ? "created" : "would create"} from ${from}${data.isActive === false ? " (switched off)" : ""}`);
     if (!apply) continue;
-    await db.collection("marketplace_coupons").doc(c.code.toLowerCase()).set({
-      ...c,
-      maxDiscountAmount: 0,
-      validUntil: null,
-      isActive: true,
-      createdAt: admin.firestore.FieldValue.serverTimestamp(),
+    await ref.set({
+      code,
+      kind: "platform",
+      title: data.title || "",
+      discountType: data.discountType,
+      discountValue: Number(data.discountValue) || 0,
+      minOrderAmount: Number(data.minOrderAmount) || 0,
+      maxDiscountAmount: Number(data.maxDiscountAmount) || 0,
+      validUntil: data.validUntil || null,
+      isActive: data.isActive === true,
+      usedCount: 0,
+      migratedFrom: from,
+      createdAt: data.createdAt || admin.firestore.FieldValue.serverTimestamp(),
       updatedAt: admin.firestore.FieldValue.serverTimestamp(),
     });
   }

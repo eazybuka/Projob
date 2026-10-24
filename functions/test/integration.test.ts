@@ -197,28 +197,73 @@ describe("marketplace shipping by route", () => {
 });
 
 describe("marketplace coupons", () => {
-  const order = (couponCode: string) => call(fns.placeProductOrder, "shopper", {
-    items: [{productId: "lamp", variantId: null, quantity: 1}],
-    couponCode, deliveryOption: "pickup", shippingAddress: address, paymentMethod: "wallet",
+  const order = (couponCode: string, items = [{productId: "lamp", variantId: null, quantity: 1}]) => call(fns.placeProductOrder, "shopper", {
+    items, couponCode, deliveryOption: "pickup", shippingAddress: address, paymentMethod: "wallet",
   });
+  const platformCode = (code: string, terms: object) =>
+    db.collection("promo_codes").doc(code).set({code, kind: "platform", isActive: true, ...terms});
 
-  it("applies an admin-managed coupon", async () => {
-    await db.collection("marketplace_coupons").doc("welcome").set({code: "WELCOME10", discountType: "percentage", discountValue: 10, isActive: true});
+  it("applies an admin-managed promo code", async () => {
+    await platformCode("WELCOME10", {discountType: "percentage", discountValue: 10});
     const res = await order("welcome10");
     assert.equal(res.totalAmount, 7200); // ₦8,000 − 10%, pickup
     assert.equal((await wallet("shopper")).balance, 21800);
   });
 
-  it("refuses codes with no coupon document, even the old built-in ones", async () => {
-    await assert.rejects(order("SAVE1000"), /Invalid promo code/);
-    await assert.rejects(order("EAZYBUKA5"), /Invalid promo code/);
-    assert.equal((await wallet("shopper")).balance, 21800);
+  it("still accepts a code that is only in the old coupons collection", async () => {
+    await db.collection("marketplace_coupons").doc("old5").set({code: "OLD5", discountType: "percentage", discountValue: 5, isActive: true});
+    const res = await order("OLD5");
+    assert.equal(res.totalAmount, 7600);
+    assert.equal((await wallet("shopper")).balance, 14200);
   });
 
-  it("refuses a misconfigured coupon instead of applying it", async () => {
-    await db.collection("marketplace_coupons").doc("broken").set({code: "HALFOFF", discountType: "percentage", discountValue: 150, isActive: true});
+  it("goes by the promo_codes document when both exist", async () => {
+    await db.collection("marketplace_coupons").doc("switch").set({code: "SWITCH", discountType: "percentage", discountValue: 50, isActive: true});
+    await platformCode("SWITCH", {discountType: "percentage", discountValue: 50, isActive: false});
+    await assert.rejects(order("SWITCH"), /Invalid promo code/);
+  });
+
+  it("refuses codes with no document, even the old built-in ones", async () => {
+    await assert.rejects(order("SAVE1000"), /Invalid promo code/);
+    await assert.rejects(order("EAZYBUKA5"), /Invalid promo code/);
+    assert.equal((await wallet("shopper")).balance, 14200);
+  });
+
+  it("refuses a misconfigured code instead of applying it", async () => {
+    await platformCode("HALFOFF", {discountType: "percentage", discountValue: 150});
     await assert.rejects(order("HALFOFF"), /can't be used right now/);
-    assert.equal((await wallet("shopper")).balance, 21800);
+    assert.equal((await wallet("shopper")).balance, 14200);
+  });
+
+  it("refuses promoter codes until attribution is built", async () => {
+    await db.collection("promo_codes").doc("TOLU-LAMPS").set({code: "TOLU-LAMPS", kind: "promoter", isActive: true,
+      discountType: "percentage", discountValue: 10, providerId: "abuja_seller", promoterId: "tolu"});
+    await assert.rejects(order("TOLU-LAMPS"), /Invalid promo code/);
+  });
+
+  it("a code for one seller discounts only that seller's order, and the preview matches", async () => {
+    await platformCode("LAMPS10", {discountType: "percentage", discountValue: 10, providerId: "abuja_seller"});
+    const items = [{productId: "lamp", variantId: null, quantity: 1}, {productId: "p1", variantId: null, quantity: 1}];
+
+    const preview = await call(fns.validatePromoCode, "shopper", {code: "lamps10", items});
+    assert.equal(preview.discountAmount, 800);
+    assert.equal(preview.eligibleSubtotal, 8000);
+    assert.deepEqual(preview.sellers, [{providerId: "abuja_seller", amount: 800}]);
+
+    const res = await order("LAMPS10", items);
+    assert.equal(res.totalAmount, 11200); // (₦8,000 − ₦800) + ₦4,000, pickup
+    const orders = await Promise.all(res.orderIds.map(async (id: string) => (await db.collection("product_orders").doc(id).get()).data()));
+    const lampOrder = orders.find((o) => o?.providerId === "abuja_seller");
+    const drillOrder = orders.find((o) => o?.providerId === "seller");
+    assert.deepEqual([lampOrder?.discountAmount, lampOrder?.couponCode, lampOrder?.totalAmount], [800, "LAMPS10", 7200]);
+    assert.deepEqual([drillOrder?.discountAmount, drillOrder?.couponCode, drillOrder?.totalAmount], [0, null, 4000]);
+    assert.equal((await wallet("shopper")).balance, 3000);
+  });
+
+  it("refuses a code that covers nothing in the cart", async () => {
+    await platformCode("DRILLS", {discountType: "fixed", discountValue: 500, productIds: ["p1"]});
+    await assert.rejects(call(fns.validatePromoCode, "shopper", {code: "DRILLS", items: [{productId: "lamp", quantity: 1}]}),
+      /doesn't apply to any item/);
   });
 });
 

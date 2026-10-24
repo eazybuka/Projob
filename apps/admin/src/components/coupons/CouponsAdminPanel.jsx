@@ -1,12 +1,15 @@
 import { useEffect, useState } from "react";
-import { Timestamp, collection, deleteDoc, doc, getDocs, serverTimestamp, setDoc, updateDoc } from "firebase/firestore";
+import { Timestamp, collection, deleteDoc, doc, getDocs, query, serverTimestamp, setDoc, updateDoc, where } from "firebase/firestore";
 import { Plus, Tag, Trash2 } from "lucide-react";
 import toast from "react-hot-toast";
 import { db } from "../../config/firebase";
 
-// Marketplace promo codes (marketplace_coupons). These are the only codes
-// checkout accepts: placeProductOrder re-reads the coupon and refuses
-// inactive, expired or misconfigured ones. Only admins can write them.
+// Platform promo codes (promo_codes/{CODE}, kind "platform", spec 0007). The
+// document ID is the code, so codes are unique and can't be renamed. Checkout
+// previews a code through validatePromoCode and placeProductOrder re-checks it,
+// refusing inactive, expired or misconfigured ones. Only admins can write them.
+// Codes still only in the old marketplace_coupons collection keep working
+// until scripts/migrate-legacy-coupons.cjs copies them here.
 
 const inputClass = "w-full px-3 py-2 rounded-xl bg-gray-50 border border-gray-200 text-xs text-gray-900 focus:outline-none focus:ring-1 focus:ring-amber-400";
 const naira = (n) => `₦${Number(n || 0).toLocaleString("en-NG")}`;
@@ -23,7 +26,7 @@ const isExpired = (c) => c.validUntil?.toMillis && c.validUntil.toMillis() < Dat
 function validate(f, coupons) {
     const code = f.code.trim().toUpperCase();
     if (!/^[A-Z0-9_-]{3,30}$/.test(code)) return "Codes are 3–30 letters, numbers, dashes or underscores";
-    if (coupons.some((c) => c.code === code && c.id !== f.id)) return `"${code}" already exists`;
+    if (!f.id && coupons.some((c) => c.id === code)) return `"${code}" already exists`;
     if (f.title.trim().length > 60) return "Titles are at most 60 characters";
     const value = Number(f.discountValue);
     if (!Number.isFinite(value) || value <= 0) return "Enter a discount greater than 0";
@@ -43,11 +46,17 @@ export default function CouponsAdminPanel() {
     const [coupons, setCoupons] = useState([]);
     const [form, setForm] = useState(null);
     const [saving, setSaving] = useState(false);
+    const [unmigrated, setUnmigrated] = useState(0);
 
     const load = async () => {
         try {
-            const snap = await getDocs(collection(db, "marketplace_coupons"));
-            setCoupons(snap.docs.map((d) => ({ id: d.id, ...d.data() })).sort((a, b) => (a.code || "").localeCompare(b.code || "")));
+            const [snap, legacy] = await Promise.all([
+                getDocs(query(collection(db, "promo_codes"), where("kind", "==", "platform"))),
+                getDocs(collection(db, "marketplace_coupons")),
+            ]);
+            const ids = new Set(snap.docs.map((d) => d.id));
+            setCoupons(snap.docs.map((d) => ({ id: d.id, ...d.data() })).sort((a, b) => a.id.localeCompare(b.id)));
+            setUnmigrated(legacy.docs.filter((d) => !ids.has(String(d.data().code || "").toUpperCase())).length);
         } catch (err) {
             console.error("Error loading coupons:", err);
             toast.error("Failed to load coupons");
@@ -66,6 +75,7 @@ export default function CouponsAdminPanel() {
         const code = form.code.trim().toUpperCase();
         const data = {
             code,
+            kind: "platform",
             title: form.title.trim(),
             discountType: form.discountType,
             discountValue: Number(form.discountValue),
@@ -79,9 +89,9 @@ export default function CouponsAdminPanel() {
         setSaving(true);
         try {
             if (form.id) {
-                await updateDoc(doc(db, "marketplace_coupons", form.id), data);
+                await updateDoc(doc(db, "promo_codes", form.id), data);
             } else {
-                await setDoc(doc(collection(db, "marketplace_coupons")), { ...data, createdAt: serverTimestamp() });
+                await setDoc(doc(db, "promo_codes", code), { ...data, usedCount: 0, createdAt: serverTimestamp() });
             }
             toast.success(`Coupon ${code} saved`);
             setForm(null);
@@ -96,7 +106,7 @@ export default function CouponsAdminPanel() {
 
     const handleToggle = async (c) => {
         try {
-            await updateDoc(doc(db, "marketplace_coupons", c.id), { isActive: !c.isActive, updatedAt: serverTimestamp() });
+            await updateDoc(doc(db, "promo_codes", c.id), { isActive: !c.isActive, updatedAt: serverTimestamp() });
             toast.success(`${c.code} ${c.isActive ? "switched off" : "switched on"}`);
             load();
         } catch (err) {
@@ -108,7 +118,7 @@ export default function CouponsAdminPanel() {
     const handleDelete = async (c) => {
         if (!window.confirm(`Delete ${c.code}? Buyers will no longer be able to use it. Past orders keep their discount.`)) return;
         try {
-            await deleteDoc(doc(db, "marketplace_coupons", c.id));
+            await deleteDoc(doc(db, "promo_codes", c.id));
             toast.success(`${c.code} deleted`);
             load();
         } catch (err) {
@@ -138,13 +148,18 @@ export default function CouponsAdminPanel() {
             <p className="text-[11px] text-gray-500">
                 Checkout only accepts codes listed here. Discounts apply to items, never to delivery, and the server re-checks every code when the order is placed.
             </p>
+            {unmigrated > 0 && (
+                <p className="text-[11px] font-bold text-amber-700">
+                    {unmigrated} older code{unmigrated === 1 ? " is" : "s are"} not listed here yet but still work at checkout. Run scripts/migrate-legacy-coupons.cjs to move them.
+                </p>
+            )}
 
             {form && (
                 <div className="p-4 rounded-xl bg-gray-50 border border-gray-200 space-y-3">
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                         <div className="space-y-1">
                             <label className="text-xs font-bold text-gray-700">Code</label>
-                            <input value={form.code} onChange={(e) => setForm({ ...form, code: e.target.value.toUpperCase() })} placeholder="e.g. WELCOME10" className={`${inputClass} uppercase`} />
+                            <input value={form.code} disabled={!!form.id} onChange={(e) => setForm({ ...form, code: e.target.value.toUpperCase() })} placeholder="e.g. WELCOME10" className={`${inputClass} uppercase disabled:opacity-60`} />
                         </div>
                         <div className="space-y-1 sm:col-span-2">
                             <label className="text-xs font-bold text-gray-700">Title (shown to buyers)</label>

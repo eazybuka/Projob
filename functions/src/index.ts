@@ -42,7 +42,7 @@ export {initializeCoursePayment, verifyCoursePayment} from "./payments/course-pa
 // Event tickets: card payment, free tickets and gate check-in.
 export {initializeTicketPayment, verifyTicketPayment, claimFreeTicket, validateAndCheckInTicket} from "./payments/tickets.js";
 // Marketplace checkout, card payment, delivery PIN, receipt and admin settlement.
-export {placeProductOrder, quoteShipping, confirmProductOrderReceived, verifyProductDeliveryPin, adminSettleProductOrder, verifyMarketplacePayment} from "./payments/marketplace.js";
+export {placeProductOrder, quoteShipping, validatePromoCode, confirmProductOrderReceived, verifyProductDeliveryPin, adminSettleProductOrder, verifyMarketplacePayment} from "./payments/marketplace.js";
 // Wallet top-up (card) and paying from the wallet.
 export {initializeWalletTopUp, verifyWalletTopUp, payWithWallet} from "./payments/wallet-callables.js";
 // Provider bank list, account check and withdrawals; admin approve/reject.
