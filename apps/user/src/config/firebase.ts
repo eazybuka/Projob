@@ -9,7 +9,9 @@ import { getAnalytics } from 'firebase/analytics';
 
 const firebaseConfig = {
     apiKey: "AIzaSyDRS7voZsZ8BlR-trdDtY2OGIVERS6kitI",
-    authDomain: "eazybuka-v2.firebaseapp.com",
+    // Production sets this to the app's own domain, which proxies /__/auth/*
+    // to Firebase (vercel.json), so Google redirects work on Safari and iOS.
+    authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN || "eazybuka-v2.firebaseapp.com",
     projectId: "eazybuka-v2",
     storageBucket: "eazybuka-v2.firebasestorage.app",
     messagingSenderId: "379283063792",
