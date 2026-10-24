@@ -13,7 +13,7 @@ const PROJECT = "demo-easybuka-rules";
 const host = process.env.FIRESTORE_EMULATOR_HOST;
 const base = `http://${host}/v1/projects/${PROJECT}/databases/(default)/documents`;
 
-type Who = "B" | "O" | "S" | "A" | "owner" | null;
+type Who = "B" | "O" | "S" | "A" | "P" | "owner" | null;
 type Value = string | number | boolean | Value[] | {[k: string]: Value};
 
 /**
@@ -132,6 +132,11 @@ before(async () => {
   await seed("marketplace_coupons/c1", {code: "WELCOME10", discountType: "percentage", discountValue: 10, isActive: true});
   await seed("promoters/B", {uid: "B", handle: "BISI", status: "pending"});
   await seed("promoter_handles/BISI", {uid: "B"});
+  await seed("promoters/P", {uid: "P", handle: "PAT", status: "active"});
+  await seed("promo_campaigns/open", {providerId: "S", status: "active", joinMode: "open", title: "Open"});
+  await seed("promo_campaigns/vip", {providerId: "S", status: "active", joinMode: "invite_only", title: "VIP"});
+  await seed("promo_campaigns/open/members/P", {promoterId: "P", code: "PAT-SEYI", status: "active"});
+  await seed("promo_invites/vip_P", {campaignId: "vip", providerId: "S", promoterId: "P", status: "pending"});
   await seed("promo_codes/WELCOME10", {code: "WELCOME10", kind: "platform", discountType: "percentage", discountValue: 10, isActive: true});
   await seed("promo_codes/TOLU-AMAKA", {code: "TOLU-AMAKA", kind: "promoter", promoterId: "B", providerId: "S", isActive: true});
   await seed("geo_regions/LA", {code: "LA", name: "Lagos", isActive: true});
@@ -330,6 +335,24 @@ describe("money", () => {
     assert.equal(await get("B", "promoter_handles/BISI"), DENY);
     assert.equal(await create("S", "promoter_handles/SEYI", {uid: "S"}), DENY);
     assert.equal(await get("A", "promoters/B"), ALLOW);
+  });
+
+  it("campaigns, members and invites are read by their provider and promoters, written only by the backend", async () => {
+    assert.equal(await get("S", "promo_campaigns/vip"), ALLOW);
+    assert.equal(await get("P", "promo_campaigns/open"), ALLOW);
+    assert.equal(await get("P", "promo_campaigns/vip"), DENY);
+    assert.equal(await get("B", "promo_campaigns/open"), DENY); // pending promoter
+    assert.equal(await get("O", "promo_campaigns/open"), DENY); // not a promoter
+    assert.equal(await create("S", "promo_campaigns/forged", {providerId: "S", status: "active"}), DENY);
+    assert.equal(await update("S", "promo_campaigns/open", {title: "Mine"}), DENY);
+    assert.equal(await get("S", "promo_campaigns/open/members/P"), ALLOW);
+    assert.equal(await get("P", "promo_campaigns/open/members/P"), ALLOW);
+    assert.equal(await get("B", "promo_campaigns/open/members/P"), DENY);
+    assert.equal(await create("P", "promo_campaigns/vip/members/P", {promoterId: "P"}), DENY);
+    assert.equal(await get("P", "promo_invites/vip_P"), ALLOW);
+    assert.equal(await get("S", "promo_invites/vip_P"), ALLOW);
+    assert.equal(await get("B", "promo_invites/vip_P"), DENY);
+    assert.equal(await update("P", "promo_invites/vip_P", {status: "accepted"}), DENY);
   });
 
   it("shipping reference data is read by anyone and written only by admins", async () => {
