@@ -29,7 +29,7 @@ import {
 import { MiniSpinner } from "@/components/ui/mini-spinner";
 import { useAuth } from "@/context/auth-context";
 import { db, functions } from "@/config/firebase";
-import { doc, collection, onSnapshot, query, orderBy } from "firebase/firestore";
+import { doc, collection, onSnapshot, query, orderBy, where, type DocumentData, type Timestamp } from "firebase/firestore";
 import { httpsCallable } from "firebase/functions";
 import { toast } from "sonner";
 import { z } from "zod";
@@ -52,6 +52,43 @@ interface WalletTransaction {
     orderId?: string;
     createdAt?: any;
     metadata?: any;
+    // "card": paid straight through Paystack, never touched the wallet balance.
+    source?: "card";
+}
+
+// Card payments live in `payments`, not the wallet's history: list them so the
+// customer sees everything they paid for. Top-ups already have a wallet row.
+const CARD_PURPOSE_TITLES: Record<string, string> = {
+    marketplace: "Marketplace Order",
+    service: "Service Booking",
+    ticket: "Event Tickets",
+    course: "Course Enrollment",
+    consultation: "Consultation Booking",
+};
+
+const toMillis = (raw: unknown) => {
+    if (!raw) return 0;
+    if (typeof (raw as Timestamp).toMillis === "function") return (raw as Timestamp).toMillis();
+    return new Date(raw as string).getTime() || 0;
+};
+
+function cardPaymentRow(id: string, p: DocumentData): WalletTransaction | null {
+    const purpose = String(p.purpose || p.paymentType || p.type || (p.requestId ? "service" : ""));
+    if (purpose === "wallet_topup") return null;
+    return {
+        id,
+        type: "card_payment",
+        direction: "debit",
+        amount: Number(p.amount) || (Number(p.amountKobo) || 0) / 100,
+        currency: "NGN",
+        status: "completed",
+        title: CARD_PURPOSE_TITLES[purpose] || "Card Payment",
+        description: p.courseTitle ? `${p.courseTitle} · Paid by card` : "Paid by card via Paystack",
+        reference: p.reference || id,
+        orderId: p.orderId || p.orderIds?.[0],
+        createdAt: p.verifiedAt || p.createdAt,
+        source: "card",
+    };
 }
 
 export function WalletPage() {
@@ -60,7 +97,8 @@ export function WalletPage() {
 
     const [balance, setBalance] = useState<number>(0);
     const [totalSpending, setTotalSpending] = useState<number>(0);
-    const [transactions, setTransactions] = useState<WalletTransaction[]>([]);
+    const [walletTransactions, setWalletTransactions] = useState<WalletTransaction[]>([]);
+    const [cardPayments, setCardPayments] = useState<WalletTransaction[]>([]);
     const [loading, setLoading] = useState<boolean>(true);
     const [showBalance, setShowBalance] = useState<boolean>(true);
 
@@ -118,18 +156,44 @@ export function WalletPage() {
                     id: d.id,
                     ...d.data(),
                 })) as WalletTransaction[];
-                setTransactions(list);
+                setWalletTransactions(list);
             },
             (error) => {
                 console.error("Error listening to wallet transactions:", error);
             }
         );
 
+        // 3. Real-time listener on the user's confirmed card payments
+        const cardQuery = query(
+            collection(db, "payments"),
+            where("userId", "==", userId),
+            where("status", "==", "success")
+        );
+        const unsubCard = onSnapshot(
+            cardQuery,
+            (snap) => {
+                setCardPayments(
+                    snap.docs
+                        .map((d) => cardPaymentRow(d.id, d.data()))
+                        .filter((row): row is WalletTransaction => row !== null)
+                );
+            },
+            (error) => {
+                console.error("Error listening to card payments:", error);
+            }
+        );
+
         return () => {
             unsubWallet();
             unsubTx();
+            unsubCard();
         };
     }, [userId]);
+
+    const transactions = useMemo(
+        () => [...walletTransactions, ...cardPayments].sort((a, b) => toMillis(b.createdAt) - toMillis(a.createdAt)),
+        [walletTransactions, cardPayments]
+    );
 
     // Filtered transactions
     const filteredTransactions = useMemo(() => {
@@ -317,7 +381,7 @@ export function WalletPage() {
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-5 border-b">
                     <div>
                         <h2 className="text-lg font-bold text-gray-900">Transaction History</h2>
-                        <p className="text-xs text-gray-500">Live ledger of all your top-ups, payments, and refunds.</p>
+                        <p className="text-xs text-gray-500">Live ledger of all your top-ups, wallet and card payments, and refunds.</p>
                     </div>
 
                     {/* Filter and Search Bar */}
@@ -623,6 +687,12 @@ export function WalletPage() {
                                         {formatTimestamp(selectedTx.createdAt)}
                                     </span>
                                 </div>
+                                {selectedTx.source === "card" && (
+                                    <div className="flex justify-between py-1.5 border-b">
+                                        <span className="text-gray-500">Paid With</span>
+                                        <span className="font-semibold text-gray-900">Card (Paystack) · wallet not charged</span>
+                                    </div>
+                                )}
                                 {selectedTx.balanceAfter !== undefined && (
                                     <div className="flex justify-between py-1.5 border-b">
                                         <span className="text-gray-500">Balance After Transaction</span>
