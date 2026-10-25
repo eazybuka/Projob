@@ -48,6 +48,7 @@
       #app-splash .badge { position: relative; width: 80px; height: 80px; border-radius: 1rem; display: flex; align-items: center; justify-content: center; background: linear-gradient(to bottom right, #FFDB58, #fbbf24, #eab308); box-shadow: 0 10px 25px -5px rgba(245, 158, 11, .3); animation: splash-bounce 2s ease-in-out infinite; will-change: transform; }
       #app-splash .badge svg { width: 40px; height: 40px; color: #030712; }
       #app-splash .msg { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; font-weight: 600; font-size: 1rem; color: #1f2937; text-align: center; padding: 0 1rem; }
+      #app-splash .retry { font-family: inherit; font-weight: 700; font-size: .9rem; color: #030712; background: #FFDB58; border: 0; border-radius: .5rem; padding: .6rem 1.4rem; cursor: pointer; }
       @keyframes splash-spin { to { transform: rotate(360deg); } }
       @keyframes splash-pulse { 0%, 100% { opacity: 1; } 50% { opacity: .5; } }
       @keyframes splash-bounce { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-8%); } }
@@ -67,6 +68,28 @@
         <p class="msg">Loading EazyBuka&hellip;</p>
       </div>
     </div>
+    <script>
+      // If the bundle never arrives (data dropped mid-load), the splash would
+      // spin forever. After 15s say so and offer a reload; reload by itself
+      // when the connection comes back. Once the app mounts, #app-splash is gone.
+      (function () {
+        setTimeout(function () {
+          var splash = document.getElementById("app-splash");
+          if (!splash) return;
+          splash.querySelector(".msg").textContent = navigator.onLine
+            ? "This is taking longer than usual. Please check your connection."
+            : "You're offline. We'll continue as soon as you reconnect.";
+          var retry = document.createElement("button");
+          retry.className = "retry";
+          retry.textContent = "Reload";
+          retry.onclick = function () { location.reload(); };
+          splash.appendChild(retry);
+        }, 15000);
+        window.addEventListener("online", function () {
+          if (document.getElementById("app-splash")) location.reload();
+        });
+      })();
+    </script>
     <noscript>Please enable JavaScript to use EazyBuka.</noscript>
     <script type="module" src="/src/main.tsx"></script>
   </body>
