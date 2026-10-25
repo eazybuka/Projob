@@ -10,7 +10,7 @@
     "deploy": "firebase deploy --only functions",
     "logs": "firebase functions:log",
     "test:ledger": "tsc -p tsconfig.test.json && node scripts/emulator-test.js firebase.test.json demo-easybuka-ledger \"node --test --test-concurrency=1 --test-timeout=120000 lib-test/test/ledger.test.js lib-test/test/fulfillment.test.js lib-test/test/wallets.test.js lib-test/test/integration.test.js lib-test/test/payouts.test.js lib-test/test/treasury.test.js lib-test/test/hardening.test.js lib-test/test/event-refunds.test.js\"",
-    "test:unit": "tsc -p tsconfig.test.json && node --test lib-test/test/shipping.test.js",
+    "test:unit": "tsc -p tsconfig.test.json && node --test lib-test/test/shipping.test.js lib-test/test/contact.test.js",
     "test:rules": "tsc -p tsconfig.test.json && cd .. && node functions/scripts/emulator-test.js firebase.rules-test.json demo-easybuka-rules \"node --test --test-concurrency=1 --test-timeout=120000 functions/lib-test/test/rules.test.js functions/lib-test/test/storage-rules.test.js\""
   },
   "engines": {
