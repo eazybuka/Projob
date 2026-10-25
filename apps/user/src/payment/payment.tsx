@@ -1,265 +1,181 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
-import { httpsCallable } from "firebase/functions";
-import { collection, addDoc, serverTimestamp } from "firebase/firestore";
-import { functions, db } from "@/config/firebase";
 import { useAuth } from "@/context/auth-context";
 import { toast } from "sonner";
-import { CheckCircle, XCircle } from "lucide-react";
+import { CheckCircle, Clock, ShieldAlert, WifiOff, XCircle } from "lucide-react";
 import { BrandLoader } from "@/components/auth/BrandLoader";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
+import { type PaymentResult, usePaymentConfirmation } from "@/payment/use-payment-confirmation";
+
+interface PaymentKind {
+    verifyFn: string;
+    successMessage: (result: PaymentResult) => string;
+    successToast: string;
+    successLabel: string;
+    destination: (result: PaymentResult) => string;
+    // Where the payment shows up once confirmed, offered while it's still pending.
+    lookIn: { to: string; label: string };
+    back: { to: string; label: string };
+}
+
+const SERVICE: PaymentKind = {
+    verifyFn: "verifyPayment",
+    successMessage: () => "Payment successful! Your booking is confirmed.",
+    successToast: "Payment confirmed!",
+    successLabel: "View My Bookings",
+    destination: () => "/order",
+    lookIn: { to: "/order", label: "View My Bookings" },
+    back: { to: "/services", label: "Back to Services" },
+};
+
+// Route payment reference to its verification endpoint by prefix.
+const KINDS: [string, PaymentKind][] = [
+    ["topup_", {
+        verifyFn: "verifyWalletTopUp",
+        successMessage: (r) => `Payment confirmed! ₦${Number(r.amount || 0).toLocaleString("en-NG")} has been added to your EazyBuka Wallet.`,
+        successToast: "Wallet credited successfully!",
+        successLabel: "Go to Wallet",
+        destination: () => "/wallet",
+        lookIn: { to: "/wallet", label: "Go to Wallet" },
+        back: { to: "/wallet", label: "Back to Wallet" },
+    }],
+    ["ticket_", {
+        verifyFn: "verifyTicketPayment",
+        successMessage: () => "Payment confirmed! Your event tickets and QR passes are ready.",
+        successToast: "Event tickets booked successfully!",
+        successLabel: "View My Tickets",
+        destination: (r) => (r.orderId ? `/order/event/${r.orderId}` : "/order"),
+        lookIn: { to: "/order", label: "View My Orders" },
+        back: { to: "/events", label: "Back to Events" },
+    }],
+    ["consultation_", {
+        verifyFn: "verifyConsultationPayment",
+        successMessage: () => "Consultation booked! The expert has been notified.",
+        successToast: "Consultation confirmed!",
+        successLabel: "Track Consultation",
+        destination: (r) => {
+            const id = r.orderId || r.bookingId;
+            return id ? `/order/consultation/${id}` : "/order";
+        },
+        lookIn: { to: "/order", label: "View My Orders" },
+        back: { to: "/field-experts", label: "Back to Field Experts" },
+    }],
+    ["course_", {
+        verifyFn: "verifyCoursePayment",
+        successMessage: () => "Payment confirmed! Your course is unlocked.",
+        successToast: "Course unlocked successfully!",
+        successLabel: "Start Learning",
+        destination: (r) => (r.courseId ? `/courses/${r.courseId}/learn` : "/courses"),
+        lookIn: { to: "/courses", label: "Go to Courses" },
+        back: { to: "/courses", label: "Back to Courses" },
+    }],
+    ["mkt_", {
+        verifyFn: "verifyMarketplacePayment",
+        successMessage: () => "Payment confirmed! Your order is secured in escrow until delivery.",
+        successToast: "Marketplace order paid!",
+        successLabel: "View My Order",
+        // Several sellers means several orders: show them all in the orders list.
+        destination: (r) => {
+            const ids: string[] = Array.isArray(r.orderIds) ? r.orderIds : [];
+            return ids.length > 1 || !r.orderId ? "/order" : `/order/product/${r.orderId}`;
+        },
+        lookIn: { to: "/order", label: "View My Orders" },
+        back: { to: "/marketplace", label: "Back to Marketplace" },
+    }],
+];
+
+const kindOf = (reference: string) => KINDS.find(([prefix]) => reference.startsWith(prefix))?.[1] || SERVICE;
 
 function PaymentCallback() {
     const [searchParams] = useSearchParams();
     const navigate = useNavigate();
     const { loading } = useAuth();
-    const [status, setStatus] = useState<"verifying" | "success" | "failed">("verifying");
-    const [message, setMessage] = useState("Verifying your payment...");
-    const [orderId, setOrderId] = useState<string | null>(null);
 
-    const hasVerified = useRef(false);
+    const reference = searchParams.get("reference") || searchParams.get("trxref");
+    const kind = kindOf(reference || "");
+    const { state, online, checkAgain } = usePaymentConfirmation(reference, kind.verifyFn, !loading);
 
     useEffect(() => {
-        // Wait until Firebase Auth restores session from storage
-        if (loading) return;
-        if (hasVerified.current) return;
-
-        const reference = searchParams.get("reference");
-
-        if (!reference) {
-            setStatus("failed");
-            setMessage("Invalid payment reference");
-            return;
+        if (state.phase === "success") {
+            toast.success(kind.successToast);
+            const timer = setTimeout(() => navigate(kind.destination(state.result)), 2500);
+            return () => clearTimeout(timer);
         }
+        if (state.phase === "failed") toast.error("Payment verification failed");
+    }, [state, kind, navigate]);
 
-        hasVerified.current = true;
-
-        // Route payment reference to appropriate verification endpoint
-        if (reference.startsWith("topup_")) {
-            verifyWalletTopUpHandler(reference);
-        } else if (reference.startsWith("ticket_")) {
-            verifyTicketPaymentHandler(reference);
-        } else if (reference.startsWith("consultation_")) {
-            verifyConsultationPayment(reference);
-        } else if (reference.startsWith("course_")) {
-            verifyCoursePayment(reference);
-        } else if (reference.startsWith("mkt_")) {
-            verifyMarketplacePaymentHandler(reference);
-        } else {
-            verifyServicePayment(reference);
-        }
-    }, [loading, searchParams]);
-
-    const verifyWalletTopUpHandler = async (reference: string) => {
-        try {
-            const verifyFn = httpsCallable(functions, "verifyWalletTopUp");
-            const result = (await verifyFn({ reference })) as any;
-
-            if (result.data?.success) {
-                setStatus("success");
-                setMessage(`Payment confirmed! ₦${Number(result.data.amount || 0).toLocaleString("en-NG")} has been added to your EazyBuka Wallet.`);
-                toast.success("Wallet credited successfully!");
-                setTimeout(() => navigate("/wallet"), 2500);
-            } else {
-                setStatus("failed");
-                setMessage(result.data?.message || "Wallet top up verification failed");
-                toast.error("Payment verification failed");
-            }
-        } catch (error: any) {
-            console.error("Wallet top up verification error:", error);
-            setStatus("failed");
-            setMessage(error.message || "Wallet top up verification failed");
-            toast.error("Payment verification failed");
-        }
-    };
-
-    const verifyMarketplacePaymentHandler = async (reference: string) => {
-        try {
-            const verifyFn = httpsCallable<
-                { reference: string },
-                { success: boolean; message?: string; orderId: string; orderIds: string[] }
-            >(functions, "verifyMarketplacePayment");
-            const result = await verifyFn({ reference });
-
-            if (result.data?.success) {
-                setStatus("success");
-                setMessage("Payment confirmed! Your order is secured in escrow until delivery.");
-                toast.success("Marketplace order paid!");
-                const { orderId, orderIds } = result.data;
-                setOrderId(orderId);
-                // Several sellers means several orders: show them all in the orders list.
-                setTimeout(() => navigate(orderIds.length > 1 ? "/order" : `/order/product/${orderId}`), 2500);
-            } else {
-                setStatus("failed");
-                setMessage(result.data?.message || "Payment verification failed");
-                toast.error("Payment verification failed");
-            }
-        } catch (error: any) {
-            console.error("Marketplace payment verification error:", error);
-            setStatus("failed");
-            setMessage(error.message || "Marketplace payment verification failed");
-            toast.error("Payment verification failed");
-        }
-    };
-
-    const verifyTicketPaymentHandler = async (reference: string) => {
-        try {
-            const verifyFn = httpsCallable(functions, "verifyTicketPayment");
-            const result = (await verifyFn({ reference })) as any;
-
-            if (result.data?.success) {
-                setStatus("success");
-                setMessage("Payment confirmed! Your event tickets and QR passes are ready.");
-                toast.success("Event tickets booked successfully!");
-                const returnedOrderId = result.data.orderId;
-                setOrderId(returnedOrderId);
-                setTimeout(() => navigate(returnedOrderId ? `/order/event/${returnedOrderId}` : "/order"), 2500);
-            } else {
-                setStatus("failed");
-                setMessage(result.data?.message || "Payment verification failed");
-                toast.error("Payment verification failed");
-            }
-        } catch (error: any) {
-            console.error("Ticket payment verification error:", error);
-            setStatus("failed");
-            setMessage(error.message || "Ticket payment verification failed");
-            toast.error("Payment verification failed");
-        }
-    };
-
-    const verifyCoursePayment = async (reference: string) => {
-        try {
-            const verifyFn = httpsCallable(functions, "verifyCoursePayment");
-            const result = (await verifyFn({ reference })) as any;
-
-            if (result.data?.success) {
-                setStatus("success");
-                setMessage("Payment confirmed! Your course is unlocked.");
-                toast.success("Course unlocked successfully!");
-                const courseId = result.data.courseId;
-                setTimeout(() => navigate(courseId ? `/courses/${courseId}/learn` : "/courses"), 2500);
-            } else {
-                setStatus("failed");
-                setMessage(result.data?.message || "Payment verification failed");
-                toast.error("Payment verification failed");
-            }
-        } catch (error: any) {
-            console.error("Course payment verification error:", error);
-            setStatus("failed");
-            setMessage(error.message || "Payment verification failed");
-            toast.error("Payment verification failed");
-        }
-    };
-
-    const verifyServicePayment = async (reference: string) => {
-        try {
-            const verifyPaymentFunc = httpsCallable(functions, "verifyPayment");
-            const result = (await verifyPaymentFunc({ reference })) as any;
-
-            if (result.data?.success) {
-                setStatus("success");
-                setMessage("Payment successful! Your booking is confirmed.");
-                toast.success("Payment confirmed!");
-                setTimeout(() => navigate("/order"), 3000);
-            } else {
-                setStatus("failed");
-                setMessage("Payment verification failed");
-                toast.error("Payment verification failed");
-            }
-        } catch (error: any) {
-            console.error("Service payment verification error:", error);
-            setStatus("failed");
-            setMessage(error.message || "Payment verification failed");
-            toast.error("Payment verification failed");
-        }
-    };
-
-    const verifyConsultationPayment = async (reference: string) => {
-        try {
-            const verifyFn = httpsCallable(functions, "verifyConsultationPayment");
-            const result = (await verifyFn({ reference })) as any;
-
-            if (result.data?.success) {
-                setStatus("success");
-                setMessage("Consultation booked! The expert has been notified.");
-                toast.success("Consultation confirmed!");
-                const returnedOrderId = result.data.orderId || result.data.bookingId;
-                setOrderId(returnedOrderId);
-                setTimeout(() => navigate(returnedOrderId ? `/order/consultation/${returnedOrderId}` : "/order"), 2500);
-            } else {
-                setStatus("failed");
-                setMessage(result.data?.message || "Payment verification failed");
-                toast.error("Payment verification failed");
-            }
-        } catch (error: any) {
-            console.error("Consultation payment verification error:", error);
-            setStatus("failed");
-            setMessage(error.message || "Payment verification failed");
-            toast.error("Payment verification failed");
-        }
-    };
-
-    const ref = searchParams.get("reference") || "";
-    const isTicket = ref.startsWith("ticket_");
-    const isCourse = ref.startsWith("course_");
-    const isConsultation = ref.startsWith("consultation_");
+    const referenceLine = reference && (
+        <p className="text-xs text-gray-400 mb-6 break-all">Reference: {reference}</p>
+    );
+    const offlineNote = !online && (
+        <p className="my-2 inline-flex items-center gap-2 text-sm text-amber-700">
+            <WifiOff className="w-4 h-4" /> You're offline. We'll check again when you reconnect.
+        </p>
+    );
 
     return (
         <div className="min-h-screen flex items-center justify-center bg-gray-50 p-4">
             <Card className="max-w-md w-full shadow-md border-gray-200">
                 <CardContent className="p-8 text-center">
-                    {status === "verifying" && (
-                        <>
-                            <BrandLoader size="md" />
-                            <h2 className="text-2xl font-bold mb-2 text-gray-900">Verifying Payment</h2>
-                            <p className="text-gray-600">{message}</p>
-                        </>
-                    )}
-
-                    {status === "success" && (
-                        <>
-                            <CheckCircle className="w-16 h-16 text-green-500 mx-auto mb-4" />
-                            <h2 className="text-2xl font-bold text-green-600 mb-2">Payment Successful!</h2>
-                            <p className="text-gray-600 mb-6">{message}</p>
-                            <Button
-                                className="bg-[#FFDB58] hover:bg-[#E6C34F] text-gray-950 font-bold"
-                                onClick={() => {
-                                    if (isTicket) {
-                                        navigate(orderId ? `/order/event/${orderId}` : "/order");
-                                    } else if (isCourse) {
-                                        navigate("/courses");
-                                    } else if (isConsultation) {
-                                        navigate(orderId ? `/order/consultation/${orderId}` : "/order");
-                                    } else {
-                                        navigate("/order");
-                                    }
-                                }}
-                            >
-                                {isTicket ? "View My Tickets" : isCourse ? "Go to Courses" : isConsultation ? "Track Consultation" : "View My Bookings"}
-                            </Button>
-                        </>
-                    )}
-
-                    {status === "failed" && (
+                    {!reference ? (
                         <>
                             <XCircle className="w-16 h-16 text-red-500 mx-auto mb-4" />
                             <h2 className="text-2xl font-bold text-red-600 mb-2">Payment Failed</h2>
-                            <p className="text-gray-600 mb-6">{message}</p>
+                            <p className="text-gray-600 mb-6">Invalid payment reference</p>
+                            <Button variant="outline" onClick={() => navigate("/services")}>Back to Services</Button>
+                        </>
+                    ) : state.phase === "confirming" ? (
+                        <>
+                            <BrandLoader size="md" />
+                            <h2 className="text-2xl font-bold mb-2 text-gray-900">Confirming Your Payment</h2>
+                            <p className="text-gray-600">This usually takes a few seconds. Please don't close this page.</p>
+                            {offlineNote}
+                        </>
+                    ) : state.phase === "slow" ? (
+                        <>
+                            <Clock className="w-16 h-16 text-amber-500 mx-auto mb-4" />
+                            <h2 className="text-2xl font-bold text-gray-900 mb-2">Still Confirming</h2>
+                            <p className="text-gray-600 mb-2">
+                                Paystack hasn't confirmed this payment with us yet. If you were debited, it will
+                                reflect automatically within a few minutes, so please don't pay again.
+                            </p>
+                            {offlineNote}
+                            {referenceLine}
+                            <div className="flex flex-col gap-2">
+                                <Button className="bg-[#FFDB58] hover:bg-[#E6C34F] text-gray-950 font-bold" onClick={checkAgain}>
+                                    Check Again
+                                </Button>
+                                <Button variant="outline" onClick={() => navigate(kind.lookIn.to)}>{kind.lookIn.label}</Button>
+                            </div>
+                        </>
+                    ) : state.phase === "success" ? (
+                        <>
+                            <CheckCircle className="w-16 h-16 text-green-500 mx-auto mb-4" />
+                            <h2 className="text-2xl font-bold text-green-600 mb-2">Payment Successful!</h2>
+                            <p className="text-gray-600 mb-6">{kind.successMessage(state.result)}</p>
                             <Button
-                                variant="outline"
-                                onClick={() => {
-                                    if (isTicket) {
-                                        navigate("/events");
-                                    } else if (isCourse) {
-                                        navigate("/courses");
-                                    } else {
-                                        navigate("/services");
-                                    }
-                                }}
+                                className="bg-[#FFDB58] hover:bg-[#E6C34F] text-gray-950 font-bold"
+                                onClick={() => navigate(kind.destination(state.result))}
                             >
-                                {isTicket ? "Back to Events" : isCourse ? "Back to Courses" : "Back to Services"}
+                                {kind.successLabel}
                             </Button>
+                        </>
+                    ) : state.phase === "review" ? (
+                        <>
+                            <ShieldAlert className="w-16 h-16 text-amber-500 mx-auto mb-4" />
+                            <h2 className="text-2xl font-bold text-gray-900 mb-2">Payment Under Review</h2>
+                            <p className="text-gray-600 mb-2">{state.message}</p>
+                            {referenceLine}
+                            <Button variant="outline" onClick={() => navigate(kind.lookIn.to)}>{kind.lookIn.label}</Button>
+                        </>
+                    ) : (
+                        <>
+                            <XCircle className="w-16 h-16 text-red-500 mx-auto mb-4" />
+                            <h2 className="text-2xl font-bold text-red-600 mb-2">Payment Failed</h2>
+                            <p className="text-gray-600 mb-2">{state.message}</p>
+                            {referenceLine}
+                            <Button variant="outline" onClick={() => navigate(kind.back.to)}>{kind.back.label}</Button>
                         </>
                     )}
                 </CardContent>
