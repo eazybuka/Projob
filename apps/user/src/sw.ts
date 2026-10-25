@@ -12,9 +12,9 @@
 // It is compiled by vite-plugin-pwa (injectManifest strategy), which replaces
 // `self.__WB_MANIFEST` with the list of precached files.
 
-import { precacheAndRoute, cleanupOutdatedCaches } from "workbox-precaching";
-import { registerRoute } from "workbox-routing";
-import { StaleWhileRevalidate, CacheFirst } from "workbox-strategies";
+import { precacheAndRoute, cleanupOutdatedCaches, PrecacheFallbackPlugin } from "workbox-precaching";
+import { NavigationRoute, registerRoute } from "workbox-routing";
+import { StaleWhileRevalidate, CacheFirst, NetworkOnly } from "workbox-strategies";
 import { ExpirationPlugin } from "workbox-expiration";
 import { CacheableResponsePlugin } from "workbox-cacheable-response";
 import { initializeApp } from "firebase/app";
@@ -32,6 +32,22 @@ self.addEventListener("activate", (event) => {
 // --- Workbox: precache the app shell ---
 cleanupOutdatedCaches();
 precacheAndRoute(self.__WB_MANIFEST);
+
+// --- Workbox: page loads go to the network, the cached shell when offline ---
+// Without this, coming back from Paystack with no data shows the browser's
+// offline page. The precached index.html matches the precached JS, so the app
+// opens and the callback page says it's offline and retries on reconnect.
+// Network first keeps new deploys arriving on the next reload. /__/ is the
+// Firebase auth handler (proxied by Vercel) and must always hit the network.
+registerRoute(
+    new NavigationRoute(
+        new NetworkOnly({
+            networkTimeoutSeconds: 5,
+            plugins: [new PrecacheFallbackPlugin({ fallbackURL: "index.html" })],
+        }),
+        { denylist: [/^\/__\//] }
+    )
+);
 
 // --- Workbox: Runtime caching for Google Fonts ---
 registerRoute(
