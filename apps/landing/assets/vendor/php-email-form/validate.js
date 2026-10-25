@@ -50,17 +50,17 @@
   });
 
   function php_email_form_submit(thisForm, action, formData) {
+    // EazyBuka: send urlencoded (the Cloud Function parses it, not multipart)
+    // and show the server's plain-text error instead of the status line.
     fetch(action, {
       method: 'POST',
-      body: formData,
-      headers: {'X-Requested-With': 'XMLHttpRequest'}
+      body: new URLSearchParams(formData)
     })
     .then(response => {
-      if( response.ok ) {
-        return response.text();
-      } else {
-        throw new Error(`${response.status} ${response.statusText} ${response.url}`); 
-      }
+      return response.text().then(text => {
+        if( response.ok ) return text;
+        throw new Error(text || `${response.status} ${response.statusText}`);
+      });
     })
     .then(data => {
       thisForm.querySelector('.loading').classList.remove('d-block');
@@ -78,7 +78,7 @@
 
   function displayError(thisForm, error) {
     thisForm.querySelector('.loading').classList.remove('d-block');
-    thisForm.querySelector('.error-message').innerHTML = error;
+    thisForm.querySelector('.error-message').textContent = error instanceof Error ? error.message : error;
     thisForm.querySelector('.error-message').classList.add('d-block');
   }
 
