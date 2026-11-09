@@ -80,7 +80,8 @@ import { NotificationDrawer } from "@/components/notifications/notification-draw
 import NotificationsPage from "@/page/notifications/notifications.tsx";
 import MessagesInboxPage from "@/page/messages/inbox.tsx";
 import { useUserConversations } from "@/hooks/use-user-conversations";
-import { ShoppingCart, MessageSquare, Heart } from "lucide-react";
+import { ShoppingCart, MessageSquare, Heart, Eye, EyeOff } from "lucide-react";
+import { useBalanceVisibility } from "@/hooks/use-balance-visibility";
 import { CallProvider } from "@/context/call-context.tsx";
 
 import { syncClientLocation } from "@/lib/location-sync.ts";
@@ -107,6 +108,7 @@ function DashboardHeader() {
 
     const [walletBalance, setWalletBalance] = useState<number | null>(null);
     const { displayName, photo: avatarSrc } = useUserProfile("User");
+    const { hidden: balanceHidden, toggle: toggleBalance } = useBalanceVisibility();
 
     useEffect(() => {
         if (!user?.uid) return;
@@ -232,17 +234,30 @@ function DashboardHeader() {
                 {/* Right side - Live Wallet pill & User Profile Dropdown */}
                 <div className="flex items-center gap-1 sm:gap-2 md:gap-2.5 shrink-0">
                     {/* Live Wallet Chip */}
-                    <button
-                        onClick={handleWalletClick}
-                        className="flex items-center gap-1 sm:gap-1.5 px-2 sm:px-3 py-1 sm:py-1.5 rounded-full bg-amber-50/90 hover:bg-amber-100 border border-amber-200/90 text-gray-950 transition-all text-[11px] sm:text-xs font-semibold cursor-pointer shadow-2xs hover:shadow-xs hover:scale-[1.02] active:scale-[0.98] shrink-0"
-                        title="View wallet & balance"
-                    >
-                        <span className="hidden sm:inline-block w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse shrink-0" />
-                        <FaWallet className="text-amber-600 w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0" />
-                        <span className="font-bold whitespace-nowrap text-[11px] sm:text-xs max-w-[75px] sm:max-w-none truncate">
-                            {walletBalance === null ? "..." : `₦${walletBalance.toLocaleString("en-NG")}`}
-                        </span>
-                    </button>
+                    <div className="flex items-center rounded-full bg-amber-50/90 border border-amber-200/90 text-gray-950 text-[11px] sm:text-xs font-semibold shadow-2xs hover:shadow-xs transition-all shrink-0">
+                        <button
+                            onClick={handleWalletClick}
+                            className="flex items-center gap-1 sm:gap-1.5 pl-2 sm:pl-3 pr-1 py-1 sm:py-1.5 rounded-l-full hover:bg-amber-100 transition-colors cursor-pointer active:scale-[0.98]"
+                            title="View wallet & balance"
+                        >
+                            <span className="hidden sm:inline-block w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse shrink-0" />
+                            <FaWallet className="text-amber-600 w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0" />
+                            <span className="font-bold whitespace-nowrap text-[11px] sm:text-xs max-w-[75px] sm:max-w-none truncate">
+                                {walletBalance === null ? "..." : balanceHidden ? "₦••••" : `₦${walletBalance.toLocaleString("en-NG")}`}
+                            </span>
+                        </button>
+                        <button
+                            onClick={toggleBalance}
+                            className="flex items-center pl-1 pr-2 sm:pr-2.5 py-1 sm:py-1.5 rounded-r-full text-amber-700 hover:bg-amber-100 transition-colors cursor-pointer"
+                            title={balanceHidden ? "Show balance" : "Hide balance"}
+                            aria-label={balanceHidden ? "Show balance" : "Hide balance"}
+                            aria-pressed={balanceHidden}
+                        >
+                            {balanceHidden
+                                ? <EyeOff className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
+                                : <Eye className="w-3 h-3 sm:w-3.5 sm:h-3.5" />}
+                        </button>
+                    </div>
 
                     {/* Cart Trigger with Live Counter & Alert Indicator */}
                     <button
