@@ -465,7 +465,7 @@ export default function ProductDetailsPage() {
                         <div className="flex items-center gap-4 text-xs">
                             <div className="flex items-center gap-1.5 font-black text-gray-900">
                                 <Star className="w-4 h-4 text-amber-400 fill-amber-400" />
-                                <span>{product.rating ? product.rating.toFixed(1) : "5.0"}</span>
+                                <span>{product.reviewCount && product.rating ? product.rating.toFixed(1) : "New"}</span>
                                 <span className="text-gray-400 font-normal">
                                     ({product.reviewCount || 0} reviews)
                                 </span>
@@ -750,7 +750,7 @@ export default function ProductDetailsPage() {
                                 {/* Left: Big Rating Number */}
                                 <div className="md:col-span-5 flex flex-col items-center justify-center text-center p-2 border-b md:border-b-0 md:border-r border-slate-200">
                                     <div className="text-4xl sm:text-5xl font-black text-gray-950 tracking-tight">
-                                        {product.rating ? product.rating.toFixed(1) : "5.0"}
+                                        {product.reviewCount && product.rating ? product.rating.toFixed(1) : "New"}
                                     </div>
                                     <div className="flex items-center gap-1 text-amber-400 my-2">
                                         {[1, 2, 3, 4, 5].map((s) => (

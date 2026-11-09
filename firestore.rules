@@ -344,11 +344,10 @@ service cloud.firestore {
       allow delete: if isSignedIn() && isDocOwner();
     }
 
-    // Services catalog - anyone signed in can read, only owner can modify
+    // Services catalog: read by signed-in users. Only admins edit it (through
+    // the catch-all); submitReview keeps its rating totals.
     match /services-catalog/{docId} {
       allow read: if isSignedIn();
-      allow create: if isSignedIn() && willBeOwner();
-      allow update, delete: if isSignedIn() && isDocOwner();
     }
 
     // Cart - document ID is userId.
@@ -708,25 +707,30 @@ service cloud.firestore {
     // ==========================================
 
     // Products catalog (browseable publicly, editable by sellers and admins)
-    // Only the seller (or an admin) edits a product. Stock and soldCount are
-    // moved by placeProductOrder; buyers may only bump the review aggregates.
+    // Only a provider lists products, and only the seller (or an admin) edits
+    // one. Stock and soldCount are moved by placeProductOrder; the rating
+    // totals by submitProductReview, so sellers can't edit those either.
     match /products/{productId} {
       allow read: if true;
-      allow create: if isSignedIn() && request.resource.data.get('providerId', '') == request.auth.uid && honestSellerBadge();
+      allow create: if isSignedIn() && request.resource.data.get('providerId', '') == request.auth.uid
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('role', '') == 'provider'
+        && honestSellerBadge()
+        && !request.resource.data.keys().hasAny(['ratingSum'])
+        && request.resource.data.get('rating', 0) == 0 && request.resource.data.get('reviewCount', 0) == 0;
       allow update: if isSignedIn() && (
         isAdmin() ||
         (resource.data.get('providerId', '') == request.auth.uid &&
           request.resource.data.get('providerId', '') == request.auth.uid &&
-          (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['providerVerified']) || honestSellerBadge())) ||
-        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['rating', 'reviewCount', 'updatedAt'])
+          !request.resource.data.diff(resource.data).affectedKeys().hasAny(['rating', 'reviewCount', 'ratingSum']) &&
+          (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['providerVerified']) || honestSellerBadge()))
       );
       allow delete: if isSignedIn() && (resource.data.get('providerId', '') == request.auth.uid || isAdmin());
     }
 
     // Product Categories (browseable publicly, manageable by signed-in staff/admin)
+    // Marketplace departments: public, edited only by admins (through the catch-all).
     match /product_categories/{categoryId} {
       allow read: if true;
-      allow write: if isSignedIn();
     }
 
     // Product Orders (managed by buyer, seller, and admin throughout fulfillment lifecycle)
@@ -769,9 +773,17 @@ service cloud.firestore {
     }
 
     // Product Reviews (publicly visible, submitted by buyers)
+    // Product reviews are written by submitProductReview, which checks the
+    // buyer received the item. Anyone signed in may add one "helpful" vote at a
+    // time; the seller may reply. Admins moderate through the catch-all.
     match /product_reviews/{reviewId} {
       allow read: if true;
-      allow create, update, delete: if isSignedIn();
+      allow update: if isSignedIn() && (
+        (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['helpfulCount']) &&
+          request.resource.data.helpfulCount == resource.data.get('helpfulCount', 0) + 1) ||
+        (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['sellerReply', 'updatedAt']) &&
+          get(/databases/$(database)/documents/products/$(resource.data.productId)).data.get('providerId', '') == request.auth.uid)
+      );
     }
 
     // User Wishlists (managed by user)

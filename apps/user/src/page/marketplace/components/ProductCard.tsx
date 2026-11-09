@@ -118,7 +118,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product }) => {
                     </span>
                     <div className="flex items-center gap-1 font-bold text-gray-900">
                         <Star className="w-3.5 h-3.5 text-amber-400 fill-amber-400" />
-                        <span>{product.rating ? product.rating.toFixed(1) : "5.0"}</span>
+                        <span>{product.reviewCount && product.rating ? product.rating.toFixed(1) : "New"}</span>
                         <span className="text-gray-400 font-normal">({product.reviewCount || 0})</span>
                     </div>
                 </div>

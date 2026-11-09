@@ -18,7 +18,6 @@ import type { CourseDocument } from "@easybuka/shared";
 import {
     Lock,
     PlayCircle,
-    Star,
     BookOpen,
     Award,
     CheckCircle2
@@ -213,10 +212,6 @@ function CoursesPage() {
                                                 <span className="font-semibold text-[#B8860B] uppercase tracking-wider text-[11px]">
                                                     {course.category}
                                                 </span>
-                                                <div className="flex items-center gap-1 text-yellow-500 font-semibold">
-                                                    <Star className="w-3.5 h-3.5 fill-yellow-400 text-yellow-400" />
-                                                    <span>{course.rating || 5.0}</span>
-                                                </div>
                                             </div>
 
                                             <h3 className="font-bold text-gray-900 text-base line-clamp-2 group-hover:text-[#D4AF37] transition-colors leading-snug">
