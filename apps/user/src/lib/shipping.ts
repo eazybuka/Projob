@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { collection, getDocs, query, where } from "firebase/firestore";
+import { collection, doc, getDoc, getDocs, query, where } from "firebase/firestore";
 import { httpsCallable } from "firebase/functions";
 import type { GeoRegion, QuoteShippingResponse } from "@easybuka/shared";
 import { db, functions } from "@/config/firebase";
+import { reverseGeocode } from "@/lib/utils";
 
 // Checkout delivery quotes (docs/specs/0008-marketplace-shipping-rates.md §4.2).
 // The server prices every order (placeProductOrder); this only shows the
@@ -52,6 +53,48 @@ export function useGeoRegions() {
     }, []);
 
     return { regions, loading };
+}
+
+export interface SavedDestination {
+    stateCode: string;
+    stateName: string;
+    cityId: string;
+    city: string;
+}
+
+/**
+ * Where this user's deliveries most likely go: their saved profile address,
+ * else the state/city of their synced GPS location. Null until known.
+ */
+export function useSavedDestination(uid: string | undefined, regions: GeoRegion[]): SavedDestination | null {
+    const [place, setPlace] = useState<{ state: string; city: string; stateCode?: string; cityId?: string } | null>(null);
+
+    useEffect(() => {
+        if (!uid) return;
+        let cancelled = false;
+        (async () => {
+            try {
+                const data = (await getDoc(doc(db, "users", uid))).data() || {};
+                if (data.state || data.stateCode) {
+                    if (!cancelled) setPlace({ state: data.state || "", city: data.city || "", stateCode: data.stateCode, cityId: data.cityId });
+                } else if (data.location?.latitude && data.location?.longitude) {
+                    const found = await reverseGeocode(data.location.latitude, data.location.longitude);
+                    if (!cancelled) setPlace({ state: found.state, city: found.city || "" });
+                }
+            } catch (err) {
+                console.warn("Could not work out a delivery destination:", err);
+            }
+        })();
+        return () => {
+            cancelled = true;
+        };
+    }, [uid]);
+
+    if (!place || regions.length === 0) return null;
+    const region = regions.find((r) => r.code === place.stateCode) || matchRegion(regions, place.state);
+    if (!region) return null;
+    const city = region.cities.find((c) => c.id === place.cityId) || matchCity(region, place.city);
+    return { stateCode: region.code, stateName: region.name, cityId: city?.id || "", city: city?.name || place.city };
 }
 
 type QuoteItem = { productId: string; variantId: string | null; quantity: number };

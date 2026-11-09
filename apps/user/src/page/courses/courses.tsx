@@ -109,7 +109,6 @@ function CoursesPage() {
                         />
                     </div>
                 }
-                EnableProfile
             />
 
             {/* Title & Filter Header */}

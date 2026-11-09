@@ -709,7 +709,6 @@ export default function ConsultationMatchResult() {
                             </BreadcrumbList>
                         </Breadcrumb>
                     }
-                    EnableProfile
                 />
             </div>
 

@@ -16,6 +16,7 @@ import { Link, useLocation, useNavigate } from "react-router-dom";
 import { useState } from "react";
 import { toast } from "sonner";
 import { useAuth } from "@/context/auth-context.tsx";
+import { useUserProfile } from "@/hooks/use-user-profile";
 import {
     Sidebar,
     SidebarContent,
@@ -122,8 +123,7 @@ export function AppSidebar() {
         return location.pathname.startsWith(url);
     };
 
-    const userName = user?.displayName || user?.email?.split("@")[0] || "Partner Account";
-    const userPhoto = user?.photoURL || `https://ui-avatars.com/api/?name=${encodeURIComponent(userName)}&background=FFDB58&color=000&bold=true`;
+    const { displayName: userName, photo: userPhoto } = useUserProfile("Partner Account");
 
     return (
         <Sidebar collapsible="icon" className="pt-16 sm:pt-18 border-r border-slate-200/80 bg-white/95 backdrop-blur-sm">

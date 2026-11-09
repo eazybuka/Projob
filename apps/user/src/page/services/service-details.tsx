@@ -567,6 +567,11 @@ function ServiceDetailsPage() {
                                                         <span className="inline-flex items-center gap-1 text-[10px] text-emerald-700 font-semibold mt-0.5">
                                                             <CheckCircle2 className="w-2.5 h-2.5" />
                                                             Verified Booking
+                                                            {r.createdAt?.toDate && (
+                                                                <span className="text-slate-400 font-normal">
+                                                                    · {r.createdAt.toDate().toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })}
+                                                                </span>
+                                                            )}
                                                         </span>
                                                     </div>
                                                 </div>

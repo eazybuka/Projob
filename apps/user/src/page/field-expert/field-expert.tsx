@@ -175,7 +175,6 @@ export default function FieldExpertPage() {
                         />
                     </div>
                 }
-                EnableProfile
             />
 
             {/* Premium Hero Banner */}

@@ -98,6 +98,7 @@ interface ReviewItem {
     userName: string;
     rating: number;
     comment: string;
+    date: string;
 }
 
 interface MatchForm {
@@ -603,6 +604,7 @@ export default function FieldExpertDetailsPage() {
                             userName: data.userName || "Anonymous",
                             rating: data.rating || 0,
                             comment: data.comment || "",
+                            date: data.createdAt?.toDate ? data.createdAt.toDate().toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }) : "",
                         };
                     })
                 );
@@ -761,7 +763,6 @@ export default function FieldExpertDetailsPage() {
                         </BreadcrumbList>
                     </Breadcrumb>
                 }
-                EnableProfile
             />
 
             {/* Error banner */}
@@ -1046,8 +1047,11 @@ export default function FieldExpertDetailsPage() {
                                         className="p-5 rounded-2xl bg-white border border-slate-200/80 shadow-2xs space-y-2 text-start"
                                     >
                                         <StarDisplay rating={rev.rating} />
-                                        <p className="text-xs text-slate-700 italic">"{rev.comment}"</p>
-                                        <p className="text-[11px] font-bold text-slate-400 pt-1">— {rev.userName}</p>
+                                        {rev.comment && <p className="text-xs text-slate-700 italic">"{rev.comment}"</p>}
+                                        <p className="text-[11px] font-bold text-slate-400 pt-1">
+                                            — {rev.userName}
+                                            {rev.date && <span className="font-normal"> · {rev.date}</span>}
+                                        </p>
                                     </div>
                                 ))}
                             </div>

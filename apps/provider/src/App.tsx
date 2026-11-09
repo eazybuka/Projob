@@ -95,6 +95,8 @@ import { NotificationPermissionCard } from "@/components/pwa/notification-permis
 import { NotificationToast } from "@/components/pwa/notification-toast";
 import { OfflineIndicator } from "@/components/pwa/offline-indicator";
 import { PendingCallablesIndicator } from "@/components/pwa/pending-callables-indicator";
+import { useUserProfile } from "@/hooks/use-user-profile";
+import { useRouteTitle } from "@/hooks/use-route-title";
 
 function DashboardHeader() {
     const { user, signOut } = useAuth();
@@ -102,8 +104,7 @@ function DashboardHeader() {
     const navigate = useNavigate();
 
     const [walletBalance, setWalletBalance] = useState<number | null>(null);
-    const [userPhoto, setUserPhoto] = useState<string>("");
-    const [userDisplayName, setUserDisplayName] = useState<string>("");
+    const { displayName, photo: avatarSrc } = useUserProfile("Partner");
     const [isVerified, setIsVerified] = useState<boolean>(false);
 
     useEffect(() => {
@@ -129,10 +130,6 @@ function DashboardHeader() {
         const unsubUser = onSnapshot(doc(db, "users", user.uid), (snap) => {
             if (snap.exists()) {
                 const data = snap.data();
-                setUserDisplayName(data.fullName || data.name || data.displayName || "");
-                if (data.photoURL || data.profileImage) {
-                    setUserPhoto(data.photoURL || data.profileImage);
-                }
                 setIsVerified(Boolean(data.isVerified || data.verified));
             }
         });
@@ -167,8 +164,6 @@ function DashboardHeader() {
         }
     };
 
-    const displayName = userDisplayName || user?.displayName || user?.email?.split("@")[0] || "Partner";
-    const avatarSrc = userPhoto || user?.photoURL || `https://ui-avatars.com/api/?name=${encodeURIComponent(displayName)}&background=FFDB58&color=000&bold=true`;
 
     return (
         <header className="fixed top-0 right-0 left-0 z-40 w-full border-b border-slate-200/80 bg-white/90 backdrop-blur-md supports-[backdrop-filter]:bg-white/75 shadow-xs transition-all">
@@ -381,6 +376,12 @@ function AuthLayout() {
     );
 }
 
+// Sets the browser-tab title for the current route; renders nothing.
+function RouteTitle() {
+    useRouteTitle();
+    return null;
+}
+
 function PwaOverlayManager() {
     const installPrompt = useInstallPrompt();
     const pwaUpdate = usePwaUpdate();
@@ -452,6 +453,7 @@ function App() {
                 </div>
             }>
                 <Router>
+                    <RouteTitle />
                     <CallProvider>
                         <Routes>
                         {/* Auth routes — a signed-in provider is sent to the app instead */}

@@ -643,7 +643,6 @@ export default function SettingsPage() {
                         <p className="text-sm text-gray-500">Manage your profile, saved bank accounts, referrals, and security.</p>
                     </div>
                 }
-                EnableProfile
             />
 
             <Tabs value={activeTab} onValueChange={handleTabChange} className="w-full">

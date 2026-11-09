@@ -53,6 +53,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { ProductCard } from "./components/ProductCard";
+import { useGeoRegions, useSavedDestination, useShippingQuote } from "@/lib/shipping";
 
 export default function ProductDetailsPage() {
     const { id } = useParams<{ id: string }>();
@@ -173,6 +174,21 @@ export default function ProductDetailsPage() {
             console.error("Error voting helpful:", err);
         }
     };
+
+    // Quote delivery to the user's own state, the same way checkout prices it.
+    const { regions } = useGeoRegions();
+    const destination = useSavedDestination(user?.uid, regions);
+    const quoteItems = useMemo(
+        () => (product ? [{ productId: product.id, variantId: selectedVariant?.id ?? null, quantity: 1 }] : []),
+        [product, selectedVariant?.id]
+    );
+    const { quote: deliveryQuote, loading: deliveryLoading } = useShippingQuote({
+        items: quoteItems,
+        stateCode: destination?.stateCode || "",
+        cityId: destination?.cityId || "",
+        city: destination?.city || "",
+        enabled: !!product && !product.shipping?.freeShipping && !!destination,
+    });
 
     const currentPrice = selectedVariant?.price || product?.price || 0;
     const comparePrice = selectedVariant?.compareAtPrice || product?.compareAtPrice || 0;
@@ -627,7 +643,11 @@ export default function ProductDetailsPage() {
                                 <span>
                                     {product.shipping?.freeShipping
                                         ? "Free Delivery"
-                                        : `₦${Number(product.shipping?.shippingFee || 0).toLocaleString("en-NG")} Shipping`}
+                                        : deliveryQuote && destination
+                                            ? `₦${deliveryQuote.totalShipping.toLocaleString("en-NG")} delivery to ${destination.stateName}`
+                                            : deliveryLoading
+                                                ? "Working out delivery..."
+                                                : "Delivery fee shown at checkout"}
                                 </span>
                             </div>
                         </div>
