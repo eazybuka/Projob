@@ -1,7 +1,11 @@
-import { useEffect, useState, useCallback } from 'react';
+import { useEffect, useState, useCallback, useRef } from 'react';
 import { logAnalyticsEvent } from '@/lib/analytics';
-
-type InstallPromptState = 'idle' | 'ready' | 'installing' | 'installed' | 'dismissed';
+import {
+  detectInstallPlatform,
+  isIOSPlatform,
+  isStandalone,
+  type InstallPlatform,
+} from '@/lib/install-platform';
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -9,17 +13,85 @@ interface BeforeInstallPromptEvent extends Event {
 }
 
 interface UseInstallPromptReturn {
-  state: InstallPromptState;
-  canPrompt: boolean;
-  prompt: () => Promise<'accepted' | 'dismissed'>;
-  dismiss: () => void;
-  dismiss30Days: () => void;
   open: boolean;
-  isIOS: boolean;
+  platform: InstallPlatform;
+  /** Chromium handed us a native install prompt, so one tap installs. */
+  canInstallNatively: boolean;
+  installed: boolean;
+  /** The person turned down Chrome's install dialog this visit. */
+  declined: boolean;
+  install: () => Promise<'accepted' | 'dismissed'>;
+  close: () => void;
 }
 
-const DISMISS_COOKIE_NAME = 'pwa-dismiss-until';
-const DISMISS_DURATION = 30 * 24 * 60 * 60 * 1000;
+const SNOOZE_COOKIE_NAME = 'pwa-dismiss-until';
+const SNOOZE_DURATION = 14 * 24 * 60 * 60 * 1000;
+const SHOWN_THIS_SESSION_KEY = 'pwa-install-shown';
+// Give people a moment with the app before asking; an install prompt on first
+// paint gets dismissed by reflex.
+const AUTO_SHOW_DELAY = 20 * 1000;
+// Never interrupt a payment return or checkout.
+const QUIET_PATHS = /payment|callback|checkout/i;
+const OPEN_GUIDE_EVENT = 'eazybuka:open-install-guide';
+
+// `beforeinstallprompt` can fire before React mounts, so it is captured at
+// module load and shared with every hook instance.
+let deferredPrompt: BeforeInstallPromptEvent | null = null;
+let appInstalled = false;
+let declinedThisVisit = false;
+const subscribers = new Set<() => void>();
+const notify = () => subscribers.forEach((fn) => fn());
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('beforeinstallprompt', (e) => {
+    e.preventDefault();
+    deferredPrompt = e as BeforeInstallPromptEvent;
+    notify();
+  });
+  window.addEventListener('appinstalled', () => {
+    deferredPrompt = null;
+    appInstalled = true;
+    logAnalyticsEvent('pwa_install_success', { platform: detectInstallPlatform() });
+    notify();
+  });
+}
+
+/** Open the install sheet from anywhere, e.g. an "Install app" menu item. */
+export function openInstallGuide(source: string) {
+  window.dispatchEvent(new CustomEvent(OPEN_GUIDE_EVENT, { detail: { source } }));
+}
+
+/** Show the browser's own install dialog. Each prompt works once. */
+async function runInstallPrompt(source: string): Promise<'accepted' | 'dismissed'> {
+  const promptEvent = deferredPrompt;
+  if (!promptEvent) return 'dismissed';
+  const platform = detectInstallPlatform();
+  try {
+    await promptEvent.prompt();
+    const { outcome } = await promptEvent.userChoice;
+    logAnalyticsEvent(outcome === 'accepted' ? 'pwa_install_accepted' : 'pwa_install_dismissed', { platform, source });
+    if (outcome === 'dismissed') declinedThisVisit = true;
+    return outcome;
+  } catch (error) {
+    console.error('Install prompt error:', error);
+    return 'dismissed';
+  } finally {
+    // Chrome sends a fresh prompt later if it still allows one.
+    deferredPrompt = null;
+    notify();
+  }
+}
+
+/**
+ * One-tap install where the browser allows it (Chrome/Edge on Android and
+ * desktop); everywhere else, open the step-by-step guide instead.
+ * @returns What happened: the dialog's answer, or "guide" when the guide opened.
+ */
+export async function installOrOpenGuide(source: string): Promise<'accepted' | 'dismissed' | 'guide'> {
+  if (deferredPrompt) return runInstallPrompt(source);
+  openInstallGuide(source);
+  return 'guide';
+}
 
 function getCookie(name: string): string | null {
   const value = `; ${document.cookie}`;
@@ -33,114 +105,107 @@ function setCookie(name: string, value: string, ms: number) {
   document.cookie = `${name}=${value};expires=${date.toUTCString()};path=/`;
 }
 
-function detectIOS(): boolean {
-  return /iPad|iPhone|iPod/.test(navigator.userAgent) && !(window as any).MSStream;
+function isSnoozed(): boolean {
+  const until = getCookie(SNOOZE_COOKIE_NAME);
+  return until !== null && Date.now() < parseInt(until, 10);
+}
+
+function wasShownThisSession(): boolean {
+  try {
+    return sessionStorage.getItem(SHOWN_THIS_SESSION_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function markShownThisSession() {
+  try {
+    sessionStorage.setItem(SHOWN_THIS_SESSION_KEY, '1');
+  } catch {
+    // Private mode: the snooze cookie still limits how often it shows.
+  }
 }
 
 export function useInstallPrompt(): UseInstallPromptReturn {
-  const [state, setState] = useState<InstallPromptState>('idle');
-  const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(null);
+  const [platform] = useState<InstallPlatform>(detectInstallPlatform);
+  const [hasPrompt, setHasPrompt] = useState(deferredPrompt !== null);
+  const [installed, setInstalled] = useState(() => appInstalled || isStandalone());
   const [open, setOpen] = useState(false);
-  const isIOS = detectIOS();
-
-  const isDismissed = useCallback(() => {
-    const dismissUntil = getCookie(DISMISS_COOKIE_NAME);
-    if (!dismissUntil) return false;
-    return Date.now() < parseInt(dismissUntil, 10);
-  }, []);
-
-  const canPrompt = deferredPrompt !== null && !isDismissed() && !isIOS;
+  const [delayPassed, setDelayPassed] = useState(false);
+  const [declined, setDeclined] = useState(declinedThisVisit);
+  // Whether the sheet on screen was opened by us rather than by the user, so
+  // only closing an unrequested prompt snoozes it.
+  const autoOpenedRef = useRef(false);
 
   useEffect(() => {
-    const handleBeforeInstallPrompt = (e: Event) => {
-      e.preventDefault();
-      setDeferredPrompt(e as BeforeInstallPromptEvent);
-      setState('ready');
-
-      if (!isDismissed()) {
-        setOpen(true);
-        logAnalyticsEvent('pwa_install_prompt_shown', {
-          timestamp: new Date().toISOString(),
-        });
+    const sync = () => {
+      setHasPrompt(deferredPrompt !== null);
+      setDeclined(declinedThisVisit);
+      if (appInstalled) {
+        setInstalled(true);
+        setOpen(false);
       }
     };
+    subscribers.add(sync);
+    sync();
+    return () => {
+      subscribers.delete(sync);
+    };
+  }, []);
 
-    const handleAppInstalled = () => {
-      setState('installed');
-      setDeferredPrompt(null);
-      setOpen(false);
-      logAnalyticsEvent('pwa_install_success', {
-        timestamp: new Date().toISOString(),
+  useEffect(() => {
+    const timer = setTimeout(() => setDelayPassed(true), AUTO_SHOW_DELAY);
+    return () => clearTimeout(timer);
+  }, []);
+
+  // iOS never sends an install event, so it gets the guide on the same timer;
+  // Android/desktop wait until Chrome says the app is installable.
+  useEffect(() => {
+    if (!delayPassed || open || installed) return;
+    if (!hasPrompt && !isIOSPlatform(platform)) return;
+    if (isSnoozed() || wasShownThisSession() || QUIET_PATHS.test(window.location.pathname)) return;
+
+    autoOpenedRef.current = true;
+    markShownThisSession();
+    setOpen(true);
+    logAnalyticsEvent('pwa_install_prompt_shown', { platform, source: 'auto' });
+  }, [delayPassed, hasPrompt, installed, open, platform]);
+
+  useEffect(() => {
+    const handleOpen = (e: Event) => {
+      autoOpenedRef.current = false;
+      setOpen(true);
+      logAnalyticsEvent('pwa_install_prompt_shown', {
+        platform,
+        source: (e as CustomEvent<{ source?: string }>).detail?.source ?? 'manual',
       });
     };
+    window.addEventListener(OPEN_GUIDE_EVENT, handleOpen);
+    return () => window.removeEventListener(OPEN_GUIDE_EVENT, handleOpen);
+  }, [platform]);
 
-    window.addEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
-    window.addEventListener('appinstalled', handleAppInstalled);
-
-    return () => {
-      window.removeEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
-      window.removeEventListener('appinstalled', handleAppInstalled);
-    };
-  }, [isDismissed]);
-
-  const prompt = useCallback(async (): Promise<'accepted' | 'dismissed'> => {
-    if (!deferredPrompt) {
-      return 'dismissed';
-    }
-
-    setState('installing');
-    logAnalyticsEvent('pwa_install_prompted', {
-      timestamp: new Date().toISOString(),
-    });
-
-    try {
-      await deferredPrompt.prompt();
-      const { outcome } = await deferredPrompt.userChoice;
-
-      if (outcome === 'accepted') {
-        logAnalyticsEvent('pwa_install_accepted', {
-          timestamp: new Date().toISOString(),
-        });
-        setState('installed');
-      } else {
-        logAnalyticsEvent('pwa_install_dismissed', {
-          timestamp: new Date().toISOString(),
-        });
-        setState('ready');
-      }
-
-      setDeferredPrompt(null);
-      setOpen(false);
-      return outcome;
-    } catch (error) {
-      console.error('Install prompt error:', error);
-      return 'dismissed';
-    }
-  }, [deferredPrompt]);
-
-  const dismiss = useCallback(() => {
-    setOpen(false);
-    logAnalyticsEvent('pwa_install_dismissed', {
-      timestamp: new Date().toISOString(),
-    });
+  const install = useCallback(async (): Promise<'accepted' | 'dismissed'> => {
+    const outcome = await runInstallPrompt('sheet');
+    if (outcome === 'accepted') setOpen(false);
+    return outcome;
   }, []);
 
-  const dismiss30Days = useCallback(() => {
-    const until = Date.now() + DISMISS_DURATION;
-    setCookie(DISMISS_COOKIE_NAME, until.toString(), DISMISS_DURATION);
+  const close = useCallback(() => {
     setOpen(false);
-    logAnalyticsEvent('pwa_install_dismissed_30days', {
-      timestamp: new Date().toISOString(),
-    });
-  }, []);
+    if (autoOpenedRef.current) {
+      setCookie(SNOOZE_COOKIE_NAME, String(Date.now() + SNOOZE_DURATION), SNOOZE_DURATION);
+      autoOpenedRef.current = false;
+    }
+    logAnalyticsEvent('pwa_install_dismissed', { platform });
+  }, [platform]);
 
   return {
-    state,
-    canPrompt,
-    prompt,
-    dismiss,
-    dismiss30Days,
     open,
-    isIOS,
+    platform,
+    canInstallNatively: hasPrompt,
+    installed,
+    declined,
+    install,
+    close,
   };
 }
