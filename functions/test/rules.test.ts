@@ -401,3 +401,55 @@ describe("money", () => {
     assert.equal(await del("O", "shipping_profiles/mine"), ALLOW);
   });
 });
+
+// S is an unverified provider; P has been verified by an admin.
+describe("verification and trust fields", () => {
+  before(async () => {
+    await seed("users/S", {role: "provider", verified: false});
+    await seed("users/P", {role: "provider", verified: true});
+    await seed("services/svcS", {userId: "S", verified: false, verifying: false, verifiedServices: []});
+    await seed("field-experts/S", {userId: "S", verified: false});
+    await seed("verification/vS", {userId: "S", status: "pending", type: "identity_kyc"});
+    await seed("products/old", {providerId: "S", title: "Old listing", stock: 5, providerVerified: true});
+  });
+
+  it("users can't verify themselves or edit their rating totals", async () => {
+    assert.equal(await update("S", "users/S", {fullName: "Seyi"}), ALLOW);
+    assert.equal(await update("S", "users/S", {verified: true}), DENY);
+    assert.equal(await update("S", "users/S", {isCertified: true}), DENY);
+    assert.equal(await update("S", "users/S", {ratingSum: 50, ratingCount: 10}), DENY);
+    assert.equal(await create("B", "users/B", {role: "client", verified: true}), DENY);
+    assert.equal(await create("B", "users/B", {role: "client"}), ALLOW);
+    assert.equal(await update("A", "users/S", {verified: true}), ALLOW);
+    await seed("users/S", {role: "provider", verified: false});
+  });
+
+  it("providers and experts can apply but not approve themselves", async () => {
+    assert.equal(await update("S", "services/svcS", {verifying: true}), ALLOW);
+    assert.equal(await update("S", "services/svcS", {verified: true}), DENY);
+    assert.equal(await update("S", "services/svcS", {verifiedServices: [{id: "hair"}]}), DENY);
+    assert.equal(await create("B", "services/svcB", {userId: "B", verified: true}), DENY);
+    assert.equal(await create("B", "services/svcB", {userId: "B", verified: false, verifying: true, verifiedServices: []}), ALLOW);
+    assert.equal(await update("S", "field-experts/S", {bio: "Stylist"}), ALLOW);
+    assert.equal(await update("S", "field-experts/S", {verified: true}), DENY);
+    assert.equal(await update("S", "field-experts/S", {ratingSum: 50}), DENY);
+  });
+
+  it("verification applications start pending and only an admin reviews them", async () => {
+    assert.equal(await create("S", "verification/vNew", {userId: "S", status: "approved"}), DENY);
+    assert.equal(await create("S", "verification/vNew", {userId: "S", status: "pending"}), ALLOW);
+    assert.equal(await update("S", "verification/vS", {status: "approved"}), DENY);
+    assert.equal(await update("A", "verification/vS", {status: "approved"}), ALLOW);
+  });
+
+  it("a listing says its seller is verified only when an admin verified them", async () => {
+    assert.equal(await create("S", "products/fake", {providerId: "S", title: "Fake", providerVerified: true}), DENY);
+    assert.equal(await create("S", "products/honest", {providerId: "S", title: "Honest", providerVerified: false}), ALLOW);
+    assert.equal(await create("P", "products/real", {providerId: "P", title: "Real", providerVerified: true}), ALLOW);
+    // An old listing still carrying the badge can be edited without touching it...
+    assert.equal(await update("S", "products/old", {stock: 4}), ALLOW);
+    // ...dropped, but never re-claimed.
+    assert.equal(await update("S", "products/old", {providerVerified: false}), ALLOW);
+    assert.equal(await update("S", "products/old", {providerVerified: true}), DENY);
+  });
+});

@@ -47,6 +47,8 @@ export {registerPromoter, setPromoterStatus} from "./promoters/profiles.js";
 export {upsertPromoCampaign, joinPromoCampaign, invitePromoter, respondPromoInvite, removePromoterFromCampaign, trackPromoClick} from "./promoters/campaigns.js";
 // Landing page contact form.
 export {submitContactMessage} from "./contact.js";
+// Marketplace "Verified" badge follows users/{uid}.verified.
+export {syncSellerVerification} from "./seller-verification.js";
 // Wallet top-up (card) and paying from the wallet.
 export {initializeWalletTopUp, verifyWalletTopUp, payWithWallet} from "./payments/wallet-callables.js";
 // Provider bank list, account check and withdrawals; admin approve/reject.

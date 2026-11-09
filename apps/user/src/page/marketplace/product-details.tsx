@@ -595,10 +595,10 @@ export default function ProductDetailsPage() {
                                         <h4 className="font-extrabold text-xs sm:text-sm text-gray-950 group-hover/seller:text-amber-800 group-hover/seller:underline transition-colors">
                                             {product.providerName}
                                         </h4>
-                                        <ShieldCheck className="w-4 h-4 text-emerald-600" />
+                                        {product.providerVerified && <ShieldCheck className="w-4 h-4 text-emerald-600" aria-label="Verified seller" />}
                                     </div>
                                     <p className="text-[11px] text-gray-500">
-                                        Verified Merchant • <span className="text-amber-700 font-bold">View Store &rarr;</span>
+                                        {product.providerVerified ? "Verified Seller" : "Seller"} • <span className="text-amber-700 font-bold">View Store &rarr;</span>
                                     </p>
                                 </div>
                             </div>
@@ -740,9 +740,11 @@ export default function ProductDetailsPage() {
                                     <p className="text-xs font-bold text-gray-700">
                                         {reviews.length || product.reviewCount || 0} Customer Ratings
                                     </p>
-                                    <p className="text-[11px] text-emerald-700 font-medium mt-1 flex items-center gap-1">
-                                        <ShieldCheck className="w-3.5 h-3.5" /> 100% Verified Purchases
-                                    </p>
+                                    {reviews.length > 0 && reviews.every((r) => r.verifiedPurchase) && (
+                                        <p className="text-[11px] text-emerald-700 font-medium mt-1 flex items-center gap-1">
+                                            <ShieldCheck className="w-3.5 h-3.5" /> All from verified purchases
+                                        </p>
+                                    )}
                                 </div>
 
                                 {/* Right: 5-Star Breakdown Progress Bars */}

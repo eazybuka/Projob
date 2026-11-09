@@ -14,6 +14,7 @@ import {
 import { ref, uploadBytes, getDownloadURL } from "firebase/storage";
 import { db, storage } from "@/config/firebase";
 import { useAuth } from "@/context/auth-context";
+import { saveStoreName, storeNameError, STORE_NAME_MAX } from "@/lib/store-name";
 import { type Product, type ProductCategory, type ProductVariant, type ProductCondition, type ShippingProfile, DEFAULT_PRODUCT_CATEGORIES } from "@easybuka/shared";
 import { z } from "zod";
 import { fetchProviderProfiles, useShippingReference } from "@/lib/shipping";
@@ -133,6 +134,10 @@ export default function ProviderEditProductPage() {
     const [profiles, setProfiles] = useState<ShippingProfile[]>([]);
     const { regions, settings } = useShippingReference();
 
+    // Store name: asked once, when the seller has never set one.
+    const [needsStoreName, setNeedsStoreName] = useState(false);
+    const [storeName, setStoreName] = useState("");
+
     // Status
     const [status, setStatus] = useState<"active" | "draft">("active");
     const [errors, setErrors] = useState<Record<string, string>>({});
@@ -142,6 +147,19 @@ export default function ProviderEditProductPage() {
         fetchProviderProfiles(user.uid)
             .then(setProfiles)
             .catch((err) => console.error("Error loading shipping profiles:", err));
+    }, [user?.uid]);
+
+    useEffect(() => {
+        if (!user?.uid) return;
+        getDoc(doc(db, "users", user.uid))
+            .then((snap) => {
+                const data = snap.data() || {};
+                if (!String(data.businessName || "").trim()) {
+                    setNeedsStoreName(true);
+                    setStoreName(data.fullName || data.name || data.displayName || "");
+                }
+            })
+            .catch((err) => console.error("Error loading store name:", err));
     }, [user?.uid]);
 
     // Fetch categories from database (merging with defaults)
@@ -320,19 +338,22 @@ export default function ProviderEditProductPage() {
             pickupAddress,
             status,
         });
-        if (!parsed.success) {
+        const storeNameProblem = needsStoreName ? storeNameError(storeName) : null;
+        if (!parsed.success || storeNameProblem) {
             const next: Record<string, string> = {};
-            for (const issue of parsed.error.issues) {
+            if (storeNameProblem) next.storeName = storeNameProblem;
+            for (const issue of parsed.error?.issues ?? []) {
                 // Variant rows share one message slot; the first problem is enough.
                 const key = issue.path[0] === "variants" ? "variants" : issue.path.join(".");
                 if (!next[key]) next[key] = issue.message;
             }
             setErrors(next);
-            toast.error(parsed.error.issues[0]?.message || "Please check the form");
+            toast.error(storeNameProblem || parsed.error?.issues[0]?.message || "Please check the form");
             return;
         }
         setErrors({});
         const v = parsed.data;
+        if (!v) return;
 
         setSaving(true);
 
@@ -354,10 +375,16 @@ export default function ProviderEditProductPage() {
 
             const docId = isNew ? doc(collection(db, "products")).id : id;
 
+            // A first-time seller's store name also renames their older listings.
+            if (needsStoreName) {
+                await saveStoreName(user.uid, storeName);
+                setNeedsStoreName(false);
+            }
+
             // Fetch provider details for accurate denormalization
             const userDoc = await getDoc(doc(db, "users", user.uid));
             const uData = userDoc.exists() ? userDoc.data() : {};
-            const providerName = uData.businessName || uData.fullName || uData.displayName || "Verified Provider";
+            const providerName = String(uData.businessName || uData.fullName || uData.displayName || storeName).trim();
             const providerPhone = uData.phoneNumber || uData.phone || "";
             const providerEmail = user.email || "";
             const providerProfileImage = uData.profileImage || uData.photoURL || "";
@@ -368,7 +395,8 @@ export default function ProviderEditProductPage() {
                 providerPhone,
                 providerEmail,
                 providerProfileImage,
-                providerVerified: true,
+                // Only an admin-verified seller gets the badge (enforced by firestore.rules).
+                providerVerified: uData.verified === true,
                 title: v.title,
                 slug: v.title
                     .toLowerCase()
@@ -468,6 +496,24 @@ export default function ProviderEditProductPage() {
                 </div>
 
                 <form onSubmit={handleSave} noValidate className="space-y-6">
+                    {needsStoreName && (
+                        <div className="space-y-2 p-4 rounded-2xl bg-amber-50 border border-amber-200">
+                            <h3 className="font-extrabold text-sm text-gray-950">Your store name *</h3>
+                            <p className="text-[11px] text-gray-600">
+                                Buyers see this on all your listings. You can change it later in Settings.
+                            </p>
+                            <input
+                                type="text"
+                                value={storeName}
+                                maxLength={STORE_NAME_MAX}
+                                onChange={(e) => setStoreName(e.target.value)}
+                                placeholder="e.g. Ada's Beauty Supplies"
+                                className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-slate-200 text-xs text-gray-900 focus:outline-hidden focus:ring-1 focus:ring-amber-400 font-medium"
+                            />
+                            <FieldError errors={errors} name="storeName" />
+                        </div>
+                    )}
+
                     {/* SECTION 1: BASIC DETAILS */}
                     <div className="space-y-3">
                         <h3 className="font-extrabold text-sm text-gray-950 border-b border-slate-100 pb-2">
