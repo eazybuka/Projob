@@ -4,6 +4,10 @@ import * as logger from "firebase-functions/logger";
 // localhost (any port) is always accepted for local development; production
 // origins come from ALLOWED_ORIGINS (comma-separated) or APP_URL. Set APP_URL
 // (or ALLOWED_ORIGINS) to your Vercel URL in the deployed function's env.
+// Public site used in emails when APP_URL/ALLOWED_ORIGINS isn't set.
+// TODO: confirm once the eazybuka.com domain is live.
+export const DEFAULT_APP_URL = "https://eazybuka.com";
+
 export const PRODUCTION_ORIGINS = (process.env.ALLOWED_ORIGINS || process.env.APP_URL || "")
   .split(",")
   .map((o) => o.trim().replace(/\/+$/, ""))

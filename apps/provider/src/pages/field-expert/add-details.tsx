@@ -793,6 +793,7 @@ function AddDetailsPage() {
                                             type="button"
                                             variant="destructive"
                                             size="icon"
+                                            aria-label="Remove certificate document"
                                             className="absolute top-2.5 right-2.5 h-8 w-8 rounded-full shadow-md"
                                             onClick={() => updateCertification(cert.id, "document", { file: null, preview: null, url: null, type: "certificate" })}
                                             disabled={isSubmitting}
@@ -959,6 +960,7 @@ function AddDetailsPage() {
                                     type="button"
                                     variant="destructive"
                                     size="icon"
+                                    aria-label="Remove government ID"
                                     className="absolute top-2.5 right-2.5 h-8 w-8 rounded-full shadow-md"
                                     onClick={() => handleRemoveFile(setGovernmentId, "govId")}
                                     disabled={isSubmitting}
@@ -1030,6 +1032,7 @@ function AddDetailsPage() {
                                     type="button"
                                     variant="destructive"
                                     size="icon"
+                                    aria-label="Remove passport photo"
                                     className="absolute top-2 right-2 h-7 w-7 rounded-full shadow-md"
                                     onClick={() => handleRemoveFile(setPassport, "passport")}
                                     disabled={isSubmitting}
@@ -1094,6 +1097,7 @@ function AddDetailsPage() {
                                     type="button"
                                     variant="destructive"
                                     size="icon"
+                                    aria-label="Remove utility bill"
                                     className="absolute top-2 right-2 h-7 w-7 rounded-full shadow-md"
                                     onClick={() => handleRemoveFile(setUtilityBill, "utility")}
                                     disabled={isSubmitting}

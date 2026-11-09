@@ -133,7 +133,6 @@ function EventPage() {
                         />
                     </div>
                 }
-                EnableProfile
             />
 
             {/* Category Pills Slider */}

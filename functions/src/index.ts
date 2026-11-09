@@ -21,7 +21,7 @@ import {FLAT_TRANSPORTATION_FEE, CONSULTATION_VAT, CONSULTATION_TRANSPORT_MAINTE
 import {START_OTP_MAX_ATTEMPTS, parseServiceDateTime, CALL_JOIN_EARLY_GRACE_MIN, parseDurationToMinutes, minutesToTimeStr, toWatInstant, curfewViolation} from "./shared/scheduling.js";
 import {sendMailWithRetry} from "./shared/email.js";
 import {persistInAppNotification, sendPushNotification, sendInAppNotificationAndPush} from "./shared/notifications.js";
-import {PRODUCTION_ORIGINS} from "./payments/callback-url.js";
+import {DEFAULT_APP_URL, PRODUCTION_ORIGINS} from "./payments/callback-url.js";
 import {ADMIN_UID, verifyAdminAuth, guardMoneyCall, requireAdmin, treasuryError} from "./payments/guards.js";
 import {cancelEvent as cancelEventAndQueueRefunds, setRefundNotifier, startOrderRefund} from "./payments/event-refunds.js";
 
@@ -251,7 +251,7 @@ async function sendPendingPaymentEmail(
   scheduledTime: string
 ): Promise<void> {
   try {
-    const appUrl = PRODUCTION_ORIGINS[0] || "https://eazybuka.com";
+    const appUrl = PRODUCTION_ORIGINS[0] || DEFAULT_APP_URL;
     const paymentUrl = `${appUrl}/services/payment-summary?requestId=${requestId}`;
 
     const mailOptions = {
@@ -323,7 +323,7 @@ async function sendPaymentReminderEmail(
   remainingText: string
 ): Promise<void> {
   try {
-    const appUrl = PRODUCTION_ORIGINS[0] || "https://eazybuka.com";
+    const appUrl = PRODUCTION_ORIGINS[0] || DEFAULT_APP_URL;
     const paymentUrl = `${appUrl}/services/payment-summary?requestId=${requestId}`;
 
     const mailOptions = {
@@ -6746,7 +6746,7 @@ function buildBaseEmail(params: {
     bodyHtml: string;
 }): string {
   const year = new Date().getFullYear();
-  const appUrl = PRODUCTION_ORIGINS[0] || "https://projob.ng";
+  const appUrl = PRODUCTION_ORIGINS[0] || DEFAULT_APP_URL;
   return `<!DOCTYPE html>
 <html lang="en" xmlns="http://www.w3.org/1999/xhtml">
 <head>
@@ -6864,7 +6864,7 @@ export const sendWelcomeEmail = onDocumentCreated(
     const email = userData.email;
     const firstName = userData.firstName || "there";
     const role = userData.role || "client";
-    const appUrl = PRODUCTION_ORIGINS[0] || "https://projob.ng";
+    const appUrl = PRODUCTION_ORIGINS[0] || DEFAULT_APP_URL;
 
     if (!email) {
       logger.log("sendWelcomeEmail: no email on user doc, skipping");
@@ -7001,7 +7001,7 @@ export const sendPhoneVerifiedEmail = onCall<SendPhoneVerifiedEmailData>(
     }
     const {phoneNumber} = request.data;
     const userId = request.auth.uid;
-    const appUrl = PRODUCTION_ORIGINS[0] || "https://projob.ng";
+    const appUrl = PRODUCTION_ORIGINS[0] || DEFAULT_APP_URL;
 
     const userDoc = await firestore.collection("users").doc(userId).get();
     if (!userDoc.exists) {
@@ -7100,7 +7100,7 @@ export const sendProviderVerifiedEmail = onDocumentUpdated(
 
     const email = after.email;
     const firstName = after.firstName || "there";
-    const appUrl = PRODUCTION_ORIGINS[0] || "https://projob.ng";
+    const appUrl = PRODUCTION_ORIGINS[0] || DEFAULT_APP_URL;
 
     if (!email) {
       logger.log("sendProviderVerifiedEmail: no email, skipping");

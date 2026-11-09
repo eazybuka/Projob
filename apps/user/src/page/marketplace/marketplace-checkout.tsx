@@ -34,6 +34,7 @@ import { toast } from "sonner";
 import { z } from "zod";
 import { fieldErrors, nigerianPhone, personName } from "@/lib/validation";
 import { matchCity, matchRegion, useGeoRegions, useShippingQuote } from "@/lib/shipping";
+import { reverseGeocode } from "@/lib/utils";
 import { clearSavedRefCode, getSavedRefCode } from "@/lib/promo-ref";
 
 /** Recipient and delivery details. Street, city and state only matter for delivery. */
@@ -145,6 +146,11 @@ export default function MarketplaceCheckoutPage() {
                     if (data.address) setStreet(data.address);
                     if (data.state || data.city || data.stateCode) {
                         setSavedAddress({ state: data.state || "", city: data.city || "", stateCode: data.stateCode || "", cityId: data.cityId || "" });
+                    } else if (data.location?.latitude && data.location?.longitude) {
+                        // No saved address: suggest the state/city of the synced GPS location.
+                        reverseGeocode(data.location.latitude, data.location.longitude)
+                            .then((place) => setSavedAddress({ state: place.state, city: place.city || "" }))
+                            .catch((err) => console.warn("Could not look up state from location:", err));
                     }
                 }
 

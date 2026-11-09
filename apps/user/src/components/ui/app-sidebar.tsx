@@ -19,6 +19,7 @@ import {
 } from "./sidebar";
 
 import { useAuth } from "@/context/auth-context.tsx";
+import { useUserProfile } from "@/hooks/use-user-profile";
 import { Button } from "./button.tsx";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./tooltip.tsx";
 
@@ -121,8 +122,7 @@ export function AppSidebar() {
         }
     };
 
-    const userName = user?.displayName || user?.email?.split("@")[0] || "My Account";
-    const userPhoto = user?.photoURL || `https://ui-avatars.com/api/?name=${encodeURIComponent(userName)}&background=FFDB58&color=000&bold=true`;
+    const { displayName: userName, photo: userPhoto } = useUserProfile("My Account");
 
     return (
         <Sidebar collapsible="icon" className="pt-16 sm:pt-18 border-r border-slate-200/80 bg-white/95 backdrop-blur-sm">

@@ -36,7 +36,6 @@ export default function PromotePage() {
                         <p className="text-sm text-gray-500">Share providers&apos; products with your own code and earn a commission on every delivered order.</p>
                     </div>
                 }
-                EnableProfile
             />
             {promoter === undefined && <BrandLoader size="md" message="Loading..." />}
             {promoter !== undefined && (promoter?.status === "active" && user?.uid ?

@@ -859,6 +859,7 @@ function UploadCoursePage() {
                                         {modules.length > 1 && (
                                             <Button
                                                 size="icon"
+                                                aria-label="Remove module"
                                                 variant="ghost"
                                                 className="text-red-500 hover:bg-red-50 h-8 w-8"
                                                 onClick={() => removeModule(mIdx)}
@@ -903,6 +904,7 @@ function UploadCoursePage() {
                                                 </div>
                                                 <Button
                                                     size="icon"
+                                                    aria-label="Remove lesson"
                                                     variant="ghost"
                                                     className="text-gray-400 hover:text-red-500 h-8 w-8"
                                                     onClick={() => removeLesson(mIdx, lIdx)}
@@ -1387,6 +1389,7 @@ function UploadCoursePage() {
                                             {examQuestions.length > 1 && (
                                                 <Button
                                                     size="icon"
+                                                    aria-label="Remove exam question"
                                                     variant="ghost"
                                                     className="text-red-500 hover:bg-red-50 h-7 w-7"
                                                     onClick={() => removeExamQuestion(qIdx)}

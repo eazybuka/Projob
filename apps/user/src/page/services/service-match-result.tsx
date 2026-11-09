@@ -723,7 +723,6 @@ function ServiceMatchResult() {
                         </BreadcrumbList>
                     </Breadcrumb>
                 }
-                EnableProfile
             />
 
             {(status === "listening" || status === "pending") && (

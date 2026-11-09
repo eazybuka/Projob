@@ -19,6 +19,7 @@ import {
     Star,
     BookOpen,
     Wrench,
+    Store,
     ShieldAlert,
     ShoppingBag,
     Check,
@@ -175,7 +176,7 @@ export function CartDrawer() {
                                         Your cart is empty
                                     </h3>
                                     <p className="text-xs text-gray-500 max-w-xs mb-5">
-                                        Explore on-demand services or master professional certifications today.
+                                        Shop the marketplace, book on-demand services, or master professional certifications today.
                                     </p>
                                     <div className="flex flex-col gap-2 w-full max-w-xs">
                                         <Button
@@ -187,6 +188,17 @@ export function CartDrawer() {
                                         >
                                             <Wrench className="w-3.5 h-3.5 mr-2" />
                                             Browse Services
+                                        </Button>
+                                        <Button
+                                            variant="outline"
+                                            onClick={() => {
+                                                setIsCartOpen(false);
+                                                navigate("/marketplace");
+                                            }}
+                                            className="w-full text-xs font-semibold"
+                                        >
+                                            <Store className="w-3.5 h-3.5 mr-2" />
+                                            Shop Marketplace
                                         </Button>
                                         <Button
                                             variant="outline"

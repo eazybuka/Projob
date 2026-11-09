@@ -278,7 +278,7 @@ export default function CartPage() {
                                 </div>
                                 <h3 className="font-bold text-gray-900 text-sm">Your cart is empty</h3>
                                 <p className="text-xs text-gray-500 max-w-sm mx-auto">
-                                    Add on-demand home and business services, or enroll in professional courses to get started.
+                                    Shop the marketplace, add on-demand home and business services, or enroll in professional courses to get started.
                                 </p>
                                 <div className="flex justify-center gap-3 pt-2">
                                     <Button
@@ -287,6 +287,14 @@ export default function CartPage() {
                                         className="bg-[#FFDB58] hover:bg-[#ffd13d] text-gray-950 font-bold text-xs rounded-xl"
                                     >
                                         Browse Services
+                                    </Button>
+                                    <Button
+                                        size="sm"
+                                        variant="outline"
+                                        onClick={() => navigate("/marketplace")}
+                                        className="text-xs font-semibold rounded-xl"
+                                    >
+                                        Shop Marketplace
                                     </Button>
                                     <Button
                                         size="sm"

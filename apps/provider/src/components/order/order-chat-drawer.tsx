@@ -388,6 +388,7 @@ export function OrderChatDrawer({
                     />
                     <Button
                         size="icon"
+                        aria-label="Send message"
                         onClick={() => handleSendMessage()}
                         disabled={!draft.trim() || sending || locked}
                         className="h-10 w-10 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 text-white shrink-0 shadow-xs cursor-pointer disabled:opacity-50"
