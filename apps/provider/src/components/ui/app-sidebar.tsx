@@ -11,10 +11,13 @@ import {
     Bell,
     Sparkles,
     Store,
+    Download,
 } from "lucide-react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { useState } from "react";
 import { toast } from "sonner";
+import { installOrOpenGuide } from "@/hooks/use-install-prompt";
+import { isStandalone } from "@/lib/install-platform";
 import { useAuth } from "@/context/auth-context.tsx";
 import { useUserProfile } from "@/hooks/use-user-profile";
 import {
@@ -92,7 +95,15 @@ export function AppSidebar() {
     const navigate = useNavigate();
     const { user, signOut } = useAuth();
     const [signingOut, setSigningOut] = useState(false);
-    const { isMobile, state } = useSidebar();
+    const { isMobile, state, setOpenMobile } = useSidebar();
+    const [showInstall] = useState(() => !isStandalone());
+
+    // Where the browser allows it, one tap opens its own install dialog; otherwise the guide.
+    const handleInstallApp = async () => {
+        setOpenMobile(false);
+        const outcome = await installOrOpenGuide("sidebar");
+        if (outcome === "accepted") toast.success("Installing. Open it from your home screen or app list.");
+    };
     const { messagesCount, notificationsCount } = useProviderBadges();
 
     const handleSignOut = async () => {
@@ -210,6 +221,25 @@ export function AppSidebar() {
                             {userName}
                         </TooltipContent>
                     </Tooltip>
+
+                    {/* Install app: hidden once running as the installed app */}
+                    {showInstall && (
+                        <Tooltip>
+                            <TooltipTrigger asChild>
+                                <Button
+                                    className="w-full justify-start gap-2 h-9 rounded-xl border-amber-200 bg-amber-50/70 hover:bg-amber-100 text-amber-900 transition-all text-xs font-semibold cursor-pointer group-data-[collapsible=icon]:w-9 group-data-[collapsible=icon]:h-9 group-data-[collapsible=icon]:p-0 group-data-[collapsible=icon]:mx-auto group-data-[collapsible=icon]:justify-center"
+                                    variant="outline"
+                                    onClick={handleInstallApp}
+                                >
+                                    <Download className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                                    <span className="group-data-[collapsible=icon]:hidden truncate">Install app</span>
+                                </Button>
+                            </TooltipTrigger>
+                            <TooltipContent side="right" align="center" hidden={state !== "collapsed" || isMobile}>
+                                Install app
+                            </TooltipContent>
+                        </Tooltip>
+                    )}
 
                     {/* Sign out button */}
                     <Tooltip>

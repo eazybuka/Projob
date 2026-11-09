@@ -472,11 +472,12 @@ function PwaOverlayManager() {
             <OfflineIndicator isOnline={networkStatus.isOnline} />
 
             <InstallPromptSheet
-                open={installPrompt.open && installPrompt.canPrompt}
-                onDismiss={installPrompt.dismiss}
-                onDismiss30Days={installPrompt.dismiss30Days}
-                onInstall={installPrompt.prompt}
-                isIOS={installPrompt.isIOS}
+                open={installPrompt.open}
+                platform={installPrompt.platform}
+                canInstallNatively={installPrompt.canInstallNatively}
+                declined={installPrompt.declined}
+                onClose={installPrompt.close}
+                onInstall={installPrompt.install}
             />
 
             <UpdatePrompt
