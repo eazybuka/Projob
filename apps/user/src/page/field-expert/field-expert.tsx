@@ -22,14 +22,25 @@ import { BrandLoader } from "@/components/auth/BrandLoader";
 import { collection, getDocs, query, where } from "firebase/firestore";
 import { db } from "@/config/firebase";
 import { toast } from "sonner";
+import { DEFAULT_CONSULTATION_RATE } from "@/lib/consultation-pricing.ts";
 
 interface ServiceCategory {
     id: string;
     image: string;
     serviceName: string;
     description: string;
-    consultationRatePerHour?: number;
-    verifiedExpertsCount?: number;
+    category: string;
+    consultationRatePerHour: number;
+    verifiedExpertsCount: number;
+    // Average of the verified experts' ratings in this domain; 0 when none rated yet.
+    averageRating: number;
+    ratingCount: number;
+}
+
+interface VerifiedExpert {
+    expertise: { id?: string; name?: string }[];
+    ratingSum: number;
+    ratingCount: number;
 }
 
 export default function FieldExpertPage() {
@@ -48,8 +59,8 @@ export default function FieldExpertPage() {
         try {
             setLoading(true);
 
-            // 1. Fetch verified field experts to tally counts
-            let expertCountsByField: Record<string, number> = {};
+            // 1. Fetch verified field experts to tally counts and ratings per domain
+            const experts: VerifiedExpert[] = [];
             let expertCount = 0;
             try {
                 const expertsSnap = await getDocs(
@@ -58,10 +69,10 @@ export default function FieldExpertPage() {
                 expertCount = expertsSnap.size;
                 expertsSnap.forEach((doc) => {
                     const data = doc.data();
-                    const expertise = data.expertise || [];
-                    expertise.forEach((ex: { id?: string; name?: string }) => {
-                        const key = (ex.name || ex.id || "").toLowerCase();
-                        if (key) expertCountsByField[key] = (expertCountsByField[key] || 0) + 1;
+                    experts.push({
+                        expertise: data.expertise || [],
+                        ratingSum: Number(data.ratingSum) || 0,
+                        ratingCount: Number(data.ratingCount) || 0,
                     });
                 });
             } catch (err) {
@@ -76,15 +87,23 @@ export default function FieldExpertPage() {
             querySnapshot.forEach((doc) => {
                 const data = doc.data();
                 const nameKey = (data.serviceName || "").toLowerCase();
-                const count = expertCountsByField[nameKey] || 0;
+                // An expert lists a domain by catalog id or by name.
+                const inDomain = experts.filter((e) =>
+                    e.expertise.some((ex) => ex.id === doc.id || (!!nameKey && (ex.name || "").toLowerCase() === nameKey))
+                );
+                const ratingSum = inDomain.reduce((acc, e) => acc + e.ratingSum, 0);
+                const ratingCount = inDomain.reduce((acc, e) => acc + e.ratingCount, 0);
 
                 servicesData.push({
                     id: doc.id,
                     image: data.image || "https://images.unsplash.com/photo-1521791136064-7986c2920216?auto=format&fit=crop&w=800&q=80",
                     serviceName: data.serviceName || "",
                     description: data.description || "Professional consultations, troubleshooting, and advisory sessions.",
-                    consultationRatePerHour: data.consultationRatePerHour || 5000,
-                    verifiedExpertsCount: count,
+                    category: String(data.category || "").trim(),
+                    consultationRatePerHour: Number(data.consultationRatePerHour) || DEFAULT_CONSULTATION_RATE,
+                    verifiedExpertsCount: inDomain.length,
+                    averageRating: ratingCount ? ratingSum / ratingCount : 0,
+                    ratingCount,
                 });
             });
 
@@ -97,6 +116,17 @@ export default function FieldExpertPage() {
         }
     };
 
+    // Quick filters come from the catalog itself so every chip matches something:
+    // categories when the catalog has several, otherwise the domain names.
+    const useCategories = useMemo(
+        () => new Set(services.map((s) => s.category).filter(Boolean)).size >= 2,
+        [services]
+    );
+    const filterOptions = useMemo(() => {
+        const labels = services.map((s) => (useCategories ? s.category : s.serviceName)).filter(Boolean);
+        return Array.from(new Set(labels)).sort((a, b) => a.localeCompare(b));
+    }, [services, useCategories]);
+
     // Filter services based on search and quick filter tags
     const filteredServices = useMemo(() => {
         return services.filter((service) => {
@@ -107,11 +137,11 @@ export default function FieldExpertPage() {
 
             const matchesCategory =
                 selectedCategoryFilter === "all" ||
-                service.serviceName.toLowerCase().includes(selectedCategoryFilter.toLowerCase());
+                (useCategories ? service.category : service.serviceName) === selectedCategoryFilter;
 
             return matchesSearch && matchesCategory;
         });
-    }, [searchTerm, selectedCategoryFilter, services]);
+    }, [searchTerm, selectedCategoryFilter, services, useCategories]);
 
     if (loading) {
         return (
@@ -184,9 +214,9 @@ export default function FieldExpertPage() {
             {/* Quick Filters */}
             <div className="flex items-center justify-between gap-3 flex-wrap pt-2">
                 <div className="flex items-center gap-2 overflow-x-auto pb-1 max-w-full">
-                    {["all", "tech", "electric", "plumb", "legal", "auto", "health", "consult"].map((cat) => {
+                    {["all", ...filterOptions].map((cat) => {
                         const active = selectedCategoryFilter === cat;
-                        const label = cat === "all" ? "All Specialties" : cat.charAt(0).toUpperCase() + cat.slice(1);
+                        const label = cat === "all" ? "All Specialties" : cat;
                         return (
                             <button
                                 key={cat}
@@ -267,10 +297,14 @@ export default function FieldExpertPage() {
                                     <div className="absolute bottom-3 left-3 right-3 flex items-end justify-between text-white">
                                         <div className="flex items-center gap-1 text-xs font-bold text-amber-300">
                                             <Star className="w-3.5 h-3.5 fill-amber-300 text-amber-300" />
-                                            <span>4.9 (Verified)</span>
+                                            <span>
+                                                {service.ratingCount > 0
+                                                    ? `${service.averageRating.toFixed(1)} (${service.ratingCount})`
+                                                    : "New"}
+                                            </span>
                                         </div>
                                         <span className="text-[11px] font-semibold text-slate-200">
-                                            Starting ₦{(service.consultationRatePerHour || 5000).toLocaleString("en-NG")}/hr
+                                            Starting ₦{service.consultationRatePerHour.toLocaleString("en-NG")}/hr
                                         </span>
                                     </div>
                                 </div>

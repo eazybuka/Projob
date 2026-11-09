@@ -19,6 +19,7 @@ import { Alert, AlertDescription } from "@/components/ui/alert";
 import { getProviderCourses } from "@/services/courseService";
 import type { CourseDocument } from "@easybuka/shared";
 import { toast } from "sonner";
+import { plural } from "@/lib/utils";
 
 function ServicesCourse() {
     const navigate = useNavigate();
@@ -166,6 +167,10 @@ function ServicesCourse() {
                                                 src={course.thumbnailUrl}
                                                 alt={course.title}
                                                 className="object-cover w-full h-full group-hover:scale-105 transition-transform duration-300"
+                                                onError={(e) => {
+                                                    // Broken link: fall back to the dark header behind it.
+                                                    e.currentTarget.style.display = "none";
+                                                }}
                                             />
                                         ) : course.trailerVideoUrl ? (
                                             <div className="w-full h-full flex items-center justify-center bg-slate-950">
@@ -239,7 +244,7 @@ function ServicesCourse() {
                                         <div className="pt-2 border-t border-gray-100 grid grid-cols-3 gap-2 text-[11px] text-gray-600 font-medium">
                                             <div className="flex items-center gap-1.5">
                                                 <BookOpen className="w-3.5 h-3.5 text-blue-500 shrink-0" />
-                                                <span>{totalLessons} Lessons</span>
+                                                <span>{plural(totalLessons, "Lesson")}</span>
                                             </div>
                                             <div className="flex items-center gap-1.5">
                                                 <Clock className="w-3.5 h-3.5 text-amber-500 shrink-0" />

@@ -216,7 +216,7 @@ function EventDetailPage() {
 
             <div className="no-print">
                 <Header
-                    leftSide={<h1 className="text-xl font-bold text-gray-900">Digital Ticket Pass</h1>}
+                    leftSide={<h1 className="text-xl font-bold text-gray-900 whitespace-nowrap">Digital Ticket Pass</h1>}
                     rightSide={
                         <div className="flex items-center gap-2">
                             <Button

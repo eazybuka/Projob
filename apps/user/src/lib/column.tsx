@@ -24,11 +24,12 @@ export const useServicesColumns = () => {
             enableSorting: false,
             size: 60,
         }),
-        columnHelperServices.accessor('userName', {
-            header: 'Client Name',
+        // The signed-in user is the client, so show who is doing the job.
+        columnHelperServices.accessor('providerName', {
+            header: 'Provider',
             cell: (info) => (
                 <div className="font-semibold text-gray-900">
-                    {info.getValue()}
+                    {info.getValue() || <span className="font-normal text-gray-400">Awaiting provider</span>}
                 </div>
             ),
             enableSorting: true,

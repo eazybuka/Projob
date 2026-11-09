@@ -33,6 +33,7 @@ import {
 } from "lucide-react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { toast } from "sonner";
+import { plural } from "@/lib/utils";
 
 function CourseDetailsPage() {
     const { id } = useParams<{ id: string }>();
@@ -291,7 +292,7 @@ function CourseDetailsPage() {
                                 <div>
                                     <h2 className="text-lg font-bold text-gray-900">Curriculum Structure</h2>
                                     <p className="text-xs text-gray-500">
-                                        {(course.modules || []).length} Modules • {totalLessons} Lessons • {totalInVideoQuestions} Checkpoints
+                                        {plural((course.modules || []).length, "Module")} • {plural(totalLessons, "Lesson")} • {totalInVideoQuestions} Checkpoints
                                     </p>
                                 </div>
                             </div>

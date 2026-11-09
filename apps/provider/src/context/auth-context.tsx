@@ -9,6 +9,7 @@ import {
 } from 'firebase/auth';
 import { doc, getDoc } from 'firebase/firestore';
 import { auth, db } from '../config/firebase';
+import { BrandLoader } from "@/components/auth/BrandLoader";
 
 interface AuthContextType {
     user: User | null;
@@ -115,7 +116,12 @@ export const AuthProvider = ({ children }: AuthProviderProps) => {
 
     return (
         <AuthContext.Provider value={value}>
-            {!loading && children}
+            {/* Keep a loader on screen while Firebase restores the session, not a blank page. */}
+            {loading ? (
+                <div className="flex h-screen justify-center items-center bg-[#FAFAFA]">
+                    <BrandLoader size="lg" message="Loading Provider Portal..." />
+                </div>
+            ) : children}
         </AuthContext.Provider>
     );
 };

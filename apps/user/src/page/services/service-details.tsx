@@ -458,7 +458,7 @@ function ServiceDetailsPage() {
                                                                                     {subService.name}
                                                                                 </h4>
                                                                                 <span className="font-black text-slate-900 text-sm sm:text-base shrink-0">
-                                                                                    {subService.currency || '₦'}{(subService.price || 0).toLocaleString()}
+                                                                                    ₦{(subService.price || 0).toLocaleString("en-NG")}
                                                                                 </span>
                                                                             </div>
 

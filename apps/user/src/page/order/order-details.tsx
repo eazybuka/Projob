@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useParams } from "react-router-dom";
-import { doc, onSnapshot, Timestamp } from "firebase/firestore";
+import { doc, getDoc, onSnapshot, Timestamp } from "firebase/firestore";
 import { db, functions, auth } from "@/config/firebase";
 import { httpsCallable } from "firebase/functions";
 import { LiveTrackingMap } from "@/components/map/live-tracking-map.tsx";
@@ -237,6 +237,25 @@ function OrderDetailsPage() {
 
         return () => unsub();
     }, [id]);
+
+    // The provider's overall rating (running totals kept by submitReview).
+    const providerId = order?.providerId;
+    const [providerRating, setProviderRating] = useState<{ average: number; count: number } | null>(null);
+    useEffect(() => {
+        if (!providerId) return;
+        let cancelled = false;
+        getDoc(doc(db, "users", providerId))
+            .then((snap) => {
+                const data = snap.data() || {};
+                const count = Number(data.ratingCount) || 0;
+                const average = count ? (Number(data.ratingSum) || 0) / count : 0;
+                if (!cancelled) setProviderRating({ average, count });
+            })
+            .catch((err) => console.error("Error loading provider rating:", err));
+        return () => {
+            cancelled = true;
+        };
+    }, [providerId]);
 
     // The doorstep start code lives in its own collection (orderSecrets), not
     // on the order doc, so the assigned provider — who can also read the
@@ -686,7 +705,7 @@ function OrderDetailsPage() {
                                         <div className="flex items-center gap-3 mt-1.5 text-xs">
                                             <span className="inline-flex items-center gap-1 font-bold text-slate-800 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-md">
                                                 <Star className="w-3.5 h-3.5 fill-amber-400 text-amber-400" />
-                                                {order.rating ? order.rating.toFixed(1) : "4.9"}
+                                                {providerRating?.count ? providerRating.average.toFixed(1) : "New"}
                                             </span>
                                             {order.providerDistance && (
                                                 <span className="text-slate-500">

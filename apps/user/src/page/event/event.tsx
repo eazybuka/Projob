@@ -5,7 +5,7 @@ import { Card, CardContent } from "@/components/ui/card.tsx";
 import { Button } from "@/components/ui/button.tsx";
 import { Calendar, Clock, MapPin, Search, X, Ticket } from "lucide-react";
 import { useNavigate } from "react-router-dom";
-import { getPublishedEvents } from "@/services/eventService";
+import { getPublishedEvents, hasEventEnded } from "@/services/eventService";
 import type { EventDocument } from "@easybuka/shared";
 import { BrandLoader } from "@/components/auth/BrandLoader";
 
@@ -242,7 +242,7 @@ function EventPage() {
                                         {evt.category}
                                     </div>
                                     <div className="absolute top-3 right-3 bg-gray-900/80 backdrop-blur-sm text-white px-2.5 py-0.5 rounded-full text-xs font-medium">
-                                        {evt.eventType === "virtual" ? "Virtual" : "In-Person"}
+                                        {hasEventEnded(evt) ? "Ended" : evt.eventType === "virtual" ? "Virtual" : "In-Person"}
                                     </div>
                                 </div>
 
