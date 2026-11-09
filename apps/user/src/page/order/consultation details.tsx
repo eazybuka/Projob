@@ -1,6 +1,6 @@
 import { useEffect, useState, useMemo } from "react";
 import { useNavigate, useParams } from "react-router-dom";
-import { doc, onSnapshot, Timestamp } from "firebase/firestore";
+import { doc, getDoc, onSnapshot, Timestamp } from "firebase/firestore";
 import { db, functions, auth } from "@/config/firebase";
 import { httpsCallable } from "firebase/functions";
 import {
@@ -270,6 +270,25 @@ export default function ConsultationDetailsPage() {
     const navigate = useNavigate();
 
     const [order, setOrder] = useState<ConsultationOrder | null>(null);
+
+    // The expert's overall rating (running totals kept by submitConsultationReview).
+    const expertId = order?.expertId;
+    const [expertRating, setExpertRating] = useState<{ average: number; count: number } | null>(null);
+    useEffect(() => {
+        if (!expertId) return;
+        let cancelled = false;
+        getDoc(doc(db, "field-experts", expertId))
+            .then((snap) => {
+                const data = snap.data() || {};
+                const count = Number(data.ratingCount) || 0;
+                const average = count ? (Number(data.ratingSum) || 0) / count : 0;
+                if (!cancelled) setExpertRating({ average, count });
+            })
+            .catch((err) => console.error("Error loading expert rating:", err));
+        return () => {
+            cancelled = true;
+        };
+    }, [expertId]);
     const [loading, setLoading] = useState(true);
     const [startOtp, setStartOtp] = useState<string | null>(null);
 
@@ -1164,7 +1183,7 @@ export default function ConsultationDetailsPage() {
                                         <div className="flex items-center gap-3 mt-1.5 text-xs">
                                             <span className="inline-flex items-center gap-1 font-bold text-slate-800 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-md">
                                                 <Star className="w-3.5 h-3.5 fill-amber-400 text-amber-400" />
-                                                {order.rating ? order.rating.toFixed(1) : "5.0"}
+                                                {expertRating?.count ? expertRating.average.toFixed(1) : "New"}
                                             </span>
                                             {order.providerDistance && (
                                                 <span className="text-slate-500">

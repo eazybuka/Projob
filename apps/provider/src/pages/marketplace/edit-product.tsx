@@ -443,7 +443,7 @@ export default function ProviderEditProductPage() {
             if (isNew) {
                 // Only on create: an edit must not reset sales or reviews.
                 (productPayload as any).soldCount = 0;
-                (productPayload as any).rating = 5.0;
+                (productPayload as any).rating = 0;
                 (productPayload as any).reviewCount = 0;
                 (productPayload as any).createdAt = serverTimestamp();
             }

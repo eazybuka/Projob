@@ -1,14 +1,7 @@
 import React, { useState } from "react";
-import {
-    collection,
-    addDoc,
-    serverTimestamp,
-    doc,
-    runTransaction,
-    updateDoc,
-} from "firebase/firestore";
+import { httpsCallable } from "firebase/functions";
 import { ref, uploadBytes, getDownloadURL } from "firebase/storage";
-import { db, storage } from "@/config/firebase";
+import { functions, storage } from "@/config/firebase";
 import { useAuth } from "@/context/auth-context";
 import { type ProductOrder, type ProductOrderItem } from "@easybuka/shared";
 import {
@@ -133,56 +126,20 @@ export const ProductReviewModal: React.FC<ProductReviewModalProps> = ({
 
         setSubmitting(true);
         try {
-            // 1. Create document in product_reviews
-            const reviewData = {
-                productId: selectedItem.productId,
-                productTitle: selectedItem.title,
+            // The server checks this order was delivered to us, then saves the review,
+            // the product's rating and the order's reviewed flag together.
+            const submitReview = httpsCallable<
+                { orderId: string; productId: string; rating: number; title: string; comment: string; images: string[] },
+                { success: boolean; reviewId: string }
+            >(functions, "submitProductReview");
+            await submitReview({
                 orderId: order.id,
-                orderNumber: order.orderNumber,
-                buyerId: user.uid,
-                buyerName: user.displayName || order.buyerName || "Verified Buyer",
-                buyerAvatar: user.photoURL || null,
+                productId: selectedItem.productId,
                 rating,
                 title: headline.trim() || RATING_LABELS[rating] || "Verified Review",
                 comment: comment.trim(),
                 images,
-                helpfulCount: 0,
-                verifiedPurchase: true,
-                createdAt: serverTimestamp(),
-            };
-
-            await addDoc(collection(db, "product_reviews"), reviewData);
-
-            // 2. Transaction to update product running average rating and reviewCount
-            const prodRef = doc(db, "products", selectedItem.productId);
-            await runTransaction(db, async (txn) => {
-                const prodSnap = await txn.get(prodRef);
-                if (prodSnap.exists()) {
-                    const prodData = prodSnap.data();
-                    const currentCount = prodData.reviewCount || 0;
-                    const currentRating = prodData.rating || 5.0;
-
-                    const newCount = currentCount + 1;
-                    const newRating = Number((((currentRating * currentCount) + rating) / newCount).toFixed(1));
-
-                    txn.update(prodRef, {
-                        rating: newRating,
-                        reviewCount: newCount,
-                        updatedAt: serverTimestamp(),
-                    });
-                }
             });
-
-            // 3. Mark reviewed on the order record
-            try {
-                await updateDoc(doc(db, "product_orders", order.id), {
-                    [`reviewedItems.${selectedItem.productId}`]: true,
-                    updatedAt: serverTimestamp(),
-                });
-            } catch (err) {
-                // Non-blocking update
-                console.warn("Could not flag order review status:", err);
-            }
 
             toast.success("Thank you! Your verified review has been published.");
             onReviewSubmitted?.();

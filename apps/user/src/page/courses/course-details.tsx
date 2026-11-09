@@ -22,7 +22,6 @@ import {
     Lock,
     PlayCircle,
     CheckCircle2,
-    Star,
     Clock,
     Award,
     Sparkles,
@@ -226,11 +225,6 @@ function CourseDetailsPage() {
                             <span className="px-3 py-1 rounded-full text-xs font-semibold bg-gray-100 text-gray-700">
                                 {course.level || "All Levels"}
                             </span>
-                            <div className="flex items-center gap-1 text-yellow-500 text-sm font-semibold ml-auto">
-                                <Star className="w-4 h-4 fill-yellow-400 text-yellow-400" />
-                                <span>{course.rating || 5.0}</span>
-                                <span className="text-gray-400 text-xs">({course.ratingCount || 1} reviews)</span>
-                            </div>
                         </div>
 
                         <h1 className="text-2xl sm:text-3xl font-extrabold text-gray-900 tracking-tight leading-tight">
