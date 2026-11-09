@@ -6,6 +6,11 @@ export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs))
 }
 
+/** "1 Lesson", "3 Lessons": count plus the word, pluralised with an "s". */
+export function plural(count: number, word: string): string {
+  return `${count} ${count === 1 ? word : `${word}s`}`
+}
+
 
 export const formatPathname = (pathname: string) => {
   return pathname

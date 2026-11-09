@@ -43,7 +43,7 @@ import {
     CarouselNext,
     CarouselPrevious,
 } from "@/components/ui/carousel";
-import { getPublishedEvents } from "@/services/eventService";
+import { getPublishedEvents, hasEventEnded } from "@/services/eventService";
 import { getAllCourses } from "@/services/courseService";
 import type { EventDocument, CourseDocument } from "@easybuka/shared";
 import type { Order } from "@/page/order/order.tsx";
@@ -55,6 +55,13 @@ interface ServiceCatalogItem {
     image?: string;
     category?: string;
 }
+
+// Service reviews store serviceRating/providerRating, consultation reviews store
+// rating. Returns 0 when there is no usable 1-5 star value.
+const reviewStars = (data: Record<string, unknown>): number => {
+    const value = Number(data.serviceRating ?? data.rating ?? data.providerRating);
+    return value >= 1 && value <= 5 ? value : 0;
+};
 
 function HomePage() {
     const { user } = useAuth();
@@ -245,7 +252,7 @@ function HomePage() {
         const fetchEvents = async () => {
             try {
                 const events = await getPublishedEvents();
-                setPopularEvents(events.slice(0, 3));
+                setPopularEvents(events.filter((ev) => !hasEventEnded(ev)).slice(0, 3));
             } catch (error) {
                 console.error("Error fetching popular events:", error);
             } finally {
@@ -296,7 +303,7 @@ function HomePage() {
                                 name,
                                 role: data.serviceName || data.category || "Service Client",
                                 avatar: data.userProfileImage || data.userAvatar || `https://ui-avatars.com/api/?name=${encodeURIComponent(name)}&background=FFDB58&color=000`,
-                                rating: Number(data.rating) || 5,
+                                rating: reviewStars(data),
                                 comment: comment.trim(),
                                 date: dateStr,
                             });
@@ -323,7 +330,7 @@ function HomePage() {
                                 name,
                                 role: data.category || data.expertiseType || "Consultation Client",
                                 avatar: data.userProfileImage || `https://ui-avatars.com/api/?name=${encodeURIComponent(name)}&background=FFDB58&color=000`,
-                                rating: Number(data.rating) || 5,
+                                rating: reviewStars(data),
                                 comment: comment.trim(),
                                 date: dateStr,
                             });
@@ -358,7 +365,7 @@ function HomePage() {
                                     name,
                                     role: data.service?.subServiceName || data.service?.serviceName || "Service Client",
                                     avatar: `https://ui-avatars.com/api/?name=${encodeURIComponent(name)}&background=FFDB58&color=000`,
-                                    rating: Number(data.rating || data.serviceRating) || 5,
+                                    rating: reviewStars(data),
                                     comment: data.review.trim(),
                                     date: dateStr,
                                 });
@@ -369,7 +376,8 @@ function HomePage() {
                     }
                 }
 
-                const uniqueList = Array.from(new Map(list.map(item => [item.id, item])).values());
+                const uniqueList = Array.from(new Map(list.map(item => [item.id, item])).values())
+                    .filter((item) => item.rating > 0);
                 setTestimonials(uniqueList);
             } catch (e) {
                 console.error("Error loading real testimonials:", e);
@@ -1033,6 +1041,11 @@ function HomePage() {
                                                 src={course.thumbnailUrl || "https://images.unsplash.com/photo-1516321318423-f06f85e504b3?auto=format&fit=crop&w=600&q=80"}
                                                 alt={course.title}
                                                 className="w-full h-full object-cover transform group-hover:scale-105 transition-transform duration-500"
+                                                onError={(e) => {
+                                                    const img = e.currentTarget;
+                                                    img.onerror = null;
+                                                    img.src = "https://images.unsplash.com/photo-1516321318423-f06f85e504b3?auto=format&fit=crop&w=600&q=80";
+                                                }}
                                             />
                                             <div className="absolute inset-0 bg-gradient-to-t from-black/60 via-black/10 to-transparent opacity-60" />
                                             <div className="absolute top-3 right-3 bg-white/95 backdrop-blur-md px-2.5 py-1 rounded-full shadow-md">

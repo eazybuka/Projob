@@ -24,6 +24,7 @@ import {
     CheckCircle2
 } from "lucide-react";
 import { BrandLoader } from "@/components/auth/BrandLoader";
+import { plural } from "@/lib/utils";
 
 function CoursesPage() {
     const navigate = useNavigate();
@@ -174,6 +175,11 @@ function CoursesPage() {
                                             }
                                             alt={course.title}
                                             className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
+                                            onError={(e) => {
+                                                const img = e.currentTarget;
+                                                img.onerror = null;
+                                                img.src = "https://images.unsplash.com/photo-1516321318423-f06f85e504b3?w=800&auto=format&fit=crop&q=80";
+                                            }}
                                         />
                                         <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-black/20 to-transparent" />
 
@@ -228,7 +234,7 @@ function CoursesPage() {
                                             <div className="flex items-center gap-3 text-xs text-gray-500">
                                                 <span className="flex items-center gap-1">
                                                     <BookOpen className="w-3.5 h-3.5 text-gray-400" />
-                                                    {lessonCount || 4} Lessons
+                                                    {plural(lessonCount, "Lesson")}
                                                 </span>
                                                 <span className="flex items-center gap-1">
                                                     <Award className="w-3.5 h-3.5 text-gray-400" />

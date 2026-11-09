@@ -192,7 +192,7 @@ function EventCheckoutPage() {
             </div>
 
             <Header
-                leftSide={<h1 className="text-xl font-bold text-gray-900">Confirm Your Tickets</h1>}
+                leftSide={<h1 className="text-xl font-bold text-gray-900 whitespace-nowrap">Confirm Your Tickets</h1>}
                 rightSide={
                     <Button
                         variant="ghost"

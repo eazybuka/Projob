@@ -215,6 +215,13 @@ export function WalletPage() {
         });
     }, [transactions, filterTab, searchQuery]);
 
+    // The wallet's totalSpending counter only moves for wallet-paid purchases,
+    // so add the card payments on top.
+    const lifetimeSpending = useMemo(
+        () => totalSpending + cardPayments.reduce((acc, curr) => acc + (Number(curr.amount) || 0), 0),
+        [totalSpending, cardPayments]
+    );
+
     // Total top ups
     const totalFunded = useMemo(() => {
         return transactions
@@ -282,7 +289,7 @@ export function WalletPage() {
     return (
         <div className="w-full min-h-screen pb-16 px-2.5 sm:px-4 md:px-6">
             {/* Header */}
-            <Header leftSide={<h1 className="text-2xl font-bold text-gray-900">My Wallet</h1>} />
+            <Header leftSide={<h1 className="text-2xl font-bold text-gray-900 whitespace-nowrap">My Wallet</h1>} />
             <p className="text-sm text-gray-500 -mt-3 mb-6">
                 Manage your funds, view live balance, and enjoy instant checkout across all EazyBuka services.
             </p>
@@ -346,7 +353,7 @@ export function WalletPage() {
                                     Total Spending
                                 </span>
                                 <p className="text-xl font-bold text-gray-900 mt-1">
-                                    ₦{totalSpending.toLocaleString("en-NG")}
+                                    ₦{lifetimeSpending.toLocaleString("en-NG")}
                                 </p>
                                 <span className="text-[11px] text-gray-400">Services & Orders</span>
                             </div>

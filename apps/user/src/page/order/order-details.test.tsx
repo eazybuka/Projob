@@ -26,6 +26,7 @@ vi.mock("@/config/firebase", () => ({ db: {}, functions: {}, auth: { currentUser
 
 vi.mock("firebase/firestore", () => ({
     doc: (_db: unknown, coll: string, id: string) => ({ coll, id }),
+    getDoc: () => Promise.resolve({ data: () => ({ ratingSum: 41, ratingCount: 10 }) }),
     onSnapshot: (ref: { coll: string }, next: (s: unknown) => void) => {
         if (ref.coll === "orders") h.orderNext = next;
         else h.liveNext = next;

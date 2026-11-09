@@ -4,7 +4,7 @@ import { FaSearch } from "react-icons/fa";
 import { useState, useMemo, useEffect } from "react";
 import { Card, CardContent } from "@/components/ui/card.tsx";
 import { Button } from "@/components/ui/button.tsx";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { MapPin } from "lucide-react";
 import { BrandLoader } from "@/components/auth/BrandLoader";
 import { collection, getDocs } from 'firebase/firestore';
@@ -20,7 +20,11 @@ interface ServiceCategory {
 
 function ServicesPage() {
     const navigate = useNavigate();
-    const [searchTerm, setSearchTerm] = useState("");
+    // The search lives in ?search= so the dashboard search can hand it over.
+    const [searchParams, setSearchParams] = useSearchParams();
+    const searchTerm = searchParams.get("search") || "";
+    const setSearchTerm = (value: string) =>
+        setSearchParams(value ? { search: value } : {}, { replace: true });
     const [services, setServices] = useState<ServiceCategory[]>([]);
     const [loading, setLoading] = useState(true);
 

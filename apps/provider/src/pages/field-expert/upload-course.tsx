@@ -39,6 +39,7 @@ import {
 import { toast } from "sonner";
 import { z } from "zod";
 import { imageFile, videoFile } from "@/lib/validation";
+import { plural } from "@/lib/utils";
 
 // The whole course is checked before publishing; the first problem is shown
 // and the form jumps to the step it belongs to.
@@ -1498,8 +1499,8 @@ function UploadCoursePage() {
                             <div>
                                 <p className="text-slate-400">Modules / Lessons</p>
                                 <p className="text-base font-extrabold text-white mt-1">
-                                    {modules.length} Modules •{" "}
-                                    {modules.reduce((a, m) => a + (m.lessons?.length || 0), 0)} Lessons
+                                    {plural(modules.length, "Module")} •{" "}
+                                    {plural(modules.reduce((a, m) => a + (m.lessons?.length || 0), 0), "Lesson")}
                                 </p>
                             </div>
                             <div>

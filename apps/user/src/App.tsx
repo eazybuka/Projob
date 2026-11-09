@@ -427,7 +427,8 @@ function DashboardLayout() {
             <AppSidebar />
             <CartDrawer />
 
-            <div className="relative w-full min-h-screen bg-[#F8F9FA] text-slate-900 flex flex-col transition-colors">
+            {/* min-w-0 lets this flex child shrink with the window instead of being held wide by carousels and card rows. */}
+            <div className="relative w-full min-w-0 min-h-screen bg-[#F8F9FA] text-slate-900 flex flex-col transition-colors">
                 {/* Subtle top ambient lighting glow */}
                 <div className="pointer-events-none absolute top-0 left-0 right-0 h-96 ambient-glow-amber opacity-70" />
 

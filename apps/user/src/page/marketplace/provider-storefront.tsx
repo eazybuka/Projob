@@ -93,9 +93,7 @@ export default function ProviderStorefrontPage() {
                     // Fallback stub based on providerId
                     setProvider({
                         id: providerId,
-                        businessName: "Verified Provider Store",
-                        verified: true,
-                        rating: 4.9,
+                        businessName: "Provider Store",
                     });
                 }
             } catch (err) {
@@ -182,7 +180,7 @@ export default function ProviderStorefrontPage() {
         products[0]?.providerProfileImage ||
         `https://ui-avatars.com/api/?name=${encodeURIComponent(storeName)}&background=FFDB58&color=000&bold=true`;
 
-    const storeRating = provider?.rating || products[0]?.providerRating || 4.9;
+    const storeRating = Number(provider?.rating || products[0]?.providerRating) || 0;
     const storeLocation = provider?.city && provider?.state ? `${provider.city}, ${provider.state}` : products[0]?.location?.city ? `${products[0].location.city}, ${products[0].location.state}` : "Nigeria";
 
     const handleShare = () => {
@@ -327,7 +325,7 @@ export default function ProviderStorefrontPage() {
                                 <div className="flex items-center gap-4 text-xs text-gray-600 flex-wrap">
                                     <div className="flex items-center gap-1 font-bold text-gray-900">
                                         <Star className="w-4 h-4 text-amber-500 fill-amber-500" />
-                                        <span>{Number(storeRating).toFixed(1)}</span>
+                                        <span>{storeRating ? storeRating.toFixed(1) : "New"}</span>
                                         <span className="text-gray-400 font-normal">
                                             ({products.reduce((acc, p) => acc + (p.reviewCount || 0), 0)} reviews)
                                         </span>

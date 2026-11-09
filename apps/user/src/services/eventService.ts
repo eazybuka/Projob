@@ -14,8 +14,23 @@ const EVENTS_COLLECTION = "events";
 const ORDERS_COLLECTION = "eventOrders";
 const TICKETS_COLLECTION = "eventTickets";
 
+const toTime = (value?: string) => {
+    const t = value ? new Date(value).getTime() : NaN;
+    return Number.isNaN(t) ? null : t;
+};
+
 /**
- * Fetch all published events for user catalog
+ * True once an event is over: its end time (or start, if it has no end) is past.
+ * Events with no usable date are treated as not ended.
+ */
+export const hasEventEnded = (event: Pick<EventDocument, "startDateTime" | "endDateTime">, now = Date.now()): boolean => {
+    const end = toTime(event.endDateTime) ?? toTime(event.startDateTime);
+    return end !== null && end < now;
+};
+
+/**
+ * Fetch all published events for user catalog: upcoming first (soonest first),
+ * then ended events (most recent first). Events without a title are skipped.
  */
 export const getPublishedEvents = async (): Promise<EventDocument[]> => {
     try {
@@ -26,11 +41,12 @@ export const getPublishedEvents = async (): Promise<EventDocument[]> => {
         snap.forEach((docSnap) => {
             const data = docSnap.data() as any;
             // Strictly require manual approval: only include published or active events
-            if (data.status === "published" || data.status === "Active") {
+            const title = String(data.title || data.eventName || "").trim();
+            if (title && (data.status === "published" || data.status === "Active")) {
                 events.push({
                     ...data,
                     id: docSnap.id,
-                    title: data.title || data.eventName || "Untitled Event",
+                    title,
                     bannerUrl: data.bannerUrl || data.eventBannerUrl || "https://images.unsplash.com/photo-1501281668745-f7f57925c3b4?auto=format&fit=crop&w=1200&q=80",
                     ticketTiers: data.ticketTiers || [],
                     totalCapacity: data.totalCapacity || Number(data.totalTicket) || 100,
@@ -42,7 +58,11 @@ export const getPublishedEvents = async (): Promise<EventDocument[]> => {
             }
         });
 
-        return events;
+        const now = Date.now();
+        const start = (e: EventDocument) => toTime(e.startDateTime) ?? Number.MAX_SAFE_INTEGER;
+        const upcoming = events.filter((e) => !hasEventEnded(e, now)).sort((a, b) => start(a) - start(b));
+        const ended = events.filter((e) => hasEventEnded(e, now)).sort((a, b) => start(b) - start(a));
+        return [...upcoming, ...ended];
     } catch (error) {
         console.error("Error fetching published events:", error);
         return [];

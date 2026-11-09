@@ -65,6 +65,12 @@ describe("WalletPage history", () => {
         expect(rows[1]).toHaveTextContent("Wallet Top-Up");
     });
 
+    it("counts card payments in Total Spending on top of wallet spending", () => {
+        h.data["wallets/u1"] = { balance: 2000, totalSpending: 1000 };
+        render(<WalletPage />);
+        expect(screen.getByText("Total Spending").closest("div")?.parentElement).toHaveTextContent("₦8,500");
+    });
+
     it("does not count card payments as top-ups", () => {
         render(<WalletPage />);
         expect(screen.getByText("Total Top-Ups").closest("div")?.parentElement).toHaveTextContent("₦2,000");

@@ -35,6 +35,7 @@ import {
 import { toast } from "sonner";
 import { BrandLoader } from "@/components/auth/BrandLoader";
 import { MiniSpinner } from "@/components/ui/mini-spinner";
+import { plural } from "@/lib/utils";
 
 function CourseDetailsPage() {
     const { id } = useParams<{ id: string }>();
@@ -198,6 +199,11 @@ function CourseDetailsPage() {
                                     src={course.thumbnailUrl || "https://images.unsplash.com/photo-1516321318423-f06f85e504b3?w=1200"}
                                     alt={course.title}
                                     className="w-full h-full object-cover opacity-60"
+                                    onError={(e) => {
+                                        const img = e.currentTarget;
+                                        img.onerror = null;
+                                        img.src = "https://images.unsplash.com/photo-1516321318423-f06f85e504b3?w=1200";
+                                    }}
                                 />
                                 <div className="absolute inset-0 flex flex-col items-center justify-center text-white text-center p-6 bg-black/40">
                                     <PlayCircle className="w-16 h-16 text-yellow-400 mb-2 opacity-90" />
@@ -267,7 +273,7 @@ function CourseDetailsPage() {
                             <div>
                                 <h2 className="text-xl font-bold text-gray-900">Course Curriculum</h2>
                                 <p className="text-xs text-gray-500 mt-1">
-                                    {(course.modules || []).length} Modules • {totalLessons} Lessons
+                                    {plural((course.modules || []).length, "Module")} • {plural(totalLessons, "Lesson")}
                                 </p>
                             </div>
                             {!isEnrolled && (
@@ -300,7 +306,7 @@ function CourseDetailsPage() {
                                                         {module.title}
                                                     </h3>
                                                     <p className="text-xs text-gray-500">
-                                                        {module.lessons?.length || 0} Lessons
+                                                        {plural(module.lessons?.length || 0, "Lesson")}
                                                     </p>
                                                 </div>
                                             </div>

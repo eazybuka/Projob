@@ -42,7 +42,6 @@ import {
 import ServiceProviderPage from "@/pages/service-provider/service-provider.tsx";
 import SelectServices from "@/pages/service-provider/select-services.tsx";
 import UploadWorkProof from "@/pages/service-provider/upload-work-proof.tsx";
-import ServiceDetails from "@/pages/service-provider/service-details.tsx";
 import FieldExpertPage from "@/pages/field-expert/field-expert.tsx";
 import SelectExpertise from "@/pages/field-expert/select-expertise.tsx";
 import AddDetailsPage from "@/pages/field-expert/add-details.tsx";
@@ -357,7 +356,8 @@ function DashboardLayout() {
         <SidebarProvider defaultOpen={false}>
             <AppSidebar />
 
-            <div className="relative w-full min-h-screen bg-[#F8F9FA] text-slate-900 flex flex-col transition-colors">
+            {/* min-w-0 lets this flex child shrink with the window instead of being held wide by carousels and card rows. */}
+            <div className="relative w-full min-w-0 min-h-screen bg-[#F8F9FA] text-slate-900 flex flex-col transition-colors">
                 {/* Subtle top ambient lighting glow */}
                 <div className="pointer-events-none absolute top-0 left-0 right-0 h-96 ambient-glow-amber opacity-70" />
 
@@ -483,7 +483,6 @@ function App() {
 
                             </Route>
 
-                            <Route path={'/service-provider/service-details'} element={<ServiceDetails/>} />
 
                         </Route>
 
