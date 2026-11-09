@@ -21,7 +21,8 @@
         "test",
         "lib-test",
         "firebase.test.json",
-        "firestore.test.rules"
+        "firestore.test.rules",
+        "review-cleanup-*.json"
       ],
       "predeploy": [
         "npm --prefix \"$RESOURCE_DIR\" run build"
