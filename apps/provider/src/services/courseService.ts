@@ -69,7 +69,7 @@ export const createCourseDocument = async (
             ...courseData,
             providerId: effectiveProviderId,
             enrolledCount: 0,
-            rating: 5.0,
+            rating: 0,
             ratingCount: 0,
             status: "pendingReview",
             createdAt: serverTimestamp(),
@@ -272,7 +272,7 @@ export const getProviderCourses = async (providerId: string): Promise<CourseDocu
                         },
                         certificationEnabled: true,
                         enrolledCount: 0,
-                        rating: 5.0,
+                        rating: 0,
                         ratingCount: 0,
                         status: "published"
                     });

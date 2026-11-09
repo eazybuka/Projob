@@ -117,8 +117,8 @@ export const getAllCourses = async (): Promise<CourseDocument[]> => {
                         },
                         certificationEnabled: true,
                         enrolledCount: 0,
-                        rating: 5.0,
-                        ratingCount: 1,
+                        rating: 0,
+                        ratingCount: 0,
                         status: "published",
                     });
                 });

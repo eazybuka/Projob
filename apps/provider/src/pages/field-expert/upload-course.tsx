@@ -580,8 +580,8 @@ function UploadCoursePage() {
                 certificateTitle: certificateTitle.trim(),
                 instructorSignatureUrl: instructorSignatureName.trim(),
                 enrolledCount: 0,
-                rating: 5.0,
-                ratingCount: 1,
+                rating: 0,
+                ratingCount: 0,
                 status: "published"
             });
 

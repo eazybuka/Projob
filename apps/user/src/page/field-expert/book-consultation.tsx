@@ -495,7 +495,7 @@ export default function BookConsultationPage() {
                                     <div className="flex items-center gap-3 mt-1.5 flex-wrap">
                                         <span className="inline-flex items-center gap-1 text-xs font-bold text-slate-800 bg-amber-50 border border-amber-200/80 rounded-md px-2 py-0.5">
                                             <Star className="w-3.5 h-3.5 fill-amber-400 text-amber-400" />
-                                            {(req.acceptedByRating ?? 5.0).toFixed(1)}
+                                            {req.acceptedByRating ? req.acceptedByRating.toFixed(1) : "New"}
                                         </span>
                                         <span className="text-xs font-semibold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-md border border-emerald-200">
                                             Acceptance Verified

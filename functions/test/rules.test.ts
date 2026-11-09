@@ -453,3 +453,46 @@ describe("verification and trust fields", () => {
     assert.equal(await update("S", "products/old", {providerVerified: true}), DENY);
   });
 });
+
+describe("marketplace reviews, listings and catalogs", () => {
+  before(async () => {
+    await seed("users/S", {role: "provider", verified: false});
+    await seed("users/B", {role: "client"});
+    await seed("products/sProd", {providerId: "S", title: "Shampoo", rating: 4, reviewCount: 1, ratingSum: 4, providerVerified: false});
+    await seed("product_reviews/o1_sProd", {productId: "sProd", buyerId: "B", rating: 4, comment: "Nice", helpfulCount: 0});
+    await seed("services-catalog/hair", {serviceName: "Hairstyle", rating: 4});
+    await seed("product_categories/cat_beauty", {name: "Beauty", isActive: true});
+  });
+
+  it("only providers list products, and listings start unrated", async () => {
+    assert.equal(await create("B", "products/byClient", {providerId: "B", title: "Not a seller", providerVerified: false}), DENY);
+    assert.equal(await create("S", "products/preRated", {providerId: "S", title: "Pre-rated", providerVerified: false, rating: 5}), DENY);
+    assert.equal(await create("S", "products/fresh", {providerId: "S", title: "Fresh", providerVerified: false, rating: 0, reviewCount: 0}), ALLOW);
+  });
+
+  it("product ratings move only through submitProductReview", async () => {
+    assert.equal(await update("B", "products/sProd", {rating: 5, reviewCount: 99}), DENY);
+    assert.equal(await update("S", "products/sProd", {rating: 5}), DENY);
+    assert.equal(await update("S", "products/sProd", {title: "Shampoo 500ml"}), ALLOW);
+  });
+
+  it("reviews can't be written by clients, only voted on and answered by the seller", async () => {
+    assert.equal(await create("B", "product_reviews/forged", {productId: "sProd", buyerId: "B", rating: 5}), DENY);
+    assert.equal(await update("B", "product_reviews/o1_sProd", {rating: 1}), DENY);
+    assert.equal(await update("S", "product_reviews/o1_sProd", {helpfulCount: 1}), ALLOW);
+    assert.equal(await update("S", "product_reviews/o1_sProd", {helpfulCount: 50}), DENY);
+    assert.equal(await update("S", "product_reviews/o1_sProd", {sellerReply: {comment: "Thanks!"}}), ALLOW);
+    assert.equal(await update("B", "product_reviews/o1_sProd", {sellerReply: {comment: "Fake reply"}}), DENY);
+    assert.equal(await del("B", "product_reviews/o1_sProd"), DENY);
+  });
+
+  it("the services catalog and product departments are edited only by admins", async () => {
+    assert.equal(await get("B", "services-catalog/hair"), ALLOW);
+    assert.equal(await update("S", "services-catalog/hair", {rating: 5}), DENY);
+    assert.equal(await create("S", "services-catalog/mine", {serviceName: "Mine", userId: "S"}), DENY);
+    assert.equal(await update("A", "services-catalog/hair", {serviceName: "Hair Styling"}), ALLOW);
+    assert.equal(await get(null, "product_categories/cat_beauty"), ALLOW);
+    assert.equal(await update("S", "product_categories/cat_beauty", {name: "Hijacked"}), DENY);
+    assert.equal(await update("A", "product_categories/cat_beauty", {name: "Beauty & Care"}), ALLOW);
+  });
+});
