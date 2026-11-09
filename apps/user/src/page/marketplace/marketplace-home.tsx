@@ -152,7 +152,7 @@ export default function MarketplaceHomePage() {
                     </h1>
 
                     <p className="text-sm sm:text-base text-gray-300 max-w-2xl font-normal leading-relaxed">
-                        Shop directly from verified artisans, technicians, and trusted suppliers. Chat directly with sellers, choose pickup or nationwide delivery, and enjoy zero-risk escrow checkout.
+                        Shop directly from local artisans, technicians, and suppliers. Chat directly with sellers, choose pickup or nationwide delivery, and enjoy zero-risk escrow checkout.
                     </p>
 
                     {/* Integrated Search Bar inside Hero */}
@@ -214,8 +214,8 @@ export default function MarketplaceHomePage() {
                         <Sparkles className="w-5 h-5" />
                     </div>
                     <div>
-                        <h4 className="font-extrabold text-xs text-gray-900">Verified Quality</h4>
-                        <p className="text-[11px] text-gray-500">Authentic trade-tested products</p>
+                        <h4 className="font-extrabold text-xs text-gray-900">Verified Sellers</h4>
+                        <p className="text-[11px] text-gray-500">Look for the badge on sellers EazyBuka has checked</p>
                     </div>
                 </div>
             </div>
@@ -256,7 +256,7 @@ export default function MarketplaceHomePage() {
                                 {cat.name}
                             </span>
                             <span className="text-[10px] text-gray-400">
-                                {cat.subcategories ? `${cat.subcategories.length} sub-types` : "Verified Items"}
+                                {cat.subcategories ? `${cat.subcategories.length} sub-types` : "Browse items"}
                             </span>
                         </div>
                     ))}
@@ -308,7 +308,7 @@ export default function MarketplaceHomePage() {
                             Featured Products Catalog
                         </h2>
                         <p className="text-xs text-gray-500">
-                            Handpicked quality gear from verified EazyBuka service providers
+                            Quality gear from EazyBuka sellers
                         </p>
                     </div>
 

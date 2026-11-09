@@ -166,6 +166,10 @@ export default function ProviderStorefrontPage() {
         });
     }, [products, selectedCategory, searchQuery]);
 
+    // The badge follows the listings, whose providerVerified the rules and
+    // syncSellerVerification tie to an admin check of the seller.
+    const sellerVerified = products.some((p) => p.providerVerified === true);
+
     const storeName =
         provider?.businessName ||
         provider?.fullName ||
@@ -316,10 +320,12 @@ export default function ProviderStorefrontPage() {
                                     <h1 className="text-2xl sm:text-3xl font-black text-gray-950 tracking-tight">
                                         {storeName}
                                     </h1>
-                                    <Badge className="bg-emerald-600 text-white font-black text-[11px] px-2.5 py-0.5 rounded-full flex items-center gap-1 border-0 shadow-xs">
-                                        <ShieldCheck className="w-3.5 h-3.5" />
-                                        Verified Store
-                                    </Badge>
+                                    {sellerVerified && (
+                                        <Badge className="bg-emerald-600 text-white font-black text-[11px] px-2.5 py-0.5 rounded-full flex items-center gap-1 border-0 shadow-xs">
+                                            <ShieldCheck className="w-3.5 h-3.5" />
+                                            Verified Store
+                                        </Badge>
+                                    )}
                                 </div>
 
                                 <div className="flex items-center gap-4 text-xs text-gray-600 flex-wrap">
@@ -379,8 +385,10 @@ export default function ProviderStorefrontPage() {
                             <p className="text-[11px] font-bold text-gray-500 uppercase tracking-wider">Escrow Protected</p>
                         </div>
                         <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200/80 text-center">
-                            <p className="text-lg sm:text-xl font-black text-amber-600">Verified</p>
-                            <p className="text-[11px] font-bold text-gray-500 uppercase tracking-wider">Identity Checked</p>
+                            <p className="text-lg sm:text-xl font-black text-amber-600">{sellerVerified ? "Verified" : "Not yet"}</p>
+                            <p className="text-[11px] font-bold text-gray-500 uppercase tracking-wider">
+                                {sellerVerified ? "Identity Checked" : "Verified by EazyBuka"}
+                            </p>
                         </div>
                     </div>
                 </div>

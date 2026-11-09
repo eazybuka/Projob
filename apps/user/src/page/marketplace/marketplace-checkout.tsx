@@ -475,7 +475,7 @@ export default function MarketplaceCheckoutPage() {
                                     <MapPin className="w-4 h-4 text-emerald-600" />
                                     <span className="font-bold text-xs text-gray-900">Local Pickup</span>
                                 </div>
-                                <p className="text-[11px] text-gray-500 mt-1">Collect at seller verified store</p>
+                                <p className="text-[11px] text-gray-500 mt-1">Collect from the seller</p>
                             </button>
                         </div>
 

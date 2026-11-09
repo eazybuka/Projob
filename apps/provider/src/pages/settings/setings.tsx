@@ -15,6 +15,7 @@ import { FirebaseError } from "firebase/app";
 import {MiniSpinner} from "@/components/ui/mini-spinner";
 import {getAccuratePosition} from "@/lib/geolocation.ts";
 import {reverseGeocode} from "@/lib/utils.ts";
+import {saveStoreName, storeNameError, STORE_NAME_MAX} from "@/lib/store-name";
 import {Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue} from "@/components/ui/select.tsx";
 import {Card, CardContent} from "@/components/ui/card.tsx";
 import {StatusBadge} from "@/components/ui/table.tsx";
@@ -56,6 +57,41 @@ function SettingsPage() {
     // Profile photo state
     const [profilePhotoFile, setProfilePhotoFile] = useState<File | null>(null);
     const [uploadingPhoto, setUploadingPhoto] = useState(false);
+    // Marketplace store name (users/{uid}.businessName), shown on every listing.
+    const [storeName, setStoreName] = useState("");
+    const [savedStoreName, setSavedStoreName] = useState("");
+    const [savingStoreName, setSavingStoreName] = useState(false);
+
+    useEffect(() => {
+        if (!user?.uid) return;
+        getDoc(doc(db, "users", user.uid))
+            .then((snap) => {
+                const name = String(snap.data()?.businessName || "");
+                setStoreName(name);
+                setSavedStoreName(name);
+            })
+            .catch((err) => console.error("Error loading store name:", err));
+    }, [user?.uid]);
+
+    const handleSaveStoreName = async () => {
+        if (!user?.uid) return;
+        const problem = storeNameError(storeName);
+        if (problem) {
+            toast.error(problem);
+            return;
+        }
+        setSavingStoreName(true);
+        try {
+            await saveStoreName(user.uid, storeName);
+            setSavedStoreName(storeName.trim());
+            toast.success("Store name saved and updated on your listings");
+        } catch (err) {
+            console.error("Error saving store name:", err);
+            toast.error("Failed to save store name");
+        } finally {
+            setSavingStoreName(false);
+        }
+    };
     const [photoPreviewURL, setPhotoPreviewURL] = useState<string | null>(null);
 
     useEffect(() => {
@@ -368,6 +404,27 @@ function SettingsPage() {
                                     </div>
                                 </div>
                             )}
+                        </div>
+
+                        <div className={' '}>
+                            <Label className={'py-3 mt-3'}>Store Name</Label>
+                            <p className={'text-[11px] text-gray-500 pb-2'}>Buyers see this on your marketplace listings.</p>
+                            <div className="flex gap-2">
+                                <Input
+                                    value={storeName}
+                                    maxLength={STORE_NAME_MAX}
+                                    onChange={(e) => setStoreName(e.target.value)}
+                                    placeholder={"e.g. Ada's Beauty Supplies"}
+                                />
+                                <Button
+                                    type="button"
+                                    onClick={handleSaveStoreName}
+                                    disabled={savingStoreName || storeName.trim() === savedStoreName}
+                                    className="shrink-0 bg-primary text-black hover:bg-primary/90"
+                                >
+                                    {savingStoreName ? <MiniSpinner size="xs" /> : "Save"}
+                                </Button>
+                            </div>
                         </div>
 
                         <div className={' '}>

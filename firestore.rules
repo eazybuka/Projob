@@ -66,6 +66,29 @@ service cloud.firestore {
         request.resource.data.role == resource.data.get('role', null);
     }
 
+    // Trust fields: verification flags (set by an admin when they approve a
+    // provider, expert or seller) and the rating totals submitReview keeps.
+    // Owners may never grant these to themselves.
+    function trustFieldsUntouched(keys) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(keys);
+    }
+    function createsWithoutTrust() {
+      let d = request.resource.data;
+      return d.get('verified', false) == false
+        && d.get('isVerified', false) == false
+        && d.get('isCertified', false) == false
+        && d.get('verifiedServices', []).size() == 0
+        && !d.keys().hasAny(['verifiedAt', 'ratingSum', 'ratingCount', 'rating']);
+    }
+
+    // A marketplace listing may say its seller is verified only when an admin
+    // has verified them (users/{uid}.verified). syncSellerVerification keeps
+    // existing listings in step when that changes.
+    function honestSellerBadge() {
+      return request.resource.data.get('providerVerified', false) == false
+        || get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('verified', false) == true;
+    }
+
     // True once an order is fully settled (approved & paid out, or refunded) and
     // there is no more business between the customer and the provider. Used to
     // lock further chat messages and call-signaling writes once a service order
@@ -136,8 +159,9 @@ service cloud.firestore {
     // collection and restrict `/users` reads to the owner.
     match /users/{userId} {
       allow read: if isSignedIn();
-      allow create: if isSignedIn() && isOwner(userId) && roleLockedOnCreate();
-      allow update: if isSignedIn() && isOwner(userId) && roleLockedOnUpdate();
+      allow create: if isSignedIn() && isOwner(userId) && roleLockedOnCreate() && createsWithoutTrust();
+      allow update: if isSignedIn() && isOwner(userId) && roleLockedOnUpdate()
+        && trustFieldsUntouched(['verified', 'isVerified', 'isCertified', 'ratingSum', 'ratingCount', 'rating']);
       allow delete: if isSignedIn() && isOwner(userId);
 
       // A provider's inbound booking queue. The provider (owner) manages it;
@@ -176,15 +200,18 @@ service cloud.firestore {
     // Services collection - anyone signed in can read, only owner can modify
     match /services/{serviceId} {
       allow read: if isSignedIn();
-      allow create: if isSignedIn() && willBeOwner();
-      allow update, delete: if isSignedIn() && isDocOwner();
+      allow create: if isSignedIn() && willBeOwner() && createsWithoutTrust();
+      allow update: if isSignedIn() && isDocOwner() && trustFieldsUntouched(['verified', 'verifiedServices', 'verifiedAt']);
+      allow delete: if isSignedIn() && isDocOwner();
     }
 
     // Field experts collection - anyone signed in can read, only owner can modify
     match /field-experts/{expertId} {
       allow read: if isSignedIn();
-      allow create: if isSignedIn() && (isOwner(expertId) || willBeOwner());
-      allow update, delete: if isSignedIn() && (isOwner(expertId) || isDocOwner());
+      allow create: if isSignedIn() && (isOwner(expertId) || willBeOwner()) && createsWithoutTrust();
+      allow update: if isSignedIn() && (isOwner(expertId) || isDocOwner())
+        && trustFieldsUntouched(['verified', 'verifiedAt', 'ratingSum', 'ratingCount', 'rating']);
+      allow delete: if isSignedIn() && (isOwner(expertId) || isDocOwner());
     }
 
     // Events collection - anyone signed in can read; provider/creator or admin can modify
@@ -309,8 +336,12 @@ service cloud.firestore {
     // full access via the catch-all above).
     match /verification/{docId} {
       allow read: if isSignedIn() && isDocOwner();
-      allow create: if isSignedIn() && willBeOwner();
-      allow update, delete: if isSignedIn() && isDocOwner();
+      // Applications start pending; only an admin reviews them.
+      allow create: if isSignedIn() && willBeOwner()
+        && request.resource.data.get('status', 'pending') == 'pending' && createsWithoutTrust();
+      allow update: if isSignedIn() && isDocOwner()
+        && trustFieldsUntouched(['status', 'verified', 'reviewedAt', 'reviewedBy', 'rejectionReason', 'rejectionNotes']);
+      allow delete: if isSignedIn() && isDocOwner();
     }
 
     // Services catalog - anyone signed in can read, only owner can modify
@@ -681,11 +712,12 @@ service cloud.firestore {
     // moved by placeProductOrder; buyers may only bump the review aggregates.
     match /products/{productId} {
       allow read: if true;
-      allow create: if isSignedIn() && request.resource.data.get('providerId', '') == request.auth.uid;
+      allow create: if isSignedIn() && request.resource.data.get('providerId', '') == request.auth.uid && honestSellerBadge();
       allow update: if isSignedIn() && (
         isAdmin() ||
         (resource.data.get('providerId', '') == request.auth.uid &&
-          request.resource.data.get('providerId', '') == request.auth.uid) ||
+          request.resource.data.get('providerId', '') == request.auth.uid &&
+          (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['providerVerified']) || honestSellerBadge())) ||
         request.resource.data.diff(resource.data).affectedKeys().hasOnly(['rating', 'reviewCount', 'updatedAt'])
       );
       allow delete: if isSignedIn() && (resource.data.get('providerId', '') == request.auth.uid || isAdmin());
