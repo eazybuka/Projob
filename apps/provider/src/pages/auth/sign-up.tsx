@@ -4,7 +4,7 @@ import { z } from "zod";
 import { FaEnvelope, FaRegUser } from "react-icons/fa6";
 import { Eye, EyeOff, Lock, Sparkles, ArrowRight, ShieldCheck } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import {
     Form,
@@ -75,6 +75,7 @@ const formSchema = z.object({
 
 export function SignUpPage() {
     const navigate = useNavigate();
+    const [searchParams] = useSearchParams();
 
     // Steps: 1: Provider Details -> 'google-onboard': Google user onboarding -> 2: Phone Verification -> 2.5: Profile Photo (Required) -> 3: Permissions
     const [step, setStep] = useState<1 | 'google-onboard' | 2 | 2.5 | 3>(1);
@@ -121,7 +122,8 @@ export function SignUpPage() {
             phone_number: "",
             password: "",
             confirm_password: "",
-            referral_code: "",
+            // Prefilled from a shared referral link (/sign-up?ref=CODE).
+            referral_code: searchParams.get("ref")?.trim().slice(0, 32) || "",
         },
     });
 
