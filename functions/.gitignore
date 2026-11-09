@@ -14,3 +14,6 @@ node_modules/
 
 # Compiled ledger tests
 lib-test/
+
+# Local data-cleanup reports and backups (contain user data)
+review-cleanup-*.json

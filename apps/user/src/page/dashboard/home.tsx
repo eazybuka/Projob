@@ -85,6 +85,8 @@ function HomePage() {
 
     // Catalog items
     const [topServices, setTopServices] = useState<ServiceCatalogItem[]>([]);
+    // The whole catalog, so service category tiles only show when they lead somewhere.
+    const [catalogServices, setCatalogServices] = useState<ServiceCatalogItem[]>([]);
     const [loadingServices, setLoadingServices] = useState<boolean>(true);
 
     const [popularEvents, setPopularEvents] = useState<EventDocument[]>([]);
@@ -225,7 +227,7 @@ function HomePage() {
     useEffect(() => {
         const fetchCatalogServices = async () => {
             try {
-                const snap = await getDocs(query(collection(db, "services-catalog"), limit(3)));
+                const snap = await getDocs(collection(db, "services-catalog"));
                 const list: ServiceCatalogItem[] = snap.docs.map((docSnap) => {
                     const data = docSnap.data();
                     return {
@@ -236,7 +238,8 @@ function HomePage() {
                         category: data.category || "General Service",
                     };
                 });
-                setTopServices(list);
+                setCatalogServices(list);
+                setTopServices(list.slice(0, 3));
             } catch (error) {
                 console.error("Error fetching services catalog:", error);
             } finally {
@@ -565,14 +568,23 @@ function HomePage() {
                 </div>
                 <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2.5 sm:gap-3">
                     {[
-                        { name: "Catering & Buka", icon: Utensils, color: "from-amber-500/20 to-orange-500/10 text-amber-600", action: () => navigate("/services?search=food") },
-                        { name: "Repairs & Tech", icon: Wrench, color: "from-blue-500/20 to-cyan-500/10 text-blue-600", action: () => navigate("/services?search=repair") },
-                        { name: "Home Cleaning", icon: Sparkles, color: "from-emerald-500/20 to-teal-500/10 text-emerald-600", action: () => navigate("/services?search=cleaning") },
-                        { name: "Beauty & Style", icon: Scissors, color: "from-rose-500/20 to-pink-500/10 text-rose-600", action: () => navigate("/services?search=beauty") },
+                        { name: "Catering & Buka", icon: Utensils, color: "from-amber-500/20 to-orange-500/10 text-amber-600", search: "food" },
+                        { name: "Repairs & Tech", icon: Wrench, color: "from-blue-500/20 to-cyan-500/10 text-blue-600", search: "repair" },
+                        { name: "Home Cleaning", icon: Sparkles, color: "from-emerald-500/20 to-teal-500/10 text-emerald-600", search: "cleaning" },
+                        { name: "Beauty & Style", icon: Scissors, color: "from-rose-500/20 to-pink-500/10 text-rose-600", search: "beauty" },
+                    ]
+                        // Same match as the Services page search, so a tile never opens an empty list.
+                        .filter((cat) =>
+                            catalogServices.some((svc) =>
+                                `${svc.serviceName} ${svc.description}`.toLowerCase().includes(cat.search)
+                            )
+                        )
+                        .map(({ search, ...cat }) => ({ ...cat, action: () => navigate(`/services?search=${search}`) }))
+                        .concat([
                         { name: "Field Experts", icon: MessageSquare, color: "from-indigo-500/20 to-violet-500/10 text-indigo-600", action: () => navigate("/field-experts") },
                         { name: "Live Events", icon: Calendar, color: "from-purple-500/20 to-fuchsia-500/10 text-purple-600", action: () => navigate("/events") },
                         { name: "Pro Courses", icon: Award, color: "from-yellow-500/20 to-amber-500/10 text-amber-700", action: () => navigate("/courses") },
-                    ].map((cat, i) => (
+                    ]).map((cat, i) => (
                         <button
                             key={i}
                             onClick={cat.action}
