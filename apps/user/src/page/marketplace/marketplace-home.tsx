@@ -12,7 +12,6 @@ import { db } from "@/config/firebase";
 import { type Product, type ProductCategory, DEFAULT_PRODUCT_CATEGORIES } from "@easybuka/shared";
 import { ProductCard } from "./components/ProductCard";
 import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
 import {
     Search,
     ShoppingBag,
@@ -39,28 +38,6 @@ export default function MarketplaceHomePage() {
     const [loading, setLoading] = useState(true);
     const [searchQuery, setSearchQuery] = useState("");
     const [selectedCategory, setSelectedCategory] = useState<string>("all");
-
-    // Flash sale countdown timer (Hours, Minutes, Seconds)
-    const [timeLeft, setTimeLeft] = useState({ hours: 4, minutes: 48, seconds: 22 });
-
-    useEffect(() => {
-        const updateTimer = () => {
-            const now = new Date();
-            const midnight = new Date();
-            midnight.setHours(24, 0, 0, 0);
-            const diff = Math.max(0, midnight.getTime() - now.getTime());
-
-            const hours = Math.floor((diff / (1000 * 60 * 60)) % 24);
-            const minutes = Math.floor((diff / 1000 / 60) % 60);
-            const seconds = Math.floor((diff / 1000) % 60);
-
-            setTimeLeft({ hours, minutes, seconds });
-        };
-
-        updateTimer();
-        const interval = setInterval(updateTimer, 1000);
-        return () => clearInterval(interval);
-    }, []);
 
     // 1. Listen to active products
     useEffect(() => {
@@ -296,33 +273,12 @@ export default function MarketplaceHomePage() {
                             </div>
                             <div>
                                 <h2 className="text-base sm:text-lg font-black text-gray-950 flex items-center gap-2">
-                                    <span>Hot Deals & Flash Discounts</span>
-                                    <Badge className="bg-rose-500 text-white font-extrabold text-[10px]">
-                                        Limited Stock
-                                    </Badge>
+                                    <span>Hot Deals & Discounts</span>
                                 </h2>
                                 <p className="text-xs text-gray-600">
-                                    Special prices on high-demand tools and equipment
+                                    The biggest markdowns from sellers right now
                                 </p>
                             </div>
-                        </div>
-
-                        {/* LIVE COUNTDOWN TIMER */}
-                        <div className="flex items-center gap-1.5 font-mono text-xs bg-white/90 px-3.5 py-1.5 rounded-2xl border border-amber-300 shadow-2xs">
-                            <span className="text-[10px] font-sans font-bold text-gray-500 uppercase tracking-wider mr-1">
-                                Ends in:
-                            </span>
-                            <span className="px-2 py-0.5 rounded-lg bg-gray-950 text-[#FFDB58] font-black text-xs">
-                                {String(timeLeft.hours).padStart(2, "0")}h
-                            </span>
-                            <span className="font-bold text-gray-400">:</span>
-                            <span className="px-2 py-0.5 rounded-lg bg-gray-950 text-[#FFDB58] font-black text-xs">
-                                {String(timeLeft.minutes).padStart(2, "0")}m
-                            </span>
-                            <span className="font-bold text-gray-400">:</span>
-                            <span className="px-2 py-0.5 rounded-lg bg-gray-950 text-rose-400 font-black text-xs animate-pulse">
-                                {String(timeLeft.seconds).padStart(2, "0")}s
-                            </span>
                         </div>
 
                         <Button
