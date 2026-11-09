@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useCart, type PendingServiceRequest } from "@/context/cart-context";
+import { SERVICES_ENABLED } from "@/lib/features";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
@@ -27,6 +28,7 @@ import {
     ArrowUpRight,
     MapPin,
     ShoppingBag,
+    Store,
     Minus,
     Plus,
     Check,
@@ -114,19 +116,32 @@ export default function CartPage() {
                             )}
                         </h1>
                         <p className="text-xs sm:text-sm text-gray-500 mt-1">
-                            Review your selected services and courses, or resume payment for accepted bookings.
+                            {SERVICES_ENABLED
+                                ? "Review your selected services and courses, or resume payment for accepted bookings."
+                                : "Review your selected products and courses, then check out."}
                         </p>
                     </div>
 
                     <div className="flex items-center gap-2">
-                        <Button
-                            variant="outline"
-                            onClick={() => navigate("/services")}
-                            className="text-xs font-bold rounded-xl"
-                        >
-                            <Wrench className="w-3.5 h-3.5 mr-1.5" />
-                            Browse Services
-                        </Button>
+                        {SERVICES_ENABLED ? (
+                            <Button
+                                variant="outline"
+                                onClick={() => navigate("/services")}
+                                className="text-xs font-bold rounded-xl"
+                            >
+                                <Wrench className="w-3.5 h-3.5 mr-1.5" />
+                                Browse Services
+                            </Button>
+                        ) : (
+                            <Button
+                                variant="outline"
+                                onClick={() => navigate("/marketplace")}
+                                className="text-xs font-bold rounded-xl"
+                            >
+                                <Store className="w-3.5 h-3.5 mr-1.5" />
+                                Shop Marketplace
+                            </Button>
+                        )}
                         <Button
                             variant="outline"
                             onClick={() => navigate("/courses")}
@@ -175,7 +190,8 @@ export default function CartPage() {
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
                 {/* Left 2 Cols: Pending Checkouts & Active Cart */}
                 <div className="lg:col-span-2 space-y-8">
-                    {/* SECTION 1: PENDING PAYMENTS & UNPAID BOOKINGS */}
+                    {/* SECTION 1: PENDING PAYMENTS & UNPAID BOOKINGS (service requests) */}
+                    {SERVICES_ENABLED && (
                     <div className="space-y-4">
                         <div className="flex items-center justify-between">
                             <div className="flex items-center gap-2">
@@ -208,6 +224,7 @@ export default function CartPage() {
                             </div>
                         )}
                     </div>
+                    )}
 
                     {/* SECTION 2: ACTIVE CART ITEMS */}
                     <div className="space-y-4">
@@ -278,16 +295,20 @@ export default function CartPage() {
                                 </div>
                                 <h3 className="font-bold text-gray-900 text-sm">Your cart is empty</h3>
                                 <p className="text-xs text-gray-500 max-w-sm mx-auto">
-                                    Shop the marketplace, add on-demand home and business services, or enroll in professional courses to get started.
+                                    {SERVICES_ENABLED
+                                        ? "Shop the marketplace, add on-demand home and business services, or enroll in professional courses to get started."
+                                        : "Shop the marketplace or enroll in professional courses to get started."}
                                 </p>
                                 <div className="flex justify-center gap-3 pt-2">
-                                    <Button
-                                        size="sm"
-                                        onClick={() => navigate("/services")}
-                                        className="bg-[#FFDB58] hover:bg-[#ffd13d] text-gray-950 font-bold text-xs rounded-xl"
-                                    >
-                                        Browse Services
-                                    </Button>
+                                    {SERVICES_ENABLED && (
+                                        <Button
+                                            size="sm"
+                                            onClick={() => navigate("/services")}
+                                            className="bg-[#FFDB58] hover:bg-[#ffd13d] text-gray-950 font-bold text-xs rounded-xl"
+                                        >
+                                            Browse Services
+                                        </Button>
+                                    )}
                                     <Button
                                         size="sm"
                                         variant="outline"

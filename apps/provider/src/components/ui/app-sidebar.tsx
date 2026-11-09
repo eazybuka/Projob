@@ -18,6 +18,8 @@ import { useState } from "react";
 import { toast } from "sonner";
 import { installOrOpenGuide } from "@/hooks/use-install-prompt";
 import { isStandalone } from "@/lib/install-platform";
+import type { FeatureKey } from "@easybuka/shared";
+import { featureEnabled } from "@/lib/features";
 import { useAuth } from "@/context/auth-context.tsx";
 import { useUserProfile } from "@/hooks/use-user-profile";
 import {
@@ -37,7 +39,15 @@ import { Button } from "./button.tsx";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./tooltip.tsx";
 import { useProviderBadges } from "@/hooks/use-provider-badges.tsx";
 
-const items = [
+type NavItem = {
+    title: string;
+    url: string;
+    icon: typeof Home;
+    // Hidden while this launch feature is switched off.
+    feature?: FeatureKey;
+};
+
+const allItems: NavItem[] = [
     {
         title: "Home",
         url: "/dashboard",
@@ -47,6 +57,7 @@ const items = [
         title: "Service Providers",
         url: "/service-provider",
         icon: BriefcaseBusiness,
+        feature: "services",
     },
     {
         title: "Field Experts",
@@ -89,6 +100,8 @@ const items = [
         icon: Settings,
     },
 ];
+
+const items = allItems.filter((item) => !item.feature || featureEnabled(item.feature));
 
 export function AppSidebar() {
     const location = useLocation();

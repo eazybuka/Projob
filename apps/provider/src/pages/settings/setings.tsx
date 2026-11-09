@@ -60,6 +60,7 @@ import {
     AlertDialogTrigger,
 } from "@/components/ui/alert-dialog"
 import {RadioGroup, RadioGroupItem} from "@/components/ui/radio-group.tsx";
+import { SERVICES_ENABLED } from "@/lib/features";
 
 const nameSchema = z.object({
     firstName: z.string().trim().min(1, "Enter your first name").max(40, "First name must be at most 40 characters"),
@@ -604,7 +605,9 @@ function SpecializationTab() {
                                     Get verified for a service or as a field expert to start receiving requests.
                                 </p>
                                 <div className="flex gap-2">
-                                    <Button size="sm" variant="outline" onClick={() => navigate(TRY_AGAIN_ROUTES["Services"])}>Add a Service</Button>
+                                    {SERVICES_ENABLED && (
+                                        <Button size="sm" variant="outline" onClick={() => navigate(TRY_AGAIN_ROUTES["Services"])}>Add a Service</Button>
+                                    )}
                                     <Button size="sm" variant="outline" onClick={() => navigate(TRY_AGAIN_ROUTES["Field Expert"])}>Become a Field Expert</Button>
                                 </div>
                             </>

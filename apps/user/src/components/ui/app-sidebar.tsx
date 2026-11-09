@@ -4,6 +4,8 @@ import { useState } from "react";
 import { toast } from "sonner";
 import { installOrOpenGuide } from "@/hooks/use-install-prompt";
 import { isStandalone } from "@/lib/install-platform";
+import type { FeatureKey } from "@easybuka/shared";
+import { featureEnabled } from "@/lib/features";
 import { useCart } from "@/context/cart-context.tsx";
 import { useNotifications } from "@/hooks/use-notifications";
 import { useUserConversations } from "@/hooks/use-user-conversations";
@@ -25,16 +27,19 @@ import { useUserProfile } from "@/hooks/use-user-profile";
 import { Button } from "./button.tsx";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./tooltip.tsx";
 
-const items = [
+type NavItem = {
+    title: string;
+    url: string;
+    icon: typeof Home;
+    // Hidden while this launch feature is switched off.
+    feature?: FeatureKey;
+};
+
+const allItems: NavItem[] = [
     {
         title: "Home",
         url: "/dashboard",
         icon: Home,
-    },
-    {
-        title: "Services",
-        url: "/services",
-        icon: BriefcaseBusiness,
     },
     {
         title: "Marketplace",
@@ -47,9 +52,9 @@ const items = [
         icon: Heart,
     },
     {
-        title: "Field Experts",
-        url: "/field-experts",
-        icon: GraduationCap,
+        title: "Events",
+        url: "/events",
+        icon: CalendarDays,
     },
     {
         title: "Courses",
@@ -57,9 +62,15 @@ const items = [
         icon: Book,
     },
     {
-        title: "Events",
-        url: "/events",
-        icon: CalendarDays,
+        title: "Field Experts",
+        url: "/field-experts",
+        icon: GraduationCap,
+    },
+    {
+        title: "Services",
+        url: "/services",
+        icon: BriefcaseBusiness,
+        feature: "services",
     },
     {
         title: "Orders",
@@ -92,6 +103,8 @@ const items = [
         icon: Settings,
     },
 ];
+
+const items = allItems.filter((item) => !item.feature || featureEnabled(item.feature));
 
 export function AppSidebar() {
     const location = useLocation();

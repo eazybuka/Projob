@@ -7,6 +7,15 @@ import { CartDrawer } from "../CartDrawer";
 
 vi.mock("@/config/firebase", () => ({ db: {} }));
 
+// Launch flag, switchable per test (services ship paused).
+const features = vi.hoisted(() => ({ servicesEnabled: false }));
+vi.mock("@/lib/features", () => ({
+    get SERVICES_ENABLED() {
+        return features.servicesEnabled;
+    },
+    featureEnabled: () => features.servicesEnabled,
+}));
+
 vi.mock("@/context/auth-context", () => ({
     useAuth: () => ({ user: { uid: "test-user-123", email: "test@example.com" } }),
 }));
@@ -58,7 +67,28 @@ describe("Cart System", () => {
         expect(screen.queryByRole("dialog")).toBeNull();
     });
 
+    it("hides service tabs and CTAs while services are paused", async () => {
+        features.servicesEnabled = false;
+        const user = userEvent.setup();
+        render(
+            <MemoryRouter>
+                <CartProvider>
+                    <ConsumerComponent />
+                    <CartDrawer />
+                </CartProvider>
+            </MemoryRouter>
+        );
+
+        await user.click(screen.getByRole("button", { name: "Open" }));
+
+        expect(await screen.findByRole("dialog")).toBeInTheDocument();
+        expect(screen.queryByRole("button", { name: /pending payments/i })).not.toBeInTheDocument();
+        expect(screen.queryByRole("button", { name: /browse services/i })).not.toBeInTheDocument();
+        expect(screen.getByRole("button", { name: /shop marketplace/i })).toBeInTheDocument();
+    });
+
     it("opens CartDrawer when triggered and displays tabs", async () => {
+        features.servicesEnabled = true;
         const user = userEvent.setup();
         render(
             <MemoryRouter>

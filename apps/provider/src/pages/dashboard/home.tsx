@@ -16,9 +16,11 @@ import {
     MapPin,
     Sparkles,
     ArrowUpRight,
-    Plus
+    Plus,
+    Store
 } from "lucide-react";
 import { useAuth } from "@/context/auth-context.tsx";
+import { SERVICES_ENABLED } from "@/lib/features";
 import { useServiceProvider } from "@/hooks/use-service-provider.tsx";
 import { useFieldExpert } from "@/hooks/use-field-expert.tsx";
 import { updateBookingStatus, updateConsultationStatus } from "@/services/services.tsx";
@@ -81,13 +83,13 @@ function HomePage() {
 
     // Calendar & active agenda tab
     const [date, setDate] = useState<Date | undefined>(new Date());
-    const [activeTab, setActiveTab] = useState<"services" | "events" | "experts">("services");
+    const [activeTab, setActiveTab] = useState<"services" | "events" | "experts">(SERVICES_ENABLED ? "services" : "experts");
 
     const tabs = [
         { id: "services", label: "Services", icon: BriefcaseBusiness },
         { id: "events", label: "Events", icon: CalendarDays },
         { id: "experts", label: "Experts", icon: GraduationCap },
-    ];
+    ].filter((tab) => SERVICES_ENABLED || tab.id !== "services");
 
     // 1. Subscribe to User Profile & Wallet
     useEffect(() => {
@@ -388,18 +390,20 @@ function HomePage() {
                             )}
                         </h1>
                         <p className="text-sm text-gray-600 max-w-xl">
-                            Manage your active service listings, advisory consultations, ticketed events, and client earnings in one unified workspace.
+                            {SERVICES_ENABLED
+                                ? "Manage your active service listings, advisory consultations, ticketed events, and client earnings in one unified workspace."
+                                : "Manage your marketplace store, advisory consultations, ticketed events, and client earnings in one unified workspace."}
                         </p>
                     </div>
 
                     {/* Quick Action Capsules */}
                     <div className="flex flex-wrap items-center gap-2.5 shrink-0">
                         <Button
-                            onClick={() => navigate("/service-provider/service-verification/select-services")}
+                            onClick={() => navigate(SERVICES_ENABLED ? "/service-provider/service-verification/select-services" : "/marketplace/products/new")}
                             className="bg-[#FFDB58] hover:bg-amber-400 text-gray-950 font-bold px-4 py-2.5 rounded-xl shadow-xs text-xs sm:text-sm flex items-center gap-2 cursor-pointer"
                         >
                             <Plus className="w-4 h-4" />
-                            <span>Add Service</span>
+                            <span>{SERVICES_ENABLED ? "Add Service" : "Add Product"}</span>
                         </Button>
                         <Button
                             onClick={() => navigate("/events/add-event")}
@@ -425,7 +429,7 @@ function HomePage() {
                 {/* Main Left Content Area */}
                 <div className="flex-1 flex flex-col space-y-8 min-w-0">
                     {/* 4 Elevated Stat Cards */}
-                    <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5 sm:gap-4">
+                    <div className={`grid grid-cols-2 gap-3.5 sm:gap-4 ${SERVICES_ENABLED ? "lg:grid-cols-4" : "lg:grid-cols-3"}`}>
                         {/* 1. Upcoming Consultations */}
                         <div
                             className="card-modern rounded-2xl p-5 cursor-pointer flex flex-col justify-between group"
@@ -468,7 +472,8 @@ function HomePage() {
                             </div>
                         </div>
 
-                        {/* 3. Upcoming Services */}
+                        {/* 3. Upcoming Services (paused for launch) */}
+                        {SERVICES_ENABLED && (
                         <div
                             className="card-modern rounded-2xl p-5 cursor-pointer flex flex-col justify-between group"
                             onClick={() => navigate("/bookings")}
@@ -488,10 +493,11 @@ function HomePage() {
                                 </span>
                             </div>
                         </div>
+                        )}
 
                         {/* 4. Wallet Balance */}
                         <div
-                            className="card-modern rounded-2xl p-5 cursor-pointer flex flex-col justify-between group"
+                            className={`card-modern rounded-2xl p-5 cursor-pointer flex flex-col justify-between group ${SERVICES_ENABLED ? "" : "col-span-2 lg:col-span-1"}`}
                             onClick={() => navigate("/wallet")}
                         >
                             <div className="flex items-center justify-between">
@@ -525,7 +531,9 @@ function HomePage() {
                                     <h4 className="font-extrabold text-gray-900">Partner Credentials Verification Required</h4>
                                 </div>
                                 <p className="text-xs text-gray-600 max-w-xl">
-                                    Complete your KYC profile and upload service credentials to unlock client bookings discovery, automated escrow payouts, and partner verification badges.
+                                    {SERVICES_ENABLED
+                                        ? "Complete your KYC profile and upload service credentials to unlock client bookings discovery, automated escrow payouts, and partner verification badges."
+                                        : "Complete your KYC profile to unlock client discovery, automated escrow payouts, and partner verification badges."}
                                 </p>
                             </div>
                             <Button className="bg-[#FFDB58] hover:bg-amber-400 text-gray-950 font-bold text-xs sm:text-sm shrink-0 rounded-xl px-5 py-2.5 shadow-2xs">
@@ -657,6 +665,8 @@ function HomePage() {
                         )}
                     </div>
 
+                    {/* Sections 2 & 3: service bookings (paused for launch) */}
+                    {SERVICES_ENABLED && (<>
                     {/* Section 2: Incoming Service Bookings */}
                     <div>
                         <div className="flex items-center justify-between pb-3">
@@ -853,6 +863,7 @@ function HomePage() {
                             </div>
                         )}
                     </div>
+                    </>)}
 
                     {/* Mobile Calendar Widget */}
                     <div className="lg:hidden mt-4 w-full">
@@ -861,18 +872,33 @@ function HomePage() {
 
                     {/* Bottom Quick Action Tiles */}
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-4">
-                        <div
-                            className="card-modern rounded-2xl p-6 flex flex-col items-center justify-center gap-2.5 text-center cursor-pointer group"
-                            onClick={() => navigate("/service-provider/service-verification/select-services")}
-                        >
-                            <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-amber-100 to-yellow-200 flex items-center justify-center text-amber-800 group-hover:scale-110 transition-transform shadow-2xs">
-                                <BriefcaseBusiness size={22} />
+                        {SERVICES_ENABLED ? (
+                            <div
+                                className="card-modern rounded-2xl p-6 flex flex-col items-center justify-center gap-2.5 text-center cursor-pointer group"
+                                onClick={() => navigate("/service-provider/service-verification/select-services")}
+                            >
+                                <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-amber-100 to-yellow-200 flex items-center justify-center text-amber-800 group-hover:scale-110 transition-transform shadow-2xs">
+                                    <BriefcaseBusiness size={22} />
+                                </div>
+                                <div>
+                                    <span className="font-extrabold text-sm text-gray-900 block group-hover:text-amber-800 transition-colors">Add Service</span>
+                                    <span className="text-xs text-gray-500">Offer new job categories</span>
+                                </div>
                             </div>
-                            <div>
-                                <span className="font-extrabold text-sm text-gray-900 block group-hover:text-amber-800 transition-colors">Add Service</span>
-                                <span className="text-xs text-gray-500">Offer new job categories</span>
+                        ) : (
+                            <div
+                                className="card-modern rounded-2xl p-6 flex flex-col items-center justify-center gap-2.5 text-center cursor-pointer group"
+                                onClick={() => navigate("/marketplace/products/new")}
+                            >
+                                <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-amber-100 to-yellow-200 flex items-center justify-center text-amber-800 group-hover:scale-110 transition-transform shadow-2xs">
+                                    <Store size={22} />
+                                </div>
+                                <div>
+                                    <span className="font-extrabold text-sm text-gray-900 block group-hover:text-amber-800 transition-colors">Add a Product</span>
+                                    <span className="text-xs text-gray-500">List an item in your marketplace store</span>
+                                </div>
                             </div>
-                        </div>
+                        )}
 
                         <div
                             className="card-modern rounded-2xl p-6 flex flex-col items-center justify-center gap-2.5 text-center cursor-pointer group"

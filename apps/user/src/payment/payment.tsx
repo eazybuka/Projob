@@ -6,6 +6,7 @@ import { CheckCircle, Clock, ShieldAlert, WifiOff, XCircle } from "lucide-react"
 import { BrandLoader } from "@/components/auth/BrandLoader";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
+import { SERVICES_ENABLED } from "@/lib/features";
 import { type PaymentResult, usePaymentConfirmation } from "@/payment/use-payment-confirmation";
 
 interface PaymentKind {
@@ -26,7 +27,9 @@ const SERVICE: PaymentKind = {
     successLabel: "View My Bookings",
     destination: () => "/order",
     lookIn: { to: "/order", label: "View My Bookings" },
-    back: { to: "/services", label: "Back to Services" },
+    back: SERVICES_ENABLED
+        ? { to: "/services", label: "Back to Services" }
+        : { to: "/dashboard", label: "Back to Dashboard" },
 };
 
 // Route payment reference to its verification endpoint by prefix.
@@ -123,7 +126,7 @@ function PaymentCallback() {
                             <XCircle className="w-16 h-16 text-red-500 mx-auto mb-4" />
                             <h2 className="text-2xl font-bold text-red-600 mb-2">Payment Failed</h2>
                             <p className="text-gray-600 mb-6">Invalid payment reference</p>
-                            <Button variant="outline" onClick={() => navigate("/services")}>Back to Services</Button>
+                            <Button variant="outline" onClick={() => navigate("/dashboard")}>Back to Dashboard</Button>
                         </>
                     ) : state.phase === "confirming" ? (
                         <>

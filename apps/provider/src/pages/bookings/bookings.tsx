@@ -9,6 +9,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { DataTable } from "@/components/ui/table.tsx";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { useServicesColumns, useConsultationColumns, useCoursesColumns } from "@/lib/table/columns.tsx";
+import { SERVICES_ENABLED } from "@/lib/features";
 import { X, Calendar, Clock, CheckCircle2, Package, AlertCircle } from "lucide-react";
 
 export interface Order {
@@ -158,6 +159,8 @@ function OrdersPage() {
         : allServiceOrders;
     const consultationOrders = orders.filter((o) => o.orderType === "consultation");
     const courseOrders = orders.filter((o) => o.orderType === "course");
+    // Services are paused for launch, but a provider who already has service jobs keeps them.
+    const showServiceOrders = SERVICES_ENABLED || allServiceOrders.length > 0;
 
     // Pretty label for the active date filter banner, e.g. "12 August 2026".
     const dateFilterLabel = (() => {
@@ -195,12 +198,21 @@ function OrdersPage() {
             <Header
                 Title="My Orders"
                 Buttons={
-                    <Button
-                        className="bg-[#FFDB58] hover:bg-[#F2CE46] text-slate-950 font-bold px-5 py-2.5 rounded-xl shadow-xs transition-all flex items-center gap-2"
-                        onClick={() => navigate("/service-provider")}
-                    >
-                        <Calendar className="w-4 h-4" /> Provider Services
-                    </Button>
+                    SERVICES_ENABLED ? (
+                        <Button
+                            className="bg-[#FFDB58] hover:bg-[#F2CE46] text-slate-950 font-bold px-5 py-2.5 rounded-xl shadow-xs transition-all flex items-center gap-2"
+                            onClick={() => navigate("/service-provider")}
+                        >
+                            <Calendar className="w-4 h-4" /> Provider Services
+                        </Button>
+                    ) : (
+                        <Button
+                            className="bg-[#FFDB58] hover:bg-[#F2CE46] text-slate-950 font-bold px-5 py-2.5 rounded-xl shadow-xs transition-all flex items-center gap-2"
+                            onClick={() => navigate("/marketplace/orders")}
+                        >
+                            <Package className="w-4 h-4" /> Store Orders
+                        </Button>
+                    )
                 }
             />
 
@@ -288,11 +300,13 @@ function OrdersPage() {
                 </div>
 
                 <div className="card-modern p-4 lg:p-6 bg-white/90">
-                    <Tabs defaultValue="services" className="w-full">
+                    <Tabs defaultValue={showServiceOrders ? "services" : "consultations"} className="w-full">
                         <TabsList className="bg-slate-100 p-1 rounded-xl mb-4">
-                            <TabsTrigger value="services" className="rounded-lg text-xs font-bold data-[state=active]:bg-white data-[state=active]:text-slate-900 data-[state=active]:shadow-2xs">
-                                Services ({serviceOrders.length})
-                            </TabsTrigger>
+                            {showServiceOrders && (
+                                <TabsTrigger value="services" className="rounded-lg text-xs font-bold data-[state=active]:bg-white data-[state=active]:text-slate-900 data-[state=active]:shadow-2xs">
+                                    Services ({serviceOrders.length})
+                                </TabsTrigger>
+                            )}
                             <TabsTrigger value="consultations" className="rounded-lg text-xs font-bold data-[state=active]:bg-white data-[state=active]:text-slate-900 data-[state=active]:shadow-2xs">
                                 Consultations ({consultationOrders.length})
                             </TabsTrigger>

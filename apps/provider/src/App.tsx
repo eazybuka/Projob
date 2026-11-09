@@ -83,6 +83,8 @@ import ProviderPromotersPage from "@/pages/marketplace/promoters.tsx";
 import {useAuth} from "@/context/auth-context.tsx";
 import ProtectedRoute from "@/components/protected-route.tsx";
 import PublicRoute from "@/components/public-route.tsx";
+import FeatureRoute from "@/components/feature-route.tsx";
+import { SERVICES_ENABLED } from "@/lib/features";
 import {requestNotificationPermission , listenToForegroundMessages} from "@/services/fcmServices.ts";
 import { useProviderBadges } from "@/hooks/use-provider-badges.tsx";
 import { NotificationDrawer } from "@/components/notifications/notification-drawer.tsx";
@@ -322,13 +324,15 @@ function DashboardHeader() {
                                 </p>
                             </div>
 
-                            <DropdownMenuItem
-                                onClick={() => navigate("/service-provider")}
-                                className="cursor-pointer rounded-xl hover:bg-amber-50/80 py-2.5 text-xs font-medium"
-                            >
-                                <BriefcaseBusiness className="mr-2.5 h-4 w-4 text-blue-600" />
-                                <span>Service Catalog</span>
-                            </DropdownMenuItem>
+                            {SERVICES_ENABLED && (
+                                <DropdownMenuItem
+                                    onClick={() => navigate("/service-provider")}
+                                    className="cursor-pointer rounded-xl hover:bg-amber-50/80 py-2.5 text-xs font-medium"
+                                >
+                                    <BriefcaseBusiness className="mr-2.5 h-4 w-4 text-blue-600" />
+                                    <span>Service Catalog</span>
+                                </DropdownMenuItem>
+                            )}
 
                             <DropdownMenuItem
                                 onClick={() => navigate("/wallet")}
@@ -495,15 +499,16 @@ function App() {
                             <Route path={'verify'} element={<VerifyPage />} />
                         </Route>
 
-                        <Route path={'/service-provider'} element={<DashboardLayout />}>
-                            <Route index element={<ServiceProviderPage />} />
-                            <Route path={'/service-provider/service-verification'}>
-                                <Route path={'/service-provider/service-verification/select-services'} element={<SelectServices/>}/>
-                                <Route path={'/service-provider/service-verification/upload-work-proof'} element={<UploadWorkProof/>}/>
-
+                        {/* On-demand services are paused for launch (features.ts);
+                            the routes stay so the flag can switch them back on. */}
+                        <Route element={<FeatureRoute feature="services" />}>
+                            <Route path={'/service-provider'} element={<DashboardLayout />}>
+                                <Route index element={<ServiceProviderPage />} />
+                                <Route path={'/service-provider/service-verification'}>
+                                    <Route path={'/service-provider/service-verification/select-services'} element={<SelectServices/>}/>
+                                    <Route path={'/service-provider/service-verification/upload-work-proof'} element={<UploadWorkProof/>}/>
+                                </Route>
                             </Route>
-
-
                         </Route>
 
 

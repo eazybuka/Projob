@@ -12,7 +12,9 @@ import {
     LifeBuoy,
     Compass,
     ArrowUpRight,
+    Store,
 } from "lucide-react"
+import { SERVICES_ENABLED } from "@/lib/features"
 
 export default function NotFoundPage() {
     const navigate = useNavigate()
@@ -22,18 +24,28 @@ export default function NotFoundPage() {
     const handleSearch = (e: React.FormEvent) => {
         e.preventDefault()
         if (searchQuery.trim()) {
-            navigate(`/services?q=${encodeURIComponent(searchQuery.trim())}`)
+            navigate(SERVICES_ENABLED
+                ? `/services?q=${encodeURIComponent(searchQuery.trim())}`
+                : `/marketplace/search?q=${encodeURIComponent(searchQuery.trim())}`)
         }
     }
 
     const quickLinks = [
-        {
-            title: "Explore Services",
-            desc: "Discover verified artisans, plumbers, mechanics & cleaners",
-            icon: Briefcase,
-            href: "/services",
-            color: "from-amber-500/10 to-amber-500/5 text-amber-600 dark:text-amber-400 border-amber-200/80 dark:border-amber-900/50",
-        },
+        SERVICES_ENABLED
+            ? {
+                title: "Explore Services",
+                desc: "Discover verified artisans, plumbers, mechanics & cleaners",
+                icon: Briefcase,
+                href: "/services",
+                color: "from-amber-500/10 to-amber-500/5 text-amber-600 dark:text-amber-400 border-amber-200/80 dark:border-amber-900/50",
+            }
+            : {
+                title: "Shop the Marketplace",
+                desc: "Browse products from verified sellers, delivered to you",
+                icon: Store,
+                href: "/marketplace",
+                color: "from-amber-500/10 to-amber-500/5 text-amber-600 dark:text-amber-400 border-amber-200/80 dark:border-amber-900/50",
+            },
         {
             title: "Field Experts",
             desc: "Book live 1-on-1 video & audio consultations with specialists",

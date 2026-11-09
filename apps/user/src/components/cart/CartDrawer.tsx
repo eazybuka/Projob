@@ -25,6 +25,7 @@ import {
     Check,
 } from "lucide-react";
 import { useCart, type PendingServiceRequest } from "@/context/cart-context";
+import { SERVICES_ENABLED } from "@/lib/features";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 
 export function CartDrawer() {
@@ -117,11 +118,14 @@ export function CartDrawer() {
                             </Button>
                         </div>
                         <p className="text-xs text-gray-600">
-                            Manage active cart items & complete pending service payments.
+                            {SERVICES_ENABLED
+                                ? "Manage active cart items & complete pending service payments."
+                                : "Review your items and check out when you're ready."}
                         </p>
                     </SheetHeader>
 
-                    {/* Dual Segmented Tabs */}
+                    {/* Dual Segmented Tabs — "Pending Payments" lists service requests only */}
+                    {SERVICES_ENABLED && (
                     <div className="mt-4 flex p-1 rounded-xl bg-amber-200/50 border border-amber-300/40">
                         <button
                             onClick={() => setActiveTab("cart")}
@@ -160,6 +164,7 @@ export function CartDrawer() {
                             </span>
                         </button>
                     </div>
+                    )}
                 </div>
 
                 {/* Content Body */}
@@ -176,26 +181,32 @@ export function CartDrawer() {
                                         Your cart is empty
                                     </h3>
                                     <p className="text-xs text-gray-500 max-w-xs mb-5">
-                                        Shop the marketplace, book on-demand services, or master professional certifications today.
+                                        {SERVICES_ENABLED
+                                            ? "Shop the marketplace, book on-demand services, or master professional certifications today."
+                                            : "Shop the marketplace or master professional certifications today."}
                                     </p>
                                     <div className="flex flex-col gap-2 w-full max-w-xs">
+                                        {SERVICES_ENABLED && (
+                                            <Button
+                                                onClick={() => {
+                                                    setIsCartOpen(false);
+                                                    navigate("/services");
+                                                }}
+                                                className="w-full bg-[#FFDB58] hover:bg-[#ffd13d] text-gray-950 font-bold text-xs"
+                                            >
+                                                <Wrench className="w-3.5 h-3.5 mr-2" />
+                                                Browse Services
+                                            </Button>
+                                        )}
                                         <Button
-                                            onClick={() => {
-                                                setIsCartOpen(false);
-                                                navigate("/services");
-                                            }}
-                                            className="w-full bg-[#FFDB58] hover:bg-[#ffd13d] text-gray-950 font-bold text-xs"
-                                        >
-                                            <Wrench className="w-3.5 h-3.5 mr-2" />
-                                            Browse Services
-                                        </Button>
-                                        <Button
-                                            variant="outline"
+                                            variant={SERVICES_ENABLED ? "outline" : "default"}
                                             onClick={() => {
                                                 setIsCartOpen(false);
                                                 navigate("/marketplace");
                                             }}
-                                            className="w-full text-xs font-semibold"
+                                            className={SERVICES_ENABLED
+                                                ? "w-full text-xs font-semibold"
+                                                : "w-full bg-[#FFDB58] hover:bg-[#E6C34F] text-gray-950 font-bold text-xs"}
                                         >
                                             <Store className="w-3.5 h-3.5 mr-2" />
                                             Shop Marketplace
