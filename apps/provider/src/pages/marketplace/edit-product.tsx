@@ -156,7 +156,8 @@ export default function ProviderEditProductPage() {
                 const data = snap.data() || {};
                 if (!String(data.businessName || "").trim()) {
                     setNeedsStoreName(true);
-                    setStoreName(data.fullName || data.name || data.displayName || "");
+                    const fullName = data.fullName || [data.firstName, data.lastName].filter(Boolean).join(" ");
+                    setStoreName(fullName || data.name || data.displayName || "");
                 }
             })
             .catch((err) => console.error("Error loading store name:", err));
