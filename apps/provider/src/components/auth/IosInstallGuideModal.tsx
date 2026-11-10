@@ -100,7 +100,7 @@ export const IosInstallGuideModal: React.FC<IosInstallGuideModalProps> = ({
                             <div className="p-3.5 rounded-2xl bg-amber-50/70 border border-amber-200/80 text-xs text-amber-950 flex items-start gap-2.5 leading-relaxed">
                                 <Sparkles className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
                                 <div>
-                                    <p className="font-semibold text-amber-900">Recommended for iOS Service Providers</p>
+                                    <p className="font-semibold text-amber-900">Recommended for iOS Providers</p>
                                     <p className="text-amber-800/90 mt-0.5">
                                         iOS requires adding the app to your Home Screen to receive instant push alerts when new bookings or urgent consultations arrive. It also prevents Safari from dropping your GPS position.
                                     </p>

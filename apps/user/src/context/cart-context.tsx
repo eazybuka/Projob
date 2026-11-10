@@ -13,6 +13,7 @@ import {
 import { db } from "@/config/firebase";
 import { useAuth } from "@/context/auth-context";
 import { toast } from "sonner";
+import { SERVICES_ENABLED } from "@/lib/features";
 
 export interface CartItem {
     id: string;
@@ -46,6 +47,10 @@ export interface CartItem {
     madePayment: boolean;
     createdAt?: any;
 }
+
+/** Legacy service lines were saved without a `type`, so anything that isn't a course or product is one. */
+const isServiceCartItem =(item: CartItem): boolean =>
+    item.type === "service" || (!item.type && !item.courseId && !item.productId);
 
 export interface PendingServiceRequest {
     id: string;
@@ -199,7 +204,8 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
                     id: d.id,
                     ...(d.data() as Omit<CartItem, "id">),
                 }));
-                setCartItems(items);
+                // While services are paused, service lines stay in Firestore but out of the cart UI.
+                setCartItems(SERVICES_ENABLED ? items : items.filter((item) => !isServiceCartItem(item)));
                 setLoadingCart(false);
             },
             (error) => {
@@ -213,7 +219,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
 
     // 2. Listen to active unpaid serviceRequests (Pending matching or accepted awaiting payment)
     useEffect(() => {
-        if (!user?.uid) {
+        if (!user?.uid || !SERVICES_ENABLED) {
             setPendingRequests([]);
             setLoadingPending(false);
             return;

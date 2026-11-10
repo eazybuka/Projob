@@ -41,6 +41,7 @@ import { ref, uploadBytes, getDownloadURL } from 'firebase/storage';
 import { toast } from "sonner";
 import { z } from "zod";
 import { documentFile, futureDate, notFutureDate, requiredFile } from "@/lib/validation";
+import { SERVICES_ENABLED } from "@/lib/features";
 
 const verifySchema = z.object({
     idNumber: z
@@ -308,7 +309,8 @@ export default function VerifyPage() {
                     </div>
                 </div>
 
-                {/* Banner link to Service Provider Verification */}
+                {/* Banner link to Service Provider Verification (paused for launch) */}
+                {SERVICES_ENABLED && (
                 <div className="mt-5 p-4 rounded-xl bg-gradient-to-r from-amber-500/10 via-yellow-500/5 to-white border border-amber-300/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                     <div className="flex items-center gap-3">
                         <div className="w-8 h-8 rounded-lg bg-amber-100 text-amber-900 flex items-center justify-center shrink-0">
@@ -334,6 +336,7 @@ export default function VerifyPage() {
                         <ArrowRight className="w-3.5 h-3.5" />
                     </Button>
                 </div>
+                )}
             </div>
 
             {/* Main Form Layout */}

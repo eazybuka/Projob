@@ -43,7 +43,7 @@ export function NotificationPermissionCard({
           <div className="text-xs text-amber-700 dark:text-amber-300 space-y-2">
             <p>You will receive notifications about:</p>
             <ul className="list-disc list-inside space-y-1">
-              <li>Service provider responses</li>
+              <li>New orders and bookings</li>
               <li>Booking confirmations</li>
               <li>Upcoming appointments</li>
               <li>Important account alerts</li>

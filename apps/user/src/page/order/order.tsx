@@ -8,6 +8,7 @@ import { useServicesColumns, useEventColumns, useConsultationColumns } from "@/l
 import { useNavigate } from "react-router-dom";
 import type { ServicesProps, EventProps, ConsultationProps } from "../../../interfaces/interfaces.ts";
 import { useCart } from "@/context/cart-context.tsx";
+import { SERVICES_ENABLED } from "@/lib/features";
 import { Button } from "@/components/ui/button.tsx";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar.tsx";
 import { ArrowRight, Clock, Star, Sparkles, MapPin, ShoppingBag, Truck, CheckCircle2, ChevronRight, Package, ShieldCheck } from "lucide-react";
@@ -191,7 +192,13 @@ function OrderPage() {
         return () => unsub();
     }, [userId]);
 
+    const servicesColumns = useServicesColumns();
+    const eventColumns = useEventColumns();
+    const consultationColumns = useConsultationColumns();
+
     const serviceOrders = orders.filter((o) => o.orderType === "service");
+    // Services are paused for launch, but anyone who already booked one keeps their history.
+    const showServiceOrders = SERVICES_ENABLED || serviceOrders.length > 0;
     const legacyEventOrders = orders.filter((o) => o.orderType === "event");
     const combinedEventOrders = [...realEventOrders, ...(legacyEventOrders as unknown as EventProps[])];
     const consultationOrders = orders.filter((o) => o.orderType === "consultation");
@@ -210,7 +217,9 @@ function OrderPage() {
             <div className="pt-2">
                 <h1 className="text-2xl font-black text-gray-900 tracking-tight">Order Management & Bookings</h1>
                 <p className="text-xs sm:text-sm text-gray-500 mt-1">
-                    Track incoming services, view verified event passes, and manage expert consultations.
+                    {SERVICES_ENABLED
+                        ? "Track incoming services, view verified event passes, and manage expert consultations."
+                        : "Track marketplace deliveries, view verified event passes, and manage expert consultations."}
                 </p>
             </div>
 
@@ -247,7 +256,8 @@ function OrderPage() {
             )}
 
             {/* 4 Metric Summary Cards */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            <div className={`grid grid-cols-1 sm:grid-cols-2 gap-4 ${showServiceOrders ? "lg:grid-cols-4" : ""}`}>
+                {showServiceOrders && (
                 <div className="card-modern rounded-2xl p-5 bg-white flex items-center justify-between">
                     <div>
                         <span className="text-xs font-semibold text-gray-500">Active Services</span>
@@ -262,6 +272,7 @@ function OrderPage() {
                         <span className="text-lg font-black">⚡</span>
                     </div>
                 </div>
+                )}
 
                 <div className="card-modern rounded-2xl p-5 bg-white flex items-center justify-between">
                     <div>
@@ -270,7 +281,7 @@ function OrderPage() {
                             {loading ? "—" : productOrders.length}
                         </p>
                         <span className="text-[11px] font-bold text-amber-600">
-                            Hardware, tools & parts
+                            Products you've ordered
                         </span>
                     </div>
                     <div className="w-12 h-12 rounded-2xl bg-amber-50 border border-amber-200 flex items-center justify-center text-amber-700">
@@ -278,6 +289,7 @@ function OrderPage() {
                     </div>
                 </div>
 
+                {showServiceOrders && (
                 <div className="card-modern rounded-2xl p-5 bg-white flex items-center justify-between">
                     <div>
                         <span className="text-xs font-semibold text-gray-500">Service Bookings</span>
@@ -292,6 +304,7 @@ function OrderPage() {
                         <span className="text-lg font-black">🛠️</span>
                     </div>
                 </div>
+                )}
 
                 <div className="card-modern rounded-2xl p-5 bg-white flex items-center justify-between">
                     <div>
@@ -311,21 +324,25 @@ function OrderPage() {
 
             {/* Orders Data Section */}
             <div className="card-modern rounded-2xl p-5 sm:p-6 bg-white overflow-hidden">
-                <Tabs defaultValue={hasAcceptedUnpaid ? "pending" : "services"} className="overflow-hidden">
+                <Tabs defaultValue={hasAcceptedUnpaid ? "pending" : SERVICES_ENABLED ? "services" : "products"} className="overflow-hidden">
                     <TabsList className="bg-slate-100/90 p-1 rounded-xl mb-6 flex flex-wrap gap-1">
-                        <TabsTrigger value="services" className="rounded-lg text-xs font-bold px-4 py-2">
-                            Services ({serviceOrders.length})
-                        </TabsTrigger>
                         <TabsTrigger value="products" className="rounded-lg text-xs font-bold px-4 py-2 flex items-center gap-1.5">
                             <ShoppingBag className="w-3.5 h-3.5" />
                             <span>Marketplace Goods ({productOrders.length})</span>
                         </TabsTrigger>
-                        <TabsTrigger value="pending" className="rounded-lg text-xs font-bold px-4 py-2 relative">
-                            {hasAcceptedUnpaid && (
-                                <span className="absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full bg-red-500 animate-ping" />
-                            )}
-                            Pending Payments ({pendingRequests.length})
-                        </TabsTrigger>
+                        {showServiceOrders && (
+                            <TabsTrigger value="services" className="rounded-lg text-xs font-bold px-4 py-2">
+                                Services ({serviceOrders.length})
+                            </TabsTrigger>
+                        )}
+                        {SERVICES_ENABLED && (
+                            <TabsTrigger value="pending" className="rounded-lg text-xs font-bold px-4 py-2 relative">
+                                {hasAcceptedUnpaid && (
+                                    <span className="absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full bg-red-500 animate-ping" />
+                                )}
+                                Pending Payments ({pendingRequests.length})
+                            </TabsTrigger>
+                        )}
                         <TabsTrigger value="event" className="rounded-lg text-xs font-bold px-4 py-2">
                             Events ({combinedEventOrders.length})
                         </TabsTrigger>
@@ -337,7 +354,7 @@ function OrderPage() {
                     <TabsContent value="services">
                         <DataTable
                             data={serviceOrders as unknown as ServicesProps[]}
-                            columns={useServicesColumns()}
+                            columns={servicesColumns}
                             searchPlaceholder="Search services, provider name, or status..."
                             pageSize={5}
                             enableActions={true}
@@ -608,7 +625,7 @@ function OrderPage() {
                     <TabsContent value="event">
                         <DataTable
                             data={combinedEventOrders}
-                            columns={useEventColumns()}
+                            columns={eventColumns}
                             searchPlaceholder="Search events, venue, or ticket ID..."
                             pageSize={5}
                             enableActions={true}
@@ -620,7 +637,7 @@ function OrderPage() {
                     <TabsContent value="consultation">
                         <DataTable
                             data={consultationOrders as unknown as ConsultationProps[]}
-                            columns={useConsultationColumns()}
+                            columns={consultationColumns}
                             searchPlaceholder="Search consultations or experts..."
                             pageSize={5}
                             enableActions={true}

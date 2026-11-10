@@ -5,6 +5,7 @@ export {
     consultationCallWindow,
     type CallWindow,
 } from "./consultation-window.js";
+export * from "./features.js";
 export * from "./course-types.js";
 export * from "./event-types.js";
 export * from "./product-types.js";

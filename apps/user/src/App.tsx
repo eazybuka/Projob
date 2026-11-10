@@ -6,6 +6,7 @@ import { BrowserRouter as Router, Outlet, Route, Routes, useNavigate } from "rea
 import { toast } from "sonner";
 import ProtectedRoute from "@/components/protected-route.tsx";
 import PublicRoute from "@/components/public-route.tsx";
+import FeatureRoute from "@/components/feature-route.tsx";
 import SignIn from "@/page/auth/sign-in.tsx";
 import SignUp from "@/page/auth/sign-up.tsx";
 import ForgotPassword from "@/page/auth/forgot-password.tsx";
@@ -564,13 +565,17 @@ function App() {
                                         </Route>
 
 
-                                        <Route path={'/services'} element={<DashboardLayout />}>
-                                            <Route index element={<Services/>} />
-                                            <Route path={'book-service'} element={<BookServicePage/>}/>
-                                            <Route path={'payment-summary'} element={<PaymentSummary/>}/>
-                                            <Route path={'payment-summary/:id'} element={<PaymentSummary/>}/>
-                                            <Route path={'match-result/:id'} element={<ServiceMatchResult/>}/>
-                                            <Route path={'service/:id'} element={<ServiceDetails/>}/>
+                                        {/* On-demand services are paused for launch (features.ts);
+                                            the routes stay so the flag can switch them back on. */}
+                                        <Route element={<FeatureRoute feature="services" />}>
+                                            <Route path={'/services'} element={<DashboardLayout />}>
+                                                <Route index element={<Services/>} />
+                                                <Route path={'book-service'} element={<BookServicePage/>}/>
+                                                <Route path={'payment-summary'} element={<PaymentSummary/>}/>
+                                                <Route path={'payment-summary/:id'} element={<PaymentSummary/>}/>
+                                                <Route path={'match-result/:id'} element={<ServiceMatchResult/>}/>
+                                                <Route path={'service/:id'} element={<ServiceDetails/>}/>
+                                            </Route>
                                         </Route>
 
 

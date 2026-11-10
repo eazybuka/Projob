@@ -212,7 +212,7 @@ export function SignInPage() {
         const userDocSnap = await getDoc(userDocRef);
 
         if (!userDocSnap.exists()) {
-            toast.error("No service provider account found for this user. Please register first.");
+            toast.error("No provider account found for this user. Please register first.");
             await signOut(auth);
             return;
         }
@@ -762,7 +762,7 @@ export function SignInPage() {
 
                             <div className="text-center pt-2">
                                 <p className="text-xs sm:text-sm text-gray-500">
-                                    New service provider?{" "}
+                                    New to EazyBuka?{" "}
                                     <Link to="/sign-up" className="text-amber-800 hover:text-amber-950 font-bold underline">
                                         Join EazyBuka network
                                     </Link>
