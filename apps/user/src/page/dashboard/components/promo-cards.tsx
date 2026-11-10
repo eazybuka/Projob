@@ -32,7 +32,7 @@ const PROMOS = [
 export function PromoCards() {
     return (
         // Slim tappable rows on phones and tablets; three full cards side by side on desktop.
-        <section aria-label="Get more from EazyBuka" className="grid gap-3 lg:grid-cols-3 lg:gap-4">
+        <section aria-label="Get more from EazyBuka" className="grid grid-cols-1 gap-3 lg:grid-cols-3 lg:gap-4">
             {PROMOS.map((promo) => (
                 <Link
                     key={promo.title}
