@@ -2,7 +2,7 @@ import './App.css'
 import { useEffect, useState } from "react";
 import { doc, onSnapshot } from "firebase/firestore";
 import { db } from "@/config/firebase";
-import { BrowserRouter as Router, Outlet, Route, Routes, useNavigate } from "react-router-dom";
+import { BrowserRouter as Router, Link, Outlet, Route, Routes, useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 import ProtectedRoute from "@/components/protected-route.tsx";
 import PublicRoute from "@/components/public-route.tsx";
@@ -83,6 +83,7 @@ import MessagesInboxPage from "@/page/messages/inbox.tsx";
 import { useUserConversations } from "@/hooks/use-user-conversations";
 import { ShoppingCart, MessageSquare, Heart, Eye, EyeOff } from "lucide-react";
 import { useBalanceVisibility } from "@/hooks/use-balance-visibility";
+import { GlobalSearch, SearchBar, SearchIconButton } from "@/components/search/global-search";
 import { CallProvider } from "@/context/call-context.tsx";
 
 import { syncClientLocation } from "@/lib/location-sync.ts";
@@ -99,6 +100,12 @@ import { OfflineIndicator } from "@/components/pwa/offline-indicator";
 import { PendingCallablesIndicator } from "@/components/pwa/pending-callables-indicator";
 import { useUserProfile } from "@/hooks/use-user-profile";
 import { useRouteTitle } from "@/hooks/use-route-title";
+
+// Shared look for the header's round icon buttons and their count badges.
+const HEADER_ICON_BUTTON =
+    "relative flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-gray-700 hover:bg-gray-100 hover:text-gray-900 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400";
+const HEADER_BADGE =
+    "absolute -top-0.5 -right-0.5 flex h-4 min-w-4 items-center justify-center rounded-full px-1 text-[10px] font-bold leading-none text-white ring-2 ring-white";
 
 function DashboardHeader() {
     const { user, signOut } = useAuth();
@@ -171,171 +178,120 @@ function DashboardHeader() {
     };
 
 
+    const balanceLabel = walletBalance === null ? "…" : balanceHidden ? "₦••••" : `₦${walletBalance.toLocaleString("en-NG")}`;
+
     return (
-        <header className="fixed top-0 right-0 left-0 z-40 w-full border-b border-slate-200/80 bg-white/90 backdrop-blur-md supports-[backdrop-filter]:bg-white/75 shadow-xs transition-all">
-            <div className="flex h-14 sm:h-16 items-center justify-between px-2.5 sm:px-4 md:px-6">
-                {/* Left side - Hamburger & Logo */}
-                <div className="flex items-center gap-1.5 sm:gap-3 shrink-0">
+        <header className="fixed top-0 right-0 left-0 z-40 w-full border-b border-slate-200/80 bg-white/90 backdrop-blur-md supports-[backdrop-filter]:bg-white/75">
+            <div className="flex h-14 sm:h-16 items-center justify-between gap-2 px-2 sm:px-4 md:px-6">
+                {/* Left: menu toggle and brand */}
+                <div className="flex min-w-0 items-center gap-1 sm:gap-2">
                     <Button
                         variant="ghost"
                         size="icon"
                         onClick={toggleSidebar}
-                        className={`
-                            h-8 w-8 sm:h-9 sm:w-9 rounded-xl transition-all duration-300 ease-in-out cursor-pointer shrink-0
-                            ${isActuallyOpen
-                                ? 'hover:bg-red-50 text-red-600'
-                                : 'hover:bg-amber-50 text-gray-700 hover:text-amber-700'
-                            }
-                        `}
+                        className="h-9 w-9 shrink-0 rounded-full text-gray-700 hover:bg-gray-100 cursor-pointer"
                         aria-label={isActuallyOpen ? "Close sidebar" : "Open sidebar"}
                     >
-                        <div className="relative w-4.5 h-4.5 sm:w-5 sm:h-5 overflow-hidden">
-                            <RiMenuLine
-                                className={`
-                                    absolute inset-0 w-4.5 h-4.5 sm:w-5 sm:h-5 
-                                    transition-all duration-300 ease-in-out
-                                    ${isActuallyOpen
-                                        ? 'opacity-0 rotate-90 scale-75 translate-x-2'
-                                        : 'opacity-100 rotate-0 scale-100 translate-x-0'
-                                    }
-                                `}
-                            />
-                            <RiCloseLine
-                                className={`
-                                    absolute inset-0 w-4.5 h-4.5 sm:w-5 sm:h-5 
-                                    transition-all duration-300 ease-in-out
-                                    ${isActuallyOpen
-                                        ? 'opacity-100 rotate-0 scale-100 translate-x-0'
-                                        : 'opacity-0 -rotate-90 scale-75 -translate-x-2'
-                                    }
-                                `}
-                            />
-                        </div>
+                        {isActuallyOpen ? <RiCloseLine className="h-5 w-5" /> : <RiMenuLine className="h-5 w-5" />}
                     </Button>
 
-                    {/* App Title & Logo */}
-                    <div
-                        onClick={() => navigate("/dashboard")}
-                        className="flex items-center gap-1.5 sm:gap-2 cursor-pointer group select-none shrink-0"
-                    >
-                        <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-xl bg-gradient-to-br from-[#FFDB58] via-amber-400 to-yellow-500 flex items-center justify-center shadow-xs group-hover:scale-105 transition-transform duration-200 shrink-0">
-                            <RiShoppingBag3Fill className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-gray-950" />
-                        </div>
-                        <div className="flex items-center gap-1.5 sm:gap-2">
-                            <span className="text-sm sm:text-lg font-black tracking-tight text-gray-900 group-hover:text-amber-600 transition-colors">
-                                EazyBuka
-                            </span>
-                            <span className="hidden sm:inline-block text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-amber-100/80 text-amber-900 border border-amber-200">
-                                Portal
-                            </span>
-                        </div>
-                    </div>
+                    <Link to="/dashboard" className="flex min-w-0 items-center gap-2 rounded-lg select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400">
+                        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-[#FFDB58] to-amber-400">
+                            <RiShoppingBag3Fill className="h-4 w-4 text-gray-950" />
+                        </span>
+                        {/* Wordmark drops on the narrowest phones so the actions keep their room. */}
+                        <span className="hidden min-[360px]:inline truncate text-base sm:text-lg font-black tracking-tight text-gray-900">
+                            EazyBuka
+                        </span>
+                    </Link>
                 </div>
 
-                {/* Right side - Live Wallet pill & User Profile Dropdown */}
-                <div className="flex items-center gap-1 sm:gap-2 md:gap-2.5 shrink-0">
-                    {/* Live Wallet Chip */}
-                    <div className="flex items-center rounded-full bg-amber-50/90 border border-amber-200/90 text-gray-950 text-[11px] sm:text-xs font-semibold shadow-2xs hover:shadow-xs transition-all shrink-0">
+                <SearchBar />
+
+                {/* Right: search (phones), wallet, cart, saved, notifications, messages, account */}
+                <div className="flex shrink-0 items-center gap-0.5 sm:gap-1.5">
+                    <SearchIconButton className={HEADER_ICON_BUTTON} />
+                    {/* Wallet chip from tablet up; on phones the balance lives in the account menu and on the dashboard. */}
+                    <div className="mr-1 hidden sm:flex items-center rounded-full border border-amber-200 bg-amber-50 text-xs font-semibold text-gray-950">
                         <button
                             onClick={handleWalletClick}
-                            className="flex items-center gap-1 sm:gap-1.5 pl-2 sm:pl-3 pr-1 py-1 sm:py-1.5 rounded-l-full hover:bg-amber-100 transition-colors cursor-pointer active:scale-[0.98]"
-                            title="View wallet & balance"
+                            className="flex items-center gap-1.5 rounded-l-full py-1.5 pl-3 pr-1 hover:bg-amber-100 transition-colors cursor-pointer"
+                            title="View wallet"
                         >
-                            <span className="hidden sm:inline-block w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse shrink-0" />
-                            <FaWallet className="text-amber-600 w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0" />
-                            <span className="font-bold whitespace-nowrap text-[11px] sm:text-xs max-w-[75px] sm:max-w-none truncate">
-                                {walletBalance === null ? "..." : balanceHidden ? "₦••••" : `₦${walletBalance.toLocaleString("en-NG")}`}
-                            </span>
+                            <FaWallet className="h-3.5 w-3.5 shrink-0 text-amber-600" />
+                            <span className="whitespace-nowrap font-bold tabular-nums">{balanceLabel}</span>
                         </button>
                         <button
                             onClick={toggleBalance}
-                            className="flex items-center pl-1 pr-2 sm:pr-2.5 py-1 sm:py-1.5 rounded-r-full text-amber-700 hover:bg-amber-100 transition-colors cursor-pointer"
+                            className="flex items-center rounded-r-full py-1.5 pl-1 pr-2.5 text-amber-700 hover:bg-amber-100 transition-colors cursor-pointer"
                             title={balanceHidden ? "Show balance" : "Hide balance"}
                             aria-label={balanceHidden ? "Show balance" : "Hide balance"}
                             aria-pressed={balanceHidden}
                         >
-                            {balanceHidden
-                                ? <EyeOff className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
-                                : <Eye className="w-3 h-3 sm:w-3.5 sm:h-3.5" />}
+                            {balanceHidden ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
                         </button>
                     </div>
 
-                    {/* Cart Trigger with Live Counter & Alert Indicator */}
                     <button
                         onClick={openCart}
-                        className="relative flex items-center justify-center w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-amber-50/90 hover:bg-amber-100 border border-amber-200/90 text-gray-900 transition-all cursor-pointer shadow-2xs hover:scale-105 active:scale-95 shrink-0"
-                        title="Open Cart & Pending Checkouts"
+                        className={HEADER_ICON_BUTTON}
+                        title="Cart"
                         aria-label="Open Cart"
                     >
-                        <ShoppingCart className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-gray-800" />
+                        <ShoppingCart className="h-[18px] w-[18px]" />
                         {totalActiveCount > 0 && (
-                            <span
-                                className={`absolute -top-1 -right-1 flex items-center justify-center min-w-[16px] sm:min-w-[18px] h-[16px] sm:h-[18px] px-1 text-[9px] sm:text-[10px] font-black rounded-full text-white shadow-xs ${
-                                    hasAcceptedUnpaid ? "bg-red-500 animate-pulse" : "bg-amber-600"
-                                }`}
-                            >
-                                {totalActiveCount}
+                            <span className={`${HEADER_BADGE} ${hasAcceptedUnpaid ? "bg-red-500" : "bg-amber-600"}`}>
+                                {totalActiveCount > 9 ? "9+" : totalActiveCount}
                             </span>
                         )}
                     </button>
 
-                    {/* Wishlist / Saved Items Trigger - visible on md+ screens to preserve mobile header space and prevent pushing profile icon out */}
                     <button
                         onClick={() => navigate("/marketplace/wishlist")}
-                        className="relative hidden md:flex items-center justify-center w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-rose-50/90 hover:bg-rose-100 border border-rose-200/90 text-rose-600 transition-all cursor-pointer shadow-2xs hover:scale-105 active:scale-95 shrink-0"
-                        title="Saved Items / Wishlist"
+                        className={`${HEADER_ICON_BUTTON} hidden md:flex`}
+                        title="Saved items"
                         aria-label="Saved Items"
                     >
-                        <Heart className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-rose-600" />
+                        <Heart className="h-[18px] w-[18px]" />
                         {wishlistCount > 0 && (
-                            <span className="absolute -top-1 -right-1 flex items-center justify-center min-w-[16px] sm:min-w-[18px] h-[16px] sm:h-[18px] px-1 text-[9px] sm:text-[10px] font-black rounded-full text-white bg-rose-500 shadow-xs">
-                                {wishlistCount}
-                            </span>
+                            <span className={`${HEADER_BADGE} bg-rose-500`}>{wishlistCount > 9 ? "9+" : wishlistCount}</span>
                         )}
                     </button>
 
-                    {/* Notification Drawer with Bell Trigger */}
                     <NotificationDrawer />
 
-                    {/* Messages Inbox Quick Action with Live Red Dot */}
                     <button
                         onClick={() => navigate("/messages")}
-                        className="relative flex items-center justify-center w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-slate-50/90 hover:bg-slate-100 border border-slate-200/90 text-gray-700 transition-all cursor-pointer shadow-2xs hover:scale-105 active:scale-95 shrink-0"
+                        className={HEADER_ICON_BUTTON}
                         title="Messages"
                         aria-label="Messages"
                     >
-                        <MessageSquare className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-gray-700" />
+                        <MessageSquare className="h-[18px] w-[18px]" />
                         {unreadMessagesCount > 0 && (
-                            <span className="absolute -top-1 -right-1 flex items-center justify-center min-w-[16px] sm:min-w-[18px] h-[16px] sm:h-[18px] px-1 text-[9px] sm:text-[10px] font-black rounded-full text-white bg-red-500 animate-pulse shadow-xs">
-                                {unreadMessagesCount > 9 ? "9+" : unreadMessagesCount}
-                            </span>
+                            <span className={`${HEADER_BADGE} bg-red-500`}>{unreadMessagesCount > 9 ? "9+" : unreadMessagesCount}</span>
                         )}
                     </button>
 
-                    {/* Quick navigation link */}
                     <button
                         onClick={() => navigate("/order")}
-                        className="hidden md:flex items-center px-3 py-1.5 rounded-lg text-xs font-semibold text-gray-700 hover:text-gray-900 hover:bg-gray-100/80 transition-colors cursor-pointer"
+                        className="hidden lg:flex items-center rounded-full px-3 py-1.5 text-xs font-semibold text-gray-700 hover:bg-gray-100 hover:text-gray-900 transition-colors cursor-pointer"
                     >
-                        My Bookings
+                        My Orders
                     </button>
 
-                    {/* User Profile Menu Dropdown */}
+                    {/* Account menu */}
                     <DropdownMenu>
                         <DropdownMenuTrigger asChild>
                             <button
-                                className="flex items-center gap-1 sm:gap-2 p-0.5 sm:px-2 sm:py-1 rounded-full hover:bg-gray-100 border border-transparent hover:border-gray-200 transition-all cursor-pointer focus:outline-hidden shrink-0"
+                                className="ml-0.5 flex shrink-0 items-center gap-2 rounded-full p-0.5 lg:py-1 lg:pl-1 lg:pr-3 hover:bg-gray-100 transition-colors cursor-pointer focus:outline-hidden focus-visible:ring-2 focus-visible:ring-amber-400"
                                 aria-label="User menu"
                             >
-                                <div className="relative shrink-0">
-                                    <img
-                                        src={avatarSrc}
-                                        alt={displayName}
-                                        className="w-7 h-7 sm:w-8 sm:h-8 rounded-full object-cover ring-1.5 sm:ring-2 ring-amber-300"
-                                    />
-                                    <span className="absolute bottom-0 right-0 w-2 h-2 sm:w-2.5 sm:h-2.5 bg-emerald-500 rounded-full border-2 border-white" />
-                                </div>
-                                <span className="hidden lg:inline text-xs font-bold text-gray-800 max-w-[90px] truncate">
+                                <img
+                                    src={avatarSrc}
+                                    alt=""
+                                    className="h-8 w-8 rounded-full object-cover ring-2 ring-amber-300"
+                                />
+                                <span className="hidden lg:inline max-w-[96px] truncate text-xs font-bold text-gray-800">
                                     {displayName}
                                 </span>
                             </button>
@@ -344,6 +300,25 @@ function DashboardHeader() {
                             <div className="px-3 py-2.5 mb-1.5 bg-gradient-to-r from-amber-50/80 via-yellow-50/60 to-amber-50/40 rounded-xl border border-amber-100">
                                 <p className="font-bold text-sm text-gray-950 truncate">{displayName}</p>
                                 <p className="text-xs text-gray-500 truncate">{user?.email}</p>
+                            </div>
+
+                            {/* Phones have no wallet chip in the bar, so the balance (still respecting the hide toggle) sits here. */}
+                            <div className="sm:hidden mb-1.5 flex items-center justify-between rounded-xl border border-amber-100 px-3 py-2">
+                                <button onClick={handleWalletClick} className="flex items-center gap-2 text-left cursor-pointer">
+                                    <FaWallet className="h-4 w-4 text-amber-600" />
+                                    <span>
+                                        <span className="block text-[10px] text-gray-500">Wallet balance</span>
+                                        <span className="block text-sm font-bold tabular-nums text-gray-950">{balanceLabel}</span>
+                                    </span>
+                                </button>
+                                <button
+                                    onClick={toggleBalance}
+                                    className="rounded-full p-1.5 text-amber-700 hover:bg-amber-50 cursor-pointer"
+                                    aria-label={balanceHidden ? "Show balance" : "Hide balance"}
+                                    aria-pressed={balanceHidden}
+                                >
+                                    {balanceHidden ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                                </button>
                             </div>
 
                             <DropdownMenuItem
@@ -421,6 +396,7 @@ function DashboardHeader() {
                     </DropdownMenu>
                 </div>
             </div>
+            <GlobalSearch />
         </header>
     );
 }
