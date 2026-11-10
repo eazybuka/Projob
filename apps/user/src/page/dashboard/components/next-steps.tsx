@@ -17,11 +17,11 @@ export function NextSteps({ summary }: { summary: DashboardSummary }) {
     return (
         <section aria-labelledby="next-steps-title">
             <SectionHeader id="next-steps-title" title="Continue where you left off" actionHref="/order" actionLabel="All orders" />
-            <ul className="grid gap-3 sm:grid-cols-2">
+            <ul className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 {summary.nextSteps.map((step) => {
                     const meta = KIND_META[step.kind];
                     return (
-                        <li key={step.id}>
+                        <li key={step.id} className="min-w-0">
                             <Link
                                 to={step.href}
                                 className="group flex items-center gap-3 rounded-2xl bg-card p-3 ring-1 ring-border transition hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"

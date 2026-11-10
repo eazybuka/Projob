@@ -56,11 +56,11 @@ export function UpcomingSchedule({ summary }: { summary: DashboardSummary }) {
                     </div>
                 </div>
             ) : (
-                <ul className="grid gap-3 sm:grid-cols-2">
+                <ul className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                     {schedule.map((item) => {
                         const meta = KIND_META[item.kind];
                         return (
-                            <li key={item.id}>
+                            <li key={item.id} className="min-w-0">
                                 <Link
                                     to={item.href}
                                     className="group flex items-center gap-4 rounded-2xl bg-card p-3 ring-1 ring-border transition hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
