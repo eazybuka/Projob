@@ -46,9 +46,9 @@ export function TopStores({ products }: { products: Product[] }) {
     return (
         <section aria-labelledby="top-stores-title">
             <SectionHeader id="top-stores-title" title="Stores on EazyBuka" actionHref="/marketplace" actionLabel="Shop all" />
-            <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            <ul className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
                 {stores.map((store) => (
-                    <li key={store.id}>
+                    <li key={store.id} className="min-w-0">
                         <Link
                             to={`/marketplace/store/${store.id}`}
                             className="group flex items-center gap-3 rounded-2xl bg-card p-4 ring-1 ring-border transition hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"

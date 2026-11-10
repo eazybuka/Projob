@@ -29,8 +29,8 @@ export function DashboardHero({ summary }: { summary: DashboardSummary }) {
             aria-labelledby="dashboard-hero-title"
             className="rounded-3xl bg-gradient-to-br from-[#FFF7D6] via-[#FFFBEC] to-[#FFFDF5] p-4 sm:p-8"
         >
-            <div className="grid items-center gap-6 lg:grid-cols-[minmax(0,1fr)_340px] lg:gap-12">
-                <div>
+            <div className="grid grid-cols-1 items-center gap-6 lg:grid-cols-[minmax(0,1fr)_340px] lg:gap-12">
+                <div className="min-w-0">
                     <p className="flex flex-wrap items-center gap-x-2 text-sm text-gray-600">
                         <span>{greeting()}, <span className="font-semibold text-gray-900">{summary.displayName}</span></span>
                         {summary.location && (
@@ -56,20 +56,21 @@ export function DashboardHero({ summary }: { summary: DashboardSummary }) {
                     >
                         <Search className="ml-2.5 h-4 w-4 shrink-0 text-gray-400" aria-hidden />
                         <span className="min-w-0 flex-1 truncate px-1 py-2 text-sm text-gray-400">
-                            Search products, events, courses and experts
+                            <span className="sm:hidden">Search EazyBuka</span>
+                            <span className="hidden sm:inline">Search products, events, courses and experts</span>
                         </span>
                         <span className="flex h-10 shrink-0 items-center rounded-xl bg-[#FFDB58] px-5 text-sm font-semibold text-gray-900">
                             Search
                         </span>
                     </button>
 
-                    <p className="mt-3 flex items-center gap-1.5 text-xs text-gray-500">
-                        <ShieldCheck className="h-3.5 w-3.5 text-emerald-600" aria-hidden />
+                    <p className="mt-3 flex items-start gap-1.5 text-xs text-gray-500">
+                        <ShieldCheck className="mt-px h-3.5 w-3.5 shrink-0 text-emerald-600" aria-hidden />
                         Your payment is held in escrow until your order arrives.
                     </p>
                 </div>
 
-                <div className="rounded-2xl bg-white p-4 shadow-sm ring-1 ring-black/5 sm:p-5">
+                <div className="min-w-0 rounded-2xl bg-white p-4 shadow-sm ring-1 ring-black/5 sm:p-5">
                     <div className="flex items-end justify-between gap-3">
                         <div>
                             <p className="flex items-center gap-1.5 text-xs text-gray-500">
