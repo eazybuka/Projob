@@ -108,13 +108,13 @@ export function NotificationDrawer() {
         <Sheet open={open} onOpenChange={setOpen}>
             <SheetTrigger asChild>
                 <button
-                    className="relative flex items-center justify-center w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-amber-50/90 hover:bg-amber-100 border border-amber-200/90 text-gray-900 transition-all cursor-pointer shadow-2xs hover:scale-105 active:scale-95 shrink-0"
+                    className="relative flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-gray-700 hover:bg-gray-100 hover:text-gray-900 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
                     title="View Notifications"
                     aria-label="Open Notifications"
                 >
-                    <Bell className="w-4 h-4 text-gray-800" />
+                    <Bell className="h-[18px] w-[18px]" />
                     {unreadCount > 0 && (
-                        <span className="absolute -top-1 -right-1 flex items-center justify-center min-w-[16px] sm:min-w-[18px] h-[16px] sm:h-[18px] px-1 text-[9px] sm:text-[10px] font-black rounded-full bg-red-500 text-white shadow-xs animate-pulse">
+                        <span className="absolute -top-0.5 -right-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-red-500 px-1 text-[10px] font-bold leading-none text-white ring-2 ring-white">
                             {unreadCount > 9 ? "9+" : unreadCount}
                         </span>
                     )}

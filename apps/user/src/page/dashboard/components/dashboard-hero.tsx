@@ -1,9 +1,8 @@
-import { useState, type FormEvent } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link } from "react-router-dom";
 import { Eye, EyeOff, GraduationCap, Heart, MapPin, Package, Plus, Search, ShieldCheck, Ticket } from "lucide-react";
-import { Button } from "@/components/ui/button";
 import { useWishlist } from "@/context/wishlist-context.tsx";
 import { useBalanceVisibility } from "@/hooks/use-balance-visibility";
+import { openGlobalSearch } from "@/hooks/use-global-search";
 import type { DashboardSummary } from "@/hooks/use-dashboard-summary";
 
 const greeting = () => {
@@ -13,18 +12,10 @@ const greeting = () => {
     return "Good evening";
 };
 
-/** Greeting, marketplace search and one account card (wallet + shortcuts). */
+/** Greeting, app-wide search and one account card (wallet + shortcuts). */
 export function DashboardHero({ summary }: { summary: DashboardSummary }) {
-    const navigate = useNavigate();
     const { wishlistCount } = useWishlist();
     const { hidden: balanceHidden, toggle: toggleBalance } = useBalanceVisibility();
-    const [searchQuery, setSearchQuery] = useState("");
-
-    const handleSearch = (e: FormEvent) => {
-        e.preventDefault();
-        const term = searchQuery.trim();
-        navigate(term ? `/marketplace/search?q=${encodeURIComponent(term)}` : "/marketplace");
-    };
 
     const shortcuts = [
         { label: "Orders", href: "/order", icon: Package, count: summary.activeProductOrders },
@@ -56,28 +47,21 @@ export function DashboardHero({ summary }: { summary: DashboardSummary }) {
                         What are you looking for today?
                     </h1>
 
-                    <form
-                        role="search"
-                        onSubmit={handleSearch}
-                        className="mt-5 flex items-center gap-2 rounded-2xl bg-white p-1.5 shadow-sm ring-1 ring-black/5 transition focus-within:ring-2 focus-within:ring-[#FFDB58]"
+                    {/* Opens the app-wide search, which covers products, stores, events, courses and experts. */}
+                    <button
+                        type="button"
+                        onClick={() => openGlobalSearch()}
+                        className="mt-5 flex w-full items-center gap-2 rounded-2xl bg-white p-1.5 text-left shadow-sm ring-1 ring-black/5 transition hover:ring-[#FFDB58] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FFDB58] cursor-pointer"
+                        aria-label="Search EazyBuka"
                     >
                         <Search className="ml-2.5 h-4 w-4 shrink-0 text-gray-400" aria-hidden />
-                        <label htmlFor="dashboard-search" className="sr-only">Search the marketplace</label>
-                        <input
-                            id="dashboard-search"
-                            type="search"
-                            value={searchQuery}
-                            onChange={(e) => setSearchQuery(e.target.value)}
-                            placeholder="Search products, brands and sellers"
-                            className="min-w-0 flex-1 bg-transparent px-1 py-2 text-sm text-gray-900 placeholder:text-gray-400 focus:outline-none"
-                        />
-                        <Button
-                            type="submit"
-                            className="h-10 shrink-0 rounded-xl bg-[#FFDB58] px-5 font-semibold text-gray-900 hover:bg-[#E6C34F]"
-                        >
+                        <span className="min-w-0 flex-1 truncate px-1 py-2 text-sm text-gray-400">
+                            Search products, events, courses and experts
+                        </span>
+                        <span className="flex h-10 shrink-0 items-center rounded-xl bg-[#FFDB58] px-5 text-sm font-semibold text-gray-900">
                             Search
-                        </Button>
-                    </form>
+                        </span>
+                    </button>
 
                     <p className="mt-3 flex items-center gap-1.5 text-xs text-gray-500">
                         <ShieldCheck className="h-3.5 w-3.5 text-emerald-600" aria-hidden />
