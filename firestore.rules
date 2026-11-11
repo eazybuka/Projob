@@ -78,7 +78,9 @@ service cloud.firestore {
         && d.get('isVerified', false) == false
         && d.get('isCertified', false) == false
         && d.get('verifiedServices', []).size() == 0
-        && !d.keys().hasAny(['verifiedAt', 'ratingSum', 'ratingCount', 'rating']);
+        && !d.keys().hasAny(['verifiedAt', 'ratingSum', 'ratingCount', 'rating',
+          // Set only by completeEmailSignup / markPhoneVerified from the Auth record.
+          'emailVerified', 'phoneVerified', 'phoneVerifiedAt']);
     }
 
     // A marketplace listing may say its seller is verified only when an admin
@@ -132,6 +134,8 @@ service cloud.firestore {
         "ledger_adjustments", "ledger_exceptions", "ledger_reconciliation_runs",
         // Abuse controls: counters and alerts only the functions may write.
         "rate_limits", "admin_alerts",
+        // Sign-up and phone code hashes: written and checked only by the auth callables.
+        "emailSignupCodes", "phoneVerificationCodes",
         // Admins edit events through the events rule below, which keeps paid events from being deleted.
         "events"
       ]);
@@ -161,7 +165,11 @@ service cloud.firestore {
       allow read: if isSignedIn();
       allow create: if isSignedIn() && isOwner(userId) && roleLockedOnCreate() && createsWithoutTrust();
       allow update: if isSignedIn() && isOwner(userId) && roleLockedOnUpdate()
-        && trustFieldsUntouched(['verified', 'isVerified', 'isCertified', 'ratingSum', 'ratingCount', 'rating']);
+        && trustFieldsUntouched(['verified', 'isVerified', 'isCertified', 'ratingSum', 'ratingCount', 'rating',
+          'emailVerified', 'phoneVerified', 'phoneVerifiedAt', 'phoneVerificationChannel'])
+        // A verified number changes only through confirmPhoneVerificationCode.
+        && !(resource.data.get('phoneVerified', false) == true
+          && request.resource.data.diff(resource.data).affectedKeys().hasAny(['phoneNumber']));
       allow delete: if isSignedIn() && isOwner(userId);
 
       // A provider's inbound booking queue. The provider (owner) manages it;

@@ -42,6 +42,7 @@ import { toast } from "sonner";
 import { z } from "zod";
 import { documentFile, futureDate, notFutureDate, requiredFile } from "@/lib/validation";
 import { SERVICES_ENABLED } from "@/lib/features";
+import { PhoneVerificationCard } from "@/components/verification/phone-verification-card";
 
 const verifySchema = z.object({
     idNumber: z
@@ -102,6 +103,7 @@ export default function VerifyPage() {
 
     // Status
     const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
+    const [verifiedPhone, setVerifiedPhone] = useState<string | null>(null);
     const [isExtractingDate, setIsExtractingDate] = useState<boolean>(false);
     const [previewModalUrl, setPreviewModalUrl] = useState<string | null>(null);
 
@@ -177,6 +179,10 @@ export default function VerifyPage() {
             toast.error("Please sign in to submit verification documents.");
             return;
         }
+        if (!verifiedPhone) {
+            toast.error("Verify your phone number first.");
+            return;
+        }
 
         const parsed = verifySchema.safeParse({
             idNumber,
@@ -209,7 +215,7 @@ export default function VerifyPage() {
             await addDoc(collection(db, "verification"), {
                 userId: user.uid,
                 userName: user.displayName || "Provider",
-                phoneNumber: user.phoneNumber || "",
+                phoneNumber: verifiedPhone,
                 type: "identity_kyc",
                 idNumber: idNumber.trim(),
                 govIdType,
@@ -250,11 +256,12 @@ export default function VerifyPage() {
             hasGovId: Boolean(govId.file),
             hasAddress: Boolean(proofOfAddress.file),
             hasPassport: Boolean(passportPhoto.file),
+            hasPhone: Boolean(verifiedPhone),
         };
-    }, [idNumber, govId.file, proofOfAddress.file, passportPhoto.file]);
+    }, [idNumber, govId.file, proofOfAddress.file, passportPhoto.file, verifiedPhone]);
 
     const completedCount = Object.values(checklist).filter(Boolean).length;
-    const isFormReady = completedCount === 4;
+    const isFormReady = completedCount === Object.keys(checklist).length;
 
     return (
         <div className="py-4 pb-28 px-3 sm:px-6 md:px-8 max-w-7xl mx-auto">
@@ -343,6 +350,8 @@ export default function VerifyPage() {
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
                 {/* Left Column: Form Fields */}
                 <div className="lg:col-span-8 space-y-8">
+                    <PhoneVerificationCard onVerifiedChange={setVerifiedPhone} disabled={isSubmitting} />
+
                     {/* SECTION 1: GOVERNMENT IDENTITY */}
                     <div className="bg-white rounded-2xl p-6 sm:p-7 border border-gray-200/90 shadow-xs text-start">
                         <div className="mb-5">
@@ -762,6 +771,17 @@ export default function VerifyPage() {
                         </div>
 
                         <div className="py-4 space-y-3 text-xs">
+                            <div className="flex items-center gap-2.5">
+                                {checklist.hasPhone ? (
+                                    <CheckCircle2 className="w-4.5 h-4.5 text-emerald-600 shrink-0" />
+                                ) : (
+                                    <div className="w-4.5 h-4.5 rounded-full border border-gray-300 shrink-0" />
+                                )}
+                                <span className={checklist.hasPhone ? 'text-gray-900 font-medium' : 'text-gray-500'}>
+                                    Phone Number Verified
+                                </span>
+                            </div>
+
                             <div className="flex items-center gap-2.5">
                                 {checklist.hasIdNumber ? (
                                     <CheckCircle2 className="w-4.5 h-4.5 text-emerald-600 shrink-0" />

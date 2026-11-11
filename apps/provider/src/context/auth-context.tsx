@@ -14,11 +14,13 @@ import { BrandLoader } from "@/components/auth/BrandLoader";
 interface AuthContextType {
     user: User | null;
     // Whether users/{uid} exists in Firestore. null when there's no session, or
-    // while the check is in flight. A session with no profile doc means signup
-    // (phone OTP / Google) is still in progress — createUserCollections hasn't
-    // run yet — so route guards must not treat it as a fully signed-up user.
+    // while the check is in flight. A session with no profile doc means a first
+    // Google sign-in whose profile (createUserCollections) is still being made,
+    // so route guards must not treat it as a fully signed-up user.
     hasProfile: boolean | null;
     loading: boolean;
+    /** Re-reads users/{uid} after the auth pages create the profile. */
+    refreshProfile: () => Promise<void>;
     signIn: (email: string, password: string) => Promise<void>;
     signUp: (email: string, password: string) => Promise<void>;
     signOut: () => Promise<void>;
@@ -51,16 +53,11 @@ export const AuthProvider = ({ children }: AuthProviderProps) => {
             if (firebaseUser) {
                 try {
                     const snap = await getDoc(doc(db, "users", firebaseUser.uid));
-                    setHasProfile(snap.exists());
+                    // A profile for the other app (client vs provider) doesn't count:
+                    // the auth pages must stay up to explain it, not bounce away.
+                    setHasProfile(snap.exists() && snap.data()?.role === "provider");
                 } catch (error: any) {
-                    // permission-denied here is expected/benign: the Google
-                    // sign-up flow signs in, reads the profile, then immediately
-                    // deletes that transient user (see handleGoogleSignUp) before
-                    // the real account is created via phone OTP — this check can
-                    // race against that deletion. Anything else is unexpected.
-                    if (error?.code !== "permission-denied") {
-                        console.error("Error checking user profile:", error);
-                    }
+                    console.error("Error checking user profile:", error);
                     // Unknown/failed check — don't assume "fully signed up" (that
                     // would bounce an in-progress signup out of the flow); this is
                     // a nav guard, not a security boundary, so the safe default
@@ -77,6 +74,20 @@ export const AuthProvider = ({ children }: AuthProviderProps) => {
         // Cleanup subscription on unmount
         return unsubscribe;
     }, []);
+
+    const refreshProfile = async () => {
+        const current = auth.currentUser;
+        if (!current) {
+            setHasProfile(null);
+            return;
+        }
+        try {
+            const snap = await getDoc(doc(db, "users", current.uid));
+            setHasProfile(snap.exists() && snap.data()?.role === "provider");
+        } catch (error) {
+            console.error("Error re-checking user profile:", error);
+        }
+    };
 
     const signIn = async (email: string, password: string) => {
         try {
@@ -109,6 +120,7 @@ export const AuthProvider = ({ children }: AuthProviderProps) => {
         user,
         hasProfile,
         loading,
+        refreshProfile,
         signIn,
         signUp,
         signOut,

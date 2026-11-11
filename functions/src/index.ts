@@ -1,4 +1,5 @@
 import * as admin from "firebase-admin";
+import * as crypto from "crypto";
 import {setGlobalOptions} from "firebase-functions/v2/options";
 import {onDocumentCreated, onDocumentUpdated} from "firebase-functions/v2/firestore";
 import * as logger from "firebase-functions/logger";
@@ -20,6 +21,7 @@ import {ADMIN_ALERTS} from "./payments/alerts.js";
 import {FLAT_TRANSPORTATION_FEE, CONSULTATION_VAT, CONSULTATION_TRANSPORT_MAINTENANCE_FEE, MIN_HOURS, MAX_HOURS, DEFAULT_CONSULTATION_RATE} from "./shared/pricing.js";
 import {START_OTP_MAX_ATTEMPTS, parseServiceDateTime, CALL_JOIN_EARLY_GRACE_MIN, parseDurationToMinutes, minutesToTimeStr, toWatInstant, curfewViolation} from "./shared/scheduling.js";
 import {sendMailWithRetry} from "./shared/email.js";
+import {PHONE_CODE_CHANNELS, PhoneCodeChannel, TERMII_SECRETS, sendPhoneCode} from "./shared/termii.js";
 import {persistInAppNotification, sendPushNotification, sendInAppNotificationAndPush} from "./shared/notifications.js";
 import {DEFAULT_APP_URL, PRODUCTION_ORIGINS} from "./payments/callback-url.js";
 import {ADMIN_UID, verifyAdminAuth, guardMoneyCall, requireAdmin, treasuryError} from "./payments/guards.js";
@@ -189,13 +191,15 @@ const DAY_MS = 24 * 60 * 60 * 1000;
  * @param {string} recipientKey The recipient identity to key the counter on.
  * @param {number} recipientDailyCap Max sends per recipient per rolling 24h window.
  * @param {string} [fingerprintId] Optional device fingerprint for a second, independent cap.
+ * @param {number} [cooldownMs] Minimum gap between sends to the same key (default 60s).
  * @return {Promise<void>} Resolves if under the limit; throws otherwise.
  */
 async function checkEmailRateLimit(
   type: string,
   recipientKey: string,
   recipientDailyCap: number,
-  fingerprintId?: string
+  fingerprintId?: string,
+  cooldownMs: number = EMAIL_RATE_LIMIT_COOLDOWN_MS
 ): Promise<void> {
   const now = Date.now();
 
@@ -205,7 +209,7 @@ async function checkEmailRateLimit(
       const snap = await tx.get(ref);
       const data = snap.data();
 
-      if (data?.lastSentAt && now - data.lastSentAt < EMAIL_RATE_LIMIT_COOLDOWN_MS) {
+      if (data?.lastSentAt && now - data.lastSentAt < cooldownMs) {
         throw new HttpsError("resource-exhausted", "Please wait a moment before requesting this again.");
       }
 
@@ -6735,6 +6739,20 @@ function getVisionClient(): ImageAnnotatorClient {
 // =============================================================================
 
 /**
+ * Escape text for safe placement inside HTML email markup.
+ * @param {string} value Untrusted text (e.g. a user's name).
+ * @return {string} The escaped text.
+ */
+function escapeHtml(value: string): string {
+  return String(value)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+/**
  * Render the shared EazyBuka-branded HTML email shell (header, accent bar,
  * content card, footer) around a caller-supplied body.
  * @param {{preheader: string, headerTitle: string, headerEmoji: string, bodyHtml: string}} params The email's variable content.
@@ -6989,9 +7007,100 @@ export const sendWelcomeEmail = onDocumentCreated(
   }
 );
 
-// Phone verified confirmation email — called from client after OTP success
+/**
+ * Email the account owner that a phone number was verified on their account.
+ * The number must come from the Firebase Auth record (never from the client),
+ * so it is trusted E.164 and safe to place in the HTML.
+ * @param {string} userId The account's uid.
+ * @param {string} phoneNumber The verified number, from the Auth record.
+ * @param {string} [fingerprintId] Optional device fingerprint for rate limiting.
+ * @return {Promise<boolean>} True if the mail was sent.
+ */
+async function sendPhoneVerifiedEmailFor(userId: string, phoneNumber: string, fingerprintId?: string): Promise<boolean> {
+  const appUrl = PRODUCTION_ORIGINS[0] || DEFAULT_APP_URL;
+  const userDoc = await firestore.collection("users").doc(userId).get();
+  if (!userDoc.exists) {
+    throw new HttpsError("not-found", "User profile not found.");
+  }
+  const userData = userDoc.data()!;
+  const email = userData.email;
+  const firstName = escapeHtml(userData.firstName || "there");
+
+  if (!email) {
+    logger.log("sendPhoneVerifiedEmail: no email on record, skipping");
+    return false;
+  }
+
+  await checkEmailRateLimit("phoneVerified", userId, 5, fingerprintId);
+
+  const verifiedAt = new Date().toLocaleString("en-NG", {
+    timeZone: "Africa/Lagos",
+    dateStyle: "long",
+    timeStyle: "short",
+  });
+
+  const bodyHtml = `
+        <p class="greeting">Hi ${firstName},</p>
+        <p class="body-text">
+          Your phone number has been <strong style="color:#166534;">successfully verified</strong> on EazyBuka.
+          Your account is now fully active and secured.
+        </p>
+        <div class="info-card">
+          <div class="info-row">
+            <div style="font-size:20px;">📱</div>
+            <div>
+              <span style="font-size:11px;font-weight:700;color:#94a3b8;text-transform:uppercase;letter-spacing:1px;display:block;">Verified Number</span>
+              <span style="font-size:15px;font-weight:700;color:#0f172a;">${phoneNumber}</span>
+            </div>
+          </div>
+          <div class="info-row">
+            <div style="font-size:20px;">🕐</div>
+            <div>
+              <span style="font-size:11px;font-weight:700;color:#94a3b8;text-transform:uppercase;letter-spacing:1px;display:block;">Verified At</span>
+              <span style="font-size:15px;font-weight:700;color:#0f172a;">${verifiedAt} (WAT)</span>
+            </div>
+          </div>
+        </div>
+        <div class="cta-block">
+          <a href="${appUrl}/dashboard" class="cta-btn">Go to Dashboard &rarr;</a>
+        </div>
+        <div class="warning-note">
+          &#128274; <strong>Didn't verify this number?</strong> If you did not initiate this action, please
+          <a href="${appUrl}/help" style="color:#92400e;font-weight:700;">contact our support team</a> immediately to secure your account.
+        </div>
+        <p class="body-text" style="margin-top:20px;font-size:13px;color:#94a3b8;">
+          EazyBuka will <strong>never</strong> ask for your OTP, password, or payment details over email or phone.
+        </p>
+      `;
+
+  const html = buildBaseEmail({
+    preheader: `Your EazyBuka phone number ${phoneNumber} has been verified successfully.`,
+    headerTitle: "Phone Number Verified",
+    headerEmoji: "✅",
+    bodyHtml,
+  });
+
+  try {
+    await sendMailWithRetry({
+      from: "EazyBuka Security <eazybuka@gmail.com>",
+      to: email,
+      subject: "Your phone number has been verified ✅ — EazyBuka",
+      html,
+    });
+    logger.log(`✅ Phone verified email sent to ${email}`);
+    return true;
+  } catch (error: any) {
+    logger.error("❌ Error sending phone verified email:", error.message);
+    return false;
+  }
+}
+
+// Phone verified confirmation email. Kept for builds that still call it after
+// SMS sign-up; new code calls markPhoneVerified, which sends the same mail.
+// The number is read from the Auth record, not the request, so a caller
+// can't put arbitrary text into the email.
 interface SendPhoneVerifiedEmailData {
-    phoneNumber: string;
+    phoneNumber?: string;
     fingerprintId?: string;
 }
 export const sendPhoneVerifiedEmail = onCall<SendPhoneVerifiedEmailData>(
@@ -7000,85 +7109,12 @@ export const sendPhoneVerifiedEmail = onCall<SendPhoneVerifiedEmailData>(
     if (!request.auth) {
       throw new HttpsError("unauthenticated", "Must be authenticated.");
     }
-    const {phoneNumber} = request.data;
-    const userId = request.auth.uid;
-    const appUrl = PRODUCTION_ORIGINS[0] || DEFAULT_APP_URL;
-
-    const userDoc = await firestore.collection("users").doc(userId).get();
-    if (!userDoc.exists) {
-      throw new HttpsError("not-found", "User profile not found.");
+    const authUser = await admin.auth().getUser(request.auth.uid);
+    if (!authUser.phoneNumber) {
+      throw new HttpsError("failed-precondition", "No verified phone number on this account.");
     }
-    const userData = userDoc.data()!;
-    const email = userData.email;
-    const firstName = userData.firstName || "there";
-
-    if (!email) {
-      logger.log("sendPhoneVerifiedEmail: no email on record, skipping");
-      return {success: true};
-    }
-
-    await checkEmailRateLimit("phoneVerified", userId, 5, request.data.fingerprintId);
-
-    const verifiedAt = new Date().toLocaleString("en-NG", {
-      timeZone: "Africa/Lagos",
-      dateStyle: "long",
-      timeStyle: "short",
-    });
-
-    const bodyHtml = `
-          <p class="greeting">Hi ${firstName},</p>
-          <p class="body-text">
-            Your phone number has been <strong style="color:#166534;">successfully verified</strong> on EazyBuka.
-            Your account is now fully active and secured.
-          </p>
-          <div class="info-card">
-            <div class="info-row">
-              <div style="font-size:20px;">📱</div>
-              <div>
-                <span style="font-size:11px;font-weight:700;color:#94a3b8;text-transform:uppercase;letter-spacing:1px;display:block;">Verified Number</span>
-                <span style="font-size:15px;font-weight:700;color:#0f172a;">${phoneNumber}</span>
-              </div>
-            </div>
-            <div class="info-row">
-              <div style="font-size:20px;">🕐</div>
-              <div>
-                <span style="font-size:11px;font-weight:700;color:#94a3b8;text-transform:uppercase;letter-spacing:1px;display:block;">Verified At</span>
-                <span style="font-size:15px;font-weight:700;color:#0f172a;">${verifiedAt} (WAT)</span>
-              </div>
-            </div>
-          </div>
-          <div class="cta-block">
-            <a href="${appUrl}/dashboard" class="cta-btn">Go to Dashboard &rarr;</a>
-          </div>
-          <div class="warning-note">
-            &#128274; <strong>Didn't verify this number?</strong> If you did not initiate this action, please
-            <a href="${appUrl}/help" style="color:#92400e;font-weight:700;">contact our support team</a> immediately to secure your account.
-          </div>
-          <p class="body-text" style="margin-top:20px;font-size:13px;color:#94a3b8;">
-            EazyBuka will <strong>never</strong> ask for your OTP, password, or payment details over email or phone.
-          </p>
-        `;
-
-    const html = buildBaseEmail({
-      preheader: `Your EazyBuka phone number ${phoneNumber} has been verified successfully.`,
-      headerTitle: "Phone Number Verified",
-      headerEmoji: "✅",
-      bodyHtml,
-    });
-
-    try {
-      await sendMailWithRetry({
-        from: "EazyBuka Security <eazybuka@gmail.com>",
-        to: email,
-        subject: "Your phone number has been verified ✅ — EazyBuka",
-        html,
-      });
-      logger.log(`✅ Phone verified email sent to ${email}`);
-      return {success: true};
-    } catch (error: any) {
-      logger.error("❌ Error sending phone verified email:", error.message);
-      return {success: false};
-    }
+    const sent = await sendPhoneVerifiedEmailFor(request.auth.uid, authUser.phoneNumber, request.data?.fingerprintId);
+    return {success: sent};
   }
 );
 
@@ -7500,23 +7536,241 @@ export const checkPhoneOtpRateLimit = onCall<CheckPhoneOtpRateLimitData>(
   }
 );
 
-interface CreateUserCollectionsData {
+type SignupRole = "client" | "provider";
+
+interface ProfileLocation {
+    latitude: number;
+    longitude: number;
+    accuracy: number;
+}
+
+interface UserProfileInput {
     firstName: string;
     lastName: string;
     email: string;
-    phoneNumber: string;
+    role: SignupRole;
+    emailVerified: boolean;
+    /** Only set when the Auth record already carries a verified number. */
+    phoneNumber?: string | null;
+    gender?: string | null;
+    referralCode?: string | null;
+    location?: ProfileLocation | null;
+    locationEnabled?: boolean;
+    notificationsEnabled?: boolean;
+}
+
+/**
+ * Narrow an untrusted role string to the two roles sign-up may create.
+ * @param {unknown} role The role sent by the client.
+ * @return {SignupRole} The validated role.
+ */
+function parseSignupRole(role: unknown): SignupRole {
+  if (role === "client" || role === "provider") return role;
+  throw new HttpsError("invalid-argument", "Invalid account role.");
+}
+
+/**
+ * Trim a person's name and check it is a sensible length.
+ * @param {unknown} value The name sent by the client.
+ * @param {string} label "First name" / "Last name", for the error message.
+ * @return {string} The trimmed name.
+ */
+function parseName(value: unknown, label: string): string {
+  const name = typeof value === "string" ? value.trim() : "";
+  if (name.length < 1 || name.length > 60) {
+    throw new HttpsError("invalid-argument", `${label} is required.`);
+  }
+  return name;
+}
+
+/**
+ * Create every per-user document (profile, services, field-experts, events,
+ * bookings, wallet, settings, and activeProviders for providers) in one batch.
+ * Refuses to overwrite an existing profile.
+ * @param {string} userId The new account's uid.
+ * @param {UserProfileInput} input The validated profile fields.
+ * @return {Promise<void>} Resolves once the batch commits.
+ */
+async function createUserProfileDocs(userId: string, input: UserProfileInput): Promise<void> {
+  const {
+    firstName,
+    lastName,
+    email,
+    role,
+    emailVerified,
+    phoneNumber,
+    gender,
+    referralCode,
+    location,
+    locationEnabled = false,
+    notificationsEnabled = false,
+  } = input;
+
+  let geoPoint: admin.firestore.GeoPoint | null = null;
+  let hasValidLocation = false;
+  if (location && typeof location.latitude === "number" && typeof location.longitude === "number") {
+    if (isNaN(location.latitude) || isNaN(location.longitude) ||
+        location.latitude < -90 || location.latitude > 90 ||
+        location.longitude < -180 || location.longitude > 180) {
+      throw new HttpsError("invalid-argument", "Valid location coordinates are required");
+    }
+    geoPoint = new admin.firestore.GeoPoint(location.latitude, location.longitude);
+    hasValidLocation = true;
+  }
+
+  // Never overwrite an existing profile: it would reset verified,
+  // profileComplete, the wallet doc, etc.
+  const existingUserDoc = await firestore.collection("users").doc(userId).get();
+  if (existingUserDoc.exists) {
+    throw new HttpsError("already-exists", "An account already exists. Please sign in instead.");
+  }
+
+  const batch = firestore.batch();
+  const userRef = firestore.collection("users").doc(userId);
+  batch.set(userRef, {
+    userId,
+    firstName,
+    lastName,
+    email,
+    role,
+    phoneNumber: phoneNumber || null,
+    emailVerified,
+    phoneVerified: !!phoneNumber,
+    gender: gender || null,
+    referralCode: referralCode || null,
+
+    // Location data (can be updated when permissions are granted)
+    location: geoPoint,
+    locationAccuracy: hasValidLocation && location ? location.accuracy : null,
+    locationUpdatedAt: hasValidLocation ? admin.firestore.FieldValue.serverTimestamp() : null,
+
+    verified: false,
+    locationEnabled: !!locationEnabled,
+    notificationsEnabled: !!notificationsEnabled,
+    createdAt: admin.firestore.FieldValue.serverTimestamp(),
+    updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+    isActive: true,
+    profileComplete: false,
+  });
+
+  const servicesRef = firestore.collection("services").doc(userId);
+  batch.set(servicesRef, {
+    userId,
+    verified: false,
+    verifying: false,
+    verifiedServices: [],
+    amountEarned: 0,
+    upcomingBookingsCount: 0,
+    completedBookingsCount: 0,
+    incomingBookings: [],
+    upcomingBookings: [],
+    createdAt: admin.firestore.FieldValue.serverTimestamp(),
+    updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+  });
+
+  const fieldExpertRef = firestore.collection("field-experts").doc(userId);
+  batch.set(fieldExpertRef, {
+    userId,
+    expertise: [],
+    rating: 0,
+    totalReviews: 0,
+    verified: false,
+    amountEarned: 0,
+    courses: [],
+    upcomingConsultations: [],
+    upcomingExams: [],
+    bookings: [],
+    completedExams: [],
+    completedConsultations: [],
+    createdAt: admin.firestore.FieldValue.serverTimestamp(),
+    updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+  });
+
+  const eventsRef = firestore.collection("events").doc(userId);
+  batch.set(eventsRef, {
+    userId,
+    events: [],
+    createdAt: admin.firestore.FieldValue.serverTimestamp(),
+    updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+  });
+
+  const bookingsRef = firestore.collection("bookings").doc(userId);
+  batch.set(bookingsRef, {
+    userId,
+    bookings: [],
+    totalBookings: 0,
+    activeBookings: 0,
+    completedBookings: 0,
+    cancelledBookings: 0,
+    createdAt: admin.firestore.FieldValue.serverTimestamp(),
+    updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+  });
+
+  const walletRef = firestore.collection("wallets").doc(userId);
+  batch.set(walletRef, {
+    userId,
+    balance: 0,
+    currency: "NGN",
+    transactions: [],
+    totalEarnings: 0,
+    totalSpending: 0,
+    createdAt: admin.firestore.FieldValue.serverTimestamp(),
+    updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+  });
+
+  const settingsRef = firestore.collection("settings").doc(userId);
+  batch.set(settingsRef, {
+    userId,
+    notifications: {
+      email: true,
+      push: !!notificationsEnabled,
+      sms: false,
+    },
+    privacy: {
+      profileVisibility: "public",
+      showEmail: false,
+      showPhoneNumber: false,
+    },
+    language: "en",
+    theme: "light",
+    locationServices: !!locationEnabled,
+    createdAt: admin.firestore.FieldValue.serverTimestamp(),
+    updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+  });
+
+  // If provider, create active provider entry for faster nearby queries
+  if (role === "provider") {
+    const activeProviderRef = firestore.collection("activeProviders").doc(userId);
+    batch.set(activeProviderRef, {
+      userId,
+      location: geoPoint,
+      isAvailable: true,
+      isOnline: hasValidLocation && !!locationEnabled,
+      locationUpdatedAt: hasValidLocation ? admin.firestore.FieldValue.serverTimestamp() : null,
+      createdAt: admin.firestore.FieldValue.serverTimestamp(),
+    });
+  }
+
+  await batch.commit();
+  logger.log(`User collections created for ${userId} (${role}, location: ${hasValidLocation && location ? `${location.latitude}, ${location.longitude}` : "pending"})`);
+}
+
+interface CreateUserCollectionsData {
+    firstName: string;
+    lastName: string;
+    email?: string;
     gender?: string;
     referralCode?: string;
-    location?: {
-        latitude: number;
-        longitude: number;
-        accuracy: number;
-    } | null;
+    location?: ProfileLocation | null;
     locationEnabled?: boolean;
     notificationsEnabled?: boolean;
     role: string;
 }
 
+// Creates the profile for an account that already exists in Firebase Auth but
+// has no users/{uid} doc yet, i.e. a first Google sign-in. Email sign-ups go
+// through completeEmailSignup instead, which creates the Auth account too. The
+// email and phone are taken from the Auth token, never from the request.
 export const createUserCollections = onCall<CreateUserCollectionsData>(
   {
     region: "us-central1",
@@ -7529,210 +7783,438 @@ export const createUserCollections = onCall<CreateUserCollectionsData>(
       );
     }
 
-    const {
-      firstName,
-      lastName,
-      email,
-      phoneNumber,
-      gender,
-      referralCode,
-      location,
-      locationEnabled = false,
-      notificationsEnabled = false,
-      role,
-    } = request.data;
-
-    // Validate location data if provided
-    let geoPoint: admin.firestore.GeoPoint | null = null;
-    let hasValidLocation = false;
-    if (location && typeof location.latitude === "number" && typeof location.longitude === "number") {
-      if (isNaN(location.latitude) || isNaN(location.longitude)) {
-        throw new HttpsError(
-          "invalid-argument",
-          "Valid location coordinates are required"
-        );
-      }
-
-      if (location.latitude < -90 || location.latitude > 90) {
-        throw new HttpsError(
-          "invalid-argument",
-          "Invalid latitude value"
-        );
-      }
-
-      if (location.longitude < -180 || location.longitude > 180) {
-        throw new HttpsError(
-          "invalid-argument",
-          "Invalid longitude value"
-        );
-      }
-
-      geoPoint = new admin.firestore.GeoPoint(
-        location.latitude,
-        location.longitude
-      );
-      hasValidLocation = true;
+    const data = request.data || ({} as CreateUserCollectionsData);
+    const token = request.auth.token;
+    // Builds released before email sign-up link the email to an SMS account
+    // right before calling this, and their token may not carry it yet, so fall
+    // back to the request's email for them.
+    const email = (token.email || (typeof data.email === "string" ? data.email.trim() : "")).toLowerCase();
+    if (!email) {
+      throw new HttpsError("invalid-argument", "This sign-in method didn't provide an email address.");
     }
-
-    const userId = request.auth.uid;
-
-    // Defense in depth: signInWithPhoneNumber silently re-authenticates into
-    // an existing account when the phone number is already registered (it
-    // does not error), so a repeat signup can reach this point for a UID
-    // that already has a profile. Without this check the batch.set() below
-    // would silently overwrite that profile (resetting verified,
-    // profileComplete, gender, referralCode, etc). checkContactAvailability
-    // is the primary guard (run before OTP send); this is the backstop.
-    const existingUserDoc = await firestore.collection("users").doc(userId).get();
-    if (existingUserDoc.exists) {
-      throw new HttpsError(
-        "already-exists",
-        "An account already exists for this phone number. Please sign in instead."
-      );
-    }
-
-    const batch = firestore.batch();
 
     try {
-      const userRef = firestore.collection("users").doc(userId);
-      batch.set(userRef, {
-        userId,
+      await createUserProfileDocs(request.auth.uid, {
+        firstName: parseName(data.firstName, "First name"),
+        lastName: typeof data.lastName === "string" ? data.lastName.trim().slice(0, 60) : "",
+        email,
+        role: parseSignupRole(data.role),
+        emailVerified: token.email_verified === true,
+        phoneNumber: token.phone_number || null,
+        gender: data.gender || null,
+        referralCode: data.referralCode || null,
+        location: data.location || null,
+        locationEnabled: data.locationEnabled,
+        notificationsEnabled: data.notificationsEnabled,
+      });
+      return {
+        success: true,
+        message: "User collections created successfully",
+        userId: request.auth.uid,
+      };
+    } catch (error) {
+      if (error instanceof HttpsError) throw error;
+      logger.error("Error creating user collections:", error);
+      throw new HttpsError("internal", "Failed to create user collections");
+    }
+  }
+);
+
+// ── Email-code sign-up ───────────────────────────────────────────────────────
+// Sign-up proves the email with a 6-digit code instead of an SMS. The phone is
+// verified later, in provider KYC (see markPhoneVerified).
+//   1. startEmailSignup     emails a code and stores only its salted hash.
+//   2. completeEmailSignup  checks the code, creates the Auth account
+//                           (emailVerified: true) and the profile docs.
+// The client then signs in with the email and password it just chose.
+
+const SIGNUP_CODE_TTL_MS = 10 * 60 * 1000;
+const SIGNUP_CODE_MAX_ATTEMPTS = 5;
+const SIGNUP_CODE_COOLDOWN_MS = 30 * 1000;
+const SIGNUP_CODE_RECIPIENT_DAILY_CAP = 8;
+const SIGNUP_CODE_IP_DAILY_CAP = 100; // generous: many NG mobile users share a carrier IP
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+
+/**
+ * Lower-case, trim and validate an email address from the client.
+ * @param {unknown} value The email sent by the client.
+ * @return {string} The normalised email.
+ */
+function parseEmail(value: unknown): string {
+  const email = typeof value === "string" ? value.trim().toLowerCase() : "";
+  if (!EMAIL_PATTERN.test(email) || email.length > 254) {
+    throw new HttpsError("invalid-argument", "Please enter a valid email address.");
+  }
+  return email;
+}
+
+/**
+ * Doc id for an email's pending sign-up code. Hashed so the address itself
+ * isn't a readable key.
+ * @param {string} email The normalised email.
+ * @return {string} The document id.
+ */
+function signupCodeDocId(email: string): string {
+  return crypto.createHash("sha256").update(email).digest("hex");
+}
+
+/**
+ * Hash a sign-up code with its salt.
+ * @param {string} code The 6-digit code.
+ * @param {string} salt The per-code random salt.
+ * @return {string} The hex digest.
+ */
+function hashSignupCode(code: string, salt: string): string {
+  return crypto.createHash("sha256").update(`${salt}:${code}`).digest("hex");
+}
+
+type StoredCodeOutcome =
+  | {status: "ok"; data: admin.firestore.DocumentData}
+  | {status: "missing" | "expired" | "locked"}
+  | {status: "wrong"; remaining: number};
+
+/**
+ * Check a typed code against a stored {hash, salt, attempts, expiresAt} doc in
+ * a transaction, counting the attempt. Returns the outcome instead of throwing,
+ * because throwing inside the transaction would roll back the attempts bump.
+ * Deletes the doc once it is expired or out of attempts.
+ * @param {admin.firestore.DocumentReference} ref The stored code document.
+ * @param {string} code The code the user typed.
+ * @param {number} maxAttempts Wrong tries allowed before the code is void.
+ * @return {Promise<StoredCodeOutcome>} What happened.
+ */
+async function checkStoredCode(
+  ref: admin.firestore.DocumentReference,
+  code: string,
+  maxAttempts: number
+): Promise<StoredCodeOutcome> {
+  return firestore.runTransaction(async (tx): Promise<StoredCodeOutcome> => {
+    const snap = await tx.get(ref);
+    const stored = snap.data();
+    if (!stored) return {status: "missing"};
+    if (Date.now() > stored.expiresAt) {
+      tx.delete(ref);
+      return {status: "expired"};
+    }
+    if (stored.attempts >= maxAttempts) {
+      tx.delete(ref);
+      return {status: "locked"};
+    }
+    const expected = Buffer.from(stored.hash, "hex");
+    const actual = Buffer.from(hashSignupCode(code, stored.salt), "hex");
+    if (expected.length !== actual.length || !crypto.timingSafeEqual(expected, actual)) {
+      const attempts = stored.attempts + 1;
+      if (attempts >= maxAttempts) tx.delete(ref);
+      else tx.update(ref, {attempts});
+      return {status: "wrong", remaining: maxAttempts - attempts};
+    }
+    return {status: "ok", data: stored};
+  });
+}
+
+/**
+ * Turn a failed checkStoredCode outcome into the HttpsError the client shows.
+ * @param {StoredCodeOutcome} outcome A non-ok outcome.
+ * @return {HttpsError} The error to throw.
+ */
+function storedCodeError(outcome: StoredCodeOutcome): HttpsError {
+  if (outcome.status === "missing" || outcome.status === "expired") {
+    return new HttpsError("deadline-exceeded", "This code has expired. Request a new one.");
+  }
+  if (outcome.status === "wrong" && outcome.remaining > 0) {
+    return new HttpsError(
+      "invalid-argument",
+      `That code isn't right. ${outcome.remaining} ${outcome.remaining === 1 ? "try" : "tries"} left.`,
+      {remaining: outcome.remaining}
+    );
+  }
+  return new HttpsError("resource-exhausted", "Too many wrong attempts. Request a new code.");
+}
+
+interface StartEmailSignupData {
+    email: string;
+    firstName?: string;
+    fingerprintId?: string;
+}
+
+export const startEmailSignup = onCall<StartEmailSignupData>(
+  {region: "us-central1", secrets: ["EMAIL_PASSWORD"]},
+  async (request) => {
+    const email = parseEmail(request.data?.email);
+    const firstName = typeof request.data?.firstName === "string" ?
+      request.data.firstName.trim().slice(0, 60) : "";
+    const fingerprintId = request.data?.fingerprintId;
+    const ip = request.rawRequest?.ip || "unknown";
+
+    let emailTaken = false;
+    try {
+      await admin.auth().getUserByEmail(email);
+      emailTaken = true;
+    } catch (error: any) {
+      if (error.code !== "auth/user-not-found") {
+        logger.error("❌ startEmailSignup email lookup error:", error);
+        throw new HttpsError("internal", "Could not start sign-up. Please try again.");
+      }
+    }
+    if (emailTaken) {
+      throw new HttpsError("already-exists", "This email already has an account. Please sign in instead.");
+    }
+
+    await checkEmailRateLimit("signupCode", signupCodeDocId(email), SIGNUP_CODE_RECIPIENT_DAILY_CAP, fingerprintId, SIGNUP_CODE_COOLDOWN_MS);
+    await checkEmailRateLimit("signupCodeIp", ip.replace(/[^a-zA-Z0-9]/g, "_"), SIGNUP_CODE_IP_DAILY_CAP, undefined, 0);
+
+    const code = crypto.randomInt(0, 1_000_000).toString().padStart(6, "0");
+    const salt = crypto.randomBytes(16).toString("hex");
+    await firestore.collection("emailSignupCodes").doc(signupCodeDocId(email)).set({
+      hash: hashSignupCode(code, salt),
+      salt,
+      attempts: 0,
+      expiresAt: Date.now() + SIGNUP_CODE_TTL_MS,
+      createdAt: admin.firestore.FieldValue.serverTimestamp(),
+    });
+
+    const greeting = firstName ? `Hi ${escapeHtml(firstName)},` : "Hi there,";
+    const bodyHtml = `
+          <p class="greeting">${greeting}</p>
+          <p class="body-text">Use this code to finish creating your EazyBuka account:</p>
+          <div style="margin:24px 0;text-align:center;">
+            <span style="display:inline-block;font-size:34px;font-weight:800;letter-spacing:10px;color:#0f172a;background:#fffbeb;border:1px solid #fde68a;border-radius:14px;padding:16px 24px;">${code}</span>
+          </div>
+          <p class="body-text">The code expires in 10 minutes.</p>
+          <p class="body-text" style="margin-top:20px;font-size:13px;color:#94a3b8;">
+            Didn't try to sign up? You can ignore this email. EazyBuka will <strong>never</strong> ask you for this code.
+          </p>
+        `;
+    const html = buildBaseEmail({
+      preheader: `${code} is your EazyBuka verification code`,
+      headerTitle: "Confirm your email",
+      headerEmoji: "✉️",
+      bodyHtml,
+    });
+
+    try {
+      await sendMailWithRetry({
+        from: "EazyBuka <eazybuka@gmail.com>",
+        to: email,
+        subject: `${code} is your EazyBuka code`,
+        text: `${code} is your EazyBuka verification code. It expires in 10 minutes.`,
+        html,
+      });
+    } catch (error: any) {
+      logger.error("❌ startEmailSignup send error:", error.message);
+      throw new HttpsError("unavailable", "We couldn't send the code. Please try again.");
+    }
+    return {success: true, expiresInSec: SIGNUP_CODE_TTL_MS / 1000};
+  }
+);
+
+interface CompleteEmailSignupData {
+    email: string;
+    code: string;
+    password: string;
+    firstName: string;
+    lastName: string;
+    referralCode?: string;
+    role: string;
+}
+
+export const completeEmailSignup = onCall<CompleteEmailSignupData>(
+  {region: "us-central1"},
+  async (request) => {
+    const data = request.data || ({} as CompleteEmailSignupData);
+    const email = parseEmail(data.email);
+    const role = parseSignupRole(data.role);
+    const firstName = parseName(data.firstName, "First name");
+    const lastName = parseName(data.lastName, "Last name");
+    const code = typeof data.code === "string" ? data.code.trim() : "";
+    const password = typeof data.password === "string" ? data.password : "";
+    if (!/^\d{6}$/.test(code)) {
+      throw new HttpsError("invalid-argument", "Enter the 6-digit code from your email.");
+    }
+    if (password.length < 8 || password.length > 128 || !/[A-Za-z]/.test(password) || !/[0-9]/.test(password)) {
+      throw new HttpsError("invalid-argument", "Password must be at least 8 characters with a letter and a number.");
+    }
+
+    const codeRef = firestore.collection("emailSignupCodes").doc(signupCodeDocId(email));
+    const outcome = await checkStoredCode(codeRef, code, SIGNUP_CODE_MAX_ATTEMPTS);
+    if (outcome.status !== "ok") throw storedCodeError(outcome);
+
+    let uid: string;
+    try {
+      const created = await admin.auth().createUser({
+        email,
+        password,
+        displayName: `${firstName} ${lastName}`,
+        emailVerified: true,
+      });
+      uid = created.uid;
+    } catch (error: any) {
+      if (error.code === "auth/email-already-exists") {
+        throw new HttpsError("already-exists", "This email already has an account. Please sign in instead.");
+      }
+      if (error.code === "auth/invalid-password") {
+        throw new HttpsError("invalid-argument", "Please choose a stronger password.");
+      }
+      logger.error("❌ completeEmailSignup createUser error:", error);
+      throw new HttpsError("internal", "Could not create your account. Please try again.");
+    }
+
+    try {
+      await createUserProfileDocs(uid, {
         firstName,
         lastName,
         email,
         role,
-        phoneNumber,
-        gender: gender || null,
-        referralCode: referralCode || null,
-
-        // Location data (can be updated when permissions are granted)
-        location: geoPoint,
-        locationAccuracy: hasValidLocation && location ? location.accuracy : null,
-        locationUpdatedAt: hasValidLocation ? admin.firestore.FieldValue.serverTimestamp() : null,
-
-        verified: false,
-        locationEnabled: !!locationEnabled,
-        notificationsEnabled: !!notificationsEnabled,
-        createdAt: admin.firestore.FieldValue.serverTimestamp(),
-        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
-        isActive: true,
-        profileComplete: false,
+        emailVerified: true,
+        referralCode: typeof data.referralCode === "string" && data.referralCode.trim() ?
+          data.referralCode.trim().toUpperCase().slice(0, 40) : null,
       });
-
-      const servicesRef = firestore.collection("services").doc(userId);
-      batch.set(servicesRef, {
-        userId,
-        verified: false,
-        verifying: false,
-        verifiedServices: [],
-        amountEarned: 0,
-        upcomingBookingsCount: 0,
-        completedBookingsCount: 0,
-        incomingBookings: [],
-        upcomingBookings: [],
-        createdAt: admin.firestore.FieldValue.serverTimestamp(),
-        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
-      });
-
-      const fieldExpertRef = firestore.collection("field-experts").doc(userId);
-      batch.set(fieldExpertRef, {
-        userId,
-        expertise: [],
-        rating: 0,
-        totalReviews: 0,
-        verified: false,
-        amountEarned: 0,
-        courses: [],
-        upcomingConsultations: [],
-        upcomingExams: [],
-        bookings: [],
-        completedExams: [],
-        completedConsultations: [],
-        createdAt: admin.firestore.FieldValue.serverTimestamp(),
-        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
-      });
-
-      const eventsRef = firestore.collection("events").doc(userId);
-      batch.set(eventsRef, {
-        userId,
-        events: [],
-        createdAt: admin.firestore.FieldValue.serverTimestamp(),
-        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
-      });
-
-      const bookingsRef = firestore.collection("bookings").doc(userId);
-      batch.set(bookingsRef, {
-        userId,
-        bookings: [],
-        totalBookings: 0,
-        activeBookings: 0,
-        completedBookings: 0,
-        cancelledBookings: 0,
-        createdAt: admin.firestore.FieldValue.serverTimestamp(),
-        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
-      });
-
-      const walletRef = firestore.collection("wallets").doc(userId);
-      batch.set(walletRef, {
-        userId,
-        balance: 0,
-        currency: "NGN",
-        transactions: [],
-        totalEarnings: 0,
-        totalSpending: 0,
-        createdAt: admin.firestore.FieldValue.serverTimestamp(),
-        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
-      });
-
-      const settingsRef = firestore.collection("settings").doc(userId);
-      batch.set(settingsRef, {
-        userId,
-        notifications: {
-          email: true,
-          push: !!notificationsEnabled,
-          sms: false,
-        },
-        privacy: {
-          profileVisibility: "public",
-          showEmail: false,
-          showPhoneNumber: false,
-        },
-        language: "en",
-        theme: "light",
-        locationServices: !!locationEnabled,
-        createdAt: admin.firestore.FieldValue.serverTimestamp(),
-        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
-      });
-
-      // If provider, create active provider entry for faster nearby queries
-      if (role === "provider") {
-        const activeProviderRef = firestore.collection("activeProviders").doc(userId);
-        batch.set(activeProviderRef, {
-          userId,
-          location: geoPoint,
-          isAvailable: true,
-          isOnline: hasValidLocation && !!locationEnabled,
-          locationUpdatedAt: hasValidLocation ? admin.firestore.FieldValue.serverTimestamp() : null,
-          createdAt: admin.firestore.FieldValue.serverTimestamp(),
-        });
-      }
-
-      await batch.commit();
-
-      logger.log(`User collections created for ${userId} (location: ${hasValidLocation && location ? `${location.latitude}, ${location.longitude}` : "pending"})`);
-
-      return {
-        success: true,
-        message: "User collections created successfully",
-        userId,
-      };
     } catch (error) {
-      logger.error("Error creating user collections:", error);
-      throw new HttpsError(
-        "internal",
-        "Failed to create user collections"
-      );
+      // Roll back the Auth account so the email isn't left "taken" with no profile.
+      logger.error("❌ completeEmailSignup profile error, rolling back auth user:", error);
+      await admin.auth().deleteUser(uid).catch((e) => logger.error("❌ rollback deleteUser failed:", e));
+      throw new HttpsError("internal", "Could not create your account. Please try again.");
     }
+
+    await codeRef.delete().catch(() => undefined);
+    return {success: true};
+  }
+);
+
+// ── Phone verification (provider / field-expert KYC) ────────────────────────
+// Same shape as the email code: we generate a 6-digit code, keep only its
+// salted hash in phoneVerificationCodes/{uid}, and Termii delivers it by SMS
+// (DND route), WhatsApp or a voice call. No Firebase phone auth or reCAPTCHA.
+// The verified number lives on users/{uid} (phoneNumber + phoneVerified);
+// firestore.rules stop clients writing phoneVerified or changing a verified
+// number.
+
+const PHONE_CODE_TTL_MS = 10 * 60 * 1000;
+const PHONE_CODE_MAX_ATTEMPTS = 5;
+
+/**
+ * Normalise a phone number to E.164 (+<country><number>). Nigerian local
+ * numbers (080..., 81..., 234...) are accepted and converted.
+ * @param {unknown} value The number sent by the client.
+ * @return {string} The E.164 number.
+ */
+function parseE164(value: unknown): string {
+  let digits = typeof value === "string" ? value.replace(/[\s()-]/g, "") : "";
+  if (digits.startsWith("+")) digits = digits.slice(1);
+  else if (/^0\d{10}$/.test(digits)) digits = `234${digits.slice(1)}`;
+  else if (/^[789]\d{9}$/.test(digits)) digits = `234${digits}`;
+  if (!/^[1-9]\d{7,14}$/.test(digits)) {
+    throw new HttpsError("invalid-argument", "Enter a valid phone number.");
+  }
+  return `+${digits}`;
+}
+
+interface SendPhoneVerificationCodeData {
+    phoneNumber: string;
+    channel?: string;
+    fingerprintId?: string;
+}
+
+export const sendPhoneVerificationCode = onCall<SendPhoneVerificationCodeData>(
+  {region: "us-central1", secrets: TERMII_SECRETS},
+  async (request) => {
+    if (!request.auth) {
+      throw new HttpsError("unauthenticated", "Please sign in again.");
+    }
+    const userId = request.auth.uid;
+    const phoneNumber = parseE164(request.data?.phoneNumber);
+    const channel: PhoneCodeChannel = PHONE_CODE_CHANNELS.includes(request.data?.channel as PhoneCodeChannel) ?
+      request.data.channel as PhoneCodeChannel : "sms";
+
+    // One verified number per account: refuse a number another account owns.
+    const owners = await firestore.collection("users")
+      .where("phoneNumber", "==", phoneNumber)
+      .where("phoneVerified", "==", true)
+      .limit(2)
+      .get();
+    if (owners.docs.some((d) => d.id !== userId)) {
+      throw new HttpsError("already-exists", "This number is already verified on another EazyBuka account.");
+    }
+
+    // Escalating cooldown + daily cap per number and per device (shared with
+    // the old SMS flow), plus a per-account cap so one account can't cycle numbers.
+    await enforcePhoneOtpRateLimit(phoneNumber, request.data?.fingerprintId);
+    await checkEmailRateLimit("phoneCodeUid", userId, 15, undefined, 0);
+
+    const code = crypto.randomInt(0, 1_000_000).toString().padStart(6, "0");
+    const salt = crypto.randomBytes(16).toString("hex");
+    const codeRef = firestore.collection("phoneVerificationCodes").doc(userId);
+    await codeRef.set({
+      phoneNumber,
+      channel,
+      hash: hashSignupCode(code, salt),
+      salt,
+      attempts: 0,
+      expiresAt: Date.now() + PHONE_CODE_TTL_MS,
+      createdAt: admin.firestore.FieldValue.serverTimestamp(),
+    });
+
+    try {
+      await sendPhoneCode(channel, phoneNumber, code);
+    } catch (error: any) {
+      logger.error(`❌ sendPhoneVerificationCode (${channel}) failed:`, error?.message || error);
+      await codeRef.delete().catch(() => undefined);
+      const label = channel === "whatsapp" ? "WhatsApp" : channel === "voice" ? "a call" : "SMS";
+      throw new HttpsError("unavailable", `We couldn't send the code by ${label}. Try another option or try again shortly.`);
+    }
+    logger.log(`📱 Phone code sent to ${userId} via ${channel}`);
+    return {success: true, phoneNumber, channel, expiresInSec: PHONE_CODE_TTL_MS / 1000};
+  }
+);
+
+export const confirmPhoneVerificationCode = onCall<{code: string; fingerprintId?: string}>(
+  {region: "us-central1", secrets: ["EMAIL_PASSWORD"]},
+  async (request) => {
+    if (!request.auth) {
+      throw new HttpsError("unauthenticated", "Please sign in again.");
+    }
+    const userId = request.auth.uid;
+    const code = typeof request.data?.code === "string" ? request.data.code.trim() : "";
+    if (!/^\d{6}$/.test(code)) {
+      throw new HttpsError("invalid-argument", "Enter the 6-digit code.");
+    }
+
+    const codeRef = firestore.collection("phoneVerificationCodes").doc(userId);
+    const outcome = await checkStoredCode(codeRef, code, PHONE_CODE_MAX_ATTEMPTS);
+    if (outcome.status !== "ok") throw storedCodeError(outcome);
+    const phoneNumber: string = outcome.data.phoneNumber;
+
+    // Re-check ownership: another account may have verified it meanwhile.
+    const owners = await firestore.collection("users")
+      .where("phoneNumber", "==", phoneNumber)
+      .where("phoneVerified", "==", true)
+      .limit(2)
+      .get();
+    if (owners.docs.some((d) => d.id !== userId)) {
+      await codeRef.delete().catch(() => undefined);
+      throw new HttpsError("already-exists", "This number is already verified on another EazyBuka account.");
+    }
+
+    const userRef = firestore.collection("users").doc(userId);
+    const snap = await userRef.get();
+    if (!snap.exists) {
+      throw new HttpsError("not-found", "User profile not found.");
+    }
+    await userRef.update({
+      phoneNumber,
+      phoneVerified: true,
+      phoneVerifiedAt: admin.firestore.FieldValue.serverTimestamp(),
+      phoneVerificationChannel: outcome.data.channel || "sms",
+      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+    });
+    await codeRef.delete().catch(() => undefined);
+
+    try {
+      await sendPhoneVerifiedEmailFor(userId, phoneNumber, request.data?.fingerprintId);
+    } catch (error: any) {
+      logger.error("⚠️ confirmPhoneVerificationCode email skipped:", error.message);
+    }
+    return {success: true, phoneNumber};
   }
 );
 

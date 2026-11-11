@@ -307,6 +307,12 @@ describe("money", () => {
     assert.equal(await get("S", "admin_alerts/a1"), DENY);
     assert.equal(await update("A", "admin_alerts/a1", {count: 0}), DENY);
     assert.equal(await create("B", "rate_limits/withdrawal:B:60", {count: 0}), DENY);
+    // Sign-up code hashes: no client access; admins can't forge one either.
+    assert.equal(await get("B", "emailSignupCodes/abc"), DENY);
+    assert.equal(await create("B", "emailSignupCodes/abc", {hash: "x", salt: "y", attempts: 0}), DENY);
+    assert.equal(await create("A", "emailSignupCodes/abc", {hash: "x", salt: "y", attempts: 0}), DENY);
+    assert.equal(await get("B", "phoneVerificationCodes/B"), DENY);
+    assert.equal(await create("B", "phoneVerificationCodes/B", {hash: "x", salt: "y", attempts: 0}), DENY);
   });
 
   it("coupons are read by anyone and written only by admins", async () => {
@@ -419,6 +425,14 @@ describe("verification and trust fields", () => {
     assert.equal(await update("S", "users/S", {isCertified: true}), DENY);
     assert.equal(await update("S", "users/S", {ratingSum: 50, ratingCount: 10}), DENY);
     assert.equal(await create("B", "users/B", {role: "client", verified: true}), DENY);
+    // Email/phone verification flags come only from the auth callables.
+    assert.equal(await update("S", "users/S", {phoneVerified: true}), DENY);
+    assert.equal(await update("S", "users/S", {emailVerified: true}), DENY);
+    assert.equal(await create("B", "users/B", {role: "client", phoneVerified: true}), DENY);
+    // A verified number can't be swapped from the browser; an unverified one can.
+    await seed("users/P", {role: "provider", verified: true, phoneNumber: "+2348000000001", phoneVerified: true});
+    assert.equal(await update("P", "users/P", {phoneNumber: "+2348000000002"}), DENY);
+    assert.equal(await update("S", "users/S", {phoneNumber: "+2348000000003"}), ALLOW);
     assert.equal(await create("B", "users/B", {role: "client"}), ALLOW);
     assert.equal(await update("A", "users/S", {verified: true}), ALLOW);
     await seed("users/S", {role: "provider", verified: false});

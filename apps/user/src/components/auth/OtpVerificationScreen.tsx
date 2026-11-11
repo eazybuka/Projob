@@ -1,40 +1,55 @@
 import React, { useState, useEffect, useRef } from "react";
+import { ShieldCheck, Phone, Mail, ArrowLeft, RefreshCw, CheckCircle2 } from "lucide-react";
 import { otpCode } from "@/lib/validation";
-
-const signInCode = otpCode(6);
-import { ShieldCheck, Phone, ArrowLeft, RefreshCw, CheckCircle2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { BrandLoader } from "./BrandLoader";
 
+const sixDigitCode = otpCode(6);
+
+type OtpChannel = "sms" | "email";
+
 interface OtpVerificationScreenProps {
-    phoneNumber: string;
+    /** The phone number or email address the code was sent to. */
+    destination: string;
+    channel?: OtpChannel;
     onVerify: (otpCode: string) => Promise<void> | void;
     onResend: () => Promise<void> | void;
-    onChangeNumber?: () => void;
+    onChangeDestination?: () => void;
     loading?: boolean;
+    /** Inline error for the last attempt. A new value clears the boxes. */
+    error?: string | null;
     title?: string;
     description?: string;
 }
 
-// Stays at 600s once exhausted; mirrors the server-side schedule in checkPhoneOtpRateLimit
-const RESEND_COOLDOWNS_SEC = [30, 60, 120, 240, 600];
+// SMS mirrors checkPhoneOtpRateLimit; email mirrors startEmailSignup's 30s cooldown.
+// Both stay at the last value once exhausted.
+const RESEND_COOLDOWNS_SEC: Record<OtpChannel, number[]> = {
+    sms: [30, 60, 120, 240, 600],
+    email: [30, 30, 60, 120],
+};
+
+const EMPTY = ["", "", "", "", "", ""];
 
 export const OtpVerificationScreen: React.FC<OtpVerificationScreenProps> = ({
-    phoneNumber,
+    destination,
+    channel = "sms",
     onVerify,
     onResend,
-    onChangeNumber,
+    onChangeDestination,
     loading = false,
-    title = "Verify your phone number",
-    description = "We sent a 6-digit verification code to confirm your phone number is real and active.",
+    error = null,
+    title,
+    description,
 }) => {
-    const [digits, setDigits] = useState<string[]>(["", "", "", "", "", ""]);
+    const cooldowns = RESEND_COOLDOWNS_SEC[channel];
+    const isEmail = channel === "email";
+    const [digits, setDigits] = useState<string[]>(EMPTY);
     const [resendStep, setResendStep] = useState(0);
-    const [cooldown, setCooldown] = useState<number>(RESEND_COOLDOWNS_SEC[0]);
+    const [cooldown, setCooldown] = useState<number>(cooldowns[0]);
     const [resending, setResending] = useState<boolean>(false);
     const inputRefs = useRef<(HTMLInputElement | null)[]>([]);
 
-    // Countdown timer for resend
     useEffect(() => {
         if (cooldown <= 0) return;
         const timer = setInterval(() => {
@@ -43,13 +58,37 @@ export const OtpVerificationScreen: React.FC<OtpVerificationScreenProps> = ({
         return () => clearInterval(timer);
     }, [cooldown]);
 
-    // Auto-focus first input on mount
     useEffect(() => {
         inputRefs.current[0]?.focus();
     }, []);
 
+    // A wrong or expired code: clear the boxes so the next try starts fresh.
+    useEffect(() => {
+        if (!error) return;
+        setDigits(EMPTY);
+        inputRefs.current[0]?.focus();
+    }, [error]);
+
+    const submitIfComplete = (code: string) => {
+        if (sixDigitCode.safeParse(code).success) {
+            onVerify(code);
+        }
+    };
+
+    const handlePaste = (text: string) => {
+        const clean = text.replace(/\D/g, "").slice(0, 6);
+        if (!clean) return;
+
+        const next = [...EMPTY];
+        for (let i = 0; i < clean.length; i++) {
+            next[i] = clean[i];
+        }
+        setDigits(next);
+        inputRefs.current[Math.min(clean.length, 5)]?.focus();
+        submitIfComplete(clean);
+    };
+
     const handleChange = (index: number, value: string) => {
-        // Only allow numbers
         const cleanVal = value.replace(/\D/g, "");
         if (!cleanVal) {
             const next = [...digits];
@@ -58,7 +97,7 @@ export const OtpVerificationScreen: React.FC<OtpVerificationScreenProps> = ({
             return;
         }
 
-        // If multiple digits pasted into a single box
+        // Several digits at once: a paste, or iOS/Android one-time-code autofill.
         if (cleanVal.length > 1) {
             handlePaste(cleanVal);
             return;
@@ -68,18 +107,10 @@ export const OtpVerificationScreen: React.FC<OtpVerificationScreenProps> = ({
         next[index] = cleanVal[0];
         setDigits(next);
 
-        // Move to next box
-        if (index < 5 && cleanVal) {
+        if (index < 5) {
             inputRefs.current[index + 1]?.focus();
         }
-
-        // Check if all filled
-        if (index === 5 && cleanVal) {
-            const completeCode = next.join("");
-            if (signInCode.safeParse(completeCode).success) {
-                onVerify(completeCode);
-            }
-        }
+        submitIfComplete(next.join(""));
     };
 
     const handleKeyDown = (index: number, e: React.KeyboardEvent<HTMLInputElement>) => {
@@ -94,28 +125,9 @@ export const OtpVerificationScreen: React.FC<OtpVerificationScreenProps> = ({
         }
     };
 
-    const handlePaste = (text: string) => {
-        const clean = text.replace(/\D/g, "").slice(0, 6);
-        if (!clean) return;
-
-        const next = ["", "", "", "", "", ""];
-        for (let i = 0; i < clean.length; i++) {
-            next[i] = clean[i];
-        }
-        setDigits(next);
-
-        if (signInCode.safeParse(clean).success) {
-            inputRefs.current[5]?.focus();
-            onVerify(clean);
-        } else {
-            inputRefs.current[clean.length]?.focus();
-        }
-    };
-
     const handlePasteEvent = (e: React.ClipboardEvent<HTMLInputElement>) => {
         e.preventDefault();
-        const text = e.clipboardData.getData("text");
-        handlePaste(text);
+        handlePaste(e.clipboardData.getData("text"));
     };
 
     const handleResendClick = async () => {
@@ -123,16 +135,16 @@ export const OtpVerificationScreen: React.FC<OtpVerificationScreenProps> = ({
         try {
             setResending(true);
             await onResend();
-            // Only advance/reset on confirmed success — onResend rethrows on failure.
-            const nextStep = Math.min(resendStep + 1, RESEND_COOLDOWNS_SEC.length - 1);
+            // Only advance on confirmed success; onResend rethrows on failure.
+            const nextStep = Math.min(resendStep + 1, cooldowns.length - 1);
             setResendStep(nextStep);
-            setCooldown(RESEND_COOLDOWNS_SEC[nextStep]);
-            setDigits(["", "", "", "", "", ""]);
+            setCooldown(cooldowns[nextStep]);
+            setDigits(EMPTY);
             inputRefs.current[0]?.focus();
         } catch {
-            // onResend already surfaced a toast with the server's exact wait time.
-            // Re-arm a guard cooldown so the button isn't immediately clickable again.
-            setCooldown(RESEND_COOLDOWNS_SEC[Math.min(resendStep + 1, RESEND_COOLDOWNS_SEC.length - 1)]);
+            // onResend already showed the reason. Re-arm a cooldown so the
+            // button isn't immediately clickable again.
+            setCooldown(cooldowns[Math.min(resendStep + 1, cooldowns.length - 1)]);
         } finally {
             setResending(false);
         }
@@ -140,43 +152,43 @@ export const OtpVerificationScreen: React.FC<OtpVerificationScreenProps> = ({
 
     const isComplete = digits.every((d) => d.length === 1);
     const otpValue = digits.join("");
+    const DestinationIcon = isEmail ? Mail : Phone;
 
     return (
         <div className="w-full max-w-md mx-auto space-y-6 animate-in fade-in slide-in-from-bottom-2 duration-300">
-            {/* Top Back Button */}
-            {onChangeNumber && (
+            {onChangeDestination && (
                 <button
                     type="button"
-                    onClick={onChangeNumber}
+                    onClick={onChangeDestination}
                     disabled={loading}
                     className="inline-flex items-center gap-1.5 text-xs sm:text-sm font-medium text-gray-500 hover:text-gray-900 transition-colors cursor-pointer group"
                 >
                     <ArrowLeft className="w-4 h-4 group-hover:-translate-x-0.5 transition-transform" />
-                    <span>Change phone number</span>
+                    <span>Back</span>
                 </button>
             )}
 
-            {/* Header Icon & Title */}
             <div className="text-center space-y-2">
                 <div className="mx-auto w-14 h-14 rounded-2xl bg-gradient-to-br from-amber-100 to-amber-50 border border-amber-200 flex items-center justify-center shadow-xs">
-                    <ShieldCheck className="w-7 h-7 text-amber-600" />
+                    {isEmail ? <Mail className="w-7 h-7 text-amber-600" /> : <ShieldCheck className="w-7 h-7 text-amber-600" />}
                 </div>
                 <h2 className="text-2xl font-bold tracking-tight text-gray-900">
-                    {title}
+                    {title ?? (isEmail ? "Check your email" : "Verify your phone number")}
                 </h2>
                 <p className="text-sm text-gray-500 max-w-sm mx-auto">
-                    {description}
+                    {description ?? (isEmail
+                        ? "Enter the 6-digit code we sent to"
+                        : "Enter the 6-digit code we texted to")}
                 </p>
 
-                {/* Displayed phone pill */}
-                <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-amber-50/80 border border-amber-200/80 text-amber-900 text-xs font-semibold mt-1">
-                    <Phone className="w-3.5 h-3.5 text-amber-600" />
-                    <span>{phoneNumber || "your phone"}</span>
-                    {onChangeNumber && (
+                <div className="inline-flex max-w-full items-center gap-2 px-3 py-1.5 rounded-full bg-amber-50/80 border border-amber-200/80 text-amber-900 text-xs font-semibold mt-1">
+                    <DestinationIcon className="w-3.5 h-3.5 shrink-0 text-amber-600" />
+                    <span className="truncate">{destination || (isEmail ? "your email" : "your phone")}</span>
+                    {onChangeDestination && (
                         <button
                             type="button"
-                            onClick={onChangeNumber}
-                            className="underline text-amber-700 hover:text-amber-950 font-bold ml-1 cursor-pointer"
+                            onClick={onChangeDestination}
+                            className="underline text-amber-700 hover:text-amber-950 font-bold ml-1 cursor-pointer shrink-0"
                         >
                             Edit
                         </button>
@@ -184,8 +196,7 @@ export const OtpVerificationScreen: React.FC<OtpVerificationScreenProps> = ({
                 </div>
             </div>
 
-            {/* 6-Digit Code Input Group */}
-            <div className="space-y-4">
+            <div className="space-y-3">
                 <div className="flex items-center justify-center gap-2 sm:gap-3">
                     {digits.map((digit, idx) => (
                         <input
@@ -195,16 +206,20 @@ export const OtpVerificationScreen: React.FC<OtpVerificationScreenProps> = ({
                             }}
                             type="text"
                             inputMode="numeric"
-                            autoComplete="one-time-code"
+                            autoComplete={idx === 0 ? "one-time-code" : "off"}
                             pattern="[0-9]*"
-                            maxLength={1}
+                            maxLength={idx === 0 ? 6 : 1}
+                            aria-label={`Digit ${idx + 1}`}
+                            aria-invalid={!!error}
                             value={digit}
                             disabled={loading}
                             onChange={(e) => handleChange(idx, e.target.value)}
                             onKeyDown={(e) => handleKeyDown(idx, e)}
                             onPaste={handlePasteEvent}
                             className={`w-11 h-13 sm:w-13 sm:h-14 text-center text-xl sm:text-2xl font-bold rounded-xl border transition-all duration-200 outline-none select-none ${
-                                digit
+                                error
+                                    ? "border-red-300 bg-white text-gray-900 focus:border-red-400 focus:ring-2 focus:ring-red-300/30"
+                                    : digit
                                     ? "border-amber-500 bg-amber-50/30 text-gray-900 shadow-xs ring-2 ring-amber-400/20"
                                     : "border-gray-200 bg-white hover:border-gray-300 text-gray-900 focus:border-amber-500 focus:ring-2 focus:ring-amber-400/30"
                             } ${loading ? "opacity-60 cursor-not-allowed" : ""}`}
@@ -212,12 +227,15 @@ export const OtpVerificationScreen: React.FC<OtpVerificationScreenProps> = ({
                     ))}
                 </div>
 
-                <p className="text-center text-xs text-gray-400">
-                    Type or paste the 6-digit security code
-                </p>
+                {error ? (
+                    <p role="alert" className="text-center text-xs font-semibold text-red-600">{error}</p>
+                ) : (
+                    <p className="text-center text-xs text-gray-400">
+                        {isEmail ? "Can't find it? Check your spam or promotions folder." : "Type or paste the 6-digit code"}
+                    </p>
+                )}
             </div>
 
-            {/* Action Buttons */}
             <div className="space-y-3">
                 <Button
                     type="button"
@@ -230,12 +248,11 @@ export const OtpVerificationScreen: React.FC<OtpVerificationScreenProps> = ({
                     ) : (
                         <>
                             <CheckCircle2 className="w-4 h-4" />
-                            <span>Verify Code & Continue</span>
+                            <span>Verify</span>
                         </>
                     )}
                 </Button>
 
-                {/* Resend Cooldown Button */}
                 <div className="text-center">
                     <button
                         type="button"
@@ -251,20 +268,12 @@ export const OtpVerificationScreen: React.FC<OtpVerificationScreenProps> = ({
                         {cooldown > 0 ? (
                             <span>Resend code in {cooldown}s</span>
                         ) : resending ? (
-                            <span>Sending new code...</span>
+                            <span>Sending a new code...</span>
                         ) : (
-                            <span>Didn't receive code? Resend via SMS</span>
+                            <span>Didn't get it? Send a new code</span>
                         )}
                     </button>
                 </div>
-            </div>
-
-            {/* Security Trust Note */}
-            <div className="p-3 rounded-xl bg-gray-50 border border-gray-100 flex items-center gap-2.5 text-xs text-gray-500">
-                <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" />
-                <span>
-                    Phone verification protects your account from unauthorized access and fraud.
-                </span>
             </div>
         </div>
     );
