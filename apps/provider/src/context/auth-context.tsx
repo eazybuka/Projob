@@ -9,6 +9,7 @@ import {
 } from 'firebase/auth';
 import { doc, getDoc } from 'firebase/firestore';
 import { auth, db } from '../config/firebase';
+import { flushSync } from 'react-dom';
 import { BrandLoader } from "@/components/auth/BrandLoader";
 
 interface AuthContextType {
@@ -108,10 +109,21 @@ export const AuthProvider = ({ children }: AuthProviderProps) => {
     };
 
     const signOut = async () => {
+        // Drop the user in React first, synchronously. Every Firestore listener
+        // keys off useAuth().user, so they all unsubscribe (and signed-in pages
+        // unmount) before Firebase forgets the session. Signing out first leaves
+        // them listening without auth, and Firestore rejects each one with
+        // "Missing or insufficient permissions".
+        flushSync(() => {
+            setUser(null);
+            setHasProfile(null);
+        });
         try {
             await firebaseSignOut(auth);
         } catch (error) {
             console.error('Error signing out:', error);
+            // Still signed in: put the user back so the app keeps working.
+            flushSync(() => setUser(auth.currentUser));
             throw error;
         }
     };
