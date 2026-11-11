@@ -39,6 +39,9 @@ export function shouldRedirectForGoogle(): boolean {
  */
 export async function signInWithGoogle(returnTo?: string, keepSignedIn = true): Promise<User | null> {
     const provider = new GoogleAuthProvider();
+    // Always show Google's account chooser. Without it Google silently reuses
+    // the last account (very noticeable in an installed iPhone app after sign-out).
+    provider.setCustomParameters({ prompt: "select_account" });
     const persistence = keepSignedIn ? browserLocalPersistence : browserSessionPersistence;
     if (!shouldRedirectForGoogle()) {
         // The popup must open before any await: Safari only allows popups
