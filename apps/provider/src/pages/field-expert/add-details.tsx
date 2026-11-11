@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from "react";
+import { PhoneVerificationCard } from "@/components/verification/phone-verification-card";
 import {
     Breadcrumb,
     BreadcrumbItem,
@@ -162,6 +163,7 @@ function AddDetailsPage() {
     const [education, setEducation] = useState("");
     const [bio, setBio] = useState("");
     const [isSubmitting, setIsSubmitting] = useState(false);
+    const [verifiedPhone, setVerifiedPhone] = useState<string | null>(null);
     const [isExtractingDate, setIsExtractingDate] = useState(false);
 
     const [selectedIdType, setSelectedIdType] = useState("");
@@ -450,6 +452,10 @@ function AddDetailsPage() {
     const handleContinue = async () => {
         if (!validateForm()) return;
         if (!userData) { toast.error("User data not loaded. Please refresh the page."); return; }
+        if (!verifiedPhone) {
+            toast.error("Verify your phone number first.");
+            return;
+        }
 
         setIsSubmitting(true);
 
@@ -506,7 +512,7 @@ function AddDetailsPage() {
             await addDoc(collection(db, "verification"), {
                 userId: userData.userId,
                 userName: userData.name,
-                phoneNumber: userData.phoneNumber,
+                phoneNumber: verifiedPhone,
                 expertise: expertiseData.service,
                 subcategories: expertiseData.subcategories,
                 certifications: certificationUploads.filter(Boolean),
@@ -596,6 +602,8 @@ function AddDetailsPage() {
                 title="Work Proof & Identity Verification"
                 subtitle="Provide verifiable documentation, portfolio video, and official KYC credentials to unlock field expert consultations."
             />
+
+            <PhoneVerificationCard onVerifiedChange={setVerifiedPhone} disabled={isSubmitting} />
 
             {/* Important Notice Callout */}
             <div className="rounded-2xl border border-amber-200/80 bg-amber-50/60 p-4 sm:p-5 flex items-start gap-3.5 shadow-2xs">
@@ -1180,7 +1188,7 @@ function AddDetailsPage() {
             <div className="pt-4 pb-10">
                 <Button
                     onClick={handleContinue}
-                    disabled={isSubmitting || isExtractingDate}
+                    disabled={isSubmitting || isExtractingDate || !verifiedPhone}
                     className="w-full h-14 rounded-2xl bg-amber-400 hover:bg-amber-500 text-slate-950 font-black text-base shadow-md hover:shadow-lg transition-all flex items-center justify-center gap-2"
                 >
                     {isSubmitting ? (

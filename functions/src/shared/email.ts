@@ -5,16 +5,21 @@ import * as nodemailer from "nodemailer";
 import * as logger from "firebase-functions/logger";
 
 // Gmail transporter for transactional email. Secrets read lazily at runtime.
-let emailTransporter: ReturnType<typeof nodemailer.createTransport> | null = null;
+let emailTransporter: nodemailer.Transporter | null = null;
 /**
  * Get the lazily-initialised, memoized Gmail SMTP transporter used for all
  * transactional email sends.
  * @return {Object} The shared transporter instance.
  */
-export function getEmailTransporter(): ReturnType<typeof nodemailer.createTransport> {
+export function getEmailTransporter(): nodemailer.Transporter {
   if (!emailTransporter) {
+    // Pooled: a warm instance reuses the open SMTP connection instead of a
+    // fresh TLS + AUTH handshake per mail, which is most of a send's latency
+    // (matters for the sign-up code, which the user is waiting on).
     emailTransporter = nodemailer.createTransport({
       service: "gmail",
+      pool: true,
+      maxConnections: 3,
       auth: {
         user: "eazybuka@gmail.com",
         pass: process.env.EMAIL_PASSWORD || "",
@@ -48,7 +53,7 @@ export function isTransientMailError(error: any): boolean {
  * @param {Object} mailOptions The nodemailer message to send.
  * @return {Promise<void>} Resolves once the mail is sent (or all retries are exhausted).
  */
-export async function sendMailWithRetry(mailOptions: Parameters<ReturnType<typeof nodemailer.createTransport>["sendMail"]>[0]): Promise<void> {
+export async function sendMailWithRetry(mailOptions: nodemailer.SendMailOptions): Promise<void> {
   const backoffMs = [1000, 3000, 9000];
   for (let attempt = 0; ; attempt++) {
     try {

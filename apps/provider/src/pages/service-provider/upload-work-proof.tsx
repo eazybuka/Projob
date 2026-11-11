@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef, useMemo } from 'react';
+import { PhoneVerificationCard } from "@/components/verification/phone-verification-card";
 import {
     Breadcrumb,
     BreadcrumbItem,
@@ -129,6 +130,7 @@ export default function UploadWorkProofPage() {
     const [videoUrl, setVideoUrl] = useState('');
     const [selectedIdType, setSelectedIdType] = useState('nin');
     const [isSubmitting, setIsSubmitting] = useState(false);
+    const [verifiedPhone, setVerifiedPhone] = useState<string | null>(null);
     const [isExtractingDate, setIsExtractingDate] = useState(false);
 
     // Expiry dates
@@ -439,6 +441,10 @@ export default function UploadWorkProofPage() {
             toast.error('Provider session data not ready. Please refresh.');
             return;
         }
+        if (!verifiedPhone) {
+            toast.error("Verify your phone number first.");
+            return;
+        }
 
         setIsSubmitting(true);
 
@@ -475,7 +481,7 @@ export default function UploadWorkProofPage() {
             await addDoc(collection(db, 'verification'), {
                 userId: userData.userId,
                 userName: userData.name,
-                phoneNumber: userData.phoneNumber,
+                phoneNumber: verifiedPhone,
                 service: verificationData.service,
                 subcategories: verificationData.subcategories,
                 videoUrl: videoUrl.trim(),
@@ -551,8 +557,9 @@ export default function UploadWorkProofPage() {
             hasPassport: Boolean(passport.file),
             hasUtility: Boolean(utilityBill.file),
             hasUtilityDate: Boolean(utilityBillDate),
+            hasPhone: Boolean(verifiedPhone),
         };
-    }, [ytVideoId, governmentId.file, govIdExpiryDate, passport.file, utilityBill.file, utilityBillDate]);
+    }, [ytVideoId, governmentId.file, govIdExpiryDate, passport.file, utilityBill.file, utilityBillDate, verifiedPhone]);
 
     const completedItemsCount = Object.values(checklist).filter(Boolean).length;
     const totalItems = Object.keys(checklist).length;
@@ -661,6 +668,8 @@ export default function UploadWorkProofPage() {
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
                 {/* Left Column: Form Fields */}
                 <div className="lg:col-span-8 space-y-8">
+                    <PhoneVerificationCard onVerifiedChange={setVerifiedPhone} disabled={isSubmitting} />
+
                     {/* SECTION 1: WORK PROOF VIDEO */}
                     <div className="bg-white rounded-2xl p-6 sm:p-7 border border-gray-200/90 shadow-xs text-start">
                         <div className="flex items-start justify-between gap-4 mb-4">
@@ -1140,6 +1149,17 @@ export default function UploadWorkProofPage() {
 
                         {/* Checklist items */}
                         <div className="py-4 space-y-3 text-xs">
+                            <div className="flex items-center gap-2.5">
+                                {checklist.hasPhone ? (
+                                    <CheckCircle2 className="w-4.5 h-4.5 text-emerald-600 shrink-0" />
+                                ) : (
+                                    <div className="w-4.5 h-4.5 rounded-full border border-gray-300 shrink-0" />
+                                )}
+                                <span className={checklist.hasPhone ? 'text-gray-900 font-medium' : 'text-gray-500'}>
+                                    Phone Number Verified
+                                </span>
+                            </div>
+
                             <div className="flex items-center gap-2.5">
                                 {checklist.hasVideo ? (
                                     <CheckCircle2 className="w-4.5 h-4.5 text-emerald-600 shrink-0" />
