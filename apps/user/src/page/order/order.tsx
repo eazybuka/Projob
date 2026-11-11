@@ -1,9 +1,10 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 import { collection, query, where, onSnapshot, Timestamp } from "firebase/firestore";
 import { db } from "@/config/firebase";
 import { getAuth } from "firebase/auth";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { DataTable } from "@/components/ui/table.tsx";
+import { DataTable, TablePagination } from "@/components/ui/table.tsx";
+import { usePagination } from "@/hooks/use-pagination";
 import { useServicesColumns, useEventColumns, useConsultationColumns } from "@/lib/column.tsx";
 import { useNavigate } from "react-router-dom";
 import type { ServicesProps, EventProps, ConsultationProps } from "../../../interfaces/interfaces.ts";
@@ -11,7 +12,7 @@ import { useCart } from "@/context/cart-context.tsx";
 import { SERVICES_ENABLED } from "@/lib/features";
 import { Button } from "@/components/ui/button.tsx";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar.tsx";
-import { ArrowRight, Clock, Star, Sparkles, MapPin, ShoppingBag, Truck, CheckCircle2, ChevronRight, Package, ShieldCheck } from "lucide-react";
+import { ArrowRight, Clock, Star, Sparkles, MapPin, ShoppingBag, Truck, ChevronRight } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import type { ProductOrder } from "@easybuka/shared";
 
@@ -111,6 +112,18 @@ function OrderPage() {
     const [realEventOrders, setRealEventOrders] = useState<EventProps[]>([]);
     const [productOrders, setProductOrders] = useState<ProductOrder[]>([]);
     const [loading, setLoading] = useState(true);
+
+    // Products and Pending are card lists, paged like the DataTable tabs.
+    const productsTop = useRef<HTMLDivElement>(null);
+    const pendingTop = useRef<HTMLDivElement>(null);
+    const productPages = usePagination(productOrders);
+    const pendingPages = usePagination(pendingRequests);
+    // A new page starts at the top of its list, not wherever the old page was scrolled to.
+    const pageTo = (pages: { paginationProps: { onPageChange: (i: number) => void } }, top: RefObject<HTMLDivElement | null>) =>
+        (i: number) => {
+            pages.paginationProps.onPageChange(i);
+            top.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+        };
 
     // Realtime listener on orders where userId matches current user
     useEffect(() => {
@@ -385,8 +398,8 @@ function OrderPage() {
                                 </Button>
                             </div>
                         ) : (
-                            <div className="space-y-4">
-                                {productOrders.map((ord) => {
+                            <div ref={productsTop} className="space-y-4 scroll-mt-24">
+                                {productPages.pageItems.map((ord) => {
                                     const dateStr = ord.createdAt?.toDate
                                         ? ord.createdAt.toDate().toLocaleDateString("en-NG", { day: "numeric", month: "short", year: "numeric" })
                                         : "Recent Order";
@@ -490,6 +503,11 @@ function OrderPage() {
                                         </div>
                                     );
                                 })}
+                                <TablePagination
+                                    {...productPages.paginationProps}
+                                    onPageChange={pageTo(productPages, productsTop)}
+                                    className="rounded-2xl border border-gray-100 bg-white"
+                                />
                             </div>
                         )}
                     </TabsContent>
@@ -500,8 +518,8 @@ function OrderPage() {
                                 No pending bookings awaiting payment. All your service bookings are settled!
                             </div>
                         ) : (
-                            <div className="space-y-4">
-                                {pendingRequests.map((req) => {
+                            <div ref={pendingTop} className="space-y-4 scroll-mt-24">
+                                {pendingPages.pageItems.map((req) => {
                                     const isAccepted = req.status === "accepted";
                                     return (
                                         <div
@@ -620,6 +638,11 @@ function OrderPage() {
                                         </div>
                                     );
                                 })}
+                                <TablePagination
+                                    {...pendingPages.paginationProps}
+                                    onPageChange={pageTo(pendingPages, pendingTop)}
+                                    className="rounded-2xl border border-gray-100 bg-white"
+                                />
                             </div>
                         )}
                     </TabsContent>

@@ -458,8 +458,6 @@ export const DataTable = <T,>({
     }, [pageIndex, pageCount]);
 
     const rows = table.getRowModel().rows;
-    const from = total === 0 ? 0 : pageIndex * pagination.pageSize + 1;
-    const to = Math.min(total, (pageIndex + 1) * pagination.pageSize);
     const hasQuery = !!globalFilter || activeFilters.length > 0;
 
     const resetAll = () => {
@@ -679,86 +677,132 @@ export const DataTable = <T,>({
                     </>
                 )}
 
-                {!loading && total > 0 && (
-                    <div className="flex flex-col gap-3 border-t border-gray-100 px-3 py-3 sm:flex-row sm:items-center sm:justify-between sm:px-4">
-                        <div className="flex items-center justify-between gap-3 text-xs text-gray-500 sm:justify-start">
-                            <span>
-                                Showing <span className="font-semibold text-gray-900">{from}–{to}</span> of{" "}
-                                <span className="font-semibold text-gray-900">{total}</span>
-                            </span>
-                            {total > Math.min(...pageSizeOptions) && (
-                                <label className="flex items-center gap-2">
-                                    <span className="hidden sm:inline">Rows</span>
-                                    <Select
-                                        value={String(pagination.pageSize)}
-                                        onValueChange={(v) => setPagination({ pageIndex: 0, pageSize: Number(v) })}
-                                    >
-                                        <SelectTrigger className="h-8 w-[72px] text-xs" aria-label="Rows per page">
-                                            <SelectValue />
-                                        </SelectTrigger>
-                                        <SelectContent>
-                                            {pageSizeOptions.map((n) => (
-                                                <SelectItem key={n} value={String(n)} className="text-xs">
-                                                    {n}
-                                                </SelectItem>
-                                            ))}
-                                        </SelectContent>
-                                    </Select>
-                                </label>
-                            )}
-                        </div>
-
-                        {pageCount > 1 && (
-                            <nav className="flex items-center justify-between gap-1 sm:justify-end" aria-label="Pagination">
-                                <PageButton label="First page" onClick={() => table.setPageIndex(0)} disabled={!table.getCanPreviousPage()} className="hidden sm:inline-flex">
-                                    <ChevronsLeft className="w-4 h-4" />
-                                </PageButton>
-                                <PageButton label="Previous page" onClick={() => table.previousPage()} disabled={!table.getCanPreviousPage()}>
-                                    <ChevronLeft className="w-4 h-4" />
-                                    <span className="sm:hidden text-xs font-semibold">Prev</span>
-                                </PageButton>
-
-                                <span className="sm:hidden text-xs text-gray-600">
-                                    Page <span className="font-semibold text-gray-900">{pageIndex + 1}</span> of {pageCount}
-                                </span>
-
-                                <div className="hidden sm:flex items-center gap-1">
-                                    {pageItems(pageIndex, pageCount).map((item, i) =>
-                                        item === "gap" ? (
-                                            <span key={`gap-${i}`} className="w-6 text-center text-xs text-gray-400">…</span>
-                                        ) : (
-                                            <button
-                                                key={item}
-                                                type="button"
-                                                onClick={() => table.setPageIndex(item)}
-                                                aria-current={item === pageIndex ? "page" : undefined}
-                                                className={`h-8 min-w-8 rounded-lg px-2 text-xs font-semibold tabular-nums transition-colors cursor-pointer ${
-                                                    item === pageIndex
-                                                        ? "bg-[#FFDB58] text-gray-950 shadow-xs"
-                                                        : "text-gray-600 hover:bg-gray-100"
-                                                }`}
-                                            >
-                                                {item + 1}
-                                            </button>
-                                        )
-                                    )}
-                                </div>
-
-                                <PageButton label="Next page" onClick={() => table.nextPage()} disabled={!table.getCanNextPage()}>
-                                    <span className="sm:hidden text-xs font-semibold">Next</span>
-                                    <ChevronRight className="w-4 h-4" />
-                                </PageButton>
-                                <PageButton label="Last page" onClick={() => table.setPageIndex(pageCount - 1)} disabled={!table.getCanNextPage()} className="hidden sm:inline-flex">
-                                    <ChevronsRight className="w-4 h-4" />
-                                </PageButton>
-                            </nav>
-                        )}
-                    </div>
+                {!loading && (
+                    <TablePagination
+                        pageIndex={pageIndex}
+                        pageCount={pageCount}
+                        pageSize={pagination.pageSize}
+                        total={total}
+                        pageSizeOptions={pageSizeOptions}
+                        onPageChange={(i) => table.setPageIndex(i)}
+                        onPageSizeChange={(n) => setPagination({ pageIndex: 0, pageSize: n })}
+                    />
                 )}
             </div>
         </div>
     );
 };
+
+export interface TablePaginationProps {
+    /** Zero-based current page. */
+    pageIndex: number;
+    pageCount: number;
+    pageSize: number;
+    /** Items across all pages. */
+    total: number;
+    pageSizeOptions?: number[];
+    onPageChange: (pageIndex: number) => void;
+    onPageSizeChange: (pageSize: number) => void;
+    className?: string;
+}
+
+/**
+ * The "Showing 1–10 of 34" bar with page controls. DataTable renders it, and
+ * card lists use it with usePagination (src/hooks/use-pagination.ts).
+ */
+export function TablePagination({
+    pageIndex,
+    pageCount,
+    pageSize,
+    total,
+    pageSizeOptions = [10, 20, 50],
+    onPageChange,
+    onPageSizeChange,
+    className = "",
+}: TablePaginationProps) {
+    if (total === 0) return null;
+    const from = pageIndex * pageSize + 1;
+    const to = Math.min(total, (pageIndex + 1) * pageSize);
+    const canPrev = pageIndex > 0;
+    const canNext = pageIndex < pageCount - 1;
+
+    return (
+        <div className={`flex flex-col gap-3 border-t border-gray-100 px-3 py-3 sm:flex-row sm:items-center sm:justify-between sm:px-4 ${className}`}>
+            <div className="flex items-center justify-between gap-3 text-xs text-gray-500 sm:justify-start">
+                <span>
+                    Showing <span className="font-semibold text-gray-900">{from}–{to}</span> of{" "}
+                    <span className="font-semibold text-gray-900">{total}</span>
+                </span>
+                {total > Math.min(...pageSizeOptions) && (
+                    <label className="flex items-center gap-2">
+                        <span className="hidden sm:inline">Rows</span>
+                        <Select
+                            value={String(pageSize)}
+                            onValueChange={(v) => onPageSizeChange(Number(v))}
+                        >
+                            <SelectTrigger className="h-8 w-[72px] text-xs" aria-label="Rows per page">
+                                <SelectValue />
+                            </SelectTrigger>
+                            <SelectContent>
+                                {pageSizeOptions.map((n) => (
+                                    <SelectItem key={n} value={String(n)} className="text-xs">
+                                        {n}
+                                    </SelectItem>
+                                ))}
+                            </SelectContent>
+                        </Select>
+                    </label>
+                )}
+            </div>
+
+            {pageCount > 1 && (
+                <nav className="flex items-center justify-between gap-1 sm:justify-end" aria-label="Pagination">
+                    <PageButton label="First page" onClick={() => onPageChange(0)} disabled={!canPrev} className="hidden sm:inline-flex">
+                        <ChevronsLeft className="w-4 h-4" />
+                    </PageButton>
+                    <PageButton label="Previous page" onClick={() => onPageChange(pageIndex - 1)} disabled={!canPrev}>
+                        <ChevronLeft className="w-4 h-4" />
+                        <span className="sm:hidden text-xs font-semibold">Prev</span>
+                    </PageButton>
+
+                    <span className="sm:hidden text-xs text-gray-600">
+                        Page <span className="font-semibold text-gray-900">{pageIndex + 1}</span> of {pageCount}
+                    </span>
+
+                    <div className="hidden sm:flex items-center gap-1">
+                        {pageItems(pageIndex, pageCount).map((item, i) =>
+                            item === "gap" ? (
+                                <span key={`gap-${i}`} className="w-6 text-center text-xs text-gray-400">…</span>
+                            ) : (
+                                <button
+                                    key={item}
+                                    type="button"
+                                    onClick={() => onPageChange(item)}
+                                    aria-current={item === pageIndex ? "page" : undefined}
+                                    className={`h-8 min-w-8 rounded-lg px-2 text-xs font-semibold tabular-nums transition-colors cursor-pointer ${
+                                        item === pageIndex
+                                            ? "bg-[#FFDB58] text-gray-950 shadow-xs"
+                                            : "text-gray-600 hover:bg-gray-100"
+                                    }`}
+                                >
+                                    {item + 1}
+                                </button>
+                            )
+                        )}
+                    </div>
+
+                    <PageButton label="Next page" onClick={() => onPageChange(pageIndex + 1)} disabled={!canNext}>
+                        <span className="sm:hidden text-xs font-semibold">Next</span>
+                        <ChevronRight className="w-4 h-4" />
+                    </PageButton>
+                    <PageButton label="Last page" onClick={() => onPageChange(pageCount - 1)} disabled={!canNext} className="hidden sm:inline-flex">
+                        <ChevronsRight className="w-4 h-4" />
+                    </PageButton>
+                </nav>
+            )}
+        </div>
+    );
+}
 
 function PageButton({
     label,
