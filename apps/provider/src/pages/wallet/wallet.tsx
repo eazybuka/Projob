@@ -191,7 +191,20 @@ function WalletPage() {
                             data={transactions}
                             columns={walletColumns}
                             searchPlaceholder="Search transactions..."
-                            pageSize={10}
+                            getRowId={(row) => String(row.id)}
+                            initialSorting={[{ id: "date", desc: true }]}
+                            filters={[
+                                {
+                                    id: "direction",
+                                    title: "Type",
+                                    options: [
+                                        { value: "in", label: "Money in" },
+                                        { value: "out", label: "Money out" },
+                                    ],
+                                    getValue: (row) => (row.price.startsWith("+") ? "in" : "out"),
+                                },
+                            ]}
+                            emptyState={{ title: "No transactions yet", description: "Payouts and withdrawals will show up here." }}
                             className="w-full"
                         />
                     </div>

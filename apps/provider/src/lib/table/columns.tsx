@@ -8,6 +8,12 @@ const columnHelperConsultation =  createColumnHelper<ServicesProps>();
 const columnHelperCourses =  createColumnHelper<ServicesProps>();
 const columnHelperWallet =  createColumnHelper<WalletProps>();
 
+/** "+₦1,500" → 1500, "-₦200" → -200. */
+const signedAmount = (price: string) => {
+    const n = Number(String(price).replace(/[^0-9.]/g, "")) || 0;
+    return String(price).trim().startsWith("-") ? -n : n;
+};
+
 export const useServicesColumns = () => {
     return useMemo(() => [
         columnHelperServices.accessor('image', {
@@ -273,6 +279,9 @@ export const useWalletColumns = () => {
                 </div>
             ),
             enableSorting: true,
+            // "+₦1,500" / "-₦200": sort by the signed number, not the text.
+            sortingFn: (a, b) => signedAmount(a.original.price) - signedAmount(b.original.price),
+            meta: { align: 'right' },
         }),
 
     ], []);

@@ -319,8 +319,10 @@ function OrdersPage() {
                             <DataTable
                                 data={serviceOrders}
                                 columns={useServicesColumns()}
-                                searchPlaceholder="Search services, names, or status..."
-                                pageSize={5}
+                                searchPlaceholder="Search services or client names..."
+                                filters={[{ id: "status", title: "Status", getValue: (row) => row.orderStatus }]}
+                                initialSorting={[{ id: "preferredDate", desc: true }]}
+                                emptyState={{ title: "No service bookings yet", description: "Jobs you accept will show up here." }}
                                 enableActions={true}
                                 onView={(row) => handleView(row, "services")}
                                 className="w-full"
@@ -331,8 +333,10 @@ function OrdersPage() {
                             <DataTable
                                 data={consultationOrders}
                                 columns={useConsultationColumns()}
-                                searchPlaceholder="Search consultations, or status..."
-                                pageSize={5}
+                                searchPlaceholder="Search consultations or client names..."
+                                filters={[{ id: "status", title: "Status", getValue: (row) => row.orderStatus }]}
+                                initialSorting={[{ id: "preferredDate", desc: true }]}
+                                emptyState={{ title: "No consultations yet", description: "Consultations clients book with you will show up here." }}
                                 enableActions={true}
                                 onView={(row) => handleView(row, "consultations")}
                                 className="w-full"
@@ -343,8 +347,10 @@ function OrdersPage() {
                             <DataTable
                                 data={courseOrders}
                                 columns={useCoursesColumns()}
-                                searchPlaceholder="Search courses, or status..."
-                                pageSize={5}
+                                searchPlaceholder="Search courses or student names..."
+                                filters={[{ id: "status", title: "Status", getValue: (row) => row.orderStatus }]}
+                                initialSorting={[{ id: "preferredDate", desc: true }]}
+                                emptyState={{ title: "No course enrolments yet", description: "Students who buy your courses will show up here." }}
                                 enableActions={true}
                                 onView={(row) => handleView(row, "course")}
                                 className="w-full"

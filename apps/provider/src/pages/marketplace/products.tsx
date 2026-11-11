@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { useNavigate } from "react-router-dom";
 import {
     collection,
     query,
@@ -15,6 +15,8 @@ import { useAuth } from "@/context/auth-context";
 import { type Product } from "@easybuka/shared";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import { DataTable } from "@/components/ui/table";
+import type { ColumnDef } from "@tanstack/react-table";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
@@ -26,20 +28,16 @@ import {
 } from "@/components/ui/dialog";
 import {
     Plus,
-    Search,
     Package,
     Store,
     Edit,
     Trash2,
-    Eye,
     TrendingUp,
     AlertTriangle,
     CheckCircle2,
     Truck,
     MapPin,
     Megaphone,
-    Flame,
-    Filter,
     SlidersHorizontal,
     Save,
 } from "lucide-react";
@@ -50,8 +48,9 @@ export default function ProviderProductsPage() {
     const { user } = useAuth();
     const [products, setProducts] = useState<Product[]>([]);
     const [loading, setLoading] = useState(true);
-    const [searchQuery, setSearchQuery] = useState("");
-    const [statusFilter, setStatusFilter] = useState<string>("all");
+    // { status: [...] } — shared with the low-stock banner button.
+    const [filterValues, setFilterValues] = useState<Record<string, string[]>>({});
+    const lowStockOnly = (filterValues.status ?? []).length === 1 && filterValues.status[0] === "low_stock";
 
     // Quick edit modal state
     const [editingProduct, setEditingProduct] = useState<Product | null>(null);
@@ -168,28 +167,177 @@ export default function ProviderProductsPage() {
         }
     };
 
-    // Filtered inventory
-    const filteredProducts = products.filter((p) => {
-        const matchesSearch =
-            p.title.toLowerCase().includes(searchQuery.toLowerCase()) ||
-            p.categoryName.toLowerCase().includes(searchQuery.toLowerCase()) ||
-            (p.brand && p.brand.toLowerCase().includes(searchQuery.toLowerCase()));
-
-        const matchesStatus =
-            statusFilter === "all"
-                ? true
-                : statusFilter === "low_stock"
-                ? p.stock <= (p.lowStockThreshold || 3)
-                : p.status === statusFilter;
-
-        return matchesSearch && matchesStatus;
-    });
+    const isLowStock = (p: Product) => p.stock <= (p.lowStockThreshold || 3);
 
     // Overview Stats
     const totalProducts = products.length;
     const activeProducts = products.filter((p) => p.status === "active").length;
-    const lowStockProducts = products.filter((p) => p.stock <= (p.lowStockThreshold || 3)).length;
+    const lowStockProducts = products.filter(isLowStock).length;
     const totalUnitsSold = products.reduce((sum, p) => sum + (p.soldCount || 0), 0);
+
+    const productColumns: ColumnDef<Product>[] = [
+        {
+            id: "product",
+            // Search matches the title, brand and department.
+            accessorFn: (p) => [p.title, p.brand, p.categoryName].filter(Boolean).join(" "),
+            header: "Product",
+            sortingFn: (a, b) => a.original.title.localeCompare(b.original.title),
+            meta: { mobileLabel: "Product" },
+            cell: ({ row }) => {
+                const p = row.original;
+                return (
+                    <div className="flex items-center gap-3">
+                        <img
+                            src={p.thumbnailUrl || (p.images && p.images[0]) || "/placeholder-product.png"}
+                            alt={p.title}
+                            className="w-12 h-12 rounded-xl object-cover border border-slate-200 shrink-0"
+                        />
+                        <div className="min-w-0">
+                            <h4 className="font-bold text-gray-950 truncate max-w-[220px]">{p.title}</h4>
+                            <span className="text-[10px] text-gray-400">
+                                {p.brand ? `${p.brand} • ` : ""}Condition: {p.condition}
+                            </span>
+                        </div>
+                    </div>
+                );
+            },
+        },
+        {
+            accessorKey: "categoryName",
+            header: "Department",
+            cell: ({ row }) => <span className="font-semibold text-gray-700 text-xs">{row.original.categoryName}</span>,
+        },
+        {
+            id: "price",
+            accessorFn: (p) => Number(p.price) || 0,
+            header: "Price",
+            enableGlobalFilter: false,
+            cell: ({ row }) => {
+                const p = row.original;
+                return (
+                    <button
+                        type="button"
+                        onClick={(e) => {
+                            e.stopPropagation();
+                            handleOpenQuickEdit(p);
+                        }}
+                        className="group text-left hover:bg-amber-50/80 p-1.5 -m-1.5 rounded-lg transition-colors cursor-pointer"
+                        title="Click to quickly edit price or stock"
+                    >
+                        <div className="font-black text-gray-950 flex items-center gap-1 text-xs">
+                            <span>₦{Number(p.price).toLocaleString("en-NG")}</span>
+                            <Edit className="w-2.5 h-2.5 text-gray-400 opacity-0 group-hover:opacity-100 transition-opacity" />
+                        </div>
+                        {p.compareAtPrice && p.compareAtPrice > p.price && (
+                            <span className="text-[10px] text-gray-400 line-through">
+                                ₦{Number(p.compareAtPrice).toLocaleString("en-NG")}
+                            </span>
+                        )}
+                    </button>
+                );
+            },
+        },
+        {
+            id: "stock",
+            accessorFn: (p) => p.stock,
+            header: "Inventory",
+            enableGlobalFilter: false,
+            cell: ({ row }) => {
+                const p = row.original;
+                return (
+                    <button
+                        type="button"
+                        onClick={(e) => {
+                            e.stopPropagation();
+                            handleOpenQuickEdit(p);
+                        }}
+                        className="group text-left hover:bg-amber-50/80 p-1.5 -m-1.5 rounded-lg transition-colors cursor-pointer"
+                        title="Click to quickly edit stock"
+                    >
+                        <div className="flex items-center gap-1.5 font-bold text-xs">
+                            <span className={p.stock === 0 ? "text-rose-600" : p.stock <= 3 ? "text-amber-600" : "text-gray-900"}>
+                                {p.stock} units
+                            </span>
+                            {p.stock <= 3 && p.stock > 0 && (
+                                <Badge className="bg-amber-100 text-amber-900 text-[9px] px-1 py-0 border-amber-300">Low</Badge>
+                            )}
+                            <Edit className="w-2.5 h-2.5 text-gray-400 opacity-0 group-hover:opacity-100 transition-opacity" />
+                        </div>
+                        <span className="text-[10px] text-gray-400">{p.soldCount || 0} sold</span>
+                    </button>
+                );
+            },
+        },
+        {
+            accessorKey: "status",
+            header: "Status",
+            cell: ({ row }) => {
+                const p = row.original;
+                return (
+                    <Badge
+                        className={`text-[10px] font-bold capitalize cursor-pointer ${
+                            p.status === "active"
+                                ? "bg-emerald-100 text-emerald-800 border-emerald-300"
+                                : p.status === "out_of_stock"
+                                ? "bg-gray-800 text-white"
+                                : "bg-slate-100 text-gray-700"
+                        }`}
+                        onClick={(e) => {
+                            e.stopPropagation();
+                            handleToggleStatus(p);
+                        }}
+                        title="Click to toggle status"
+                    >
+                        {p.status.replace(/_/g, " ")}
+                    </Badge>
+                );
+            },
+        },
+        {
+            id: "actions",
+            header: "",
+            enableSorting: false,
+            enableGlobalFilter: false,
+            meta: { align: "right", mobileLabel: "Actions" },
+            cell: ({ row }) => {
+                const p = row.original;
+                return (
+                    <div className="flex items-center justify-end gap-1.5">
+                        <Button
+                            variant="ghost"
+                            size="icon"
+                            onClick={() => handleOpenQuickEdit(p)}
+                            className="w-8 h-8 rounded-lg text-amber-600 hover:text-amber-700 hover:bg-amber-50 cursor-pointer"
+                            title="Quick Edit Stock & Price"
+                            aria-label="Quick edit stock and price"
+                        >
+                            <SlidersHorizontal className="w-3.5 h-3.5" />
+                        </Button>
+                        <Button
+                            variant="ghost"
+                            size="icon"
+                            onClick={() => navigate(`/marketplace/products/${p.id}/edit`)}
+                            className="w-8 h-8 rounded-lg text-gray-500 hover:text-amber-700 hover:bg-amber-50 cursor-pointer"
+                            title="Edit Product Details"
+                            aria-label="Edit product details"
+                        >
+                            <Edit className="w-3.5 h-3.5" />
+                        </Button>
+                        <Button
+                            variant="ghost"
+                            size="icon"
+                            onClick={() => handleDeleteProduct(p.id, p.title)}
+                            className="w-8 h-8 rounded-lg text-gray-500 hover:text-red-600 hover:bg-red-50 cursor-pointer"
+                            title="Delete Product"
+                            aria-label="Delete product"
+                        >
+                            <Trash2 className="w-3.5 h-3.5" />
+                        </Button>
+                    </div>
+                );
+            },
+        },
+    ];
 
     return (
         <div className="w-full max-w-7xl mx-auto px-3 sm:px-6 py-6 pb-24 space-y-6">
@@ -304,214 +452,52 @@ export default function ProviderProductsPage() {
                     </div>
                     <Button
                         size="sm"
-                        onClick={() => setStatusFilter(statusFilter === "low_stock" ? "all" : "low_stock")}
+                        onClick={() => setFilterValues(lowStockOnly ? {} : { status: ["low_stock"] })}
                         className="text-xs font-bold bg-amber-600 hover:bg-amber-700 text-white rounded-xl shadow-xs shrink-0 cursor-pointer"
                     >
-                        {statusFilter === "low_stock" ? "Show All Items" : `Filter ${lowStockProducts} Low Stock Items`}
+                        {lowStockOnly ? "Show All Items" : `Filter ${lowStockProducts} Low Stock Items`}
                     </Button>
                 </div>
             )}
 
-            {/* SEARCH & FILTERS BAR */}
-            <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 bg-white p-4 rounded-2xl border border-slate-200 shadow-xs">
-                <div className="relative flex-1 max-w-md">
-                    <Search className="w-4 h-4 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                    <input
-                        type="text"
-                        value={searchQuery}
-                        onChange={(e) => setSearchQuery(e.target.value)}
-                        placeholder="Search your inventory by title or brand..."
-                        className="w-full pl-9 pr-4 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs text-gray-900 focus:outline-hidden focus:ring-1 focus:ring-amber-400"
-                    />
-                </div>
-
-                <div className="flex items-center gap-2">
-                    <div className="flex items-center gap-1 text-xs">
-                        <Filter className="w-3.5 h-3.5 text-gray-400" />
-                        <select
-                            value={statusFilter}
-                            onChange={(e) => setStatusFilter(e.target.value)}
-                            className="bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-semibold text-gray-700 focus:outline-hidden cursor-pointer"
+            {/* INVENTORY TABLE */}
+            <DataTable
+                data={products}
+                columns={productColumns}
+                loading={loading}
+                getRowId={(p) => p.id}
+                searchPlaceholder="Search by title, brand or department..."
+                filterValues={filterValues}
+                onFilterValuesChange={setFilterValues}
+                filters={[
+                    {
+                        id: "status",
+                        title: "Status",
+                        options: [
+                            { value: "active", label: "Active" },
+                            { value: "draft", label: "Draft" },
+                            { value: "out_of_stock", label: "Out of stock" },
+                            { value: "low_stock", label: "Low stock (3 or fewer)" },
+                        ],
+                        getValue: (p) => (isLowStock(p) ? [p.status, "low_stock"] : [p.status]),
+                    },
+                    { id: "department", title: "Department", getValue: (p) => p.categoryName },
+                ]}
+                emptyState={{
+                    icon: <Package className="w-5 h-5" />,
+                    title: "No products yet",
+                    description: "List your first product to start selling to clients.",
+                    action: (
+                        <Button
+                            onClick={() => navigate("/marketplace/products/new")}
+                            className="bg-[#FFDB58] hover:bg-amber-400 text-gray-950 font-bold text-xs rounded-xl"
                         >
-                            <option value="all">All Statuses</option>
-                            <option value="active">Active Only</option>
-                            <option value="low_stock">⚠️ Low Stock ({lowStockProducts})</option>
-                            <option value="draft">Draft Only</option>
-                            <option value="out_of_stock">Out of Stock</option>
-                        </select>
-                    </div>
-                </div>
-            </div>
-
-            {/* INVENTORY TABLE / CARDS */}
-            {loading ? (
-                <div className="p-8 text-center text-xs text-gray-500">Loading your store catalog...</div>
-            ) : filteredProducts.length === 0 ? (
-                <div className="p-12 text-center bg-white rounded-3xl border border-slate-200 shadow-xs space-y-4">
-                    <Package className="w-14 h-14 text-gray-300 mx-auto" />
-                    <h3 className="font-extrabold text-base text-gray-900">No products found</h3>
-                    <p className="text-xs text-gray-500 max-w-sm mx-auto">
-                        You have not added any products matching this search. Start listing items to showcase to clients.
-                    </p>
-                    <Button
-                        onClick={() => navigate("/marketplace/products/new")}
-                        className="bg-[#FFDB58] text-gray-950 font-bold text-xs rounded-xl"
-                    >
-                        <Plus className="w-4 h-4 mr-1" />
-                        Create Your First Product
-                    </Button>
-                </div>
-            ) : (
-                <div className="rounded-3xl bg-white border border-slate-200 shadow-xs overflow-hidden">
-                    <div className="overflow-x-auto">
-                        <table className="w-full text-left text-xs">
-                            <thead className="bg-slate-50 border-b border-slate-200 font-extrabold text-gray-500 uppercase tracking-wider">
-                                <tr>
-                                    <th className="py-3.5 px-4">Product</th>
-                                    <th className="py-3.5 px-4">Department</th>
-                                    <th className="py-3.5 px-4">Price</th>
-                                    <th className="py-3.5 px-4">Inventory</th>
-                                    <th className="py-3.5 px-4">Status</th>
-                                    <th className="py-3.5 px-4 text-right">Actions</th>
-                                </tr>
-                            </thead>
-                            <tbody className="divide-y divide-slate-100">
-                                {filteredProducts.map((p) => (
-                                    <tr key={p.id} className="hover:bg-slate-50/80 transition-colors">
-                                        <td className="py-3.5 px-4">
-                                            <div className="flex items-center gap-3">
-                                                <img
-                                                    src={p.thumbnailUrl || (p.images && p.images[0]) || "/placeholder-product.png"}
-                                                    alt={p.title}
-                                                    className="w-12 h-12 rounded-xl object-cover border border-slate-200 shrink-0"
-                                                />
-                                                <div className="min-w-0">
-                                                    <h4 className="font-bold text-gray-950 line-clamp-1 max-w-xs">
-                                                        {p.title}
-                                                    </h4>
-                                                    <span className="text-[10px] text-gray-400">
-                                                        {p.brand ? `${p.brand} • ` : ""}Condition: {p.condition}
-                                                    </span>
-                                                </div>
-                                            </div>
-                                        </td>
-
-                                        <td className="py-3.5 px-4 font-semibold text-gray-700">
-                                            {p.categoryName}
-                                        </td>
-
-                                        {/* Price with Quick Edit Trigger */}
-                                        <td className="py-3.5 px-4">
-                                            <button
-                                                type="button"
-                                                onClick={() => handleOpenQuickEdit(p)}
-                                                className="group text-left hover:bg-amber-50/80 p-1.5 -m-1.5 rounded-lg transition-colors cursor-pointer"
-                                                title="Click to quickly edit price or stock"
-                                            >
-                                                <div className="font-black text-gray-950 flex items-center gap-1">
-                                                    <span>₦{Number(p.price).toLocaleString("en-NG")}</span>
-                                                    <Edit className="w-2.5 h-2.5 text-gray-400 opacity-0 group-hover:opacity-100 transition-opacity" />
-                                                </div>
-                                                {p.compareAtPrice && p.compareAtPrice > p.price && (
-                                                    <span className="text-[10px] text-gray-400 line-through">
-                                                        ₦{Number(p.compareAtPrice).toLocaleString("en-NG")}
-                                                    </span>
-                                                )}
-                                            </button>
-                                        </td>
-
-                                        {/* Inventory with Quick Edit Trigger */}
-                                        <td className="py-3.5 px-4">
-                                            <button
-                                                type="button"
-                                                onClick={() => handleOpenQuickEdit(p)}
-                                                className="group text-left hover:bg-amber-50/80 p-1.5 -m-1.5 rounded-lg transition-colors cursor-pointer"
-                                                title="Click to quickly edit stock"
-                                            >
-                                                <div className="flex items-center gap-1.5 font-bold">
-                                                    <span
-                                                        className={
-                                                            p.stock === 0
-                                                                ? "text-rose-600"
-                                                                : p.stock <= 3
-                                                                ? "text-amber-600"
-                                                                : "text-gray-900"
-                                                        }
-                                                    >
-                                                        {p.stock} units
-                                                    </span>
-                                                    {p.stock <= 3 && p.stock > 0 && (
-                                                        <Badge className="bg-amber-100 text-amber-900 text-[9px] px-1 py-0 border-amber-300">
-                                                            Low
-                                                        </Badge>
-                                                    )}
-                                                    <Edit className="w-2.5 h-2.5 text-gray-400 opacity-0 group-hover:opacity-100 transition-opacity" />
-                                                </div>
-                                                <span className="text-[10px] text-gray-400">
-                                                    {p.soldCount || 0} sold
-                                                </span>
-                                            </button>
-                                        </td>
-
-                                        <td className="py-3.5 px-4">
-                                            <Badge
-                                                className={`text-[10px] font-bold capitalize cursor-pointer ${
-                                                    p.status === "active"
-                                                        ? "bg-emerald-100 text-emerald-800 border-emerald-300"
-                                                        : p.status === "out_of_stock"
-                                                        ? "bg-gray-800 text-white"
-                                                        : "bg-slate-100 text-gray-700"
-                                                }`}
-                                                onClick={() => handleToggleStatus(p)}
-                                                title="Click to toggle status"
-                                            >
-                                                {p.status}
-                                            </Badge>
-                                        </td>
-
-                                        <td className="py-3.5 px-4 text-right">
-                                            <div className="flex items-center justify-end gap-1.5">
-                                                {/* Quick stock & price edit */}
-                                                <Button
-                                                    variant="ghost"
-                                                    size="icon"
-                                                    onClick={() => handleOpenQuickEdit(p)}
-                                                    className="w-8 h-8 rounded-lg text-amber-600 hover:text-amber-700 hover:bg-amber-50 cursor-pointer"
-                                                    title="Quick Edit Stock & Price"
-                                                >
-                                                    <SlidersHorizontal className="w-3.5 h-3.5" />
-                                                </Button>
-
-                                                {/* Full Edit */}
-                                                <Button
-                                                    variant="ghost"
-                                                    size="icon"
-                                                    onClick={() => navigate(`/marketplace/products/${p.id}/edit`)}
-                                                    className="w-8 h-8 rounded-lg text-gray-500 hover:text-amber-700 hover:bg-amber-50 cursor-pointer"
-                                                    title="Edit Product Details"
-                                                >
-                                                    <Edit className="w-3.5 h-3.5" />
-                                                </Button>
-
-                                                {/* Delete */}
-                                                <Button
-                                                    variant="ghost"
-                                                    size="icon"
-                                                    onClick={() => handleDeleteProduct(p.id, p.title)}
-                                                    className="w-8 h-8 rounded-lg text-gray-500 hover:text-red-600 hover:bg-red-50 cursor-pointer"
-                                                    title="Delete Product"
-                                                >
-                                                    <Trash2 className="w-3.5 h-3.5" />
-                                                </Button>
-                                            </div>
-                                        </td>
-                                    </tr>
-                                ))}
-                            </tbody>
-                        </table>
-                    </div>
-                </div>
-            )}
+                            <Plus className="w-4 h-4 mr-1" />
+                            Create Your First Product
+                        </Button>
+                    ),
+                }}
+            />
 
             {/* QUICK EDIT STOCK & PRICE DIALOG */}
             <Dialog open={!!editingProduct} onOpenChange={(open) => !open && setEditingProduct(null)}>

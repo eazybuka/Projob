@@ -3,6 +3,8 @@ import { Header } from "@/components/ui/header";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { DataTable, StatusBadge } from "@/components/ui/table";
+import type { ColumnDef } from "@tanstack/react-table";
 import { Badge } from "@/components/ui/badge";
 import {
     Dialog,
@@ -19,7 +21,6 @@ import {
     Eye,
     EyeOff,
     Plus,
-    Search,
     Copy,
     Check,
     CreditCard,
@@ -36,6 +37,14 @@ import { z } from "zod";
 import { TOP_UP_MIN, nairaAmount } from "@/lib/validation";
 
 const topUpSchema = z.object({ amount: nairaAmount({ min: TOP_UP_MIN }) });
+
+/** Milliseconds for a Firestore Timestamp, Date or date string (0 when missing). */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function txMillis(raw: any): number {
+    if (!raw) return 0;
+    const d = raw.toDate ? raw.toDate() : new Date(raw);
+    return isNaN(d.getTime()) ? 0 : d.getTime();
+}
 
 interface WalletTransaction {
     id: string;
@@ -110,8 +119,6 @@ export function WalletPage() {
     const topUpValid = topUpSchema.safeParse({ amount: topUpAmount }).success;
 
     // Filter and Search
-    const [filterTab, setFilterTab] = useState<"all" | "credits" | "debits">("all");
-    const [searchQuery, setSearchQuery] = useState<string>("");
 
     // Receipt Dialog
     const [selectedTx, setSelectedTx] = useState<WalletTransaction | null>(null);
@@ -195,26 +202,6 @@ export function WalletPage() {
         [walletTransactions, cardPayments]
     );
 
-    // Filtered transactions
-    const filteredTransactions = useMemo(() => {
-        return transactions.filter((tx) => {
-            const matchesTab =
-                filterTab === "all" ||
-                (filterTab === "credits" && tx.direction === "credit") ||
-                (filterTab === "debits" && tx.direction === "debit");
-
-            const q = searchQuery.toLowerCase().trim();
-            const matchesSearch =
-                !q ||
-                (tx.title && tx.title.toLowerCase().includes(q)) ||
-                (tx.description && tx.description.toLowerCase().includes(q)) ||
-                (tx.reference && tx.reference.toLowerCase().includes(q)) ||
-                (tx.type && tx.type.toLowerCase().includes(q));
-
-            return matchesTab && matchesSearch;
-        });
-    }, [transactions, filterTab, searchQuery]);
-
     // The wallet's totalSpending counter only moves for wallet-paid purchases,
     // so add the card payments on top.
     const lifetimeSpending = useMemo(
@@ -285,6 +272,71 @@ export function WalletPage() {
             minute: "2-digit",
         });
     };
+
+    const transactionColumns: ColumnDef<WalletTransaction>[] = [
+        {
+            id: "type",
+            accessorFn: (tx) => tx.type.replace(/_/g, " "),
+            header: "Type",
+            cell: ({ row }) => {
+                const isCredit = row.original.direction === "credit";
+                return (
+                    <div className="flex items-center gap-2.5">
+                        <div
+                            className={`w-8 h-8 shrink-0 rounded-full flex items-center justify-center ${
+                                isCredit ? "bg-emerald-100 text-emerald-600" : "bg-gray-100 text-gray-600"
+                            }`}
+                        >
+                            {isCredit ? <ArrowDownLeft className="w-4 h-4" /> : <ArrowUpRight className="w-4 h-4" />}
+                        </div>
+                        <span className="text-xs font-semibold text-gray-800 capitalize">{row.original.type.replace(/_/g, " ")}</span>
+                    </div>
+                );
+            },
+        },
+        {
+            id: "description",
+            // Search matches the title, description and reference.
+            accessorFn: (tx) => [tx.title, tx.description, tx.reference].filter(Boolean).join(" "),
+            header: "Description",
+            enableSorting: false,
+            cell: ({ row }) => (
+                <div className="min-w-0">
+                    <p className="font-medium text-gray-900 text-xs truncate">{row.original.title || "Wallet Transaction"}</p>
+                    <p className="text-[11px] text-gray-500 truncate max-w-[220px]">
+                        {row.original.description || row.original.reference || "—"}
+                    </p>
+                </div>
+            ),
+        },
+        {
+            id: "date",
+            accessorFn: (tx) => txMillis(tx.createdAt),
+            header: "Date",
+            enableGlobalFilter: false,
+            cell: ({ row }) => <span className="text-xs text-gray-500">{formatTimestamp(row.original.createdAt)}</span>,
+        },
+        {
+            id: "amount",
+            accessorFn: (tx) => (tx.direction === "credit" ? 1 : -1) * Number(tx.amount || 0),
+            header: "Amount",
+            enableGlobalFilter: false,
+            meta: { align: "right" },
+            cell: ({ row }) => {
+                const isCredit = row.original.direction === "credit";
+                return (
+                    <span className={`font-bold font-mono text-sm ${isCredit ? "text-emerald-600" : "text-gray-900"}`}>
+                        {isCredit ? "+" : "-"}₦{Number(row.original.amount || 0).toLocaleString("en-NG")}
+                    </span>
+                );
+            },
+        },
+        {
+            accessorKey: "status",
+            header: "Status",
+            cell: ({ row }) => <StatusBadge status={row.original.status} />,
+        },
+    ];
 
     return (
         <div className="w-full min-h-screen pb-16 px-2.5 sm:px-4 md:px-6">
@@ -384,163 +436,49 @@ export function WalletPage() {
             </div>
 
             {/* Transactions Section */}
-            <div className="bg-white rounded-2xl border shadow-sm p-6">
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-5 border-b">
-                    <div>
-                        <h2 className="text-lg font-bold text-gray-900">Transaction History</h2>
-                        <p className="text-xs text-gray-500">Live ledger of all your top-ups, wallet and card payments, and refunds.</p>
-                    </div>
-
-                    {/* Filter and Search Bar */}
-                    <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
-                        <div className="relative min-w-[220px]">
-                            <Search className="w-4 h-4 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                            <Input
-                                value={searchQuery}
-                                onChange={(e) => setSearchQuery(e.target.value)}
-                                placeholder="Search transactions..."
-                                className="pl-9 h-9 text-xs"
-                            />
-                        </div>
-
-                        <div className="flex bg-gray-100 p-1 rounded-lg">
-                            {(["all", "credits", "debits"] as const).map((tab) => (
-                                <button
-                                    key={tab}
-                                    onClick={() => setFilterTab(tab)}
-                                    className={`px-3 py-1 text-xs font-semibold rounded-md capitalize transition-all ${
-                                        filterTab === tab
-                                            ? "bg-white text-gray-900 shadow-sm"
-                                            : "text-gray-500 hover:text-gray-900"
-                                    }`}
-                                >
-                                    {tab === "all" ? "All" : tab === "credits" ? "Top-ups" : "Payments"}
-                                </button>
-                            ))}
-                        </div>
-                    </div>
+            <div>
+                <div>
+                    <h2 className="text-lg font-bold text-gray-900">Transaction History</h2>
+                    <p className="text-xs text-gray-500">Live ledger of all your top-ups, wallet and card payments, and refunds.</p>
                 </div>
 
-                {/* Table or Empty State */}
-                <div className="mt-4 overflow-x-auto">
-                    {filteredTransactions.length === 0 ? (
-                        <div className="py-14 text-center">
-                            <div className="w-14 h-14 mx-auto rounded-full bg-amber-50 flex items-center justify-center text-amber-500 mb-3">
-                                <Receipt className="w-6 h-6" />
-                            </div>
-                            <h3 className="text-sm font-semibold text-gray-800">No transactions found</h3>
-                            <p className="text-xs text-gray-500 mt-1 max-w-sm mx-auto">
-                                {searchQuery || filterTab !== "all"
-                                    ? "No results matching your filters. Try clearing your search."
-                                    : "You haven't made any wallet transactions yet. Top up your wallet to get started."}
-                            </p>
-                            {!searchQuery && filterTab === "all" && (
+                <div className="mt-4">
+                    <DataTable
+                        data={transactions}
+                        columns={transactionColumns}
+                        searchPlaceholder="Search transactions..."
+                        getRowId={(tx) => tx.id}
+                        initialSorting={[{ id: "date", desc: true }]}
+                        onRowClick={(tx) => setSelectedTx(tx)}
+                        filters={[
+                            {
+                                id: "direction",
+                                title: "Type",
+                                options: [
+                                    { value: "credit", label: "Money in" },
+                                    { value: "debit", label: "Money out" },
+                                ],
+                                getValue: (tx) => tx.direction,
+                            },
+                            { id: "status", title: "Status", getValue: (tx) => tx.status },
+                        ]}
+                        emptyState={{
+                            icon: <Receipt className="w-5 h-5" />,
+                            title: "No transactions yet",
+                            description: "Top up your wallet to get started. Payments and refunds will show up here.",
+                            action: (
                                 <Button
                                     onClick={() => setTopUpOpen(true)}
                                     variant="outline"
                                     size="sm"
-                                    className="mt-4 text-xs font-semibold text-amber-600 border-amber-300 hover:bg-amber-50"
+                                    className="text-xs font-semibold text-amber-600 border-amber-300 hover:bg-amber-50"
                                 >
                                     <Plus className="w-3.5 h-3.5 mr-1" />
                                     Top Up Now
                                 </Button>
-                            )}
-                        </div>
-                    ) : (
-                        <table className="w-full text-left text-sm">
-                            <thead>
-                                <tr className="border-b text-xs uppercase text-gray-400 font-semibold tracking-wider">
-                                    <th className="py-3 px-3">Type</th>
-                                    <th className="py-3 px-3">Description</th>
-                                    <th className="py-3 px-3">Date</th>
-                                    <th className="py-3 px-3">Amount</th>
-                                    <th className="py-3 px-3">Status</th>
-                                    <th className="py-3 px-3 text-right">Action</th>
-                                </tr>
-                            </thead>
-                            <tbody className="divide-y">
-                                {filteredTransactions.map((tx) => {
-                                    const isCredit = tx.direction === "credit";
-                                    return (
-                                        <tr
-                                            key={tx.id}
-                                            onClick={() => setSelectedTx(tx)}
-                                            className="hover:bg-gray-50/80 cursor-pointer transition-colors group"
-                                        >
-                                            <td className="py-3 px-3">
-                                                <div className="flex items-center gap-2.5">
-                                                    <div
-                                                        className={`w-8 h-8 rounded-full flex items-center justify-center ${
-                                                            isCredit
-                                                                ? "bg-emerald-100 text-emerald-600"
-                                                                : "bg-gray-100 text-gray-600"
-                                                        }`}
-                                                    >
-                                                        {isCredit ? (
-                                                            <ArrowDownLeft className="w-4 h-4" />
-                                                        ) : (
-                                                            <ArrowUpRight className="w-4 h-4" />
-                                                        )}
-                                                    </div>
-                                                    <span className="text-xs font-semibold text-gray-800 capitalize">
-                                                        {tx.type.replace(/_/g, " ")}
-                                                    </span>
-                                                </div>
-                                            </td>
-
-                                            <td className="py-3 px-3">
-                                                <p className="font-medium text-gray-900 text-xs">
-                                                    {tx.title || "Wallet Transaction"}
-                                                </p>
-                                                <p className="text-[11px] text-gray-500 truncate max-w-[200px]">
-                                                    {tx.description || tx.reference || "—"}
-                                                </p>
-                                            </td>
-
-                                            <td className="py-3 px-3 text-xs text-gray-500 whitespace-nowrap">
-                                                {formatTimestamp(tx.createdAt)}
-                                            </td>
-
-                                            <td className="py-3 px-3 whitespace-nowrap">
-                                                <span
-                                                    className={`font-bold font-mono text-sm ${
-                                                        isCredit ? "text-emerald-600" : "text-gray-900"
-                                                    }`}
-                                                >
-                                                    {isCredit ? "+" : "-"}₦{Number(tx.amount || 0).toLocaleString("en-NG")}
-                                                </span>
-                                            </td>
-
-                                            <td className="py-3 px-3">
-                                                <Badge
-                                                    variant="outline"
-                                                    className={`text-[10px] capitalize px-2 py-0.5 font-semibold ${
-                                                        tx.status === "completed"
-                                                            ? "bg-emerald-50 text-emerald-700 border-emerald-200"
-                                                            : tx.status === "pending"
-                                                            ? "bg-amber-50 text-amber-700 border-amber-200"
-                                                            : "bg-rose-50 text-rose-700 border-rose-200"
-                                                    }`}
-                                                >
-                                                    {tx.status}
-                                                </Badge>
-                                            </td>
-
-                                            <td className="py-3 px-3 text-right">
-                                                <Button
-                                                    variant="ghost"
-                                                    size="sm"
-                                                    className="text-xs text-gray-500 group-hover:text-amber-600"
-                                                >
-                                                    Receipt
-                                                </Button>
-                                            </td>
-                                        </tr>
-                                    );
-                                })}
-                            </tbody>
-                        </table>
-                    )}
+                            ),
+                        }}
+                    />
                 </div>
             </div>
 
