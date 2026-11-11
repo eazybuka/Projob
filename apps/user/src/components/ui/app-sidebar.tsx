@@ -1,6 +1,6 @@
 import { Home, LogOut, BriefcaseBusiness, GraduationCap, CalendarDays, Wallet, Book, ReceiptText, Settings, Sparkles, ShoppingCart, MessageSquare, Bell, Store, Heart, Download } from "lucide-react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { installOrOpenGuide } from "@/hooks/use-install-prompt";
 import { isStandalone } from "@/lib/install-platform";
@@ -117,6 +117,12 @@ export function AppSidebar() {
     const [signingOut, setSigningOut] = useState(false);
     const [showInstall] = useState(() => !isStandalone());
 
+    // On phones the sidebar is a slide-over sheet: close it once the user picks
+    // a page (menu item, account card, anything that navigates).
+    useEffect(() => {
+        setOpenMobile(false);
+    }, [location.pathname, location.search, setOpenMobile]);
+
     // Where the browser allows it, one tap opens its own install dialog; otherwise the guide.
     const handleInstallApp = async () => {
         setOpenMobile(false);
@@ -181,7 +187,7 @@ export function AppSidebar() {
                                                 }
                                             `}
                                         >
-                                            <Link to={item.url} className="flex items-center gap-3 w-full group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:gap-0">
+                                            <Link to={item.url} onClick={() => setOpenMobile(false)} className="flex items-center gap-3 w-full group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:gap-0">
                                                 <item.icon className={`w-4 h-4 shrink-0 ${active ? 'text-amber-600' : 'text-gray-500'}`} />
                                                 <span className="flex-1 text-left truncate group-data-[collapsible=icon]:hidden">{item.title}</span>
                                                 {item.title === "Cart" && totalActiveCount > 0 && (
