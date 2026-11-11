@@ -355,8 +355,10 @@ function OrderPage() {
                         <DataTable
                             data={serviceOrders as unknown as ServicesProps[]}
                             columns={servicesColumns}
-                            searchPlaceholder="Search services, provider name, or status..."
-                            pageSize={5}
+                            searchPlaceholder="Search services or providers..."
+                            filters={[{ id: "status", title: "Status", getValue: (row) => row.orderStatus }]}
+                            initialSorting={[{ id: "preferredDate", desc: true }]}
+                            emptyState={{ title: "No service orders yet", description: "Services you book will show up here." }}
                             enableActions={true}
                             onView={(row) => handleView(row, "order")}
                             className="w-full"
@@ -627,7 +629,7 @@ function OrderPage() {
                             data={combinedEventOrders}
                             columns={eventColumns}
                             searchPlaceholder="Search events, venue, or ticket ID..."
-                            pageSize={5}
+                            emptyState={{ title: "No event tickets yet", description: "Tickets you buy will show up here." }}
                             enableActions={true}
                             onView={(row) => handleView(row, "order/event")}
                             className="w-full"
@@ -639,7 +641,11 @@ function OrderPage() {
                             data={consultationOrders as unknown as ConsultationProps[]}
                             columns={consultationColumns}
                             searchPlaceholder="Search consultations or experts..."
-                            pageSize={5}
+                            filters={[
+                                { id: "status", title: "Status", getValue: (row) => row.orderStatus },
+                                { id: "mode", title: "Mode", getValue: (row) => row.mode },
+                            ]}
+                            emptyState={{ title: "No consultations yet", description: "Consultations you book with field experts will show up here." }}
                             enableActions={true}
                             onView={(row) => handleView(row, "order/consultation")}
                             className="w-full"

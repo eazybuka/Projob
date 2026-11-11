@@ -415,7 +415,20 @@ function EventDetailsPage() {
                     data={attendees}
                     columns={buyerColumns}
                     searchPlaceholder="Search guests by name or email..."
-                    pageSize={10}
+                    getRowId={(row) => row.id}
+                    filters={[
+                        {
+                            id: "checkin",
+                            title: "Check-in",
+                            options: [
+                                { value: "in", label: "Checked in" },
+                                { value: "pending", label: "Not yet" },
+                            ],
+                            getValue: (row) => (row.checkedIn ? "in" : "pending"),
+                        },
+                        { id: "tier", title: "Ticket", getValue: (row) => row.tierName },
+                    ]}
+                    emptyState={{ title: "No guests yet", description: "People who get tickets will show up here." }}
                     className="mb-8"
                 />
             </div>
