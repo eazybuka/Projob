@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useEffect, useState, useMemo } from "react";
+import React, { createContext, useContext, useEffect, useRef, useState, useMemo } from "react";
 import {
     collection,
     query,
@@ -15,7 +15,7 @@ import { useAuth } from "@/context/auth-context";
 import { toast } from "sonner";
 import { SERVICES_ENABLED } from "@/lib/features";
 import { useAuthPrompt } from "@/context/auth-prompt-context";
-import { savePendingAction, takePendingAction } from "@/lib/pending-action";
+import { addGuestItem, clearGuestCart, isGuestCartId, loadGuestCart, saveGuestCart, toCartInput } from "@/lib/guest-cart";
 
 export interface CartItem {
     id: string;
@@ -131,9 +131,11 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
     const { user } = useAuth();
     const { promptSignIn } = useAuthPrompt();
     const [cartItems, setCartItems] = useState<CartItem[]>([]);
-    // The uid whose cart has finished loading, so a guest's pending "add to
-    // cart" is replayed against the real cart (duplicates, quantities).
+    // The uid whose cart has finished loading, so a guest's device cart is
+    // merged into the real cart (duplicates, quantities) only once it's known.
     const [cartLoadedFor, setCartLoadedFor] = useState<string | null>(null);
+    // Who was signed in last render, to tell a sign-out from a first visit.
+    const lastUid = useRef<string | null>(user?.uid ?? null);
     const [selectedItemIds, setSelectedItemIds] = useState<string[]>([]);
     const [pendingRequests, setPendingRequests] = useState<PendingServiceRequest[]>([]);
     const [pendingCourses, setPendingCourses] = useState<PendingCoursePayment[]>([]);
@@ -191,11 +193,16 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
     // 1. Listen to active cart items in Firestore
     useEffect(() => {
         if (!user?.uid) {
-            setCartItems([]);
+            // Signing out leaves an empty cart for the next visitor on this
+            // device; otherwise show the guest's device cart.
+            if (lastUid.current) clearGuestCart();
+            lastUid.current = null;
+            setCartItems(loadGuestCart());
             setLoadingCart(false);
             setCartLoadedFor(null);
             return;
         }
+        lastUid.current = user.uid;
 
         const cartRef = collection(db, "cart");
         const q = query(
@@ -326,9 +333,19 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
         return false;
     };
 
+    // Guest carts live on the device: change the local list and save it.
+    const setGuestItems = (items: CartItem[]) => {
+        saveGuestCart(items);
+        setCartItems(items);
+    };
+
     const updateQuantity = async (cartItemId: string, newQty: number): Promise<boolean> => {
         if (newQty <= 0) {
             return removeFromCart(cartItemId);
+        }
+        if (!user?.uid || isGuestCartId(cartItemId)) {
+            setGuestItems(cartItems.map((ci) => (ci.id === cartItemId ? { ...ci, quantity: newQty } : ci)));
+            return true;
         }
         try {
             await updateDoc(doc(db, "cart", cartItemId), {
@@ -347,10 +364,26 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
         item: Omit<CartItem, "id" | "userId" | "madePayment" | "createdAt">
     ): Promise<string | null> => {
         if (!user?.uid) {
-            // Guest: ask them to sign in, then add it once their cart loads.
-            savePendingAction("cart-add", item);
-            promptSignIn({ reason: "add items to your cart" });
-            return null;
+            // Services need an account (and are paused for launch).
+            if (isServiceCartItem(item as CartItem)) {
+                promptSignIn({ reason: "book services" });
+                return null;
+            }
+            // Guest: keep it on this device; it moves to the account at sign-in.
+            const { items, outcome, id } = addGuestItem(cartItems, item);
+            if (outcome === "duplicate") {
+                toast.info("This course is already in your cart");
+                setIsCartOpen(true);
+                return null;
+            }
+            setGuestItems(items);
+            toast.success(
+                outcome === "incremented"
+                    ? "Updated product quantity in cart!"
+                    : item.type === "course" ? "Course added to cart!" : "Product added to cart!"
+            );
+            if (outcome === "incremented") setIsCartOpen(true);
+            return id;
         }
 
         try {
@@ -408,20 +441,30 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
         }
     };
 
-    // Finish an "add to cart" a guest started before signing in.
+    // Move a guest's device cart into their account once it has loaded. Each
+    // line goes through addToCart, so a product already in the account cart
+    // gains quantity instead of appearing twice.
     useEffect(() => {
         if (!user?.uid || cartLoadedFor !== user.uid) return;
-        const pending = takePendingAction<Parameters<typeof addToCart>[0]>("cart-add");
-        if (pending) {
-            addToCart(pending).then((id) => {
-                if (id) setIsCartOpen(true);
-            });
-        }
+        const guestItems = loadGuestCart();
+        if (guestItems.length === 0) return;
+        clearGuestCart();
+        (async () => {
+            for (const line of guestItems) {
+                await addToCart(toCartInput(line));
+            }
+            setIsCartOpen(true);
+        })();
         // Runs once per loaded cart; addToCart is recreated every render.
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [user?.uid, cartLoadedFor]);
 
     const removeFromCart = async (cartItemId: string): Promise<boolean> => {
+        if (!user?.uid || isGuestCartId(cartItemId)) {
+            setGuestItems(cartItems.filter((ci) => ci.id !== cartItemId));
+            toast.success("Item removed from cart");
+            return true;
+        }
         try {
             await deleteDoc(doc(db, "cart", cartItemId));
             toast.success("Item removed from cart");
@@ -434,6 +477,11 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
     };
 
     const clearCart = async () => {
+        if (!user?.uid) {
+            setGuestItems([]);
+            toast.success("Cart cleared");
+            return;
+        }
         try {
             const deletePromises = cartItems.map((item) => deleteDoc(doc(db, "cart", item.id)));
             await Promise.all(deletePromises);

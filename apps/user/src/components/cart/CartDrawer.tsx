@@ -27,6 +27,7 @@ import {
 import { useCart, type PendingServiceRequest } from "@/context/cart-context";
 import { SERVICES_ENABLED } from "@/lib/features";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
+import { useRequireAuth } from "@/hooks/use-require-auth";
 
 export function CartDrawer() {
     const navigate = useNavigate();
@@ -54,6 +55,7 @@ export function CartDrawer() {
         hasAcceptedUnpaid ? "pending" : "cart"
     );
     const [cancellingId, setCancellingId] = useState<string | null>(null);
+    const requireAuth = useRequireAuth();
 
     const selectedServiceItems = selectedCartItems.filter((item) => item.type === "service" || (!item.type && !item.courseId && !item.productId));
     const selectedCourseItems = selectedCartItems.filter((item) => item.type === "course");
@@ -71,12 +73,16 @@ export function CartDrawer() {
 
     const handleCheckoutProducts = () => {
         if (selectedProductItems.length === 0) return;
+        // A guest's cart is on this device: sign in first. It moves into the
+        // account (new ids) and the drawer reopens, ready to check out.
+        if (!requireAuth("check out")) return;
         const itemsParam = selectedProductItems.map((item) => item.id).join(",");
         setIsCartOpen(false);
         navigate(`/marketplace/checkout?items=${itemsParam}`);
     };
 
     const handleViewFullCart = () => {
+        if (!requireAuth("view your cart")) return;
         setIsCartOpen(false);
         navigate("/cart");
     };
