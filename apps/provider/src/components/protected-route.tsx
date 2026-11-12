@@ -11,7 +11,7 @@ function ProtectedRoute() {
     // but guard the loading state here too in case that changes.
     if (loading) {
         return (
-            <div className="flex h-screen justify-center items-center bg-[#FAFAFA]">
+            <div className="flex h-dvh justify-center items-center bg-[#FAFAFA]">
                 <BrandLoader size="md" message="Verifying session..." />
             </div>
         );

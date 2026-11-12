@@ -249,4 +249,31 @@
 }
 .bottom-safe {
   bottom: max(1rem, env(safe-area-inset-bottom, 0px));
+}
+
+/*
+ * index.html sets viewport-fit=cover, so iOS draws edge to edge and leaves the
+ * hardware cut-outs to us: the iPhone Duo's side camera/status column, the notch
+ * of any iPhone in landscape, and the status bar in the installed PWA. The insets
+ * are 0 everywhere else, so these are no-ops on desktop and ordinary phones.
+ * Plain (unlayered) classes on purpose: they must beat utilities like p-0.
+ */
+/* `html > body` outranks the `body, html { padding: 0 }` reset in App.css. */
+html > body {
+  padding-left: env(safe-area-inset-left, 0px);
+  padding-right: env(safe-area-inset-right, 0px);
+}
+/* Fixed/absolute elements ignore body padding, so they opt in individually. */
+.pl-safe {
+  padding-left: env(safe-area-inset-left, 0px);
+}
+.pr-safe {
+  padding-right: env(safe-area-inset-right, 0px);
+}
+.px-safe {
+  padding-left: env(safe-area-inset-left, 0px);
+  padding-right: env(safe-area-inset-right, 0px);
+}
+.pt-safe-0 {
+  padding-top: env(safe-area-inset-top, 0px);
 }

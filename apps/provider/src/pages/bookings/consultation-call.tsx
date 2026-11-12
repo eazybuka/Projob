@@ -422,7 +422,7 @@ function ConsultationCallPage() {
 
     if (error) {
         return (
-            <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#0d0e12] text-white p-4 sm:p-6 overflow-y-auto">
+            <div className="px-safe fixed inset-0 z-50 flex items-center justify-center bg-[#0d0e12] text-white p-4 sm:p-6 overflow-y-auto">
                 <div className="max-w-md w-full bg-[#161821] border border-white/10 rounded-2xl p-6 sm:p-8 flex flex-col items-center text-center shadow-2xl animate-in fade-in zoom-in-95 duration-200">
                     <div
                         className={`w-16 h-16 rounded-2xl flex items-center justify-center mb-4 ${
@@ -492,7 +492,7 @@ function ConsultationCallPage() {
 
     if (!client || !call || !meta) {
         return (
-            <div className="fixed inset-0 z-50 flex flex-col items-center justify-center gap-3 bg-[#0d0e12] text-white">
+            <div className="px-safe fixed inset-0 z-50 flex flex-col items-center justify-center gap-3 bg-[#0d0e12] text-white">
                 <BrandLoader size="md" message="Setting up secure video room…" />
             </div>
         );
