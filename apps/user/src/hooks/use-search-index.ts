@@ -5,6 +5,7 @@ import { db } from "@/config/firebase";
 import { getAllCourses } from "@/services/courseService";
 import { getPublishedEvents, hasEventEnded } from "@/services/eventService";
 import type { SearchDoc } from "@/lib/search/search-engine";
+import { SELLABLE, fetchProducts } from "@/lib/search/product-search";
 
 const naira = (n: number) => `₦${n.toLocaleString("en-NG")}`;
 
@@ -25,20 +26,32 @@ const PAGES: SearchDoc[] = [
     { id: "experts", kind: "page", title: "Field experts", subtitle: "Book a 1-on-1 consultation", href: "/field-experts", keywords: ["consultation", "consult", "advice", "mentor", "expert"] },
 ];
 
+const toProductDoc = (p: Product): SearchDoc => ({
+    id: p.id,
+    kind: "product",
+    title: p.title,
+    subtitle: [naira(Number(p.price) || 0), p.providerName].filter(Boolean).join(" · "),
+    image: p.thumbnailUrl || p.images?.[0],
+    href: `/marketplace/product/${p.id}`,
+    keywords: [p.brand, p.categoryName, p.subcategoryName, p.providerName, p.condition, ...(p.tags ?? [])].filter(Boolean) as string[],
+    boost: Math.min(2, Math.log10((p.soldCount || 0) + 1)) + (p.featured ? 0.5 : 0) - (p.status === "out_of_stock" ? 1 : 0),
+});
+
+/**
+ * Products matching typed text, straight from the server's word index, so
+ * any product can be found (the preloaded set below is only a sample).
+ */
+export async function searchProductDocs(text: string): Promise<SearchDoc[]> {
+    return (await fetchProducts({ text, max: 30 })).map(toProductDoc);
+}
+
+// A sample of products for instant suggestions and the store list; typed
+// searches also query the server (searchProductDocs), so this needn't be the whole catalogue.
 async function loadProducts(): Promise<SearchDoc[]> {
-    const snap = await getDocs(query(collection(db, "products"), where("status", "in", ["active", "out_of_stock"]), limit(400)));
+    const snap = await getDocs(query(collection(db, "products"), where("status", "in", SELLABLE), limit(100)));
     const products = snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<Product, "id">) }));
 
-    const docs: SearchDoc[] = products.map((p) => ({
-        id: p.id,
-        kind: "product",
-        title: p.title,
-        subtitle: [naira(Number(p.price) || 0), p.providerName].filter(Boolean).join(" · "),
-        image: p.thumbnailUrl || p.images?.[0],
-        href: `/marketplace/product/${p.id}`,
-        keywords: [p.brand, p.categoryName, p.subcategoryName, p.providerName, p.condition, ...(p.tags ?? [])].filter(Boolean) as string[],
-        boost: Math.min(2, Math.log10((p.soldCount || 0) + 1)) + (p.featured ? 0.5 : 0) - (p.status === "out_of_stock" ? 1 : 0),
-    }));
+    const docs: SearchDoc[] = products.map(toProductDoc);
 
     // Stores are the sellers behind the listings.
     const stores = new Map<string, { name: string; image?: string; count: number; categories: Set<string> }>();

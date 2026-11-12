@@ -34,6 +34,7 @@ import {
     Tag,
 } from "lucide-react";
 import { toast } from "sonner";
+import { compressImage } from "@/lib/compress-image";
 
 const MAX_PRICE = 100_000_000;
 // "" from an empty input means "not set"; anything else must parse as a number.
@@ -246,7 +247,7 @@ export default function ProviderEditProductPage() {
             for (let i = 0; i < files.length; i++) {
                 const file = files[i];
                 const storageRef = ref(storage, `products/${user.uid}/${Date.now()}_${file.name}`);
-                const snapshot = await uploadBytes(storageRef, file);
+                const snapshot = await uploadBytes(storageRef, await compressImage(file));
                 const downloadUrl = await getDownloadURL(snapshot.ref);
                 uploadedUrls.push(downloadUrl);
             }

@@ -76,6 +76,7 @@ import { toast } from "sonner";
 import { z } from "zod";
 import { fieldErrors, imageFile, nubanAccountNumber, optionalNigerianPhone } from "@/lib/validation";
 import { matchCity, matchRegion, useGeoRegions } from "@/lib/shipping";
+import { compressImage } from "@/lib/compress-image";
 
 const OTHER_CITY = "__other";
 
@@ -294,7 +295,7 @@ export default function SettingsPage() {
         try {
             setUploadingPhoto(true);
             const photoRef = ref(storage, `users/${user.uid}/profile-photo`);
-            await uploadBytes(photoRef, profilePhotoFile);
+            await uploadBytes(photoRef, await compressImage(profilePhotoFile));
             const photoURL = await getDownloadURL(photoRef);
 
             await updateProfile(auth.currentUser, {

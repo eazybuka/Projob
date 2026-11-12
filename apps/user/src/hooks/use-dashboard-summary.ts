@@ -131,7 +131,9 @@ export function useDashboardSummary(): DashboardSummary {
                 setWalletBalance(snap.exists() ? Number(snap.data()?.balance) || 0 : 0);
             }, (err) => console.warn("Dashboard: wallet listener failed:", err)),
 
-            onSnapshot(query(collection(db, "product_orders"), where("buyerId", "==", uid)), (snap) => {
+            // Active orders only: the dashboard shows nothing about delivered or cancelled ones,
+            // and a long-time buyer's whole history would otherwise stream on every visit.
+            onSnapshot(query(collection(db, "product_orders"), where("buyerId", "==", uid), where("deliveryStatus", "in", ACTIVE_DELIVERY)), (snap) => {
                 setProductOrders(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<ProductOrder, "id">) })));
                 markLoaded("products");
             }, (err) => {
@@ -155,7 +157,7 @@ export function useDashboardSummary(): DashboardSummary {
                 markLoaded("courses");
             }),
 
-            onSnapshot(query(collection(db, "orders"), where("userId", "==", uid)), (snap) => {
+            onSnapshot(query(collection(db, "orders"), where("userId", "==", uid), where("orderStatus", "in", ACTIVE_CONSULTATION)), (snap) => {
                 setConsultations(
                     snap.docs
                         .map((d) => ({ id: d.id, ...d.data() } as ConsultationOrder))

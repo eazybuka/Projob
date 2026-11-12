@@ -12,6 +12,7 @@ import { doc, getDoc, getDocs, updateDoc, serverTimestamp , collection , query ,
 import { ref, uploadBytes, getDownloadURL } from 'firebase/storage';
 import type { UploadCourseData, Course, CourseDetailsData, Exam , UploadConsultationData, ConsultationOffering, ConsultationBooking} from '../../interfaces/interfaces.ts';
 import type { Order } from '@/pages/bookings/bookings.tsx';
+import { compressImage } from "@/lib/compress-image";
 
 // Millis of a Firestore Timestamp, tolerant of the plain { seconds } shape.
 const timestampToMillis = (
@@ -719,7 +720,7 @@ const uploadImageToStorage = async (
         const imagePath = `consultations/${userId}/${consultationId}/${imageFile.name}`;
         const imageRef = ref(storage, imagePath);
 
-        const snapshot = await uploadBytes(imageRef, imageFile);
+        const snapshot = await uploadBytes(imageRef, await compressImage(imageFile));
         const downloadURL = await getDownloadURL(snapshot.ref);
 
         return downloadURL;

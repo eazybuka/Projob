@@ -10,7 +10,7 @@
     "deploy": "firebase deploy --only functions",
     "logs": "firebase functions:log",
     "test:ledger": "tsc -p tsconfig.test.json && node scripts/emulator-test.js firebase.test.json demo-easybuka-ledger \"node --test --test-concurrency=1 --test-timeout=120000 lib-test/test/ledger.test.js lib-test/test/fulfillment.test.js lib-test/test/wallets.test.js lib-test/test/integration.test.js lib-test/test/payouts.test.js lib-test/test/treasury.test.js lib-test/test/hardening.test.js lib-test/test/event-refunds.test.js\"",
-    "test:unit": "tsc -p tsconfig.test.json && node --test lib-test/test/shipping.test.js lib-test/test/contact.test.js lib-test/test/product-reviews.test.js lib-test/test/document-dates.test.js lib-test/test/verification-review.test.js lib-test/test/promo-notifications.test.js lib-test/test/cache.test.js lib-test/test/mail-queue.test.js",
+    "test:unit": "tsc -p tsconfig.test.json && node --test lib-test/test/shipping.test.js lib-test/test/contact.test.js lib-test/test/product-reviews.test.js lib-test/test/document-dates.test.js lib-test/test/verification-review.test.js lib-test/test/promo-notifications.test.js lib-test/test/cache.test.js lib-test/test/mail-queue.test.js lib-test/test/indexing.test.js",
     "test:rules": "tsc -p tsconfig.test.json && cd .. && node functions/scripts/emulator-test.js firebase.rules-test.json demo-easybuka-rules \"node --test --test-concurrency=1 --test-timeout=120000 functions/lib-test/test/rules.test.js functions/lib-test/test/storage-rules.test.js\""
   },
   "engines": {
@@ -23,6 +23,7 @@
     "axios": "^1.13.5",
     "firebase-admin": "^13.6.0",
     "firebase-functions": "^7.0.0",
+    "geofire-common": "6.0.0",
     "nodemailer": "^7.0.13",
     "paystack-api": "^2.0.6"
   },

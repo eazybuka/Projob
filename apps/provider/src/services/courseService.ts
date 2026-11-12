@@ -17,6 +17,7 @@ import type {
     CourseDocument,
     CourseEnrollment
 } from "@easybuka/shared";
+import { compressImage } from "@/lib/compress-image";
 
 const COURSES_COLLECTION = "courses";
 const ENROLLMENTS_COLLECTION = "courseEnrollments";
@@ -39,7 +40,8 @@ export const uploadCourseMedia = async (
         const path = `courses/${effectiveProviderId}/${folder}/${Date.now()}_${Math.random().toString(36).substring(2, 8)}.${fileExt}`;
         const fileRef = ref(storage, path);
 
-        const snapshot = await uploadBytes(fileRef, file);
+        // Images (thumbnails) are shrunk; videos and documents pass through unchanged.
+        const snapshot = await uploadBytes(fileRef, await compressImage(file));
         const downloadUrl = await getDownloadURL(snapshot.ref);
         return downloadUrl;
     } catch (error) {
