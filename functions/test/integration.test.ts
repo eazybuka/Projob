@@ -14,6 +14,7 @@ import {
   userWalletAccount,
 } from "../src/payments/ledger/index.js";
 import {EARNING_HOLDS, releaseDueHolds} from "../src/payments/holds.js";
+import {rollUpClicks} from "../src/promoters/campaigns.js";
 
 const ADMIN_UID = "hrYD5ThwGlR43wNRQtR9hG0Dsv13";
 const fft = functionsTest();
@@ -577,10 +578,15 @@ describe("share-link clicks", () => {
     const before = await clicks();
     await fft.wrap(fns.trackPromoClick as never)({data: {code: code.id.toLowerCase()}, rawRequest: {ip: "10.0.0.1"}} as never);
     await call(fns.trackPromoClick, "pbuyer", {code: code.id});
+    // Clicks are queued; the totals move when the rollup runs.
+    assert.deepEqual(await clicks(), before);
+    assert.equal(await rollUpClicks(), 2);
     assert.deepEqual(await clicks(), before.map((n) => n + 2));
+    assert.equal((await db.collection("promo_clicks").get()).size, 0);
     await call(fns.trackPromoClick, "pbuyer", {code: "KEMI-AMAKA"}); // switched off when Kemi was removed
     await call(fns.trackPromoClick, "pbuyer", {code: "NOPE-NOPE"});
     await call(fns.trackPromoClick, "pbuyer", {code: "EAZY10"}); // a platform code
+    assert.equal(await rollUpClicks(), 0);
     assert.deepEqual(await clicks(), before.map((n) => n + 2));
   });
 });

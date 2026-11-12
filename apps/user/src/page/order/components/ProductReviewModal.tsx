@@ -20,6 +20,7 @@ import { Star, Upload, CheckCircle2, ShieldCheck, Image as ImageIcon, X } from "
 import { toast } from "sonner";
 import { z } from "zod";
 import { fieldErrors, imageFilesError } from "@/lib/validation";
+import { compressImage } from "@/lib/compress-image";
 
 const reviewSchema = z.object({
     rating: z.number().int().min(1, "Choose a star rating").max(5),
@@ -87,7 +88,7 @@ export const ProductReviewModal: React.FC<ProductReviewModalProps> = ({
                     storage,
                     `product_reviews/${order.id}/${user?.uid}/${Date.now()}_${file.name.replace(/[^a-zA-Z0-9.]/g, "_")}`
                 );
-                await uploadBytes(fileRef, file);
+                await uploadBytes(fileRef, await compressImage(file));
                 return await getDownloadURL(fileRef);
             });
 

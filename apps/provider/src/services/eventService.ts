@@ -14,6 +14,7 @@ import { ref, uploadBytes, getDownloadURL } from "firebase/storage";
 import { httpsCallable } from "firebase/functions";
 import { db, storage, functions, auth } from "@/config/firebase";
 import type { EventDocument, TicketTier } from "@easybuka/shared";
+import { compressImage } from "@/lib/compress-image";
 
 const EVENTS_COLLECTION = "events";
 
@@ -23,7 +24,7 @@ const EVENTS_COLLECTION = "events";
 export const uploadEventBanner = async (file: File, providerId: string): Promise<string> => {
     try {
         const storageRef = ref(storage, `events/${providerId}/${Date.now()}_${file.name}`);
-        const snapshot = await uploadBytes(storageRef, file);
+        const snapshot = await uploadBytes(storageRef, await compressImage(file));
         return await getDownloadURL(snapshot.ref);
     } catch (error) {
         console.error("Error uploading event banner:", error);

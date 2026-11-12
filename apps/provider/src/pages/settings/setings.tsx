@@ -61,6 +61,7 @@ import {
 } from "@/components/ui/alert-dialog"
 import {RadioGroup, RadioGroupItem} from "@/components/ui/radio-group.tsx";
 import { SERVICES_ENABLED } from "@/lib/features";
+import { compressImage } from "@/lib/compress-image";
 
 const nameSchema = z.object({
     firstName: z.string().trim().min(1, "Enter your first name").max(40, "First name must be at most 40 characters"),
@@ -337,7 +338,7 @@ function ProfileTab({ userDoc, loading }: { userDoc: ProviderUserDoc | null; loa
         try {
             setUploadingPhoto(true);
             const photoRef = ref(storage, `users/${user.uid}/profile-photo`);
-            await uploadBytes(photoRef, profilePhotoFile);
+            await uploadBytes(photoRef, await compressImage(profilePhotoFile));
             const newPhotoURL = await getDownloadURL(photoRef);
 
             await updateProfile(auth.currentUser, { photoURL: newPhotoURL });

@@ -32,6 +32,7 @@ import {
 import { toast } from "sonner";
 import { z } from "zod";
 import { imageFilesError } from "@/lib/validation";
+import { compressImage } from "@/lib/compress-image";
 
 const disputeDetailsSchema = z
     .string()
@@ -118,7 +119,7 @@ export const ReportDisputeModal: React.FC<ReportDisputeModalProps> = ({
                     storage,
                     `product_disputes/${order.id}/${auth.currentUser?.uid}/${Date.now()}_${file.name.replace(/[^a-zA-Z0-9.]/g, "_")}`
                 );
-                await uploadBytes(fileRef, file);
+                await uploadBytes(fileRef, await compressImage(file));
                 return await getDownloadURL(fileRef);
             });
 

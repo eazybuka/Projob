@@ -19,7 +19,7 @@ import {
     Briefcase,
 } from "lucide-react";
 import { BrandLoader } from "@/components/auth/BrandLoader";
-import { collection, getDocs, query, where } from "firebase/firestore";
+import { collection, doc, getDoc, getDocs, query, where } from "firebase/firestore";
 import { db } from "@/config/firebase";
 import { toast } from "sonner";
 import { DEFAULT_CONSULTATION_RATE } from "@/lib/consultation-pricing.ts";
@@ -59,9 +59,22 @@ export default function FieldExpertPage() {
         try {
             setLoading(true);
 
-            // 1. Fetch verified field experts to tally counts and ratings per domain
+            // 1. Counts and ratings per domain: one stats document, rebuilt hourly by the
+            //    refreshExpertDirectoryStats Cloud Function. Until it exists, tally every
+            //    verified expert here as before.
             const experts: VerifiedExpert[] = [];
             let expertCount = 0;
+            let fieldStats: Record<string, { count: number; ratingSum: number; ratingCount: number }> | null = null;
+            try {
+                const statsSnap = await getDoc(doc(db, "public_stats", "expertDirectory"));
+                if (statsSnap.exists()) {
+                    fieldStats = statsSnap.data().byField || {};
+                    expertCount = Number(statsSnap.data().total) || 0;
+                }
+            } catch (err) {
+                console.warn("Could not read expert directory stats:", err);
+            }
+            if (!fieldStats) {
             try {
                 const expertsSnap = await getDocs(
                     query(collection(db, "field-experts"), where("verified", "==", true))
@@ -78,6 +91,7 @@ export default function FieldExpertPage() {
             } catch (err) {
                 console.warn("Could not query field-experts collection:", err);
             }
+            }
             setTotalVerifiedExperts(expertCount);
 
             // 2. Fetch services catalog
@@ -88,11 +102,13 @@ export default function FieldExpertPage() {
                 const data = doc.data();
                 const nameKey = (data.serviceName || "").toLowerCase();
                 // An expert lists a domain by catalog id or by name.
-                const inDomain = experts.filter((e) =>
+                const inDomain = fieldStats ? [] : experts.filter((e) =>
                     e.expertise.some((ex) => ex.id === doc.id || (!!nameKey && (ex.name || "").toLowerCase() === nameKey))
                 );
-                const ratingSum = inDomain.reduce((acc, e) => acc + e.ratingSum, 0);
-                const ratingCount = inDomain.reduce((acc, e) => acc + e.ratingCount, 0);
+                const stats = fieldStats?.[doc.id];
+                const ratingSum = stats ? stats.ratingSum : inDomain.reduce((acc, e) => acc + e.ratingSum, 0);
+                const ratingCount = stats ? stats.ratingCount : inDomain.reduce((acc, e) => acc + e.ratingCount, 0);
+                const verifiedCount = fieldStats ? stats?.count ?? 0 : inDomain.length;
 
                 servicesData.push({
                     id: doc.id,
@@ -101,7 +117,7 @@ export default function FieldExpertPage() {
                     description: data.description || "Professional consultations, troubleshooting, and advisory sessions.",
                     category: String(data.category || "").trim(),
                     consultationRatePerHour: Number(data.consultationRatePerHour) || DEFAULT_CONSULTATION_RATE,
-                    verifiedExpertsCount: inDomain.length,
+                    verifiedExpertsCount: verifiedCount,
                     averageRating: ratingCount ? ratingSum / ratingCount : 0,
                     ratingCount,
                 });

@@ -15,7 +15,7 @@ import {
     type LucideIcon,
 } from "lucide-react";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
-import { useSearchIndex } from "@/hooks/use-search-index";
+import { searchProductDocs, useSearchIndex } from "@/hooks/use-search-index";
 import {
     closeGlobalSearch,
     openGlobalSearch,
@@ -25,7 +25,7 @@ import {
     writeRecentSearches,
     type RecentItem,
 } from "@/hooks/use-global-search";
-import { groupHits, search, tokenize, type SearchHit, type SearchKind } from "@/lib/search/search-engine";
+import { groupHits, search, tokenize, type SearchDoc, type SearchHit, type SearchKind } from "@/lib/search/search-engine";
 
 const KIND_META: Record<SearchKind, { label: string; plural: string; icon: LucideIcon; tint: string; round?: boolean }> = {
     product: { label: "Product", plural: "Products", icon: Package, tint: "bg-orange-50 text-orange-600" },
@@ -192,7 +192,32 @@ export function GlobalSearch() {
     const words = useMemo(() => tokenize(deferredQuery), [deferredQuery]);
     const hasQuery = words.length > 0;
 
-    const allHits = useMemo(() => (hasQuery ? search(docs, deferredQuery) : []), [docs, deferredQuery, hasQuery]);
+    // Products from the server's word index for what's typed (300 ms after typing stops),
+    // merged with the preloaded index so products outside the sample are found too.
+    const [remoteProducts, setRemoteProducts] = useState<{ query: string; docs: SearchDoc[] }>({ query: "", docs: [] });
+    useEffect(() => {
+        const text = deferredQuery.trim();
+        if (!open || text.length < 2) return;
+        let cancelled = false;
+        const timer = setTimeout(() => {
+            searchProductDocs(text)
+                .then((found) => {
+                    if (!cancelled) setRemoteProducts({ query: text, docs: found });
+                })
+                .catch((err) => console.warn("Search: product lookup failed:", err));
+        }, 300);
+        return () => {
+            cancelled = true;
+            clearTimeout(timer);
+        };
+    }, [deferredQuery, open]);
+    const searchDocs = useMemo(() => {
+        if (!remoteProducts.docs.length) return docs;
+        const known = new Set(docs.map((d) => d.id));
+        return [...docs, ...remoteProducts.docs.filter((d) => !known.has(d.id))];
+    }, [docs, remoteProducts]);
+
+    const allHits = useMemo(() => (hasQuery ? search(searchDocs, deferredQuery) : []), [searchDocs, deferredQuery, hasQuery]);
 
     const counts = useMemo(() => {
         const byKind = new Map<SearchKind, number>();

@@ -13,6 +13,11 @@ export const fetchTreasuryOverview = () => call("getTreasuryOverview");
 export const fetchLedgerEntries = ({ accountId, ownerId, limit: size = 25, startAfter } = {}) =>
     call("getLedgerEntries", { accountId, ownerId, limit: size, startAfter });
 export const runReconciliationNow = () => call("runLedgerReconciliationNow");
+// Fills the search/matching index fields on existing experts, providers and products
+// and rebuilds the expert directory stats (functions/src/index-maintenance.ts).
+// Can take a few minutes on a large catalogue, hence the long timeout.
+export const runIndexBackfill = async () =>
+    (await httpsCallable(functions, "runIndexBackfill", { timeout: 540_000 })({})).data;
 export const resolveLedgerException = (exceptionId, resolution) => call("resolveLedgerException", { exceptionId, resolution });
 export const proposeAdjustment = (proposal) => call("proposeLedgerAdjustment", proposal);
 export const approveAdjustment = (adjustmentId) => call("approveLedgerAdjustment", { adjustmentId });
