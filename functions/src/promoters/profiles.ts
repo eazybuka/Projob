@@ -5,6 +5,7 @@ import {HttpsError} from "firebase-functions/v2/https";
 import {verifyAdminAuth} from "../payments/guards.js";
 import {sendInAppNotificationAndPush} from "../shared/notifications.js";
 import {sendUserEmail} from "../shared/email.js";
+import {cached} from "../shared/cache.js";
 
 // =============================================================================
 // PROMOTER PROFILES (spec 0007 §4.1, build step 3)
@@ -44,7 +45,9 @@ export type PromoterSettings = typeof DEFAULT_PROMOTER_SETTINGS;
  * @return {Promise<PromoterSettings>} The admin's settings over the defaults.
  */
 export async function loadPromoterSettings(firestore: FirebaseFirestore.Firestore): Promise<PromoterSettings> {
-  const raw = (await firestore.collection("platform_settings").doc("promoters").get()).data() || {};
+  // Cached for a minute per instance: read on every campaign edit, join and withdrawal.
+  const raw = await cached("platform_settings/promoters", 60_000,
+    async () => (await firestore.collection("platform_settings").doc("promoters").get()).data() || {});
   // A missing or nonsensical value falls back to the default rather than breaking payouts.
   const pick = (key: keyof PromoterSettings, min: number, max: number) => {
     const n = Number(raw[key]);

@@ -8,6 +8,7 @@ import {guardMoneyCall} from "../payments/guards.js";
 import {sendInAppNotificationAndPush} from "../shared/notifications.js";
 import {PROMOTERS, PromoterSettings, loadPromoterSettings} from "./profiles.js";
 import {sendUserEmail} from "../shared/email.js";
+import {HOT_OPTIONS} from "../options.js";
 import {
   PROMOTER_LINK, PROVIDER_PROMOTERS_LINK, campaignChanges, campaignStatusMessage, notify, notifyCampaignMembers,
 } from "./notifications.js";
@@ -497,7 +498,7 @@ export const removePromoterFromCampaign = onCall(
  * codes are ignored without saying so.
  */
 export const trackPromoClick = onCall(
-  {region: "us-central1", cors: true},
+  {...HOT_OPTIONS, region: "us-central1", cors: true},
   async (request) => {
     await guardMoneyCall(request, "promo_click");
     const code = String(request.data?.code || "").trim().toUpperCase();

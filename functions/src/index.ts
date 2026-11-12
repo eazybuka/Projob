@@ -1,6 +1,7 @@
+// Must stay the first import: sets the runtime defaults before any module defines a function.
+import {HOT_OPTIONS} from "./options.js";
 import * as admin from "firebase-admin";
 import * as crypto from "crypto";
-import {setGlobalOptions} from "firebase-functions/v2/options";
 import {extractExpiryDate} from "./shared/document-dates.js";
 import {onDocumentCreated, onDocumentUpdated} from "firebase-functions/v2/firestore";
 import * as logger from "firebase-functions/logger";
@@ -52,6 +53,8 @@ export {
   endExpiredPromoCampaigns,
 } from "./promoters/campaigns.js";
 export {onPromoAttributionWritten} from "./promoters/notifications.js";
+// Sends the emails sendUserEmail queues (retries, dead letters, alerts).
+export {processMailQueue} from "./mail-queue.js";
 // Landing page contact form.
 export {submitContactMessage} from "./contact.js";
 // Marketplace "Verified" badge follows users/{uid}.verified.
@@ -67,22 +70,7 @@ export {reconcileLedgerDaily} from "./payments/reconciliation.js";
 // Refunds every paid ticket order of a cancelled event to the buyer's card.
 export {processEventRefundsJob} from "./payments/event-refunds.js";
 
-// Cap max instances across every function. 2nd-gen functions reserve CPU on Cloud
-// Run, and the region's "total allowable CPU" quota = sum of (maxInstances × cpu)
-// over all functions. As the function count grew (~26 in source + 5 orphaned
-// deployed functions still in the project), a cap of 5 tipped the region over
-// quota during deploy — each function briefly runs old+new revisions at once,
-// doubling demand — and initializeConsultationPayment / notifyUserOnExpertAcceptance
-// / submitReview failed to update. 2 keeps total vCPU well under quota and is
-// still plenty here (each 2nd-gen instance serves ~80 concurrent requests).
-// The project's Cloud Run CPU quota in us-central1 is only 20 vCPU, counted
-// across every running instance (and every deploy's health-check instance).
-// With ~85 functions at the default 1 vCPU each, ~20 warm instances used it
-// all up and deploys failed with "Quota exceeded for total allowable CPU per
-// project per region". "gcf_gen1" gives each instance a fraction of a vCPU
-// (~0.17 at 256 MB), as 1st-gen functions had, with one request per instance;
-// 10 instances per function keeps throughput up within the same quota.
-setGlobalOptions({cpu: "gcf_gen1", maxInstances: 10});
+// Runtime options (CPU, instance caps) are set in ./options.js, imported first above.
 
 admin.initializeApp();
 
@@ -1455,7 +1443,7 @@ export const sendProviderServiceReminder = onSchedule(
 // matching is unchanged.
 // =============================================================================
 export const createServiceRequest = onCall(
-  {region: "us-central1"},
+  {...HOT_OPTIONS, region: "us-central1"},
   async (request: any) => {
     try {
       if (!request.auth) throw new Error("You must be signed in to book a service.");
