@@ -346,7 +346,7 @@ export function ServiceCallScreen({
 
     // ── Full-screen call UI ──
     const content = (
-        <div className="fixed inset-0 z-[9998] flex flex-col bg-gradient-to-b from-slate-900 via-slate-950 to-black text-white">
+        <div className="px-safe fixed inset-0 z-[9998] flex flex-col bg-gradient-to-b from-slate-900 via-slate-950 to-black text-white">
             {/* Top Bar */}
             <div className="flex items-center justify-between px-5 pt-[env(safe-area-inset-top,12px)] pb-3">
                 <div className="flex items-center gap-2">

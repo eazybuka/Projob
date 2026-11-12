@@ -171,7 +171,7 @@ function DashboardHeader() {
 
 
     return (
-        <header className="fixed top-0 right-0 left-0 z-40 w-full border-b border-slate-200/80 bg-white/90 backdrop-blur-md supports-[backdrop-filter]:bg-white/75 shadow-xs transition-all">
+        <header className="pt-safe-0 px-safe fixed top-0 right-0 left-0 z-40 w-full border-b border-slate-200/80 bg-white/90 backdrop-blur-md supports-[backdrop-filter]:bg-white/75 shadow-xs transition-all">
             <div className="flex h-14 sm:h-16 items-center justify-between px-2.5 sm:px-4 md:px-6">
                 {/* Left side: Hamburger Toggle + Branded Logo */}
                 <div className="flex items-center gap-1.5 sm:gap-3">
@@ -378,7 +378,8 @@ function DashboardLayout() {
 
                 <DashboardHeader />
 
-                <main className="relative z-10 w-full flex-1 mt-18 sm:mt-20 pb-12">
+                {/* Offset = header height + the top inset the header pads itself with. */}
+                <main className="relative z-10 w-full flex-1 mt-[calc(4.5rem+env(safe-area-inset-top,0px))] sm:mt-[calc(5rem+env(safe-area-inset-top,0px))] pb-12">
                     <div className="w-full">
                         <Outlet />
                     </div>
@@ -475,7 +476,7 @@ function App() {
         <>
             <PwaOverlayManager />
             <Suspense fallback={
-                <div className="flex h-screen justify-center items-center bg-[#FAFAFA]">
+                <div className="flex h-dvh justify-center items-center bg-[#FAFAFA]">
                     <BrandLoader size="lg" message="Loading Provider Portal..." />
                 </div>
             }>

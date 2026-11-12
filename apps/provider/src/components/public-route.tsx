@@ -27,7 +27,7 @@ function PublicRoute() {
 
     if (loading) {
         return (
-            <div className="flex h-screen justify-center items-center bg-[#FAFAFA]">
+            <div className="flex h-dvh justify-center items-center bg-[#FAFAFA]">
                 <BrandLoader size="md" message="Just a moment..." />
             </div>
         );

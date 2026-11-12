@@ -142,7 +142,7 @@ export const AuthProvider = ({ children }: AuthProviderProps) => {
         <AuthContext.Provider value={value}>
             {/* Keep a loader on screen while Firebase restores the session, not a blank page. */}
             {loading ? (
-                <div className="flex h-screen justify-center items-center bg-[#FAFAFA]">
+                <div className="flex h-dvh justify-center items-center bg-[#FAFAFA]">
                     <BrandLoader size="lg" message="Loading Provider Portal..." />
                 </div>
             ) : children}
