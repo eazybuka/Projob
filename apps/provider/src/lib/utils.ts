@@ -200,6 +200,8 @@ export const performOCR = async (
         const data = result.data as {
             success: boolean;
             text: string;
+            /** The function's pick for the expiry date (YYYY-MM-DD), see functions/src/shared/document-dates.ts. */
+            expiryDate?: string | null;
             dates: string[];
             message: string;
         };
@@ -207,13 +209,29 @@ export const performOCR = async (
         console.log('📥 Cloud Function Response:', data.message);
 
         if (!data.success || !data.text) {
-            toast.error('Could not extract text. Please enter date manually.');
+            toast.error('Could not read this document. Please enter the expiry date manually.');
             return;
         }
 
-        console.log('📄 Extracted Text Length:', data.text.length, 'characters');
+        // The server parses month names, the passport MRZ and expiry labels.
+        if (data.expiryDate) {
+            const date = new Date(`${data.expiryDate}T00:00:00`);
+            setExpiryDate(data.expiryDate);
+            if (date <= new Date()) {
+                toast.warning(`Expiry date read as ${date.toLocaleDateString()}: this document looks expired.`);
+            } else {
+                toast.success(`Expiry date found: ${date.toLocaleDateString()}`);
+            }
+            return;
+        }
+        if ('expiryDate' in data) {
+            // The server read the document and found no expiry (e.g. a NIN slip, which has none);
+            // its other dates are birth/issue dates, so don't guess from them.
+            toast.warning('No expiry date found on this document. Please enter it manually.');
+            return;
+        }
 
-        // Try dates found by Cloud Function first
+        // Older deployments of the function only return raw dates.
         if (data.dates && data.dates.length > 0) {
             console.log('📅 Dates found:', data.dates);
 

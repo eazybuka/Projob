@@ -4,7 +4,7 @@ import { isValidPhoneNumber } from "libphonenumber-js";
 import "react-phone-number-input/style.css";
 import { doc, getDoc } from "firebase/firestore";
 import { httpsCallable } from "firebase/functions";
-import { CheckCircle2, MessageCircle, MessageSquare, Phone, PhoneCall } from "lucide-react";
+import { CheckCircle2, MessageSquare, Phone } from "lucide-react";
 import { toast } from "sonner";
 import { auth, db, functions } from "@/config/firebase";
 import { getVisitorId } from "@/lib/fingerprint";
@@ -18,28 +18,22 @@ interface PhoneVerificationCardProps {
     disabled?: boolean;
 }
 
-type Channel = "sms" | "whatsapp" | "voice";
 type CallableError = { code?: string; message?: string };
 
-const CHANNELS: { id: Channel; label: string; sentLabel: string; Icon: typeof MessageSquare }[] = [
-    { id: "sms", label: "Text me", sentLabel: "by SMS", Icon: MessageSquare },
-    { id: "whatsapp", label: "WhatsApp", sentLabel: "on WhatsApp", Icon: MessageCircle },
-    { id: "voice", label: "Call me", sentLabel: "by phone call", Icon: PhoneCall },
-];
-
 /**
- * KYC step: prove a phone number with a 6-digit code sent by SMS, WhatsApp or
- * a voice call (delivered by Termii through sendPhoneVerificationCode). The
- * verified number is stored on users/{uid} by confirmPhoneVerificationCode.
+ * KYC step: prove a phone number with a 6-digit code sent by SMS (delivered
+ * by Termii through sendPhoneVerificationCode). WhatsApp and voice-call codes
+ * are switched off for now (PHONE_CODE_CHANNELS in functions/src/shared/termii.ts).
+ * The verified number is stored on users/{uid} by confirmPhoneVerificationCode.
  */
 export function PhoneVerificationCard({ onVerifiedChange, disabled = false }: PhoneVerificationCardProps) {
     const [verifiedPhone, setVerifiedPhone] = useState<string | null>(null);
     const [checking, setChecking] = useState(true);
     const [phone, setPhone] = useState("");
     const [phoneError, setPhoneError] = useState("");
-    const [sentVia, setSentVia] = useState<Channel | null>(null);
+    const [codeSent, setCodeSent] = useState(false);
     const [codeError, setCodeError] = useState<string | null>(null);
-    const [sending, setSending] = useState<Channel | null>(null);
+    const [sending, setSending] = useState(false);
     const [confirming, setConfirming] = useState(false);
 
     // Already verified? users/{uid}.phoneVerified, or an account made with the
@@ -67,36 +61,35 @@ export function PhoneVerificationCard({ onVerifiedChange, disabled = false }: Ph
         onVerifiedChange(verifiedPhone);
     }, [verifiedPhone, onVerifiedChange]);
 
-    const sendCode = async (channel: Channel) => {
+    const sendCode = async () => {
         if (!phone || !isValidPhoneNumber(phone)) {
             setPhoneError("Enter a valid phone number.");
             throw new Error("invalid phone");
         }
         setPhoneError("");
         try {
-            setSending(channel);
+            setSending(true);
             setCodeError(null);
             const fingerprintId = await getVisitorId().catch(() => undefined);
             const send = httpsCallable<
-                { phoneNumber: string; channel: Channel; fingerprintId?: string },
+                { phoneNumber: string; channel: "sms"; fingerprintId?: string },
                 { success: boolean }
             >(functions, "sendPhoneVerificationCode");
-            await send({ phoneNumber: phone, channel, fingerprintId });
-            setSentVia(channel);
-            const label = CHANNELS.find((c) => c.id === channel)?.sentLabel;
-            toast.success(channel === "voice" ? "Calling you now with your code" : `Code sent ${label}`);
+            await send({ phoneNumber: phone, channel: "sms", fingerprintId });
+            setCodeSent(true);
+            toast.success("Code sent by SMS");
         } catch (caught) {
             const e = caught as CallableError;
             console.error("[kyc-phone] send failed:", caught);
             if (e.code === "functions/already-exists" || e.code === "functions/invalid-argument") {
-                setSentVia(null);
+                setCodeSent(false);
                 setPhoneError(e.message || "Enter a valid phone number.");
             } else {
                 toast.error(e.message || "Couldn't send the code. Please try again.");
             }
             throw caught;
         } finally {
-            setSending(null);
+            setSending(false);
         }
     };
 
@@ -111,14 +104,14 @@ export function PhoneVerificationCard({ onVerifiedChange, disabled = false }: Ph
                 "confirmPhoneVerificationCode"
             );
             const { data } = await confirm({ code, fingerprintId });
-            setSentVia(null);
+            setCodeSent(false);
             setVerifiedPhone(data.phoneNumber);
             toast.success("Phone number verified");
         } catch (caught) {
             const e = caught as CallableError;
             console.error("[kyc-phone] confirm failed:", caught);
             if (e.code === "functions/already-exists") {
-                setSentVia(null);
+                setCodeSent(false);
                 setPhoneError(e.message || "This number is already verified on another account.");
             } else {
                 setCodeError(e.message || "Couldn't verify the code. Please try again.");
@@ -128,7 +121,7 @@ export function PhoneVerificationCard({ onVerifiedChange, disabled = false }: Ph
         }
     };
 
-    const busy = disabled || !!sending || confirming;
+    const busy = disabled || sending || confirming;
 
     return (
         <div className="bg-white rounded-2xl p-6 sm:p-7 border border-gray-200/90 shadow-xs text-start">
@@ -152,43 +145,21 @@ export function PhoneVerificationCard({ onVerifiedChange, disabled = false }: Ph
                     <span className="font-semibold text-emerald-900 truncate">{verifiedPhone}</span>
                     <span className="text-emerald-700 text-xs ml-auto shrink-0">Verified</span>
                 </div>
-            ) : sentVia ? (
-                <div className="space-y-4">
-                    <OtpVerificationScreen
-                        channel="sms"
-                        destination={phone}
-                        onVerify={confirmCode}
-                        onResend={() => sendCode(sentVia)}
-                        onChangeDestination={() => {
-                            setSentVia(null);
-                            setCodeError(null);
-                        }}
-                        loading={confirming}
-                        error={codeError}
-                        title="Enter your code"
-                        description={sentVia === "voice"
-                            ? "We're calling you to read out a 6-digit code for"
-                            : `We sent a 6-digit code ${CHANNELS.find((c) => c.id === sentVia)?.sentLabel} to`}
-                    />
-                    <div className="text-center text-xs text-gray-500">
-                        <span>Didn't get it? </span>
-                        {CHANNELS.filter((c) => c.id !== sentVia).map((c, i) => (
-                            <span key={c.id}>
-                                {i > 0 && <span> or </span>}
-                                <button
-                                    type="button"
-                                    disabled={busy}
-                                    onClick={() => {
-                                        sendCode(c.id).catch(() => {});
-                                    }}
-                                    className="font-semibold text-amber-700 hover:text-amber-900 underline cursor-pointer disabled:opacity-50"
-                                >
-                                    {sending === c.id ? "Sending..." : c.id === "voice" ? "get a call" : `use ${c.label}`}
-                                </button>
-                            </span>
-                        ))}
-                    </div>
-                </div>
+            ) : codeSent ? (
+                <OtpVerificationScreen
+                    channel="sms"
+                    destination={phone}
+                    onVerify={confirmCode}
+                    onResend={() => sendCode()}
+                    onChangeDestination={() => {
+                        setCodeSent(false);
+                        setCodeError(null);
+                    }}
+                    loading={confirming}
+                    error={codeError}
+                    title="Enter your code"
+                    description="We sent a 6-digit code by SMS to"
+                />
             ) : (
                 <div className="space-y-3">
                     <div className="rounded-xl border border-gray-200 bg-white px-3 py-1.5 focus-within:border-amber-400 focus-within:ring-2 focus-within:ring-amber-300/40 transition-all">
@@ -207,30 +178,21 @@ export function PhoneVerificationCard({ onVerifiedChange, disabled = false }: Ph
                         />
                     </div>
                     {phoneError && <p className="text-xs font-semibold text-red-600">{phoneError}</p>}
-                    <p className="text-xs text-gray-500">Get your 6-digit code by:</p>
-                    <div className="grid grid-cols-3 gap-2">
-                        {CHANNELS.map(({ id, label, Icon }) => (
-                            <Button
-                                key={id}
-                                type="button"
-                                variant={id === "sms" ? "default" : "outline"}
-                                onClick={() => {
-                                    sendCode(id).catch(() => {});
-                                }}
-                                disabled={busy || !phone}
-                                className={`h-10 rounded-xl font-bold text-xs sm:text-sm flex items-center justify-center gap-1.5 cursor-pointer ${
-                                    id === "sms" ? "bg-[#FFDB58] hover:bg-amber-400 text-gray-950" : "border-gray-200"
-                                }`}
-                            >
-                                {sending === id ? <BrandLoader size="sm" /> : (
-                                    <>
-                                        <Icon className="w-4 h-4 shrink-0" />
-                                        <span className="truncate">{label}</span>
-                                    </>
-                                )}
-                            </Button>
-                        ))}
-                    </div>
+                    <Button
+                        type="button"
+                        onClick={() => {
+                            sendCode().catch(() => {});
+                        }}
+                        disabled={busy || !phone}
+                        className="w-full h-10 rounded-xl font-bold text-sm flex items-center justify-center gap-1.5 cursor-pointer bg-[#FFDB58] hover:bg-amber-400 text-gray-950"
+                    >
+                        {sending ? <BrandLoader size="sm" /> : (
+                            <>
+                                <MessageSquare className="w-4 h-4 shrink-0" />
+                                <span>Text me the code</span>
+                            </>
+                        )}
+                    </Button>
                 </div>
             )}
         </div>

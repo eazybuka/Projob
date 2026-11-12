@@ -1,7 +1,7 @@
 // Termii (https://developers.termii.com) delivers phone verification codes.
 // We generate and check the codes ourselves (see sendPhoneVerificationCode in
-// index.ts); Termii is only the delivery channel, so all three channels are
-// verified the same way.
+// index.ts); Termii is only the delivery channel, so every channel is
+// verified the same way. Only SMS is switched on for now (PHONE_CODE_CHANNELS).
 //
 // Functions that call this must bind the secrets TERMII_API_KEY,
 // TERMII_BASE_URL (the base URL shown on your Termii dashboard, e.g.
@@ -12,7 +12,11 @@ export const TERMII_SECRETS = ["TERMII_API_KEY", "TERMII_BASE_URL", "TERMII_SEND
 
 export type PhoneCodeChannel = "sms" | "whatsapp" | "voice";
 
-export const PHONE_CODE_CHANNELS: readonly PhoneCodeChannel[] = ["sms", "whatsapp", "voice"];
+// Channels clients may ask for; anything else falls back to SMS. WhatsApp and
+// voice codes are off for now: add "whatsapp" / "voice" back here (and the
+// buttons in apps/provider/src/components/verification/phone-verification-card.tsx)
+// once Termii enables them on the account.
+export const PHONE_CODE_CHANNELS: readonly PhoneCodeChannel[] = ["sms"];
 
 /** Thrown when Termii refuses or fails a send; `retryable` is false for config problems. */
 export class TermiiError extends Error {

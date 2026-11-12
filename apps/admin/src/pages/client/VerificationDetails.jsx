@@ -1,5 +1,6 @@
-import React, { useEffect, useState } from "react";
-import { useNavigate, useParams, Link } from "react-router-dom";
+import React, { useEffect, useMemo, useState } from "react";
+import { useNavigate, useParams, Link, useSearchParams } from "react-router-dom";
+import { roleMeta, applicationType } from "../../components/verification/roles";
 import {
     ArrowLeft,
     ShieldCheck,
@@ -25,6 +26,7 @@ import { getProviderUserProfile } from "../../lib/services";
 const VerificationDetails = () => {
     const { userId } = useParams();
     const navigate = useNavigate();
+    const [searchParams, setSearchParams] = useSearchParams();
 
     const {
         currentProviderWorkProof,
@@ -61,8 +63,21 @@ const VerificationDetails = () => {
         };
     }, [userId]);
 
-    const activeDossier = (currentProviderWorkProof && currentProviderWorkProof[0]) || null;
-    const isExpert = activeDossier?.type === "expert" || providerProfile?.userType === "expert";
+    // A person can have several applications (KYC + one per expert field);
+    // ?doc= picks one, otherwise the newest pending one, otherwise the newest.
+    const dossiers = useMemo(() => {
+        const toMs = (v) => (v?.seconds ? v.seconds * 1000 : new Date(v || 0).getTime());
+        return [...(currentProviderWorkProof || [])].sort((a, b) => toMs(b.submittedAt) - toMs(a.submittedAt));
+    }, [currentProviderWorkProof]);
+    const requestedDocId = searchParams.get("doc");
+    const activeDossier =
+        dossiers.find((d) => d.id === requestedDocId) ||
+        dossiers.find((d) => (d.status || "pending") === "pending") ||
+        dossiers[0] ||
+        null;
+    const activeType = applicationType(activeDossier?.type);
+    const isExpert = activeType === "expert";
+    const kycStatus = providerProfile?.kycStatus || (providerProfile?.verified ? "approved" : "not submitted");
 
     // Dynamic readiness score calculation
     const calculateReadiness = () => {
@@ -90,6 +105,10 @@ const VerificationDetails = () => {
             total++;
             if (docs.utilityBill.status === "approved") approved++;
         }
+        if (docs.proofOfAddress) {
+            total++;
+            if (docs.proofOfAddress.status === "approved") approved++;
+        }
         if (activeDossier.videoUrl) {
             total++;
             if (activeDossier.videoStatus === "approved") approved++;
@@ -107,10 +126,11 @@ const VerificationDetails = () => {
 
     const readiness = calculateReadiness();
 
-    const isDossierApproved =
-        activeDossier?.status === "approved" ||
-        activeDossier?.verified ||
-        providerProfile?.verified;
+    // Judge the application on its own status; the profile's verified flag
+    // only stands in when there is no application at all.
+    const isDossierApproved = activeDossier
+        ? activeDossier.status === "approved"
+        : Boolean(providerProfile?.verified);
 
     const isDossierRejected =
         activeDossier?.status === "rejected" || activeDossier?.status === "declined";
@@ -236,13 +256,10 @@ const VerificationDetails = () => {
                                     {providerName}
                                 </h2>
                                 <span
-                                    className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider ${
-                                        isExpert
-                                            ? "bg-purple-100 text-purple-800 border border-purple-200"
-                                            : "bg-blue-100 text-blue-800 border border-blue-200"
-                                    }`}
+                                    className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider ${roleMeta(activeType).badge}`}
                                 >
-                                    {isExpert ? "Field Expert" : "Service Provider"}
+                                    {roleMeta(activeType).label}
+                                    {isExpert && activeDossier?.expertise?.name ? ` · ${activeDossier.expertise.name}` : ""}
                                 </span>
                             </div>
 
@@ -351,6 +368,41 @@ const VerificationDetails = () => {
                     </div>
                 </div>
             </div>
+
+            {/* Application picker: KYC and each expert field are reviewed separately */}
+            {dossiers.length > 1 && (
+                <div className="flex gap-2 overflow-x-auto pb-1">
+                    {dossiers.map((d) => {
+                        const meta = roleMeta(d.type);
+                        const selected = d.id === activeDossier?.id;
+                        return (
+                            <button
+                                key={d.id}
+                                onClick={() => setSearchParams({ doc: d.id })}
+                                className={`shrink-0 inline-flex items-center gap-2 px-3 py-1.5 rounded-xl text-xs font-bold border transition-all ${
+                                    selected ? "bg-gray-900 text-white border-gray-900" : "bg-white text-gray-700 border-gray-200 hover:border-gray-300"
+                                }`}
+                            >
+                                <span>{meta.label}{d.expertise?.name ? ` · ${d.expertise.name}` : ""}</span>
+                                <span className={`px-1.5 py-0.5 rounded-md text-[10px] uppercase ${selected ? "bg-white/20" : "bg-gray-100"}`}>
+                                    {d.status || "pending"}
+                                </span>
+                            </button>
+                        );
+                    })}
+                </div>
+            )}
+
+            {/* An expert goes live only once their identity (KYC) is approved */}
+            {isExpert && kycStatus !== "approved" && (
+                <div className="flex items-start gap-3 p-4 rounded-2xl border border-amber-200 bg-amber-50 text-amber-900 text-xs">
+                    <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-600" />
+                    <p>
+                        This person&apos;s identity check is <strong>{kycStatus}</strong>. You can approve this expert
+                        application now; it goes live automatically once their KYC is approved.
+                    </p>
+                </div>
+            )}
 
             {/* Inspection Tabs & Panels */}
             <VerificationDetailsPanel

@@ -21,8 +21,10 @@ import { useNavigate } from "react-router-dom";
 import { Label } from "@/components/ui/label.tsx";
 import { Card, CardContent } from "@/components/ui/card.tsx";
 import { Badge } from "@/components/ui/badge.tsx";
-import { useAuth } from "@/context/auth-context.tsx";
-import { useServiceProvider } from "@/hooks/use-service-provider.tsx";
+import { collection, getDocs } from "firebase/firestore";
+import { canApplyAsExpert } from "@easybuka/shared";
+import { db } from "@/config/firebase";
+import { useKycStatus } from "@/hooks/use-kyc-status";
 import {
     Award,
     Sparkles,
@@ -32,8 +34,10 @@ import {
     Briefcase,
     Layers,
     ShieldCheck,
+    Clock,
 } from "lucide-react";
 import { VerificationStepper } from "@/components/verification/verification-stepper.tsx";
+import { EXPERT_STEPS } from "@/components/verification/steps";
 
 interface SubService {
     id: string;
@@ -46,7 +50,8 @@ interface Subcategory {
     subServices: SubService[];
 }
 
-interface VerifiedService {
+/** A field from services-catalog (the same catalog services use). */
+interface CatalogField {
     id: string;
     name: string;
     subcategories: Subcategory[];
@@ -73,17 +78,43 @@ export interface ExpertisePayload {
 
 export default function SelectExpertisePage() {
     const navigate = useNavigate();
-    const { user } = useAuth();
-    const providerId = user?.uid || "";
+    const kyc = useKycStatus();
 
-    const { loading, error, service } = useServiceProvider(providerId);
+    // Any field in the catalog. Experts no longer need to be a verified service
+    // provider in that field first (services are paused, and they're separate roles).
+    const [fields, setFields] = useState<CatalogField[]>([]);
+    const [catalogLoading, setCatalogLoading] = useState(true);
+    const [error, setError] = useState<string | null>(null);
+
+    useEffect(() => {
+        getDocs(collection(db, "services-catalog"))
+            .then((snap) => {
+                const list = snap.docs
+                    .map((d) => {
+                        const data = d.data();
+                        return {
+                            id: d.id,
+                            name: data.serviceName || data.name || d.id,
+                            subcategories: (data.subcategories || []) as Subcategory[],
+                        };
+                    })
+                    .sort((a, b) => a.name.localeCompare(b.name));
+                setFields(list);
+            })
+            .catch((err) => {
+                console.error("Error loading services-catalog:", err);
+                setError(err.message || "Could not load fields");
+            })
+            .finally(() => setCatalogLoading(false));
+    }, []);
+
+    const loading = catalogLoading || kyc.loading;
 
     const [selectedServiceId, setSelectedServiceId] = useState<string>('');
     const [offersConsultation, setOffersConsultation] = useState<boolean>(true);
     const [categoryConfigs, setCategoryConfigs] = useState<CategoryConfig[]>([]);
 
-    const currentService: VerifiedService | undefined =
-        service?.verifiedServices?.find((s: VerifiedService) => s.id === selectedServiceId);
+    const currentService: CatalogField | undefined = fields.find((s) => s.id === selectedServiceId);
 
     useEffect(() => {
         if (!currentService) {
@@ -163,7 +194,7 @@ export default function SelectExpertisePage() {
         return (
             <div className="py-20 flex flex-col items-center justify-center">
                 <div className="w-10 h-10 border-3 border-amber-400 border-t-transparent rounded-full animate-spin mb-3" />
-                <p className="text-sm font-semibold text-slate-600">Loading your verified services...</p>
+                <p className="text-sm font-semibold text-slate-600">Loading fields of expertise...</p>
             </div>
         );
     }
@@ -171,7 +202,36 @@ export default function SelectExpertisePage() {
     if (error) {
         return (
             <div className="py-20 text-center">
-                <p className="text-sm text-rose-600 font-semibold">Error loading services: {error}</p>
+                <p className="text-sm text-rose-600 font-semibold">Error loading fields: {error}</p>
+            </div>
+        );
+    }
+
+    // Identity is verified once, on the KYC page; experts need it submitted first.
+    if (!canApplyAsExpert(kyc.kyc)) {
+        return (
+            <div className="py-4 pb-20 px-2.5 sm:px-4 md:px-6 max-w-2xl mx-auto">
+                <Card className="rounded-3xl border-slate-200/90 shadow-2xs bg-white">
+                    <CardContent className="p-6 sm:p-8 text-center space-y-4">
+                        <div className="w-14 h-14 rounded-2xl mx-auto bg-amber-100 text-amber-700 flex items-center justify-center">
+                            <ShieldCheck className="w-7 h-7" />
+                        </div>
+                        <div className="space-y-1.5">
+                            <h1 className="text-xl font-black text-slate-950">Verify your identity first</h1>
+                            <p className="text-sm text-slate-600">
+                                {kyc.kyc === "rejected"
+                                    ? "Your last identity check wasn't approved. Resubmit it, then come back to apply as a field expert."
+                                    : "Field experts are verified people. Submit your ID, proof of address and photo once; it also gives your store the Verified badge."}
+                            </p>
+                        </div>
+                        <Button
+                            onClick={() => navigate(`/dashboard/verify?next=${encodeURIComponent("/field-experts/service-verification")}`)}
+                            className="bg-[#FFDB58] hover:bg-amber-400 text-slate-950 font-bold rounded-xl"
+                        >
+                            Verify my identity <ArrowRight className="w-4 h-4" />
+                        </Button>
+                    </CardContent>
+                </Card>
             </div>
         );
     }
@@ -199,8 +259,16 @@ export default function SelectExpertisePage() {
             <VerificationStepper
                 currentStep={1}
                 title="Field Expert Certification"
-                subtitle="Select your verified field of expertise and set your 1-on-1 advisory preferences."
+                subtitle="Choose your field of expertise and set your 1-on-1 advisory preferences."
+                steps={EXPERT_STEPS}
             />
+
+            {kyc.kyc === "pending" && (
+                <div className="flex items-start gap-3 p-4 rounded-2xl border border-amber-200 bg-amber-50 text-amber-900 text-xs">
+                    <Clock className="w-4 h-4 shrink-0 mt-0.5 text-amber-600" />
+                    <p>Your identity check is still under review. You can apply now; your expert profile goes live once both are approved.</p>
+                </div>
+            )}
 
             {/* Step 1: Choose Field of Expertise */}
             <Card className="rounded-3xl border-slate-200/90 shadow-2xs overflow-hidden bg-white">
@@ -219,22 +287,22 @@ export default function SelectExpertisePage() {
 
                     <div className="pt-2">
                         <Label className="text-xs font-bold text-slate-700 uppercase tracking-wider block mb-2">
-                            Select Verified Service *
+                            Field of expertise *
                         </Label>
 
                         <Select value={selectedServiceId || undefined} onValueChange={handleServiceChange}>
                             <SelectTrigger className="w-full h-12 rounded-xl border-slate-200 focus:ring-amber-400 text-sm">
-                                <SelectValue placeholder="--- Choose your verified service category ---" />
+                                <SelectValue placeholder="Choose your field" />
                             </SelectTrigger>
 
                             <SelectContent className="rounded-xl shadow-lg border-slate-200">
                                 <SelectGroup>
-                                    {!service?.verifiedServices || service.verifiedServices.length === 0 ? (
+                                    {fields.length === 0 ? (
                                         <SelectItem value="-" disabled>
-                                            No verified services found in your profile
+                                            No fields available yet
                                         </SelectItem>
                                     ) : (
-                                        service.verifiedServices.map((item: VerifiedService) => (
+                                        fields.map((item) => (
                                             <SelectItem key={item.id} value={item.id} className="cursor-pointer py-2.5">
                                                 {item.name}
                                             </SelectItem>

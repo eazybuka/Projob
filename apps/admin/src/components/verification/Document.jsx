@@ -2,6 +2,7 @@ import React, { useState } from "react";
 import DocumentCard from "./DocumentCard";
 import PreviewTab from "./PreviewTab";
 import { useGlobalContext } from "../../context/ContextExport";
+import { roleMeta } from "./roles";
 import {
     FileCheck,
     AlertCircle,
@@ -11,8 +12,10 @@ import {
     Shield,
 } from "lucide-react";
 
-const Document = () => {
-    const { currentProviderWorkProof } = useGlobalContext();
+const Document = ({ dossier = null }) => {
+    const { currentProviderWorkProof: allProofs } = useGlobalContext();
+    // Show the application being reviewed; fall back to all of them.
+    const currentProviderWorkProof = dossier ? [dossier] : allProofs;
 
     const [previewData, setPreviewData] = useState(null);
     const [previewType, setPreviewType] = useState(null);
@@ -74,13 +77,15 @@ const Document = () => {
                 const docs = submission.documents || {};
                 const hasGovId = Boolean(docs.governmentId);
                 const hasPassport = Boolean(docs.passport);
-                const hasUtility = Boolean(docs.utilityBill);
+                // KYC stores proof of address as proofOfAddress; older applications as utilityBill.
+                const addressKey = docs.proofOfAddress ? "proofOfAddress" : "utilityBill";
+                const hasUtility = Boolean(docs[addressKey]);
 
                 const totalDocs = (hasGovId ? 1 : 0) + (hasPassport ? 1 : 0) + (hasUtility ? 1 : 0);
                 const approvedDocs =
                     (docs.governmentId?.status === "approved" ? 1 : 0) +
                     (docs.passport?.status === "approved" ? 1 : 0) +
-                    (docs.utilityBill?.status === "approved" ? 1 : 0);
+                    (docs[addressKey]?.status === "approved" ? 1 : 0);
 
                 const isSubmissionApproved = submission.status === "approved" || submission.verified;
                 const isSubmissionRejected =
@@ -96,7 +101,7 @@ const Document = () => {
                             <div>
                                 <div className="flex items-center gap-2 mb-1">
                                     <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-blue-50 text-blue-700 border border-blue-200">
-                                        {submission.type === "expert" ? "Field Expert" : "Service Provider"}
+                                        {roleMeta(submission.type).label}
                                     </span>
                                     <span className="text-xs text-gray-400">
                                         Dossier #{submissionIndex + 1} • ID: {submission.id}
@@ -132,7 +137,13 @@ const Document = () => {
                             </div>
                         </div>
 
-                        {/* Documents Grid */}
+                        {/* Expert applications carry no identity documents: those are on the KYC */}
+                        {submission.type === "expert" && totalDocs === 0 ? (
+                            <p className="text-xs text-gray-500 bg-gray-50 border border-gray-200 rounded-xl p-4">
+                                Identity documents for this person are reviewed on their Identity (KYC) application.
+                                Review the certificates and video for this expert field in the other tabs.
+                            </p>
+                        ) : (
                         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
                             {/* 1. Government ID */}
                             {hasGovId ? (
@@ -181,8 +192,8 @@ const Document = () => {
                                 <DocumentCard
                                     index={submissionIndex}
                                     userData={submission}
-                                    doc={docs.utilityBill}
-                                    type={"utilityBill"}
+                                    doc={docs[addressKey]}
+                                    type={addressKey}
                                     setPreviewData={setPreviewData}
                                     setPreviewType={setPreviewType}
                                     setPreviewIndex={setPreviewIndex}
@@ -197,6 +208,7 @@ const Document = () => {
                                 </div>
                             )}
                         </div>
+                        )}
                     </div>
                 );
             })}

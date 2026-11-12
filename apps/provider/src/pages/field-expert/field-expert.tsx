@@ -572,6 +572,9 @@ function FieldExpertPage() {
 
     const isVerified = fieldExpert?.verified ?? false;
     const hasServices = fieldExpert?.expertise && fieldExpert.expertise.length > 0;
+    const pendingFields = fieldExpert?.pendingExpertise || [];
+    const awaitingKyc = fieldExpert?.awaitingKyc === true;
+    const pendingNames = pendingFields.map((f) => f.name).filter(Boolean).join(", ");
 
     // Only show requests still awaiting a decision — hide accepted/declined ones
     const pendingConsultations = incomingConsultations.filter(
@@ -584,7 +587,7 @@ function FieldExpertPage() {
             <Header
                 Title="Field Experts"
                 Buttons={
-                    !isVerified ? (
+                    !isVerified && pendingFields.length === 0 && !awaitingKyc ? (
                         <Button
                             className="bg-[#FFDB58] hover:bg-[#F2CE46] text-slate-950 font-bold px-6 py-2 rounded-xl shadow-xs"
                             onClick={() => navigate("/field-experts/service-verification")}
@@ -608,8 +611,45 @@ function FieldExpertPage() {
                 }
             />
 
-            {/* Verification required */}
-            {!isVerified ? (
+            {/* A new field applied for while already live */}
+            {isVerified && (pendingFields.length > 0 || awaitingKyc) && (
+                <div className="my-4 flex items-start gap-3 p-4 rounded-2xl border border-amber-200 bg-amber-50 text-amber-900 text-xs">
+                    <Clock className="w-4 h-4 shrink-0 mt-0.5 text-amber-600" />
+                    <p>
+                        {awaitingKyc
+                            ? "A new field was approved and goes live once your identity check is approved."
+                            : `${pendingNames || "Your new field"} is under review. Your current fields stay live meanwhile.`}
+                    </p>
+                </div>
+            )}
+
+            {/* Application under review */}
+            {!isVerified && (pendingFields.length > 0 || awaitingKyc) ? (
+                <Card className="card-modern my-6 border-dashed border-2 border-amber-300/80 bg-amber-50/30">
+                    <CardContent className="flex flex-col items-center justify-center py-12 gap-4 text-center">
+                        <div className="w-14 h-14 rounded-2xl bg-amber-500/10 text-amber-600 flex items-center justify-center">
+                            <Clock className="h-7 w-7" />
+                        </div>
+                        <h2 className="text-xl font-bold text-slate-900">
+                            {awaitingKyc ? "Approved: waiting on your identity check" : "Application under review"}
+                        </h2>
+                        <p className="text-slate-600 text-sm max-w-md">
+                            {awaitingKyc
+                                ? "Your expert application is approved. It goes live as soon as your identity (KYC) is approved."
+                                : `We're reviewing your ${pendingNames || "expert"} application. We'll notify you when it's done, usually within 24 hours.`}
+                        </p>
+                        {awaitingKyc && (
+                            <Button
+                                variant="outline"
+                                className="font-bold px-6 py-2.5 rounded-xl mt-2"
+                                onClick={() => navigate("/dashboard/verify")}
+                            >
+                                Check identity status
+                            </Button>
+                        )}
+                    </CardContent>
+                </Card>
+            ) : !isVerified ? (
                 <Card className="card-modern my-6 border-dashed border-2 border-amber-300/80 bg-amber-50/30">
                     <CardContent className="flex flex-col items-center justify-center py-12 gap-4 text-center">
                         <div className="w-14 h-14 rounded-2xl bg-amber-500/10 text-amber-600 flex items-center justify-center">

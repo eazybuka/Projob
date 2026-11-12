@@ -24,6 +24,17 @@ Consultation flow: `notifyNearbyFieldExperts`, `notifyUserOnExpertAcceptance`,
 Video user token for the order owner; secrets `STREAM_API_KEY`/`STREAM_API_SECRET`; both apps join
 call type `default`, id `consult-{requestId}`).
 
+Verification: one `verification/{id}` document per application. `type: "identity_kyc"` (ID, address,
+photo, phone; once per account), `type: "expert"` (one field of expertise; certificates, bio, video,
+no identity documents) and service applications (no type; paused for launch). The admin app only
+changes an application's `status`; `onVerificationReviewed` (`src/verification-review.ts`) applies the
+outcome: KYC approval sets `users.kycStatus`/`verified` (the marketplace Verified-seller badge, kept on
+listings by `syncSellerVerification`); expert approval merges the field into `field-experts/{uid}.expertise`
+(only once KYC is approved, else it waits with `awaitingKyc` and goes live when the KYC lands); service
+approval adds to `services/{uid}.verifiedServices`. Those fields are server-only in `firestore.rules`.
+`extractDateFromDocument` (OCR) picks a document's expiry with `src/shared/document-dates.ts`
+(month names, passport MRZ, expiry labels) and returns it as `expiryDate`.
+
 ## Commands
 
 ```bash
@@ -32,6 +43,7 @@ npm install
 npm run build          # tsc — must pass before deploy
 npm run lint
 npm run test:ledger    # payments tests on the Firestore emulator (port 8181)
+npm run test:unit      # pure-function tests (shipping, contact, reviews, document dates, verification review)
 npm run test:rules     # firestore.rules tests: who may read/write what (port 8282, run after any rules change)
 npm run serve          # build + emulators (functions only)
 npm run deploy         # firebase deploy --only functions

@@ -1,5 +1,4 @@
 import React, { useState, useEffect } from "react";
-import { PhoneVerificationCard } from "@/components/verification/phone-verification-card";
 import {
     Breadcrumb,
     BreadcrumbItem,
@@ -14,19 +13,12 @@ import {
     Upload,
     X,
     Award,
-    FileCheck2,
     Video,
     ShieldAlert,
     ShieldCheck,
-    Sparkles,
     Trash2,
-    CheckCircle2,
-    Clock,
     FileText,
     ArrowRight,
-    HelpCircle,
-    UserCheck,
-    AlertCircle,
     Loader2,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -38,24 +30,19 @@ import {
     PopoverContent,
     PopoverTrigger,
 } from "@/components/ui/popover";
-import {
-    Select,
-    SelectContent,
-    SelectItem,
-    SelectTrigger,
-    SelectValue,
-} from "@/components/ui/select";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Textarea } from "@/components/ui/textarea";
-import { formatDate, isValidDate, performOCR } from "@/lib/utils";
+import { formatDate, isValidDate } from "@/lib/utils";
 import { collection, addDoc, doc, getDoc, getDocs, setDoc, updateDoc } from "firebase/firestore";
 import { ref, uploadBytes, getDownloadURL } from "firebase/storage";
 import { db, storage } from "@/config/firebase";
 import { useAuth } from "@/context/auth-context";
 import { toast } from "sonner";
 import { z } from "zod";
-import { documentFile, futureDate, notFutureDate, requiredFile, youtubeUrl } from "@/lib/validation";
+import { documentFile, requiredFile, youtubeUrl } from "@/lib/validation";
+import { canApplyAsExpert } from "@easybuka/shared";
+import { useKycStatus } from "@/hooks/use-kyc-status";
 
 const expertDetailsSchema = z.object({
     certifications: z
@@ -66,15 +53,10 @@ const expertDetailsSchema = z.object({
         }))
         .min(1, "At least one certification is required"),
     videoUrl: youtubeUrl,
-    selectedIdType: z.string().min(1, "Please select a government ID type"),
-    governmentIdFile: requiredFile("Please upload your government ID"),
-    govIdExpiryDate: futureDate("Please enter government ID expiry date", "Government ID has expired. Please use a valid, non-expired document."),
-    passportFile: requiredFile("Please upload your passport photograph"),
-    utilityBillFile: requiredFile("Please upload a utility bill"),
-    utilityBillDate: notFutureDate("Please enter utility bill issue date", "Utility bill issue date cannot be in the future."),
     bio: z.string().trim().min(20, "Please write a professional bio (at least 20 characters)").max(1500, "Bio must be at most 1,500 characters"),
 });
 import { VerificationStepper } from "@/components/verification/verification-stepper";
+import { EXPERT_STEPS } from "@/components/verification/steps";
 import type { ExpertisePayload } from "./select-expertise";
 
 // Type Definitions — match services-catalog Firestore structure exactly
@@ -133,13 +115,6 @@ interface ExpertiseData {
     }>;
 }
 
-const NIGERIAN_ID_TYPES = [
-    { value: "nin", label: "National Identity Number (NIN)" },
-    { value: "drivers_license", label: "Driver's License" },
-    { value: "voters_card", label: "Permanent Voter's Card (PVC)" },
-    { value: "international_passport", label: "International Passport" },
-];
-
 function AddDetailsPage() {
     const navigate = useNavigate();
     const [searchParams] = useSearchParams();
@@ -163,24 +138,15 @@ function AddDetailsPage() {
     const [education, setEducation] = useState("");
     const [bio, setBio] = useState("");
     const [isSubmitting, setIsSubmitting] = useState(false);
-    const [verifiedPhone, setVerifiedPhone] = useState<string | null>(null);
-    const [isExtractingDate, setIsExtractingDate] = useState(false);
+    // Identity (ID, address, photo, phone) is verified once on the KYC page.
+    const kyc = useKycStatus();
 
-    const [selectedIdType, setSelectedIdType] = useState("");
-    const [governmentId, setGovernmentId] = useState<DocumentUpload>({
-        file: null, preview: null, url: null, type: "governmentId",
-    });
-    const [govIdExpiryDate, setGovIdExpiryDate] = useState("");
-
-    const [passport, setPassport] = useState<DocumentUpload>({
-        file: null, preview: null, url: null, type: "passport",
-    });
-    const [passportExpiryDate, setPassportExpiryDate] = useState("");
-
-    const [utilityBill, setUtilityBill] = useState<DocumentUpload>({
-        file: null, preview: null, url: null, type: "utilityBill",
-    });
-    const [utilityBillDate, setUtilityBillDate] = useState("");
+    useEffect(() => {
+        if (!kyc.loading && !canApplyAsExpert(kyc.kyc)) {
+            toast.info("Verify your identity first, then continue your expert application.");
+            navigate(`/dashboard/verify?next=${encodeURIComponent("/field-experts/service-verification")}`, { replace: true });
+        }
+    }, [kyc.loading, kyc.kyc, navigate]);
 
     const [selectedExpertiseData, setSelectedExpertiseData] = useState<{
         service: Service | null;
@@ -353,43 +319,6 @@ function AddDetailsPage() {
         }
     };
 
-    const handleFileChange = async (
-        e: React.ChangeEvent<HTMLInputElement>,
-        setDocument: React.Dispatch<React.SetStateAction<DocumentUpload>>,
-        documentType: "govId" | "passport" | "utility"
-    ) => {
-        const file = e.target.files?.[0];
-        if (!file) return;
-
-        const parsedFile = documentFile.safeParse(file);
-        if (!parsedFile.success) { toast.error(parsedFile.error.issues[0].message); return; }
-
-        if (file.type.startsWith("image/")) {
-            const reader = new FileReader();
-            reader.onloadend = () => {
-                setDocument({ file, preview: reader.result as string, url: null, type: documentType });
-            };
-            reader.readAsDataURL(file);
-
-            if (documentType === "govId") {
-                await performOCR(file, setGovIdExpiryDate, setIsExtractingDate, toast);
-            }
-        } else {
-            setDocument({ file, preview: null, url: null, type: documentType });
-            toast.info("PDF uploaded. Please enter expiry date manually.");
-        }
-    };
-
-    const handleRemoveFile = (
-        setDocument: React.Dispatch<React.SetStateAction<DocumentUpload>>,
-        documentType: "govId" | "passport" | "utility"
-    ) => {
-        setDocument({ file: null, preview: null, url: null, type: documentType });
-        if (documentType === "govId") setGovIdExpiryDate("");
-        else if (documentType === "passport") setPassportExpiryDate("");
-        else if (documentType === "utility") setUtilityBillDate("");
-    };
-
     const uploadFileToStorage = async (file: File, path: string): Promise<string> => {
         try {
             const storageRef = ref(storage, path);
@@ -434,12 +363,6 @@ function AddDetailsPage() {
         const parsed = expertDetailsSchema.safeParse({
             certifications: certifications.map((cert) => ({ name: cert.name, date: cert.date, file: cert.document.file })),
             videoUrl,
-            selectedIdType,
-            governmentIdFile: governmentId.file,
-            govIdExpiryDate,
-            passportFile: passport.file,
-            utilityBillFile: utilityBill.file,
-            utilityBillDate,
             bio,
         });
         if (!parsed.success) {
@@ -452,10 +375,7 @@ function AddDetailsPage() {
     const handleContinue = async () => {
         if (!validateForm()) return;
         if (!userData) { toast.error("User data not loaded. Please refresh the page."); return; }
-        if (!verifiedPhone) {
-            toast.error("Verify your phone number first.");
-            return;
-        }
+        if (!canApplyAsExpert(kyc.kyc)) { toast.error("Verify your identity first."); return; }
 
         setIsSubmitting(true);
 
@@ -482,12 +402,6 @@ function AddDetailsPage() {
                 })
             );
 
-            const [govIdUrl, passportUrl, utilityBillUrl] = await Promise.all([
-                governmentId.file ? uploadFileToStorage(governmentId.file, `field-experts/${userData.userId}/government_id_${timestamp}`) : Promise.resolve(""),
-                passport.file ? uploadFileToStorage(passport.file, `field-experts/${userData.userId}/passport_${timestamp}`) : Promise.resolve(""),
-                utilityBill.file ? uploadFileToStorage(utilityBill.file, `field-experts/${userData.userId}/utility_bill_${timestamp}`) : Promise.resolve(""),
-            ]);
-
             toast.info("Submitting verification application...");
 
             const consultationData = expertisePayload
@@ -512,17 +426,14 @@ function AddDetailsPage() {
             await addDoc(collection(db, "verification"), {
                 userId: userData.userId,
                 userName: userData.name,
-                phoneNumber: verifiedPhone,
+                phoneNumber: kyc.phoneNumber || userData.phoneNumber || null,
                 expertise: expertiseData.service,
                 subcategories: expertiseData.subcategories,
                 certifications: certificationUploads.filter(Boolean),
                 education: education.trim() || null,
                 bio: bio.trim(),
-                documents: {
-                    governmentId: { type: selectedIdType, url: govIdUrl, expiryDate: govIdExpiryDate, status: "pending" },
-                    passport: { url: passportUrl, expiryDate: passportExpiryDate || null, status: "pending" },
-                    utilityBill: { url: utilityBillUrl, issueDate: utilityBillDate, status: "pending" },
-                },
+                // No identity documents here: they're on the person's KYC application.
+                documents: {},
                 videoUrl: videoUrl.trim(),
                 videoStatus: "pending",
                 ...consultationData,
@@ -532,25 +443,26 @@ function AddDetailsPage() {
                 createdAt: new Date(),
             });
 
+            // Record the application as pending. The live `expertise` (what consultation
+            // matching reads) is only written by the server when an admin approves it,
+            // so a verified expert keeps their current field while a new one is reviewed.
             const expertDocRef = doc(db, "field-experts", userData.userId);
             const expertDoc = await getDoc(expertDocRef);
-
-            const expertiseEntry = [{ id: expertiseData.service.id, name: expertiseData.service.name }];
+            const pendingEntry = { id: expertiseData.service.id, name: expertiseData.service.name };
+            const pendingExpertise = [
+                ...((expertDoc.data()?.pendingExpertise || []) as Array<{ id: string; name: string }>)
+                    .filter((p) => p.id !== pendingEntry.id),
+                pendingEntry,
+            ];
 
             if (expertDoc.exists()) {
-                await updateDoc(expertDocRef, {
-                    verifying: true,
-                    updatedAt: new Date(),
-                    expertise: expertiseEntry,
-                    offersConsultation: consultationData.offersConsultation,
-                });
+                await updateDoc(expertDocRef, { verifying: true, pendingExpertise, updatedAt: new Date() });
             } else {
                 await setDoc(expertDocRef, {
                     userId: userData.userId,
                     verified: false,
                     verifying: true,
-                    expertise: expertiseEntry,
-                    offersConsultation: consultationData.offersConsultation,
+                    pendingExpertise,
                     createdAt: new Date(),
                     updatedAt: new Date(),
                 });
@@ -591,7 +503,7 @@ function AddDetailsPage() {
                     </BreadcrumbItem>
                     <BreadcrumbSeparator />
                     <BreadcrumbItem>
-                        <BreadcrumbPage>KYC & Credentials</BreadcrumbPage>
+                        <BreadcrumbPage>Credentials</BreadcrumbPage>
                     </BreadcrumbItem>
                 </BreadcrumbList>
             </Breadcrumb>
@@ -599,11 +511,10 @@ function AddDetailsPage() {
             {/* Stepper */}
             <VerificationStepper
                 currentStep={2}
-                title="Work Proof & Identity Verification"
-                subtitle="Provide verifiable documentation, portfolio video, and official KYC credentials to unlock field expert consultations."
+                title="Expert Credentials"
+                subtitle="Show your certificates, a short video and a bio for this field. Your identity is already covered by your KYC."
+                steps={EXPERT_STEPS}
             />
-
-            <PhoneVerificationCard onVerifiedChange={setVerifiedPhone} disabled={isSubmitting} />
 
             {/* Important Notice Callout */}
             <div className="rounded-2xl border border-amber-200/80 bg-amber-50/60 p-4 sm:p-5 flex items-start gap-3.5 shadow-2xs">
@@ -613,8 +524,8 @@ function AddDetailsPage() {
                 <div className="text-start">
                     <h4 className="text-sm font-bold text-amber-950">Accreditation Requirements</h4>
                     <p className="text-xs text-amber-800/90 mt-1 leading-relaxed">
-                        To maintain high trust on EazyBuka, all certifications, government credentials, and video proofs
-                        undergo automated OCR scan and manual audit by our compliance team before activation.
+                        To maintain high trust on EazyBuka, our compliance team reviews every certificate and video before
+                        your expert profile goes live. Your identity (KYC) must be approved too.
                     </p>
                 </div>
             </div>
@@ -896,261 +807,7 @@ function AddDetailsPage() {
                 </CardContent>
             </Card>
 
-            {/* Section 3: Government ID (KYC) */}
-            <Card className="rounded-3xl border-slate-200/90 shadow-2xs overflow-hidden bg-white">
-                <CardContent className="p-5 sm:p-7 space-y-4 text-start">
-                    <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-                        <div className="flex items-center gap-3">
-                            <div className="w-10 h-10 rounded-2xl bg-emerald-100 text-emerald-900 flex items-center justify-center font-bold shrink-0">
-                                <ShieldCheck className="w-5 h-5 text-emerald-700" />
-                            </div>
-                            <div>
-                                <h2 className="text-lg font-black text-slate-950">Government Issued ID *</h2>
-                                <p className="text-xs text-slate-500">Official national identification with automated OCR validation.</p>
-                            </div>
-                        </div>
-                        {isExtractingDate && (
-                            <Badge className="bg-amber-100 text-amber-900 border-amber-300 animate-pulse text-xs font-bold flex items-center gap-1.5">
-                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                                OCR Scanning
-                            </Badge>
-                        )}
-                    </div>
-
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                        <div className="space-y-1.5">
-                            <Label htmlFor="id-type" className="text-xs font-bold text-slate-700 uppercase tracking-wider block">
-                                ID Type *
-                            </Label>
-                            <Select value={selectedIdType} onValueChange={setSelectedIdType} disabled={isSubmitting}>
-                                <SelectTrigger id="id-type" className="w-full h-11 rounded-xl border-slate-200 text-sm">
-                                    <SelectValue placeholder="Choose document type" />
-                                </SelectTrigger>
-                                <SelectContent className="rounded-xl shadow-lg border-slate-200">
-                                    {NIGERIAN_ID_TYPES.map((idType) => (
-                                        <SelectItem key={idType.value} value={idType.value} className="text-sm">
-                                            {idType.label}
-                                        </SelectItem>
-                                    ))}
-                                </SelectContent>
-                            </Select>
-                        </div>
-
-                        <div className="space-y-1.5">
-                            <Label htmlFor="gov-id-expiry" className="text-xs font-bold text-slate-700 uppercase tracking-wider block">
-                                Expiry Date * {isExtractingDate && "(Extracting...)"}
-                            </Label>
-                            <Input
-                                id="gov-id-expiry"
-                                type="date"
-                                value={govIdExpiryDate}
-                                onChange={(e) => setGovIdExpiryDate(e.target.value)}
-                                disabled={isSubmitting || isExtractingDate}
-                                min={new Date().toISOString().split("T")[0]}
-                                className="h-11 rounded-xl border-slate-200 text-sm"
-                            />
-                            <p className="text-[11px] text-slate-400">
-                                {govIdExpiryDate ? `Extracted expiry: ${new Date(govIdExpiryDate).toLocaleDateString()}` : "Auto-extracted via OCR or enter manually"}
-                            </p>
-                        </div>
-                    </div>
-
-                    {/* ID Document file upload */}
-                    <div className="space-y-2 pt-1">
-                        <Label className="text-xs font-bold text-slate-700 uppercase tracking-wider block">
-                            Upload ID Document (Front) *
-                        </Label>
-
-                        {governmentId.preview ? (
-                            <div className="relative w-full max-w-sm rounded-2xl overflow-hidden border border-slate-200 shadow-xs">
-                                <img src={governmentId.preview} alt="Government ID" className="w-full h-44 object-cover" />
-                                <Button
-                                    type="button"
-                                    variant="destructive"
-                                    size="icon"
-                                    aria-label="Remove government ID"
-                                    className="absolute top-2.5 right-2.5 h-8 w-8 rounded-full shadow-md"
-                                    onClick={() => handleRemoveFile(setGovernmentId, "govId")}
-                                    disabled={isSubmitting}
-                                >
-                                    <X className="w-4 h-4" />
-                                </Button>
-                            </div>
-                        ) : governmentId.file ? (
-                            <div className="flex items-center justify-between p-3.5 bg-slate-50 border border-slate-200 rounded-xl">
-                                <div className="flex items-center gap-2.5 text-xs text-slate-700 font-medium">
-                                    <FileCheck2 className="w-4 h-4 text-emerald-600" />
-                                    <span>{governmentId.file.name}</span>
-                                </div>
-                                <Button
-                                    type="button"
-                                    variant="ghost"
-                                    size="sm"
-                                    onClick={() => handleRemoveFile(setGovernmentId, "govId")}
-                                    disabled={isSubmitting}
-                                    className="text-rose-500 hover:text-rose-700 h-8 px-2"
-                                >
-                                    <Trash2 className="w-4 h-4" />
-                                </Button>
-                            </div>
-                        ) : (
-                            <label
-                                htmlFor="gov-id"
-                                className="w-full h-32 border-2 border-dashed border-slate-200 rounded-2xl cursor-pointer hover:border-emerald-400 hover:bg-emerald-50/20 transition-all flex flex-col items-center justify-center gap-1.5 bg-slate-50/50"
-                            >
-                                <div className="w-10 h-10 rounded-full bg-emerald-100 flex items-center justify-center text-emerald-700 mb-0.5">
-                                    <Upload className="w-4 h-4" />
-                                </div>
-                                <p className="text-xs font-bold text-slate-700">Click or drag Government ID here</p>
-                                <p className="text-[11px] text-slate-400">JPG, PNG, PDF up to 5MB</p>
-                            </label>
-                        )}
-
-                        <input
-                            id="gov-id"
-                            type="file"
-                            accept="image/jpeg,image/jpg,image/png,application/pdf"
-                            onChange={(e) => handleFileChange(e, setGovernmentId, "govId")}
-                            disabled={isSubmitting || isExtractingDate}
-                            className="hidden"
-                        />
-                    </div>
-                </CardContent>
-            </Card>
-
-            {/* Section 4: Passport Photo & Utility Bill */}
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                {/* Passport Photo */}
-                <Card className="rounded-3xl border-slate-200/90 shadow-2xs overflow-hidden bg-white">
-                    <CardContent className="p-5 sm:p-6 space-y-4 text-start">
-                        <div className="flex items-center gap-3 border-b border-slate-100 pb-3">
-                            <div className="w-9 h-9 rounded-xl bg-amber-100 text-amber-900 flex items-center justify-center shrink-0 font-bold">
-                                <UserCheck className="w-5 h-5 text-amber-700" />
-                            </div>
-                            <div>
-                                <h3 className="text-base font-black text-slate-900">Passport Photo *</h3>
-                                <p className="text-[11px] text-slate-500">Recent photo with a plain white background.</p>
-                            </div>
-                        </div>
-
-                        {passport.preview ? (
-                            <div className="relative w-36 h-36 mx-auto rounded-2xl overflow-hidden border-2 border-amber-300 shadow-sm">
-                                <img src={passport.preview} alt="Passport preview" className="w-full h-full object-cover" />
-                                <Button
-                                    type="button"
-                                    variant="destructive"
-                                    size="icon"
-                                    aria-label="Remove passport photo"
-                                    className="absolute top-2 right-2 h-7 w-7 rounded-full shadow-md"
-                                    onClick={() => handleRemoveFile(setPassport, "passport")}
-                                    disabled={isSubmitting}
-                                >
-                                    <X className="w-3.5 h-3.5" />
-                                </Button>
-                            </div>
-                        ) : (
-                            <label
-                                htmlFor="passport"
-                                className="w-full h-32 border-2 border-dashed border-slate-200 rounded-2xl cursor-pointer hover:border-amber-400 hover:bg-amber-50/20 transition-all flex flex-col items-center justify-center gap-1.5 bg-slate-50/50"
-                            >
-                                <Upload className="w-5 h-5 text-slate-400" />
-                                <p className="text-xs font-bold text-slate-700">Upload Passport Photo</p>
-                                <p className="text-[11px] text-slate-400">JPG, PNG up to 5MB</p>
-                            </label>
-                        )}
-
-                        <input
-                            id="passport"
-                            type="file"
-                            accept="image/jpeg,image/jpg,image/png"
-                            onChange={(e) => handleFileChange(e, setPassport, "passport")}
-                            disabled={isSubmitting}
-                            className="hidden"
-                        />
-                    </CardContent>
-                </Card>
-
-                {/* Utility Bill */}
-                <Card className="rounded-3xl border-slate-200/90 shadow-2xs overflow-hidden bg-white">
-                    <CardContent className="p-5 sm:p-6 space-y-4 text-start">
-                        <div className="flex items-center gap-3 border-b border-slate-100 pb-3">
-                            <div className="w-9 h-9 rounded-xl bg-amber-100 text-amber-900 flex items-center justify-center shrink-0 font-bold">
-                                <FileText className="w-5 h-5 text-amber-700" />
-                            </div>
-                            <div>
-                                <h3 className="text-base font-black text-slate-900">Utility Bill *</h3>
-                                <p className="text-[11px] text-slate-500">Proof of address issued in the last 3 months.</p>
-                            </div>
-                        </div>
-
-                        <div className="space-y-1.5">
-                            <Label htmlFor="utility-date" className="text-xs font-bold text-slate-700 uppercase tracking-wider block">
-                                Bill Issue Date *
-                            </Label>
-                            <Input
-                                id="utility-date"
-                                type="date"
-                                value={utilityBillDate}
-                                onChange={(e) => setUtilityBillDate(e.target.value)}
-                                disabled={isSubmitting}
-                                max={new Date().toISOString().split("T")[0]}
-                                className="h-11 rounded-xl border-slate-200 text-sm"
-                            />
-                        </div>
-
-                        {utilityBill.preview ? (
-                            <div className="relative w-full rounded-2xl overflow-hidden border border-slate-200 shadow-xs">
-                                <img src={utilityBill.preview} alt="Utility Bill" className="w-full h-28 object-cover" />
-                                <Button
-                                    type="button"
-                                    variant="destructive"
-                                    size="icon"
-                                    aria-label="Remove utility bill"
-                                    className="absolute top-2 right-2 h-7 w-7 rounded-full shadow-md"
-                                    onClick={() => handleRemoveFile(setUtilityBill, "utility")}
-                                    disabled={isSubmitting}
-                                >
-                                    <X className="w-3.5 h-3.5" />
-                                </Button>
-                            </div>
-                        ) : utilityBill.file ? (
-                            <div className="flex items-center justify-between p-3 bg-slate-50 border border-slate-200 rounded-xl">
-                                <span className="text-xs text-slate-700 font-medium truncate">{utilityBill.file.name}</span>
-                                <Button
-                                    type="button"
-                                    variant="ghost"
-                                    size="sm"
-                                    onClick={() => handleRemoveFile(setUtilityBill, "utility")}
-                                    disabled={isSubmitting}
-                                    className="text-rose-500 hover:text-rose-700 h-7 px-1.5"
-                                >
-                                    <Trash2 className="w-3.5 h-3.5" />
-                                </Button>
-                            </div>
-                        ) : (
-                            <label
-                                htmlFor="utility-bill"
-                                className="w-full h-24 border-2 border-dashed border-slate-200 rounded-2xl cursor-pointer hover:border-amber-400 hover:bg-amber-50/20 transition-all flex flex-col items-center justify-center gap-1 bg-slate-50/50"
-                            >
-                                <Upload className="w-4 h-4 text-slate-400" />
-                                <p className="text-xs font-bold text-slate-700">Upload Utility Bill</p>
-                                <p className="text-[11px] text-slate-400">JPG, PNG, PDF up to 5MB</p>
-                            </label>
-                        )}
-
-                        <input
-                            id="utility-bill"
-                            type="file"
-                            accept="image/jpeg,image/jpg,image/png,application/pdf"
-                            onChange={(e) => handleFileChange(e, setUtilityBill, "utility")}
-                            disabled={isSubmitting}
-                            className="hidden"
-                        />
-                    </CardContent>
-                </Card>
-            </div>
-
-            {/* Section 5: Education & Professional Bio */}
+            {/* Section 3: Education & Professional Bio */}
             <Card className="rounded-3xl border-slate-200/90 shadow-2xs overflow-hidden bg-white">
                 <CardContent className="p-5 sm:p-7 space-y-4 text-start">
                     <div className="space-y-1.5">
@@ -1188,18 +845,13 @@ function AddDetailsPage() {
             <div className="pt-4 pb-10">
                 <Button
                     onClick={handleContinue}
-                    disabled={isSubmitting || isExtractingDate || !verifiedPhone}
+                    disabled={isSubmitting || kyc.loading}
                     className="w-full h-14 rounded-2xl bg-amber-400 hover:bg-amber-500 text-slate-950 font-black text-base shadow-md hover:shadow-lg transition-all flex items-center justify-center gap-2"
                 >
                     {isSubmitting ? (
                         <>
                             <Loader2 className="w-5 h-5 animate-spin" />
                             <span>Submitting Verification Application...</span>
-                        </>
-                    ) : isExtractingDate ? (
-                        <>
-                            <Loader2 className="w-5 h-5 animate-spin" />
-                            <span>Processing ID OCR...</span>
                         </>
                     ) : (
                         <>

@@ -83,6 +83,18 @@ service cloud.firestore {
           'emailVerified', 'phoneVerified', 'phoneVerifiedAt']);
     }
 
+    // users.kycStatus: the owner may set it to 'pending' (on submitting KYC) and
+    // nothing else; 'approved'/'rejected' come from onVerificationReviewed.
+    function kycStatusOnlyToPending() {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(['kycStatus'])
+        || request.resource.data.get('kycStatus', null) == 'pending';
+    }
+
+    // Field-expert profile fields copied from an approved application.
+    function expertTrustFields() {
+      return ['subcategories', 'certifications', 'consultationCategories', 'verificationDocId', 'awaitingKyc'];
+    }
+
     // A marketplace listing may say its seller is verified only when an admin
     // has verified them (users/{uid}.verified). syncSellerVerification keeps
     // existing listings in step when that changes.
@@ -163,10 +175,14 @@ service cloud.firestore {
     // collection and restrict `/users` reads to the owner.
     match /users/{userId} {
       allow read: if isSignedIn();
-      allow create: if isSignedIn() && isOwner(userId) && roleLockedOnCreate() && createsWithoutTrust();
+      allow create: if isSignedIn() && isOwner(userId) && roleLockedOnCreate() && createsWithoutTrust()
+        && !request.resource.data.keys().hasAny(['kycStatus', 'kycApprovedAt', 'kycRejectionNotes', 'kycApplicationId']);
       allow update: if isSignedIn() && isOwner(userId) && roleLockedOnUpdate()
         && trustFieldsUntouched(['verified', 'isVerified', 'isCertified', 'ratingSum', 'ratingCount', 'rating',
-          'emailVerified', 'phoneVerified', 'phoneVerifiedAt', 'phoneVerificationChannel'])
+          'emailVerified', 'phoneVerified', 'phoneVerifiedAt', 'phoneVerificationChannel',
+          'kycApprovedAt', 'kycRejectionNotes', 'kycApplicationId'])
+        // Submitting KYC marks it pending; only onVerificationReviewed approves or rejects it.
+        && kycStatusOnlyToPending()
         // A verified number changes only through confirmPhoneVerificationCode.
         && !(resource.data.get('phoneVerified', false) == true
           && request.resource.data.diff(resource.data).affectedKeys().hasAny(['phoneNumber']));
@@ -214,11 +230,17 @@ service cloud.firestore {
     }
 
     // Field experts collection - anyone signed in can read, only owner can modify
+    // The live expertise (what consultation matching reads) is written only by
+    // onVerificationReviewed when an admin approves an application; the owner
+    // records a new application in pendingExpertise.
     match /field-experts/{expertId} {
       allow read: if isSignedIn();
-      allow create: if isSignedIn() && (isOwner(expertId) || willBeOwner()) && createsWithoutTrust();
+      allow create: if isSignedIn() && (isOwner(expertId) || willBeOwner()) && createsWithoutTrust()
+        && request.resource.data.get('expertise', []).size() == 0
+        && !request.resource.data.keys().hasAny(expertTrustFields());
       allow update: if isSignedIn() && (isOwner(expertId) || isDocOwner())
-        && trustFieldsUntouched(['verified', 'verifiedAt', 'ratingSum', 'ratingCount', 'rating']);
+        && trustFieldsUntouched(['verified', 'verifiedAt', 'ratingSum', 'ratingCount', 'rating',
+          'expertise'].concat(expertTrustFields()));
       allow delete: if isSignedIn() && (isOwner(expertId) || isDocOwner());
     }
 
@@ -346,9 +368,11 @@ service cloud.firestore {
       allow read: if isSignedIn() && isDocOwner();
       // Applications start pending; only an admin reviews them.
       allow create: if isSignedIn() && willBeOwner()
-        && request.resource.data.get('status', 'pending') == 'pending' && createsWithoutTrust();
+        && request.resource.data.get('status', 'pending') == 'pending' && createsWithoutTrust()
+        && !request.resource.data.keys().hasAny(['appliedAt', 'awaitingKyc', 'reviewedAt', 'reviewedBy']);
       allow update: if isSignedIn() && isDocOwner()
-        && trustFieldsUntouched(['status', 'verified', 'reviewedAt', 'reviewedBy', 'rejectionReason', 'rejectionNotes']);
+        && trustFieldsUntouched(['status', 'verified', 'reviewedAt', 'reviewedBy', 'rejectionReason', 'rejectionNotes',
+          'type', 'userId', 'appliedAt', 'awaitingKyc']);
       allow delete: if isSignedIn() && isDocOwner();
     }
 

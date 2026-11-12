@@ -42,10 +42,13 @@ import {
     Save,
 } from "lucide-react";
 import { toast } from "sonner";
+import { useKycStatus } from "@/hooks/use-kyc-status";
+import { SellerVerificationBanner } from "@/components/verification/seller-verification-banner";
 
 export default function ProviderProductsPage() {
     const navigate = useNavigate();
     const { user } = useAuth();
+    const kyc = useKycStatus();
     const [products, setProducts] = useState<Product[]>([]);
     const [loading, setLoading] = useState(true);
     // { status: [...] } — shared with the low-stock banner button.
@@ -390,6 +393,8 @@ export default function ProviderProductsPage() {
                     </Button>
                 </div>
             </div>
+
+            <SellerVerificationBanner kyc={kyc.kyc} verified={kyc.verified} loading={kyc.loading} />
 
             {/* METRICS STAT CARDS */}
             <div className="grid grid-cols-2 md:grid-cols-4 gap-3 sm:gap-4">

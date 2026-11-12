@@ -15,7 +15,7 @@ import {
     FileText,
 } from "lucide-react";
 
-const Professions = () => {
+const Professions = ({ dossier = null }) => {
     const {
         currentProviderWorkProof: data,
         handleUpdateCertificate,
@@ -29,7 +29,7 @@ const Professions = () => {
     const [actionCertId, setActionCertId] = useState(null);
 
     // Filter data to get submissions with certifications or field expert credentials
-    const expertSubmissions = (data || []).filter(
+    const expertSubmissions = (dossier ? [dossier] : data || []).filter(
         (item) => item?.type === "expert" || (item?.certifications && item.certifications.length > 0)
     );
 

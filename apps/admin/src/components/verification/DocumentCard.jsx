@@ -47,6 +47,7 @@ const DocumentCard = ({
         governmentId: "Government-Issued ID",
         passport: "Passport Photograph",
         utilityBill: "Proof of Address / Utility Bill",
+        proofOfAddress: "Proof of Address",
     };
 
     const label = docTypeLabels[type] || doc?.type || "Identity Document";

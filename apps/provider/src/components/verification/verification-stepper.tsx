@@ -1,13 +1,17 @@
 import { Check, ShieldCheck, Clock, Award, Lock } from "lucide-react";
 
+import type { VerificationStep } from "./steps";
+
 interface VerificationStepperProps {
     currentStep: 1 | 2 | 3;
     title?: string;
     subtitle?: string;
+    /** Step labels; defaults to the service-provider flow. */
+    steps?: VerificationStep[];
 }
 
-export function VerificationStepper({ currentStep, title, subtitle }: VerificationStepperProps) {
-    const steps = [
+export function VerificationStepper({ currentStep, title, subtitle, steps: customSteps }: VerificationStepperProps) {
+    const steps = customSteps ?? [
         {
             number: 1,
             title: "Trade & Skills",

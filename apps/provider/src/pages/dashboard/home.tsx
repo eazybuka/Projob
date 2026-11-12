@@ -21,6 +21,7 @@ import {
 } from "lucide-react";
 import { useAuth } from "@/context/auth-context.tsx";
 import { SERVICES_ENABLED } from "@/lib/features";
+import { useKycStatus } from "@/hooks/use-kyc-status";
 import { useServiceProvider } from "@/hooks/use-service-provider.tsx";
 import { useFieldExpert } from "@/hooks/use-field-expert.tsx";
 import { updateBookingStatus, updateConsultationStatus } from "@/services/services.tsx";
@@ -134,6 +135,9 @@ function HomePage() {
 
         fetchEvents();
     }, [providerId]);
+
+    // Identity (KYC) drives the "verify" prompt; it's what makes a seller Verified.
+    const kyc = useKycStatus();
 
     // Verification check: verify if service, fieldExpert, or userDoc is verified
     const isVerified = Boolean(
@@ -517,8 +521,16 @@ function HomePage() {
                         </div>
                     </div>
 
-                    {/* Verification Prompt Card (if not verified) */}
-                    {!isVerified && (
+                    {/* Identity check under review */}
+                    {kyc.kyc === "pending" && (
+                        <div className="p-4 border border-amber-200 rounded-2xl bg-amber-50/70 text-start flex items-start gap-3 text-xs text-amber-900">
+                            <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5 text-amber-600" />
+                            <p>Your identity documents are under review. Your store gets the Verified badge once they're approved.</p>
+                        </div>
+                    )}
+
+                    {/* Verification Prompt Card: no KYC yet, or it was rejected */}
+                    {!kyc.loading && (kyc.kyc === "none" || kyc.kyc === "rejected") && (
                         <div
                             className="p-6 border border-amber-300/80 rounded-2xl bg-gradient-to-r from-amber-50 via-yellow-50 to-amber-50/50 hover:border-amber-400 transition-all cursor-pointer text-start flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 shadow-xs"
                             onClick={() => navigate("/dashboard/verify")}
@@ -528,12 +540,14 @@ function HomePage() {
                                     <div className="w-8 h-8 rounded-lg bg-amber-100 text-amber-700 flex items-center justify-center">
                                         <ShieldAlert className="w-4.5 h-4.5" />
                                     </div>
-                                    <h4 className="font-extrabold text-gray-900">Partner Credentials Verification Required</h4>
+                                    <h4 className="font-extrabold text-gray-900">
+                                        {kyc.kyc === "rejected" ? "Identity check needs attention" : "Verify your identity"}
+                                    </h4>
                                 </div>
                                 <p className="text-xs text-gray-600 max-w-xl">
-                                    {SERVICES_ENABLED
-                                        ? "Complete your KYC profile and upload service credentials to unlock client bookings discovery, automated escrow payouts, and partner verification badges."
-                                        : "Complete your KYC profile to unlock client discovery, automated escrow payouts, and partner verification badges."}
+                                    {kyc.kyc === "rejected"
+                                        ? kyc.rejectionNotes || "Your last identity check wasn't approved. Please resubmit your documents."
+                                        : "Verify once to get the Verified seller badge on your products, unlock payouts, and apply as a field expert."}
                                 </p>
                             </div>
                             <Button className="bg-[#FFDB58] hover:bg-amber-400 text-gray-950 font-bold text-xs sm:text-sm shrink-0 rounded-xl px-5 py-2.5 shadow-2xs">
