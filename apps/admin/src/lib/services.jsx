@@ -119,8 +119,15 @@ export const getProvidersFunc = async () => {
  * Calculate overall verification status based on all document statuses
  */
 const calculateVerificationStatus = (documents, videoStatus, certificationsStatus = []) => {
-    const docStatuses = Object.values(documents).map(doc => doc.status);
-    const allStatuses = [...docStatuses, videoStatus, ...certificationsStatus];
+    // Only count what the application actually has: KYC has no video, and an
+    // expert application has no identity documents (those live on the KYC).
+    const docStatuses = Object.values(documents || {}).map(doc => doc?.status);
+    const allStatuses = [...docStatuses, videoStatus, ...certificationsStatus]
+        .filter((status) => status && status !== 'missing');
+
+    if (allStatuses.length === 0) {
+        return { verified: false, status: 'pending' };
+    }
 
     // If any document is rejected, overall status is rejected
     if (allStatuses.includes('rejected') || allStatuses.includes('declined')) {
@@ -150,7 +157,7 @@ export const updateSingleDocument = async (
     documentType,
     newStatus, // 'approved', 'rejected', 'pending'
     rejectionNotes = '',
-    userId
+    // (A trailing userId argument from older callers is ignored: the trigger reads it from the application.)
 ) => {
     try {
         // Get document from verification collection
@@ -216,117 +223,10 @@ export const updateSingleDocument = async (
         // Update verification document
         await updateDoc(verificationDocRef, updatePayload);
 
-        // If overall verification is now approved, update appropriate collection
-        if (overallStatus.verified && overallStatus.status === 'approved') {
-            if (isFieldExpert) {
-                // Field expert - move to field-experts collection
-                await moveFieldExpertToMainCollection(userId, verificationData, verificationDocId);
-            } else {
-                // Service provider - update services collection
-                await updateServicesOnApproval(userId, verificationData);
-            }
-        }
+        // The outcome (users KYC + badge, field-experts, services) is applied by
+        // the onVerificationReviewed Cloud Function when the status changes.
 
         return { success: true, overallStatus, type: isFieldExpert ? 'expert' : 'service' };
-
-    } catch (error) {
-        throw error;
-    }
-};
-
-/**
- * Update services collection when a service provider is approved
- */
-const updateServicesOnApproval = async (userId, verificationData) => {
-    try {
-        const servicesRef = collection(db, "services");
-        const q = query(servicesRef, where("userId", "==", userId));
-        const querySnapshot = await getDocs(q);
-
-        if (querySnapshot.empty) {
-            console.warn('No services document found for userId:', userId);
-            return;
-        }
-
-        const serviceDocSnapshot = querySnapshot.docs[0];
-        const servicesData = serviceDocSnapshot.data();
-        const serviceDocRef = doc(db, "services", serviceDocSnapshot.id);
-
-        const verifiedService = verificationData.service;
-
-        if (!verifiedService) {
-            return;
-        }
-
-        const serviceToAdd = {
-            id: verifiedService.id,
-            name: verifiedService.name,
-            subcategories: verificationData.subcategories || [],
-            verifiedAt: new Date(),
-        };
-
-        const currentVerifiedServices = servicesData.verifiedServices || [];
-
-        const serviceExists = currentVerifiedServices.some(
-            (service) => service.id === serviceToAdd.id
-        );
-
-        const servicesUpdatePayload = {
-            verified: true,
-            verifying: false,
-            updatedAt: new Date(),
-        };
-
-        if (!serviceExists) {
-            servicesUpdatePayload.verifiedServices = [
-                ...currentVerifiedServices,
-                serviceToAdd
-            ];
-        }
-
-        await updateDoc(serviceDocRef, servicesUpdatePayload);
-
-    } catch (error) {
-        throw error;
-    }
-};
-
-/**
- * Move field expert to field-experts collection when approved
- */
-const moveFieldExpertToMainCollection = async (userId, verificationData, verificationDocId) => {
-    try {
-        // Check if field expert already exists
-        const fieldExpertsRef = collection(db, "field-experts");
-        const q = query(fieldExpertsRef, where("userId", "==", userId));
-        const querySnapshot = await getDocs(q);
-
-        const expertData = {
-            userId: userId,
-            expertise: verificationData.expertise ? [verificationData.expertise] : [],
-            subcategories: verificationData.subcategories || [],
-            certifications: verificationData.certifications || [],
-            education: verificationData.education,
-            bio: verificationData.bio,
-            phoneNumber: verificationData.phoneNumber,
-            videoUrl: verificationData.videoUrl,
-            userName: verificationData.userName || "",
-            verified: true,
-            verifiedAt: new Date(),
-            updatedAt: new Date(),
-            verificationDocId: verificationDocId, // Reference to original verification doc
-            upcomingConsultations: [],
-        };
-
-        if (querySnapshot.empty) {
-            // Create new field expert document
-            const newDocRef = doc(fieldExpertsRef);
-            await setDoc(newDocRef, expertData);
-        } else {
-            // Update existing field expert document
-            const existingDocRef = doc(db, "field-experts", querySnapshot.docs[0].id);
-            await updateDoc(existingDocRef, expertData);
-        }
 
     } catch (error) {
         throw error;
@@ -399,18 +299,7 @@ export const updateCertificateStatus = async (
             updatedAt: new Date()
         });
 
-        // If everything is now approved, move to field-experts collection
-        if (overallStatus.verified && overallStatus.status === 'approved') {
-            const updatedVerificationData = {
-                ...verificationData,
-                certifications: updatedCertifications
-            };
-            await moveFieldExpertToMainCollection(
-                verificationData.userId,
-                updatedVerificationData,
-                verificationDocId
-            );
-        }
+        // onVerificationReviewed applies the approval once the status changes.
 
         return { success: true, overallStatus };
 
@@ -528,7 +417,7 @@ export const batchUpdateEntireVerification = async (
     verificationDocId,
     newStatus, // 'approved' | 'rejected'
     rejectionNotes = '',
-    userId
+    // (A trailing userId argument from older callers is ignored: the trigger reads it from the application.)
 ) => {
     try {
         const verificationDocRef = doc(db, "verification", verificationDocId);
@@ -545,6 +434,7 @@ export const batchUpdateEntireVerification = async (
         const updatePayload = {
             status: newStatus,
             verified: isApproved,
+            reviewedAt: new Date(),
             updatedAt: new Date(),
         };
 
@@ -584,28 +474,8 @@ export const batchUpdateEntireVerification = async (
 
         await updateDoc(verificationDocRef, updatePayload);
 
-        // Sync to users collection
-        if (userId) {
-            const userDocRef = doc(db, "users", userId);
-            await setDoc(
-                userDocRef,
-                {
-                    verified: isApproved,
-                    isCertified: isApproved,
-                    updatedAt: new Date(),
-                },
-                { merge: true }
-            );
-        }
-
-        // If approved, sync to corresponding collection
-        if (isApproved) {
-            if (isFieldExpert) {
-                await moveFieldExpertToMainCollection(userId, { ...verificationData, ...updatePayload }, verificationDocId);
-            } else {
-                await updateServicesOnApproval(userId, { ...verificationData, ...updatePayload });
-            }
-        }
+        // users.verified / kycStatus, field-experts and services are updated by the
+        // onVerificationReviewed Cloud Function when this status change lands.
 
         return { success: true, status: newStatus, verified: isApproved, type: isFieldExpert ? "expert" : "service" };
     } catch (error) {

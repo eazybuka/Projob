@@ -209,7 +209,13 @@ export interface Course {
 }
 export interface FieldExpert {
     userId: string;
-    expertise: [];
+    /** Live fields of expertise (server-written on approval; what matching reads). */
+    expertise: Array<{ id: string; name: string }>;
+    /** Fields applied for and awaiting admin review. */
+    pendingExpertise?: Array<{ id: string; name: string }>;
+    /** Approved by an admin but waiting on the person's KYC approval. */
+    awaitingKyc?: boolean;
+    verifying?: boolean;
     rating: number;
     ratingCount: number;
     verified: boolean;

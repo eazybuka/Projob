@@ -27,7 +27,7 @@ export function buildNotificationLink(options: NotificationLinkOptions): string 
 
     case 'consultation_accepted':
       if (data?.consultationId) {
-        return `/field-experts/consultation-details/${data.consultationId}`;
+        return `/bookings/consultations/${data.consultationId}`;
       }
       return '/field-experts/consultations?tab=active';
 
@@ -39,7 +39,7 @@ export function buildNotificationLink(options: NotificationLinkOptions): string 
 
     case 'consultation_completed':
       if (data?.consultationId) {
-        return `/field-experts/consultation-details/${data.consultationId}`;
+        return `/bookings/consultations/${data.consultationId}`;
       }
       return '/field-experts/consultations?tab=completed';
 
@@ -63,7 +63,7 @@ export function buildNotificationLink(options: NotificationLinkOptions): string 
         return `/bookings/services/${data.bookingId}`;
       }
       if (data?.consultationId) {
-        return `/field-experts/consultation-details/${data.consultationId}`;
+        return `/bookings/consultations/${data.consultationId}`;
       }
       return '/dashboard';
 

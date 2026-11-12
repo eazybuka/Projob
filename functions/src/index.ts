@@ -1,6 +1,7 @@
 import * as admin from "firebase-admin";
 import * as crypto from "crypto";
 import {setGlobalOptions} from "firebase-functions/v2/options";
+import {extractExpiryDate} from "./shared/document-dates.js";
 import {onDocumentCreated, onDocumentUpdated} from "firebase-functions/v2/firestore";
 import * as logger from "firebase-functions/logger";
 import {onSchedule} from "firebase-functions/v2/scheduler";
@@ -51,6 +52,7 @@ export {upsertPromoCampaign, joinPromoCampaign, invitePromoter, respondPromoInvi
 export {submitContactMessage} from "./contact.js";
 // Marketplace "Verified" badge follows users/{uid}.verified.
 export {syncSellerVerification} from "./seller-verification.js";
+export {onVerificationReviewed} from "./verification-review.js";
 export {submitProductReview} from "./product-reviews.js";
 // Wallet top-up (card) and paying from the wallet.
 export {initializeWalletTopUp, verifyWalletTopUp, payWithWallet} from "./payments/wallet-callables.js";
@@ -8160,7 +8162,7 @@ export const sendPhoneVerificationCode = onCall<SendPhoneVerificationCodeData>(
       logger.error(`❌ sendPhoneVerificationCode (${channel}) failed:`, error?.message || error);
       await codeRef.delete().catch(() => undefined);
       const label = channel === "whatsapp" ? "WhatsApp" : channel === "voice" ? "a call" : "SMS";
-      throw new HttpsError("unavailable", `We couldn't send the code by ${label}. Try another option or try again shortly.`);
+      throw new HttpsError("unavailable", `We couldn't send the code by ${label}. Please try again shortly.`);
     }
     logger.log(`📱 Phone code sent to ${userId} via ${channel}`);
     return {success: true, phoneNumber, channel, expiresInSec: PHONE_CODE_TTL_MS / 1000};
@@ -8459,40 +8461,18 @@ export const extractDateFromDocument = onCall<ExtractTextData>(
 
       logger.log(`Extracted text length: ${text.length} characters`);
 
-      // Extract dates using regex patterns
-      const datePatterns = [
-        // Expiry patterns
-        /exp(?:iry)?\.?\s*(?:date)?\.?\s*:?\s*(\d{1,2}[\s/-]*\d{1,2}(?:[\s/-]*\d{2,4})?)/gi,
-        /(?:valid\s+until|expires?|expiry)[\s:]+(\d{1,2}[\s/-]*\d{1,2}(?:[\s/-]*\d{2,4})?)/gi,
-        // General date patterns
-        /(\d{1,2}[\s/-]+\d{1,2}[\s/-]+\d{2,4})/g,
-        /(\d{2}[\s/-]+\d{2})/g, // MM/YY format
-      ];
-
-      const foundDates: string[] = [];
-
-      datePatterns.forEach((pattern) => {
-        const matches = text.matchAll(pattern);
-        for (const match of matches) {
-          const dateStr = match[1] || match[0];
-          if (dateStr && dateStr.trim()) {
-            foundDates.push(dateStr.trim());
-          }
-        }
-      });
-
-      // Remove duplicates
-      const uniqueDates = [...new Set(foundDates)];
-
-      logger.log(`Found ${uniqueDates.length} potential dates`);
+      // Parse dates (month names, MRZ, labelled expiry) — see shared/document-dates.ts.
+      const {expiryDate, source, dates} = extractExpiryDate(text);
+      logger.log(`Found ${dates.length} date(s); expiry ${expiryDate ? `via ${source}` : "not found"}`);
 
       return {
         success: true,
         text: text,
-        dates: uniqueDates,
-        message: uniqueDates.length > 0 ?
-          `Found ${uniqueDates.length} potential date(s)` :
-          "No dates detected",
+        expiryDate,
+        dates,
+        message: expiryDate ?
+          "Expiry date found" :
+          dates.length > 0 ? `Found ${dates.length} date(s) but no expiry` : "No dates detected",
       };
     } catch (error: any) {
       logger.error("Vision API Error:", error);

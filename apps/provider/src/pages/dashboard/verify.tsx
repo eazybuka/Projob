@@ -31,9 +31,13 @@ import {
     ArrowRight,
     Award,
     Check,
-    AlertCircle
+    AlertCircle,
+    Clock,
+    Store,
+    GraduationCap,
 } from 'lucide-react';
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
+import { useKycStatus } from "@/hooks/use-kyc-status";
 import { useAuth } from '@/context/auth-context';
 import { db, storage } from '@/config/firebase';
 import { collection, addDoc, doc, updateDoc, getDoc } from 'firebase/firestore';
@@ -88,6 +92,13 @@ interface UploadedDoc {
 export default function VerifyPage() {
     const navigate = useNavigate();
     const { user } = useAuth();
+    const kycStatus = useKycStatus();
+    const [searchParams] = useSearchParams();
+    // Where to go after submitting, e.g. back into the field-expert application.
+    const nextParam = searchParams.get("next");
+    const next = nextParam && nextParam.startsWith("/") && !nextParam.startsWith("//") ? nextParam : "/dashboard";
+    // KYC is done once: show the form only when there's nothing submitted, or it was rejected.
+    const showForm = !kycStatus.loading && (kycStatus.kyc === "none" || kycStatus.kyc === "rejected");
 
     // Form State
     const [govIdType, setGovIdType] = useState<string>("nin");
@@ -240,7 +251,7 @@ export default function VerifyPage() {
             });
 
             toast.success("Identity documents submitted successfully! Admin review takes 2-24 hours.");
-            navigate("/dashboard");
+            navigate(next);
         } catch (error: any) {
             console.error("KYC submission error:", error);
             toast.error(error.message || "Failed to submit identity documents. Please try again.");
@@ -346,7 +357,29 @@ export default function VerifyPage() {
                 )}
             </div>
 
+            {kycStatus.kyc === "rejected" && (
+                <div className="mb-6 p-4 rounded-2xl border border-rose-200 bg-rose-50 text-rose-900 text-sm flex items-start gap-3">
+                    <AlertCircle className="w-5 h-5 shrink-0 mt-0.5 text-rose-600" />
+                    <div>
+                        <p className="font-bold">Your last identity check wasn't approved</p>
+                        <p className="text-xs mt-0.5">
+                            {kycStatus.rejectionNotes || "Please check your documents are clear and current, then submit again."}
+                        </p>
+                    </div>
+                </div>
+            )}
+
+            {!kycStatus.loading && !showForm && (
+                <KycStatusCard
+                    state={kycStatus.kyc}
+                    onExpert={() => navigate("/field-experts/service-verification")}
+                    onStore={() => navigate("/marketplace/products")}
+                    onDone={() => navigate(next)}
+                />
+            )}
+
             {/* Main Form Layout */}
+            {showForm && (
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
                 {/* Left Column: Form Fields */}
                 <div className="lg:col-span-8 space-y-8">
@@ -867,6 +900,7 @@ export default function VerifyPage() {
                     </div>
                 </div>
             </div>
+            )}
 
             {/* Lightbox Modal */}
             <Dialog open={Boolean(previewModalUrl)} onOpenChange={() => setPreviewModalUrl(null)}>
@@ -887,6 +921,52 @@ export default function VerifyPage() {
                     )}
                 </DialogContent>
             </Dialog>
+        </div>
+    );
+}
+/** Shown instead of the form once KYC is submitted (under review) or approved. */
+function KycStatusCard({
+    state,
+    onExpert,
+    onStore,
+    onDone,
+}: {
+    state: "pending" | "approved" | "none" | "rejected";
+    onExpert: () => void;
+    onStore: () => void;
+    onDone: () => void;
+}) {
+    const approved = state === "approved";
+    return (
+        <div className="bg-white border border-gray-200/80 rounded-2xl p-6 sm:p-8 shadow-xs max-w-2xl mx-auto text-center space-y-5">
+            <div
+                className={`w-14 h-14 rounded-2xl mx-auto flex items-center justify-center ${
+                    approved ? "bg-emerald-100 text-emerald-700" : "bg-amber-100 text-amber-700"
+                }`}
+            >
+                {approved ? <CheckCircle2 className="w-7 h-7" /> : <Clock className="w-7 h-7" />}
+            </div>
+            <div className="space-y-1.5">
+                <h2 className="text-xl font-extrabold text-gray-950">
+                    {approved ? "Your identity is verified" : "Your documents are under review"}
+                </h2>
+                <p className="text-sm text-gray-600">
+                    {approved
+                        ? "Your store shows the Verified seller badge, and you can apply as a field expert."
+                        : "An admin usually reviews them within 2–24 hours. We'll notify you when it's done. You can start a field-expert application in the meantime."}
+                </p>
+            </div>
+            <div className="flex flex-col sm:flex-row gap-2 justify-center">
+                <Button onClick={onExpert} className="bg-[#FFDB58] hover:bg-amber-400 text-gray-950 font-bold rounded-xl">
+                    <GraduationCap className="w-4 h-4" /> Become a field expert
+                </Button>
+                <Button onClick={onStore} variant="outline" className="rounded-xl font-bold">
+                    <Store className="w-4 h-4" /> Manage my store
+                </Button>
+                <Button onClick={onDone} variant="ghost" className="rounded-xl font-bold">
+                    Back
+                </Button>
+            </div>
         </div>
     );
 }

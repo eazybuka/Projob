@@ -1,4 +1,4 @@
-import { BrowserRouter as Router, Outlet, Route, Routes, useNavigate, Navigate } from "react-router-dom";
+import { BrowserRouter as Router, Outlet, Route, Routes, useNavigate, Navigate, useParams } from "react-router-dom";
 import {
     Bell,
     ShieldCheck,
@@ -56,7 +56,6 @@ import AddEventPage3 from "@/pages/events/add-event3.tsx";
 import EventDetails from "@/pages/events/event-details.tsx";
 import CheckInGuest from "@/pages/events/check-in-guest.tsx";
 import CourseDetailsPage from "@/pages/field-expert/course-details.tsx";
-import ConsultationDetailsPage from "@/pages/field-expert/consultation-details.tsx";
 import ConsultationDetails from "@/pages/bookings/consultation-details.tsx";
 import BookingsPage from "@/pages/bookings/bookings.tsx";
 import BookingDetailsPage from "@/pages/bookings/booking-details.tsx";
@@ -465,6 +464,12 @@ function PwaOverlayManager() {
     );
 }
 
+/** /field-experts/consultation-details/:id → /bookings/consultations/:id */
+function ConsultationDetailsRedirect() {
+    const { id } = useParams();
+    return <Navigate to={id ? `/bookings/consultations/${id}` : "/field-experts/consultations"} replace />;
+}
+
 function App() {
     return (
         <>
@@ -525,7 +530,8 @@ function App() {
 
                             </Route>
                             <Route path={'/field-experts/course-details/:id'} element={<CourseDetailsPage />}/>
-                            <Route path={'/field-experts/consultation-details/:id'} element={<ConsultationDetailsPage />}/>
+                            {/* Old notification links; the consultation page lives under /bookings. */}
+                            <Route path={'/field-experts/consultation-details/:id'} element={<ConsultationDetailsRedirect />}/>
                             <Route path={'/field-experts/service-course'} element={<ServicesCourse />}/>
                             <Route path={'/field-experts/courses'} element={<ServicesCourse />}/>
                             <Route path={'/field-experts/upload-course'} element={<UploadCoursePage />}/>

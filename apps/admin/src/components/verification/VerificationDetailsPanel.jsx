@@ -41,15 +41,16 @@ const VerificationDetailsPanel = ({ userId: propUserId, providerProfile, activeD
         };
     }, [userId]);
 
-    const submission = (currentProviderWorkProof && currentProviderWorkProof[0]) || activeDossier || null;
-    const isExpert = submission?.type === "expert" || providerProfile?.userType === "expert";
+    // The application chosen on the details page; fall back to the first one.
+    const submission = activeDossier || (currentProviderWorkProof && currentProviderWorkProof[0]) || null;
+    const isExpert = submission?.type === "expert";
 
     // Dynamic counts
     const docs = submission?.documents || {};
     const totalDocs =
         (docs.governmentId ? 1 : 0) +
         (docs.passport ? 1 : 0) +
-        (docs.utilityBill ? 1 : 0);
+        (docs.utilityBill || docs.proofOfAddress ? 1 : 0);
 
     const hasVideo = Boolean(submission?.videoUrl);
     const totalCerts = (submission?.certifications || []).length;
@@ -132,13 +133,13 @@ const VerificationDetailsPanel = ({ userId: propUserId, providerProfile, activeD
             ) : (
                 <div>
                     <div className={activeTab === 1 ? "block" : "hidden"}>
-                        <Document />
+                        <Document dossier={submission} />
                     </div>
                     <div className={activeTab === 2 ? "block" : "hidden"}>
                         <WorkProofDetails userId={userId} />
                     </div>
                     <div className={activeTab === 3 ? "block" : "hidden"}>
-                        <Professions />
+                        <Professions dossier={submission} />
                     </div>
                 </div>
             )}

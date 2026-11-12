@@ -21,6 +21,7 @@ import {
 } from "lucide-react";
 import { format, isValid } from "date-fns";
 import { useGlobalContext } from "../../context/ContextExport";
+import { applicationType, roleMeta } from "./roles";
 
 export const VerificationPanel = () => {
     const {
@@ -59,77 +60,65 @@ export const VerificationPanel = () => {
         }
     };
 
-    // Combine providers and verification applications seamlessly
+    // One row per application (a person may have a KYC and several expert
+    // applications), plus a row for each provider who hasn't applied yet.
     const combinedApplications = useMemo(() => {
-        const verificationsMap = new Map();
-        (allVerifications || []).forEach((v) => {
-            if (v?.userId) {
-                verificationsMap.set(v.userId, v);
-            }
-        });
+        const providersById = new Map();
+        (providers || []).forEach((p) => providersById.set(p.userId || p.id, p));
 
         const list = [];
-        const seenUserIds = new Set();
+        const applicantIds = new Set();
 
-        // Map providers with their verification records
-        (providers || []).forEach((p) => {
-            const uid = p.userId || p.id;
-            seenUserIds.add(uid);
-            const vDoc = verificationsMap.get(uid);
-
-            let status = "pending";
-            if (vDoc?.status) {
-                status = vDoc.status.toLowerCase();
-            } else if (p.verified || p.isCertified) {
-                status = "approved";
-            }
-
+        (allVerifications || []).forEach((v) => {
+            if (!v?.userId) return;
+            applicantIds.add(v.userId);
+            const p = providersById.get(v.userId);
+            const status = (v.status || (v.verified ? "approved" : "pending")).toLowerCase();
             list.push({
-                id: vDoc?.id || uid,
-                userId: uid,
-                fullName: p.fullName || p.displayName || vDoc?.userName || "Unnamed Provider",
-                email: p.email || vDoc?.email || "No email",
-                phoneNumber: p.phoneNumber || vDoc?.phoneNumber || "No phone",
-                profilePhoto: p.profilePhoto || vDoc?.profilePhoto || null,
-                userType: vDoc?.type || p.userType || p.role || "service",
-                status: status,
-                verified: p.verified || vDoc?.verified || status === "approved",
-                documents: vDoc?.documents || null,
-                videoUrl: vDoc?.videoUrl || null,
-                videoStatus: vDoc?.videoStatus || "missing",
-                certifications: vDoc?.certifications || [],
-                submittedAt: vDoc?.submittedAt || p.dateCreated || null,
-                serviceName: vDoc?.service?.name || vDoc?.expertise?.name || p.service || null,
-                rawDoc: vDoc,
-                rawUser: p,
+                id: v.id,
+                userId: v.userId,
+                fullName: p?.fullName || p?.displayName || v.userName || v.fullName || "Applicant " + v.userId.slice(0, 6),
+                email: p?.email || v.email || "No email provided",
+                phoneNumber: p?.phoneNumber || v.phoneNumber || "No phone provided",
+                profilePhoto: p?.profilePhoto || v.profilePhoto || null,
+                userType: applicationType(v.type),
+                status,
+                verified: Boolean(v.verified),
+                awaitingKyc: Boolean(v.awaitingKyc),
+                documents: v.documents || null,
+                videoUrl: v.videoUrl || null,
+                videoStatus: v.videoStatus || "missing",
+                certifications: v.certifications || [],
+                submittedAt: v.submittedAt || null,
+                serviceName: v.service?.name || v.expertise?.name || null,
+                rawDoc: v,
+                rawUser: p || null,
             });
         });
 
-        // Add any verification application whose user isn't in providers list yet
-        (allVerifications || []).forEach((v) => {
-            if (v?.userId && !seenUserIds.has(v.userId)) {
-                seenUserIds.add(v.userId);
-                const status = (v.status || (v.verified ? "approved" : "pending")).toLowerCase();
-                list.push({
-                    id: v.id,
-                    userId: v.userId,
-                    fullName: v.userName || v.fullName || "Applicant " + v.userId.slice(0, 6),
-                    email: v.email || "No email provided",
-                    phoneNumber: v.phoneNumber || "No phone provided",
-                    profilePhoto: v.profilePhoto || null,
-                    userType: v.type || "service",
-                    status: status,
-                    verified: Boolean(v.verified),
-                    documents: v.documents || null,
-                    videoUrl: v.videoUrl || null,
-                    videoStatus: v.videoStatus || "missing",
-                    certifications: v.certifications || [],
-                    submittedAt: v.submittedAt || null,
-                    serviceName: v.service?.name || v.expertise?.name || null,
-                    rawDoc: v,
-                    rawUser: null,
-                });
-            }
+        // Providers with no application at all (e.g. verified before applications existed).
+        (providers || []).forEach((p) => {
+            const uid = p.userId || p.id;
+            if (applicantIds.has(uid)) return;
+            list.push({
+                id: uid,
+                userId: uid,
+                fullName: p.fullName || p.displayName || "Unnamed Provider",
+                email: p.email || "No email",
+                phoneNumber: p.phoneNumber || "No phone",
+                profilePhoto: p.profilePhoto || null,
+                userType: "service",
+                status: p.verified || p.isCertified ? "approved" : "pending",
+                verified: Boolean(p.verified),
+                documents: null,
+                videoUrl: null,
+                videoStatus: "missing",
+                certifications: [],
+                submittedAt: p.dateCreated || null,
+                serviceName: p.service || null,
+                rawDoc: null,
+                rawUser: p,
+            });
         });
 
         return list;
@@ -144,9 +133,10 @@ export const VerificationPanel = () => {
             (item) => item.status === "rejected" || item.status === "declined"
         ).length;
         const experts = combinedApplications.filter((item) => item.userType === "expert").length;
-        const services = total - experts;
+        const kyc = combinedApplications.filter((item) => item.userType === "identity_kyc").length;
+        const services = total - experts - kyc;
 
-        return { total, pending, approved, rejected, experts, services };
+        return { total, pending, approved, rejected, experts, kyc, services };
     }, [combinedApplications]);
 
     // Filter and Sort Data
@@ -173,11 +163,7 @@ export const VerificationPanel = () => {
 
                 // Role filter
                 const matchesRole =
-                    roleFilter === "all"
-                        ? true
-                        : roleFilter === "expert"
-                        ? item.userType === "expert"
-                        : item.userType !== "expert";
+                    roleFilter === "all" ? true : item.userType === roleFilter;
 
                 return matchesSearch && matchesStatus && matchesRole;
             })
@@ -306,7 +292,7 @@ export const VerificationPanel = () => {
                             {metrics.total}
                         </span>
                         <span className="text-[11px] font-medium text-gray-500">
-                            ({metrics.experts} Experts • {metrics.services} Services)
+                            ({metrics.kyc} KYC • {metrics.experts} Experts • {metrics.services} Services)
                         </span>
                     </div>
                     <div className="mt-2 text-xs text-gray-400 font-medium">
@@ -442,7 +428,8 @@ export const VerificationPanel = () => {
                                 onChange={(e) => setRoleFilter(e.target.value)}
                                 className="text-xs font-semibold text-gray-700 bg-gray-50 border border-gray-200 rounded-xl px-3 py-2 focus:outline-none focus:ring-2 focus:ring-primary_b/20"
                             >
-                                <option value="all">All Provider Roles</option>
+                                <option value="all">All Applications</option>
+                                <option value="identity_kyc">Identity (KYC)</option>
                                 <option value="expert">Field Experts</option>
                                 <option value="service">Service Providers</option>
                             </select>
@@ -594,14 +581,13 @@ export const VerificationPanel = () => {
                                             <td className="py-4 px-4">
                                                 <div className="space-y-1">
                                                     <span
-                                                        className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider ${
-                                                            isExpert
-                                                                ? "bg-purple-50 text-purple-700 border border-purple-200"
-                                                                : "bg-blue-50 text-blue-700 border border-blue-200"
-                                                        }`}
+                                                        className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider ${roleMeta(app.userType).badge}`}
                                                     >
-                                                        {isExpert ? "Field Expert" : "Service Provider"}
+                                                        {roleMeta(app.userType).label}
                                                     </span>
+                                                    {app.awaitingKyc && (
+                                                        <p className="text-[10px] font-semibold text-amber-700">Approved · waiting on KYC</p>
+                                                    )}
                                                     {app.serviceName && (
                                                         <p className="text-[11px] font-medium text-gray-600 truncate max-w-[160px]">
                                                             {app.serviceName}
@@ -699,7 +685,7 @@ export const VerificationPanel = () => {
                                             {/* Action Button */}
                                             <td className="py-4 px-4 sm:px-6 text-right">
                                                 <Link
-                                                    to={`/verify/${app.userId}`}
+                                                    to={app.rawDoc ? `/verify/${app.userId}?doc=${app.rawDoc.id}` : `/verify/${app.userId}`}
                                                     className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-primary_b bg-light_b/70 hover:bg-primary_b hover:text-white rounded-xl transition-all shadow-xs group-hover:scale-102"
                                                 >
                                                     <span>Review Dossier</span>
@@ -741,13 +727,9 @@ export const VerificationPanel = () => {
                                                 </h4>
                                                 <p className="text-xs text-gray-500 mt-0.5">{app.email}</p>
                                                 <span
-                                                    className={`inline-flex items-center gap-1 mt-1 px-2 py-0.5 rounded-full text-[9px] font-bold uppercase tracking-wider ${
-                                                        isExpert
-                                                            ? "bg-purple-50 text-purple-700 border border-purple-200"
-                                                            : "bg-blue-50 text-blue-700 border border-blue-200"
-                                                    }`}
+                                                    className={`inline-flex items-center gap-1 mt-1 px-2 py-0.5 rounded-full text-[9px] font-bold uppercase tracking-wider ${roleMeta(app.userType).badge}`}
                                                 >
-                                                    {isExpert ? "Field Expert" : "Service Provider"}
+                                                    {roleMeta(app.userType).label}
                                                 </span>
                                             </div>
                                         </div>
@@ -793,7 +775,7 @@ export const VerificationPanel = () => {
                                             Submitted {formatSubmissionDate(app.submittedAt)}
                                         </span>
                                         <Link
-                                            to={`/verify/${app.userId}`}
+                                            to={app.rawDoc ? `/verify/${app.userId}?doc=${app.rawDoc.id}` : `/verify/${app.userId}`}
                                             className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-bold text-white bg-primary_b rounded-xl shadow-xs"
                                         >
                                             <span>Review Dossier</span>

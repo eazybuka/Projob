@@ -449,10 +449,31 @@ describe("verification and trust fields", () => {
     assert.equal(await update("S", "field-experts/S", {ratingSum: 50}), DENY);
   });
 
+  it("KYC is submitted by the owner but only the review trigger approves it", async () => {
+    assert.equal(await update("S", "users/S", {kycStatus: "pending", kycSubmitted: true}), ALLOW);
+    assert.equal(await update("S", "users/S", {kycStatus: "approved"}), DENY);
+    assert.equal(await update("S", "users/S", {kycStatus: "rejected"}), DENY);
+    assert.equal(await update("S", "users/S", {kycApprovedAt: "2026-11-12"}), DENY);
+    assert.equal(await create("B", "users/B", {role: "client", kycStatus: "approved"}), DENY);
+    await seed("users/S", {role: "provider", verified: false});
+  });
+
+  it("an expert applies through pendingExpertise; live expertise is server-only", async () => {
+    assert.equal(await update("S", "field-experts/S", {pendingExpertise: [{id: "tiling", name: "Tiling"}], verifying: true}), ALLOW);
+    assert.equal(await update("S", "field-experts/S", {expertise: [{id: "tiling", name: "Tiling"}]}), DENY);
+    assert.equal(await update("S", "field-experts/S", {certifications: [{id: "c"}]}), DENY);
+    assert.equal(await update("S", "field-experts/S", {consultationCategories: []}), DENY);
+    assert.equal(await create("B", "field-experts/B", {userId: "B", verified: false, expertise: [{id: "x"}]}), DENY);
+    assert.equal(await create("B", "field-experts/B", {userId: "B", verified: false, pendingExpertise: [{id: "x"}]}), ALLOW);
+  });
+
   it("verification applications start pending and only an admin reviews them", async () => {
     assert.equal(await create("S", "verification/vNew", {userId: "S", status: "approved"}), DENY);
     assert.equal(await create("S", "verification/vNew", {userId: "S", status: "pending"}), ALLOW);
     assert.equal(await update("S", "verification/vS", {status: "approved"}), DENY);
+    assert.equal(await update("S", "verification/vS", {type: "expert"}), DENY);
+    assert.equal(await update("S", "verification/vS", {appliedAt: "2026-11-12"}), DENY);
+    assert.equal(await create("S", "verification/vNew2", {userId: "S", status: "pending", appliedAt: "2026-11-12"}), DENY);
     assert.equal(await update("A", "verification/vS", {status: "approved"}), ALLOW);
   });
 
