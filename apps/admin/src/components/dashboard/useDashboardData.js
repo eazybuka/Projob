@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo, useCallback, useRef } from "react";
-import { collection, getDocs, query, orderBy, limit, where } from "firebase/firestore";
+import { collection, getDocs, query, orderBy, limit, where, getCountFromServer } from "firebase/firestore";
 import { db } from "../../config/firebase";
 import { useGlobalContext } from "../../context/ContextExport";
 
@@ -82,14 +82,14 @@ export function useDashboardData() {
             // Fetch pending verifications
             try {
                 const verifRef = collection(db, "verifications");
-                const verifSnap = await getDocs(query(verifRef, where("status", "==", "pending")));
-                setPendingVerificationsCount(verifSnap.size || 0);
+                const verifCount = await getCountFromServer(query(verifRef, where("status", "==", "pending")));
+                setPendingVerificationsCount(verifCount.data().count || 0);
             } catch {
                 // Try fallback to "verification" collection if name varies
                 try {
                     const vRef = collection(db, "verification");
-                    const vSnap = await getDocs(query(vRef, where("status", "==", "pending")));
-                    setPendingVerificationsCount(vSnap.size || 0);
+                    const vCount = await getCountFromServer(query(vRef, where("status", "==", "pending")));
+                    setPendingVerificationsCount(vCount.data().count || 0);
                 } catch {
                     setPendingVerificationsCount(0);
                 }
@@ -98,8 +98,8 @@ export function useDashboardData() {
             // Fetch pending courses
             try {
                 const coursesRef = collection(db, "courses");
-                const coursesSnap = await getDocs(query(coursesRef, where("status", "==", "under_review")));
-                setPendingCoursesCount(coursesSnap.size || 0);
+                const coursesCount = await getCountFromServer(query(coursesRef, where("status", "==", "under_review")));
+                setPendingCoursesCount(coursesCount.data().count || 0);
             } catch {
                 setPendingCoursesCount(0);
             }

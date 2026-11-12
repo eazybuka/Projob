@@ -1,5 +1,6 @@
 // src/contexts/AuthContext.tsx
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
+import { setErrorReportingUser } from "@/lib/sentry";
 import {
     type User,
     onAuthStateChanged,
@@ -49,6 +50,7 @@ export const AuthProvider = ({ children }: AuthProviderProps) => {
     useEffect(() => {
         // Listen for auth state changes
         const unsubscribe = onAuthStateChanged(auth, async (firebaseUser) => {
+            setErrorReportingUser(firebaseUser?.uid ?? null);
             setUser(firebaseUser);
 
             if (firebaseUser) {

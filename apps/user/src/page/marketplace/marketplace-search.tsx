@@ -2,6 +2,7 @@ import React, { useEffect, useState, useMemo } from "react";
 import { useSearchParams, useNavigate } from "react-router-dom";
 import { collection, query, where, onSnapshot } from "firebase/firestore";
 import { db } from "@/config/firebase";
+import { fetchProducts } from "@/lib/search/product-search";
 import { type Product, type ProductCategory, type ProductCondition, DEFAULT_PRODUCT_CATEGORIES } from "@easybuka/shared";
 import { ProductCard } from "./components/ProductCard";
 import { Button } from "@/components/ui/button";
@@ -48,29 +49,31 @@ export default function MarketplaceSearchPage() {
     const [inStockOnly, setInStockOnly] = useState(urlInStockOnly);
     const [sortBy, setSortBy] = useState(urlSort);
 
-    // Fetch active products
+    // Fetch matching products from the server's word index (not the whole
+    // catalogue): re-queried 300 ms after typing stops or the category changes.
+    // Price, condition, state and the other words are still filtered below.
     useEffect(() => {
-        const prodRef = collection(db, "products");
-        const q = query(prodRef, where("status", "in", ["active", "out_of_stock"]));
-
-        const unsub = onSnapshot(
-            q,
-            (snap) => {
-                const list: Product[] = snap.docs.map((d) => ({
-                    id: d.id,
-                    ...(d.data() as Omit<Product, "id">),
-                }));
-                setProducts(list);
-                setLoading(false);
-            },
-            (error) => {
-                console.error("MarketplaceSearch: error fetching products:", error);
-                setLoading(false);
-            }
-        );
-
-        return () => unsub();
-    }, []);
+        let cancelled = false;
+        setLoading(true);
+        const timer = setTimeout(() => {
+            fetchProducts({ text: searchQuery, categoryId: selectedCategory, max: 200 })
+                // Nothing from the word index (or it failed, e.g. products not indexed yet):
+                // fall back to the category's products, which the text filter below narrows.
+                .then((list) => (list.length || !searchQuery.trim() ? list : fetchProducts({ categoryId: selectedCategory, max: 200 })))
+                .catch(() => fetchProducts({ categoryId: selectedCategory, max: 200 }))
+                .then((list) => {
+                    if (!cancelled) setProducts(list);
+                })
+                .catch((error) => console.error("MarketplaceSearch: error fetching products:", error))
+                .finally(() => {
+                    if (!cancelled) setLoading(false);
+                });
+        }, 300);
+        return () => {
+            cancelled = true;
+            clearTimeout(timer);
+        };
+    }, [searchQuery, selectedCategory]);
 
     // Fetch categories
     useEffect(() => {

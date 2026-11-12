@@ -8,6 +8,7 @@ import {guardMoneyCall} from "../payments/guards.js";
 import {sendInAppNotificationAndPush} from "../shared/notifications.js";
 import {PROMOTERS, PromoterSettings, loadPromoterSettings} from "./profiles.js";
 import {sendUserEmail} from "../shared/email.js";
+import {HOT_OPTIONS} from "../options.js";
 import {
   PROMOTER_LINK, PROVIDER_PROMOTERS_LINK, campaignChanges, campaignStatusMessage, notify, notifyCampaignMembers,
 } from "./notifications.js";
@@ -30,6 +31,7 @@ const db = () => admin.firestore();
 
 export const PROMO_CAMPAIGNS = "promo_campaigns";
 const PROMO_INVITES = "promo_invites";
+export const PROMO_CLICKS = "promo_clicks";
 const MAX_SCOPED_PRODUCTS = 100;
 // Discount + commission may take at most this share of the cheapest product.
 const MAX_TAKE_SHARE = 0.9;
@@ -497,20 +499,20 @@ export const removePromoterFromCampaign = onCall(
  * codes are ignored without saying so.
  */
 export const trackPromoClick = onCall(
-  {region: "us-central1", cors: true},
+  {...HOT_OPTIONS, region: "us-central1", cors: true},
   async (request) => {
     await guardMoneyCall(request, "promo_click");
     const code = String(request.data?.code || "").trim().toUpperCase();
     if (!/^[A-Z0-9_-]{3,30}$/.test(code)) return {success: true};
     const c = (await db().collection(PROMO_CODES).doc(code).get()).data();
     if (c?.kind !== "promoter" || c.isActive !== true || !c.campaignId || !c.promoterId) return {success: true};
-    const one = {stats: {clicks: admin.firestore.FieldValue.increment(1)}};
-    const campaignRef = db().collection(PROMO_CAMPAIGNS).doc(String(c.campaignId));
-    const batch = db().batch();
-    batch.set(campaignRef, one, {merge: true});
-    batch.set(campaignRef.collection("members").doc(String(c.promoterId)), one, {merge: true});
-    batch.set(db().collection(PROMOTERS).doc(String(c.promoterId)), one, {merge: true});
-    await batch.commit();
+    // One new doc per click: no two clicks write the same document, however
+    // popular the link. rollupPromoClicks adds them to the totals every 5 minutes.
+    await db().collection(PROMO_CLICKS).add({
+      campaignId: String(c.campaignId),
+      promoterId: String(c.promoterId),
+      at: admin.firestore.FieldValue.serverTimestamp(),
+    });
     return {success: true};
   }
 );
@@ -588,5 +590,72 @@ export const endExpiredPromoCampaigns = onSchedule(
       }
     }
     if (ended || warned) logger.log(`📣 Campaign scheduler: ${ended} ended, ${warned} warned`);
+  }
+);
+
+/**
+ * Click counts per campaign, membership and promoter. Pure (unit-tested).
+ * @param {object[]} clicks Click docs ({campaignId, promoterId}).
+ * @return {object} Counts keyed by campaignId, `${campaignId}/${promoterId}` and promoterId.
+ */
+export function tallyClicks(clicks: Array<{campaignId?: unknown; promoterId?: unknown}>): {
+  campaigns: Map<string, number>; members: Map<string, number>; promoters: Map<string, number>;
+} {
+  const campaigns = new Map<string, number>();
+  const members = new Map<string, number>();
+  const promoters = new Map<string, number>();
+  const bump = (m: Map<string, number>, k: string) => m.set(k, (m.get(k) || 0) + 1);
+  for (const c of clicks) {
+    if (!c.campaignId || !c.promoterId) continue;
+    const campaignId = String(c.campaignId);
+    const promoterId = String(c.promoterId);
+    bump(campaigns, campaignId);
+    bump(members, `${campaignId}/${promoterId}`);
+    bump(promoters, promoterId);
+  }
+  return {campaigns, members, promoters};
+}
+
+const CLICK_PAGE = 2000;
+
+/**
+ * Add queued clicks to their totals and delete them (see rollupPromoClicks).
+ * @return {Promise<number>} How many clicks were rolled up.
+ */
+export async function rollUpClicks(): Promise<number> {
+  let total = 0;
+  for (let page = 0; page < 10; page++) {
+    const snap = await db().collection(PROMO_CLICKS).orderBy("at").limit(CLICK_PAGE).get();
+    if (snap.empty) break;
+    const {campaigns, members, promoters} = tallyClicks(snap.docs.map((d) => d.data()));
+    const inc = (n: number) => ({stats: {clicks: admin.firestore.FieldValue.increment(n)}});
+    const totals = db().bulkWriter();
+    for (const [id, n] of campaigns) totals.set(db().collection(PROMO_CAMPAIGNS).doc(id), inc(n), {merge: true});
+    for (const [key, n] of members) {
+      const [campaignId, promoterId] = key.split("/");
+      totals.set(db().collection(PROMO_CAMPAIGNS).doc(campaignId).collection("members").doc(promoterId), inc(n), {merge: true});
+    }
+    for (const [id, n] of promoters) totals.set(db().collection(PROMOTERS).doc(id), inc(n), {merge: true});
+    await totals.close();
+    const deletes = db().bulkWriter();
+    for (const d of snap.docs) deletes.delete(d.ref);
+    await deletes.close();
+    total += snap.size;
+    if (snap.size < CLICK_PAGE) break;
+  }
+  return total;
+}
+
+/**
+ * Every 5 minutes: add queued clicks to the campaign, membership and promoter
+ * totals (one write per document, not per click), then delete them. A click is
+ * deleted only after its totals are written; if a run dies in between, its
+ * clicks are counted again next time (over-counts a page at worst, never loses).
+ */
+export const rollupPromoClicks = onSchedule(
+  {schedule: "every 5 minutes", timeZone: "Africa/Lagos", region: "us-central1", maxInstances: 1, timeoutSeconds: 300},
+  async () => {
+    const total = await rollUpClicks();
+    if (total) logger.log(`📣 Rolled up ${total} promo click(s)`);
   }
 );

@@ -18,6 +18,7 @@ import {
   quoteSellerShipping, resolveDestination, shippingLineOf,
 } from "./shipping.js";
 import {sendInAppNotificationAndPush} from "../shared/notifications.js";
+import {HOT_OPTIONS} from "../options.js";
 import {naira, sendUserEmail} from "../shared/email.js";
 import {PROMO_CODES, PromoCode, allocatePromoDiscount, commissionFor, loadPromoCode, normaliseCode} from "./promo-codes.js";
 import {PROMO_CAMPAIGNS} from "../promoters/campaigns.js";
@@ -256,7 +257,7 @@ async function tellEscrowReleased(order: FirebaseFirestore.DocumentData, orderId
  * server's own documents; the client only says what it wants to buy.
  */
 export const placeProductOrder = onCall(
-  {region: "us-central1", secrets: ["PAYSTACK_SECRET_KEY", "EMAIL_PASSWORD"], cors: true},
+  {...HOT_OPTIONS, region: "us-central1", secrets: ["PAYSTACK_SECRET_KEY", "EMAIL_PASSWORD"], cors: true},
   async (request) => {
     await guardMoneyCall(request, "payment_init");
     if (!request.auth) throw new HttpsError("unauthenticated", "User must be authenticated");
@@ -644,7 +645,7 @@ export const placeProductOrder = onCall(
  * subtotal before any coupon, so it is returned for the app to explain.
  */
 export const quoteShipping = onCall(
-  {region: "us-central1", cors: true},
+  {...HOT_OPTIONS, region: "us-central1", cors: true},
   async (request) => {
     await guardMoneyCall(request, "shipping_quote");
     if (!request.auth) throw new HttpsError("unauthenticated", "User must be authenticated");
@@ -706,7 +707,7 @@ export const quoteShipping = onCall(
  * codes, so a code's terms (and later its commission) are never exposed.
  */
 export const validatePromoCode = onCall(
-  {region: "us-central1", cors: true},
+  {...HOT_OPTIONS, region: "us-central1", cors: true},
   async (request) => {
     await guardMoneyCall(request, "promo_check");
     if (!request.auth) throw new HttpsError("unauthenticated", "User must be authenticated");

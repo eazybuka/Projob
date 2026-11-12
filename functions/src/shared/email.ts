@@ -227,45 +227,64 @@ export interface UserEmail {
   cta?: {label: string; path: string; app: EmailApp};
 }
 
+export const MAIL_QUEUE = "mail_queue";
+/** Queued emails are deleted after this long, if a Firestore TTL policy is set on `expireAt`. */
+const MAIL_KEEP_MS = 30 * 24 * 60 * 60 * 1000;
+
 /**
- * Email a user by id, in the shared EazyBuka shell. Best effort: it never
- * throws, so it can't fail the action it reports. Skips quietly when the user
- * has no email, or when EMAIL_PASSWORD isn't bound (tests, emulator).
- * Callers must bind `secrets: ["EMAIL_PASSWORD"]`.
+ * Email a user by id, in the shared EazyBuka shell. Queues it: one small
+ * Firestore write, so the request it's part of doesn't wait on Gmail. The
+ * processMailQueue trigger (src/mail-queue.ts) renders and sends it, retrying
+ * temporary failures; a mail that keeps failing is marked failed and raises an
+ * admin alert. Never throws, so it can't fail the action it reports. Callers
+ * need no secret.
  * @param {string} userId The recipient.
  * @param {UserEmail} email What to say.
- * @return {Promise<void>} Resolves once sent or skipped.
+ * @return {Promise<void>} Resolves once queued (or skipped, logged).
  */
 export async function sendUserEmail(userId: string, email: UserEmail): Promise<void> {
+  if (!userId) return;
   try {
-    if (!userId) return;
-    if (!process.env.EMAIL_PASSWORD) {
-      logger.log(`✉️ Skipped "${email.subject}" to ${userId}: EMAIL_PASSWORD not bound`);
-      return;
-    }
-    const user = (await admin.firestore().collection("users").doc(userId).get()).data() || {};
-    const to = String(user.email || "").trim();
-    if (!to) return;
-    const name = String(user.firstName || user.fullName || user.displayName || user.userName || "there").split(" ")[0];
-    const details = email.details?.length ?
-      `<div class="info-card">${email.details.map(([k, v]) =>
-        `<p class="body-text" style="margin:4px 0;"><strong>${escapeHtml(k)}:</strong> ${escapeHtml(v)}</p>`).join("")}</div>` :
-      "";
-    const cta = email.cta ?
-      `<div class="cta-block"><a href="${appOrigin(email.cta.app)}${email.cta.path}" class="cta-btn">${escapeHtml(email.cta.label)} &rarr;</a></div>` :
-      "";
-    const html = buildBaseEmail({
-      preheader: escapeHtml(email.paragraphs[0] || email.title),
-      headerTitle: escapeHtml(email.title),
-      headerEmoji: email.emoji,
-      bodyHtml: `<p class="greeting">Hi ${escapeHtml(name)},</p>` +
-        email.paragraphs.map((p) => `<p class="body-text">${escapeHtml(p)}</p>`).join("") + details + cta,
+    await admin.firestore().collection(MAIL_QUEUE).add({
+      userId,
+      email,
+      status: "pending",
+      attempts: 0,
+      createdAt: admin.firestore.FieldValue.serverTimestamp(),
+      expireAt: admin.firestore.Timestamp.fromMillis(Date.now() + MAIL_KEEP_MS),
     });
-    await sendMailWithRetry({from: "EazyBuka <eazybuka@gmail.com>", to, subject: email.subject, html});
-    logger.log(`✉️ "${email.subject}" sent to user ${userId}`);
   } catch (err: any) {
-    logger.error(`❌ sendUserEmail "${email.subject}" to ${userId} failed:`, err?.message || err);
+    logger.error(`❌ Could not queue "${email.subject}" for ${userId}:`, err?.message || err);
   }
+}
+
+/**
+ * Turn a queued email into the message to send. Pure (unit-tested).
+ * @param {FirebaseFirestore.DocumentData} user The recipient's users/{id} document.
+ * @param {UserEmail} email What to say.
+ * @return {{to: string, subject: string, html: string} | null} The message, or null when the user has no email.
+ */
+export function renderUserEmail(
+  user: FirebaseFirestore.DocumentData, email: UserEmail
+): {to: string; subject: string; html: string} | null {
+  const to = String(user.email || "").trim();
+  if (!to) return null;
+  const name = String(user.firstName || user.fullName || user.displayName || user.userName || "there").split(" ")[0];
+  const details = email.details?.length ?
+    `<div class="info-card">${email.details.map(([k, v]) =>
+      `<p class="body-text" style="margin:4px 0;"><strong>${escapeHtml(k)}:</strong> ${escapeHtml(v)}</p>`).join("")}</div>` :
+    "";
+  const cta = email.cta ?
+    `<div class="cta-block"><a href="${appOrigin(email.cta.app)}${email.cta.path}" class="cta-btn">${escapeHtml(email.cta.label)} &rarr;</a></div>` :
+    "";
+  const html = buildBaseEmail({
+    preheader: escapeHtml(email.paragraphs[0] || email.title),
+    headerTitle: escapeHtml(email.title),
+    headerEmoji: email.emoji,
+    bodyHtml: `<p class="greeting">Hi ${escapeHtml(name)},</p>` +
+      email.paragraphs.map((p) => `<p class="body-text">${escapeHtml(p)}</p>`).join("") + details + cta,
+  });
+  return {to, subject: email.subject, html};
 }
 
 /**

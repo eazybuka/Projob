@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { setErrorReportingUser } from "../lib/sentry";
 import { AuthContext } from "./ContextExport";
 import { onAuthStateChanged, signInWithEmailAndPassword, signOut } from "firebase/auth";
 import { auth } from "../config/firebase";
@@ -17,6 +18,7 @@ const AuthContextProvider = ({ children }) => {
     // so route guards can wait instead of redirecting on the initial null.
     useEffect(() => {
         const unsubscribe = onAuthStateChanged(auth, (user) => {
+            setErrorReportingUser(user?.uid ?? null);
             setUser(user);
             setLoading(false);
         });

@@ -18,6 +18,7 @@ import * as logger from "firebase-functions/logger";
 import {onSchedule} from "firebase-functions/v2/scheduler";
 import {PLATFORM_ACCOUNTS, userWalletAccount} from "./ledger/index.js";
 import {EntryBuilder, moveMoney, toKobo} from "./wallets.js";
+import {cached} from "../shared/cache.js";
 
 export const WITHDRAWALS = "withdrawals";
 export const PAYOUT_RECIPIENTS = "payout_recipients";
@@ -54,7 +55,8 @@ export const DEFAULT_PAYOUT_POLICY: PayoutPolicy = {
  * @return {Promise<PayoutPolicy>} The policy in force.
  */
 export async function loadPayoutPolicy(db: Firestore): Promise<PayoutPolicy> {
-  const doc = (await db.collection("config").doc("payouts").get()).data() || {};
+  // Cached for 30 seconds only: an admin tightening auto-approval should bite almost at once.
+  const doc = await cached("config/payouts", 30_000, async () => (await db.collection("config").doc("payouts").get()).data() || {});
   return {
     autoEnabled: typeof doc.autoEnabled === "boolean" ? doc.autoEnabled : DEFAULT_PAYOUT_POLICY.autoEnabled,
     autoApproveLimitNaira: Number(doc.autoApproveLimitNaira) || DEFAULT_PAYOUT_POLICY.autoApproveLimitNaira,

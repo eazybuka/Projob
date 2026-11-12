@@ -92,7 +92,8 @@ service cloud.firestore {
 
     // Field-expert profile fields copied from an approved application.
     function expertTrustFields() {
-      return ['subcategories', 'certifications', 'consultationCategories', 'verificationDocId', 'awaitingKyc'];
+      // expertiseKeys: what matching queries (kept by onFieldExpertIndexed from expertise).
+      return ['subcategories', 'certifications', 'consultationCategories', 'verificationDocId', 'awaitingKyc', 'expertiseKeys'];
     }
 
     // A marketplace listing may say its seller is verified only when an admin
@@ -896,6 +897,12 @@ service cloud.firestore {
     // Promoter limits (spec 0007): the apps show the minimum withdrawal and
     // how long share links last. Only admins write (the catch-all).
     match /platform_settings/promoters {
+      allow read: if isSignedIn();
+    }
+
+    // Expert directory counts and ratings per field, rebuilt hourly by
+    // refreshExpertDirectoryStats so the directory doesn't read every expert.
+    match /public_stats/expertDirectory {
       allow read: if isSignedIn();
     }
 

@@ -1,6 +1,7 @@
+// Must stay the first import: sets the runtime defaults before any module defines a function.
+import {HOT_OPTIONS} from "./options.js";
 import * as admin from "firebase-admin";
 import * as crypto from "crypto";
-import {setGlobalOptions} from "firebase-functions/v2/options";
 import {extractExpiryDate} from "./shared/document-dates.js";
 import {onDocumentCreated, onDocumentUpdated} from "firebase-functions/v2/firestore";
 import * as logger from "firebase-functions/logger";
@@ -22,6 +23,7 @@ import {ADMIN_ALERTS} from "./payments/alerts.js";
 import {FLAT_TRANSPORTATION_FEE, CONSULTATION_VAT, CONSULTATION_TRANSPORT_MAINTENANCE_FEE, MIN_HOURS, MAX_HOURS, DEFAULT_CONSULTATION_RATE} from "./shared/pricing.js";
 import {START_OTP_MAX_ATTEMPTS, parseServiceDateTime, CALL_JOIN_EARLY_GRACE_MIN, parseDurationToMinutes, minutesToTimeStr, toWatInstant, curfewViolation} from "./shared/scheduling.js";
 import {buildBaseEmail, escapeHtml, sendMailWithRetry, sendUserEmail} from "./shared/email.js";
+import {distanceKm, expertiseQueryKeys, geohashRanges} from "./shared/indexing.js";
 import {PHONE_CODE_CHANNELS, PhoneCodeChannel, TERMII_SECRETS, sendPhoneCode} from "./shared/termii.js";
 import {persistInAppNotification, sendPushNotification, sendInAppNotificationAndPush} from "./shared/notifications.js";
 import {DEFAULT_APP_URL, PRODUCTION_ORIGINS} from "./payments/callback-url.js";
@@ -49,9 +51,15 @@ export {placeProductOrder, quoteShipping, validatePromoCode, confirmProductOrder
 export {registerPromoter, setPromoterStatus} from "./promoters/profiles.js";
 export {
   upsertPromoCampaign, joinPromoCampaign, invitePromoter, respondPromoInvite, removePromoterFromCampaign, trackPromoClick,
-  endExpiredPromoCampaigns,
+  endExpiredPromoCampaigns, rollupPromoClicks,
 } from "./promoters/campaigns.js";
+// Query-only fields (expertiseKeys, locationGeohash, searchTerms), the expert directory stats, and their backfill.
+export {
+  onFieldExpertIndexed, onProviderLocationIndexed, onProductIndexed, refreshExpertDirectoryStats, runIndexBackfill,
+} from "./index-maintenance.js";
 export {onPromoAttributionWritten} from "./promoters/notifications.js";
+// Sends the emails sendUserEmail queues (retries, dead letters, alerts).
+export {processMailQueue} from "./mail-queue.js";
 // Landing page contact form.
 export {submitContactMessage} from "./contact.js";
 // Marketplace "Verified" badge follows users/{uid}.verified.
@@ -67,22 +75,7 @@ export {reconcileLedgerDaily} from "./payments/reconciliation.js";
 // Refunds every paid ticket order of a cancelled event to the buyer's card.
 export {processEventRefundsJob} from "./payments/event-refunds.js";
 
-// Cap max instances across every function. 2nd-gen functions reserve CPU on Cloud
-// Run, and the region's "total allowable CPU" quota = sum of (maxInstances × cpu)
-// over all functions. As the function count grew (~26 in source + 5 orphaned
-// deployed functions still in the project), a cap of 5 tipped the region over
-// quota during deploy — each function briefly runs old+new revisions at once,
-// doubling demand — and initializeConsultationPayment / notifyUserOnExpertAcceptance
-// / submitReview failed to update. 2 keeps total vCPU well under quota and is
-// still plenty here (each 2nd-gen instance serves ~80 concurrent requests).
-// The project's Cloud Run CPU quota in us-central1 is only 20 vCPU, counted
-// across every running instance (and every deploy's health-check instance).
-// With ~85 functions at the default 1 vCPU each, ~20 warm instances used it
-// all up and deploys failed with "Quota exceeded for total allowable CPU per
-// project per region". "gcf_gen1" gives each instance a fraction of a vCPU
-// (~0.17 at 256 MB), as 1st-gen functions had, with one request per instance;
-// 10 instances per function keeps throughput up within the same quota.
-setGlobalOptions({cpu: "gcf_gen1", maxInstances: 10});
+// Runtime options (CPU, instance caps) are set in ./options.js, imported first above.
 
 admin.initializeApp();
 
@@ -556,13 +549,37 @@ export const notifyNearbyProviders = onDocumentCreated(
       // MISSING the field (or stores it as a non-boolean), which made the function
       // report "no providers" without notifying anyone. We now evaluate location
       // opt-out in code below and log every skip reason.
-      const providersSnapshot = await firestore
-        .collection("users")
-        .where("role", "==", "provider")
-        .get();
+      //
+      // Only providers within the search radius are read: geohash ranges covering
+      // EXTENDED_SEARCH_RADIUS_KM on users.locationGeohash (kept by
+      // onProviderLocationIndexed), then the exact distance below. Until any
+      // provider has a geohash (before runIndexBackfill), read them all as before.
+      const providersQuery = firestore.collection("users").where("role", "==", "provider");
+      const {latitude: reqLat, longitude: reqLng} = request.userLocation;
+      let providerDocs: FirebaseFirestore.QueryDocumentSnapshot[] = [];
+      let indexUsable = true;
+      try {
+        const rangeSnaps = await Promise.all(geohashRanges(reqLat, reqLng, EXTENDED_SEARCH_RADIUS_KM).map(([start, end]) =>
+          providersQuery.orderBy("locationGeohash").startAt(start).endAt(end).get()));
+        providerDocs = [...new Map(rangeSnaps.flatMap((snap) => snap.docs).map((d) => [d.id, d])).values()];
+        if (providerDocs.length === 0) {
+          indexUsable = !(await providersQuery.where("locationGeohash", ">", "").limit(1).get()).empty;
+        }
+      } catch (err: any) {
+        // E.g. the (role, locationGeohash) index still building after a deploy.
+        logger.warn("⚠️ Geohash provider query failed; falling back to all providers:", err?.message || err);
+        indexUsable = false;
+      }
+      if (providerDocs.length === 0) {
+        if (!indexUsable) {
+          logger.log("🔎 No provider has a locationGeohash yet; reading all providers");
+          providerDocs = (await providersQuery.get()).docs;
+        }
+      }
+      const providersSnapshot = {docs: providerDocs, size: providerDocs.length, empty: providerDocs.length === 0};
 
       logger.log(
-        `👥 Provider query returned ${providersSnapshot.size} provider(s) for request ${requestId}`
+        `👥 Provider query returned ${providersSnapshot.size} provider(s) near request ${requestId}`
       );
 
       if (providersSnapshot.empty) {
@@ -587,6 +604,8 @@ export const notifyNearbyProviders = onDocumentCreated(
         logger.log(`⏭️ Provider ${providerId} skipped: ${reason}`);
       };
 
+      // Pass 1: location opt-out and exact distance.
+      const nearby: Array<{providerDoc: FirebaseFirestore.QueryDocumentSnapshot; distance: number}> = [];
       for (const providerDoc of providersSnapshot.docs) {
         const provider = providerDoc.data();
         const providerId = providerDoc.id;
@@ -603,20 +622,25 @@ export const notifyNearbyProviders = onDocumentCreated(
           continue;
         }
 
-        const distance = calculateDistance(
-          request.userLocation.latitude,
-          request.userLocation.longitude,
-          provider.location.latitude,
-          provider.location.longitude
-        );
+        const distance = distanceKm(reqLat, reqLng, provider.location.latitude, provider.location.longitude);
 
         // Filter out any provider beyond extended 15km maximum limit
         if (distance > EXTENDED_SEARCH_RADIUS_KM) {
           skip(providerId, `too far (${distance.toFixed(1)}km > ${EXTENDED_SEARCH_RADIUS_KM}km)`);
           continue;
         }
+        nearby.push({providerDoc, distance});
+      }
 
-        const providerServicesDoc = await firestore.collection("services").doc(providerId).get();
+      // Pass 2: their services docs in one read, then verification and service match.
+      const servicesDocs = nearby.length ?
+        await firestore.getAll(...nearby.map(({providerDoc}) => firestore.collection("services").doc(providerDoc.id))) :
+        [];
+      for (let i = 0; i < nearby.length; i++) {
+        const {providerDoc, distance} = nearby[i];
+        const provider = providerDoc.data();
+        const providerId = providerDoc.id;
+        const providerServicesDoc = servicesDocs[i];
         if (!providerServicesDoc.exists) {
           skip(providerId, "no services/{providerId} document");
           continue;
@@ -1455,7 +1479,7 @@ export const sendProviderServiceReminder = onSchedule(
 // matching is unchanged.
 // =============================================================================
 export const createServiceRequest = onCall(
-  {region: "us-central1"},
+  {...HOT_OPTIONS, region: "us-central1"},
   async (request: any) => {
     try {
       if (!request.auth) throw new Error("You must be signed in to book a service.");
@@ -4344,12 +4368,24 @@ export const notifyNearbyFieldExperts = onDocumentCreated(
         return;
       }
 
-      // Fetch all verified field experts
-      const expertsSnapshot = await firestore
+      // Only experts in the requested field (expertiseKeys, kept by onFieldExpertIndexed).
+      // Nobody indexed yet (before runIndexBackfill) → read every verified expert, as before.
+      const verifiedExperts = firestore
         .collection("field-experts")
         .where("verified", "==", true)
-        .where("offersConsultation", "==", true)
-        .get();
+        .where("offersConsultation", "==", true);
+      const queryKeys = expertiseQueryKeys(request.expertiseType);
+      // A query error (e.g. its index still building after a deploy) also falls back.
+      let expertsSnapshot = queryKeys.length ?
+        await verifiedExperts.where("expertiseKeys", "array-contains-any", queryKeys).get().catch((err) => {
+          logger.warn("⚠️ Indexed expert query failed; falling back to all verified experts:", err?.message || err);
+          return null;
+        }) :
+        null;
+      if (!expertsSnapshot || expertsSnapshot.empty) {
+        logger.log(`🔎 No indexed experts for "${request.expertiseType}"; reading all verified experts`);
+        expertsSnapshot = await verifiedExperts.get();
+      }
 
       if (expertsSnapshot.empty) {
         await firestore.collection("consultationRequests").doc(requestId).update({
@@ -4367,20 +4403,23 @@ export const notifyNearbyFieldExperts = onDocumentCreated(
         distance: number | null;
       }> = [];
 
-      for (const expertDoc of expertsSnapshot.docs) {
+      const candidates = expertsSnapshot.docs.filter((d) =>
+        checkExpertiseMatch(request.expertiseType, d.data().expertise || []) &&
+        d.data().isAvailableForConsultations !== false);
+      // Their locations, in one read instead of one per expert.
+      const hasUserLocation = !!(request.userLocation?.latitude && request.userLocation?.longitude);
+      const expertUsers = hasUserLocation && candidates.length ?
+        new Map((await firestore.getAll(...candidates.map((d) => firestore.collection("users").doc(d.id))))
+          .map((u) => [u.id, u.data()])) :
+        new Map<string, FirebaseFirestore.DocumentData | undefined>();
+
+      for (const expertDoc of candidates) {
         const expert = expertDoc.data();
         const expertId = expertDoc.id;
 
-        const expertise: any[] = expert.expertise || [];
-        const offersExpertise = checkExpertiseMatch(request.expertiseType, expertise);
-        if (!offersExpertise) continue;
-
-        if (expert.isAvailableForConsultations === false) continue;
-
         let distance: number | null = null;
-        if (request.userLocation?.latitude && request.userLocation?.longitude) {
-          const expertUserDoc = await firestore.collection("users").doc(expertId).get();
-          const expertUserData = expertUserDoc.data();
+        if (hasUserLocation) {
+          const expertUserData = expertUsers.get(expertId);
           const expertLoc = expertUserData?.location || expert.location;
           if (expertLoc?.latitude && expertLoc?.longitude) {
             distance = calculateDistance(

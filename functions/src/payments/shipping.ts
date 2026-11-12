@@ -1,4 +1,5 @@
 import type {Firestore, Query} from "firebase-admin/firestore";
+import {cached} from "../shared/cache.js";
 
 // =============================================================================
 // MARKETPLACE SHIPPING — provider price lists by destination (spec 0008)
@@ -281,6 +282,18 @@ export function profileFromDoc(doc: FirebaseFirestore.QueryDocumentSnapshot): Sh
  * @return {Promise<object>} Settings, regions and zones.
  */
 export async function loadShippingReference(db: Firestore): Promise<{
+  settings: MarketplaceShippingSettings; regions: GeoRegion[]; zones: ShippingZone[];
+}> {
+  // Every quote and checkout needs the whole set; it changes only when an admin edits it.
+  return cached("shipping-reference", 5 * 60_000, () => readShippingReference(db));
+}
+
+/**
+ * Read the shipping reference data from Firestore (uncached).
+ * @param {Firestore} db Firestore.
+ * @return {Promise<object>} Settings, regions and zones.
+ */
+async function readShippingReference(db: Firestore): Promise<{
   settings: MarketplaceShippingSettings; regions: GeoRegion[]; zones: ShippingZone[];
 }> {
   const [settingsSnap, regionsSnap, zonesSnap] = await Promise.all([

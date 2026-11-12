@@ -7,6 +7,7 @@
 import * as admin from "firebase-admin";
 import * as logger from "firebase-functions/logger";
 import {tellCourseEnrolled} from "./course-payments.js";
+import {HOT_OPTIONS} from "../options.js";
 import {onCall} from "firebase-functions/https";
 import {HttpsError} from "firebase-functions/v2/https";
 import axios from "axios";
@@ -159,7 +160,7 @@ export const verifyWalletTopUp = onCall(
  * Supports services, courses, event tickets, and consultations.
  */
 export const payWithWallet = onCall(
-  {region: "us-central1", cors: true, secrets: ["EMAIL_PASSWORD"]},
+  {...HOT_OPTIONS, region: "us-central1", cors: true, secrets: ["EMAIL_PASSWORD"]},
   async (request) => {
     await guardMoneyCall(request, "wallet_pay");
     if (!request.auth) throw new HttpsError("unauthenticated", "User must be authenticated");
