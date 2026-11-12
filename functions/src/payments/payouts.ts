@@ -449,7 +449,7 @@ export async function reconcileTransfers(db: Firestore): Promise<number> {
 }
 
 export const reconcilePayouts = onSchedule(
-  {schedule: "every 30 minutes", timeZone: "Africa/Lagos", region: "us-central1", secrets: ["PAYSTACK_SECRET_KEY"], maxInstances: 1},
+  {schedule: "every 30 minutes", timeZone: "Africa/Lagos", region: "us-central1", secrets: ["PAYSTACK_SECRET_KEY", "EMAIL_PASSWORD"], maxInstances: 1},
   async () => {
     const changed = await reconcileTransfers(getFirestore());
     if (changed) logger.warn(`⚠️ Payout reconciler settled ${changed} transfer(s) the webhook missed`);

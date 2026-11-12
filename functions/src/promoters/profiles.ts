@@ -4,6 +4,7 @@ import {onCall} from "firebase-functions/https";
 import {HttpsError} from "firebase-functions/v2/https";
 import {verifyAdminAuth} from "../payments/guards.js";
 import {sendInAppNotificationAndPush} from "../shared/notifications.js";
+import {sendUserEmail} from "../shared/email.js";
 
 // =============================================================================
 // PROMOTER PROFILES (spec 0007 §4.1, build step 3)
@@ -137,7 +138,7 @@ export const registerPromoter = onCall(
  * suspended, and a suspended one reinstated.
  */
 export const setPromoterStatus = onCall(
-  {region: "us-central1", cors: true},
+  {region: "us-central1", cors: true, secrets: ["EMAIL_PASSWORD"]},
   async (request) => {
     if (!(await verifyAdminAuth(request))) throw new HttpsError("permission-denied", "Unauthorized: Admin privileges required");
     const adminId = request.auth?.uid || "";
@@ -170,6 +171,17 @@ export const setPromoterStatus = onCall(
       {title: previous === "pending" ? "Promoter application not approved" : "Promoter account suspended",
         body: reason};
     await sendInAppNotificationAndPush(promoterId, {...message, category: "system", type: "promoter_status", link: "/promote/join"});
+    await sendUserEmail(promoterId, {
+      subject: message.title,
+      title: message.title,
+      emoji: status === "active" ? "🎉" : "📣",
+      paragraphs: status === "active" ? [message.body] : [
+        previous === "pending" ? "Your application to become an EazyBuka promoter wasn't approved." :
+          "Your EazyBuka promoter account has been suspended, so your codes no longer work.",
+        `Reason: ${reason}`,
+      ],
+      cta: {label: "Open promoter dashboard", path: "/promote/join", app: "user"},
+    });
 
     logger.log(`📣 Promoter ${promoterId}: ${previous} → ${status} by admin ${adminId}`);
     return {success: true, status};

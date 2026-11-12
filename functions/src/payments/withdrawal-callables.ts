@@ -15,9 +15,47 @@ import {EntryBuilder, historyRowId, moveMoney, toKobo} from "./wallets.js";
 import {decidePayoutApproval, ensureTransferRecipient, loadPayoutPolicy, startTransfer} from "./payouts.js";
 import {guardMoneyCall, verifyAdminAuth} from "./guards.js";
 import {loadPromoterSettings} from "../promoters/profiles.js";
+import {sendInAppNotificationAndPush} from "../shared/notifications.js";
+import {naira, sendUserEmail} from "../shared/email.js";
 
 // Firestore, resolved when called: index.ts initialises the app after these imports load.
 const db = () => admin.firestore();
+
+type WithdrawalNotice = "requested" | "sent" | "rejected" | "paid_manually";
+
+/**
+ * Tell the account holder what happened to their withdrawal, in the app and by
+ * email (money leaving an account should never be a surprise). Paystack's
+ * outcomes (paid / failed / reversed) are told by the payout notifier instead.
+ * Never throws.
+ * @param {FirebaseFirestore.DocumentData} w The withdrawal (userId, userRole, amount, bankDetails).
+ * @param {WithdrawalNotice} kind What happened.
+ * @param {string} [reason] Why it was rejected.
+ */
+async function tellWithdrawal(w: FirebaseFirestore.DocumentData, kind: WithdrawalNotice, reason?: string): Promise<void> {
+  const uid = String(w.userId || "");
+  const amount = naira(Number(w.amount) || 0);
+  const bank = w.bankDetails ? `${w.bankDetails.bankName || "your bank"} (…${String(w.bankDetails.accountNumber || "").slice(-4)})` : "your bank";
+  const m = {
+    requested: {title: "Withdrawal requested", body: `Your ${amount} withdrawal to ${bank} is waiting for review. We'll tell you when it's sent.`, emoji: "🏧"},
+    sent: {title: "Withdrawal on its way", body: `${amount} is being sent to ${bank}. We'll tell you when it lands.`, emoji: "🏧"},
+    rejected: {title: "Withdrawal declined", body: `Your ${amount} withdrawal was declined and the money is back in your wallet.`, emoji: "⚠️"},
+    paid_manually: {title: "Withdrawal paid", body: `${amount} has been paid to ${bank}.`, emoji: "🏦"},
+  }[kind];
+  await sendInAppNotificationAndPush(uid, {
+    title: m.title, body: m.body, category: "wallet", type: `withdrawal_${kind}`, link: "/wallet",
+    data: {withdrawalId: String(w.id || w.reference || ""), amount: String(Number(w.amount) || 0), type: `withdrawal_${kind}`},
+  }).catch((e) => logger.warn(`Withdrawal ${kind} notification error:`, e));
+  await sendUserEmail(uid, {
+    subject: `${m.title}: ${amount}`,
+    title: m.title,
+    emoji: m.emoji,
+    paragraphs: [m.body, ...(reason ? [`Reason: ${reason}`] : []),
+      "If you didn't request this, contact support straight away."],
+    details: [["Amount", amount], ["To", bank], ["Reference", String(w.id || w.reference || "")]],
+    cta: {label: "Open your wallet", path: "/wallet", app: w.userRole === "provider" ? "provider" : "user"},
+  });
+}
 
 /**
  * Fallback list of top Nigerian commercial banks and fintech institutions.
@@ -190,7 +228,7 @@ async function assertPromoterCanWithdraw(t: FirebaseFirestore.Transaction | null
 }
 
 export const requestWithdrawal = onCall(
-  {region: "us-central1", secrets: ["PAYSTACK_SECRET_KEY"], cors: true},
+  {region: "us-central1", secrets: ["PAYSTACK_SECRET_KEY", "EMAIL_PASSWORD"], cors: true},
   async (request) => {
     await guardMoneyCall(request, "withdrawal");
     if (!request.auth) throw new HttpsError("unauthenticated", "User must be authenticated");
@@ -378,6 +416,11 @@ export const requestWithdrawal = onCall(
 
       logger.log(`🏧 Withdrawal requested: ${withdrawalId} for ₦${parsedAmount} by ${userId} (${decision.reason})`);
       const status = decision.auto ? await startTransfer(db(), withdrawalId) : "pending";
+      // "completed"/"failed" already went out through the payout notifier.
+      if (status === "pending" || status === "processing" || status === "approved") {
+        await tellWithdrawal({id: withdrawalId, userId, userRole, amount: parsedAmount, bankDetails: verifiedBankDetails},
+          status === "pending" ? "requested" : "sent");
+      }
 
       return {
         success: true,
@@ -397,7 +440,7 @@ export const requestWithdrawal = onCall(
 );
 
 export const approveWithdrawal = onCall(
-  {region: "us-central1", secrets: ["PAYSTACK_SECRET_KEY"], cors: true},
+  {region: "us-central1", secrets: ["PAYSTACK_SECRET_KEY", "EMAIL_PASSWORD"], cors: true},
   async (request) => {
     await guardMoneyCall(request, "admin_money");
     const isAdmin = await verifyAdminAuth(request);
@@ -517,6 +560,8 @@ export const approveWithdrawal = onCall(
 
 
       logger.log(`✅ Withdrawal ${withdrawalId} approved by admin`);
+      const paid = (await withdrawalRef.get()).data();
+      if (paid) await tellWithdrawal({...paid, id: withdrawalId}, "paid_manually");
       return {success: true, message: "Withdrawal approved successfully"};
     } catch (error: any) {
       logger.error("❌ approveWithdrawal error:", error);
@@ -529,7 +574,7 @@ export const approveWithdrawal = onCall(
  * Admin action to reject a pending withdrawal request and refund funds to wallet.
  */
 export const rejectWithdrawal = onCall(
-  {region: "us-central1", cors: true},
+  {region: "us-central1", cors: true, secrets: ["EMAIL_PASSWORD"]},
   async (request) => {
     await guardMoneyCall(request, "admin_money");
     const isAdmin = await verifyAdminAuth(request);
@@ -593,6 +638,8 @@ export const rejectWithdrawal = onCall(
 
 
       logger.log(`🚫 Withdrawal ${withdrawalId} rejected by admin. Funds refunded.`);
+      const rejected = (await withdrawalRef.get()).data();
+      if (rejected) await tellWithdrawal({...rejected, id: withdrawalId}, "rejected", reason || "Declined by administrator");
       return {success: true, message: "Withdrawal rejected and funds refunded to user wallet"};
     } catch (error: any) {
       logger.error("❌ rejectWithdrawal error:", error);

@@ -9,6 +9,7 @@
 import {FieldValue, Firestore, getFirestore} from "firebase-admin/firestore";
 import * as logger from "firebase-functions/logger";
 import {onSchedule} from "firebase-functions/v2/scheduler";
+import {sendInAppNotificationAndPush} from "../shared/notifications.js";
 import {PLATFORM_ACCOUNTS, providerPendingAccount} from "./ledger/index.js";
 import {recordEarningsHold} from "./holds.js";
 import {EntryBuilder, escrowAccountFor, moveMoney, toKobo} from "./wallets.js";
@@ -105,15 +106,37 @@ export async function settleEndedEvents(db: Firestore, nowMs = Date.now()): Prom
       .where("paymentStatus", "==", "paid")
       .get();
     let allDone = true;
+    // The organiser hears once per event, not once per ticket order.
+    const payouts = new Map<string, {amount: number; tickets: number}>();
     for (const order of orders.docs) {
       try {
-        if (await settleEventOrder(db, order.id)) settled++;
+        if (await settleEventOrder(db, order.id)) {
+          settled++;
+          const o = (await order.ref.get()).data() || {};
+          const amount = Number(o.payoutAmount) || 0;
+          if (amount > 0 && o.providerId) {
+            const sum = payouts.get(o.providerId) || {amount: 0, tickets: 0};
+            payouts.set(o.providerId, {amount: sum.amount + amount, tickets: sum.tickets + (Number(o.totalQuantity) || 1)});
+          }
+        }
       } catch (err) {
         allDone = false;
         logger.error(`❌ Could not settle ticket order ${order.id}:`, err);
       }
     }
     if (allDone) await event.ref.update({ticketPayoutsSettledAt: FieldValue.serverTimestamp()});
+    const title = String(event.data().title || event.data().eventName || "your event");
+    for (const [uid, {amount, tickets}] of payouts) {
+      await sendInAppNotificationAndPush(uid, {
+        title: "🎟️ Ticket sales settled",
+        body: `₦${amount.toLocaleString("en-NG")} from ${tickets} ticket(s) for ${title} is in your earnings. ` +
+          "It's held for 48 hours, then you can withdraw it.",
+        category: "wallet",
+        type: "event_payout_settled",
+        link: "/wallet",
+        data: {type: "event_payout_settled", eventId: event.id, amount: String(amount)},
+      }).catch((e) => logger.warn(`Event payout notice for ${uid} failed:`, e));
+    }
   }
   return settled;
 }

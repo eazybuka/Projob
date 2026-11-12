@@ -21,7 +21,7 @@ import {approveAdjustment, proposeAdjustment, rejectAdjustment} from "./payments
 import {ADMIN_ALERTS} from "./payments/alerts.js";
 import {FLAT_TRANSPORTATION_FEE, CONSULTATION_VAT, CONSULTATION_TRANSPORT_MAINTENANCE_FEE, MIN_HOURS, MAX_HOURS, DEFAULT_CONSULTATION_RATE} from "./shared/pricing.js";
 import {START_OTP_MAX_ATTEMPTS, parseServiceDateTime, CALL_JOIN_EARLY_GRACE_MIN, parseDurationToMinutes, minutesToTimeStr, toWatInstant, curfewViolation} from "./shared/scheduling.js";
-import {sendMailWithRetry} from "./shared/email.js";
+import {buildBaseEmail, escapeHtml, sendMailWithRetry, sendUserEmail} from "./shared/email.js";
 import {PHONE_CODE_CHANNELS, PhoneCodeChannel, TERMII_SECRETS, sendPhoneCode} from "./shared/termii.js";
 import {persistInAppNotification, sendPushNotification, sendInAppNotificationAndPush} from "./shared/notifications.js";
 import {DEFAULT_APP_URL, PRODUCTION_ORIGINS} from "./payments/callback-url.js";
@@ -47,7 +47,11 @@ export {initializeTicketPayment, verifyTicketPayment, claimFreeTicket, validateA
 // Marketplace checkout, card payment, delivery PIN, receipt and admin settlement.
 export {placeProductOrder, quoteShipping, validatePromoCode, confirmProductOrderReceived, verifyProductDeliveryPin, adminSettleProductOrder, adminRefundDeliveredProductOrder, verifyMarketplacePayment} from "./payments/marketplace.js";
 export {registerPromoter, setPromoterStatus} from "./promoters/profiles.js";
-export {upsertPromoCampaign, joinPromoCampaign, invitePromoter, respondPromoInvite, removePromoterFromCampaign, trackPromoClick} from "./promoters/campaigns.js";
+export {
+  upsertPromoCampaign, joinPromoCampaign, invitePromoter, respondPromoInvite, removePromoterFromCampaign, trackPromoClick,
+  endExpiredPromoCampaigns,
+} from "./promoters/campaigns.js";
+export {onPromoAttributionWritten} from "./promoters/notifications.js";
 // Landing page contact form.
 export {submitContactMessage} from "./contact.js";
 // Marketplace "Verified" badge follows users/{uid}.verified.
@@ -3352,6 +3356,19 @@ export const submitCourseExam = onCall(
 
       await enrollmentRef.update(updatePayload);
 
+      // Written answers wait for the instructor; tell them there's one to grade.
+      const instructorId = String(courseData.providerId || courseData.instructorId || courseData.userId || "");
+      if (hasSubjectiveQuestions && instructorId) {
+        await sendInAppNotificationAndPush(instructorId, {
+          title: "📝 Exam to grade",
+          body: `${enrollmentData.userName || "A student"} submitted the ${courseData.title || "course"} exam. It has written answers for you to grade.`,
+          category: "order",
+          type: "course_exam_submitted",
+          link: `/bookings/grade-candidate?enrollmentId=${enrollmentRef.id}`,
+          data: {type: "course_exam_submitted", enrollmentId: enrollmentRef.id, courseId: String(enrollmentData.courseId || "")},
+        }).catch((e) => logger.warn("Exam-to-grade notification error:", e));
+      }
+
       return {
         success: true,
         score: objectiveScorePercentage,
@@ -3500,6 +3517,25 @@ export const gradeStudentCourseExam = onCall(
       }
 
       await enrollmentRef.update(updatePayload);
+
+      const courseTitle = enrollmentData.courseTitle || courseData.title || "your course";
+      await sendInAppNotificationAndPush(String(enrollmentData.userId || ""), passed ? {
+        title: "🎉 You passed!",
+        body: `Your ${courseTitle} exam was graded: ${finalScorePercentage}%.` +
+          (certificateId ? " Your certificate is ready." : ""),
+        category: "order",
+        type: "course_exam_graded",
+        link: certificateId ? `/verify-certificate/${certificateId}` : `/courses/${enrollmentData.courseId}`,
+        data: {type: "course_exam_graded", enrollmentId, courseId: String(enrollmentData.courseId || "")},
+      } : {
+        title: "Exam graded",
+        body: `Your ${courseTitle} exam was graded: ${finalScorePercentage}% (pass mark ${passingScore}%).` +
+          (feedback ? " Read your instructor's feedback, then try again." : " You can try again."),
+        category: "order",
+        type: "course_exam_graded",
+        link: `/courses/${enrollmentData.courseId}`,
+        data: {type: "course_exam_graded", enrollmentId, courseId: String(enrollmentData.courseId || "")},
+      }).catch((e) => logger.warn("Exam graded notification error:", e));
 
       return {
         success: true,
@@ -4916,6 +4952,15 @@ export const cancelConsultationRequest = onCall(
           "cancelledReason": "User cancelled the request",
           "updatedAt": admin.firestore.FieldValue.serverTimestamp(),
         }).catch(() => undefined);
+        // The expert accepted it, so they're waiting on payment: tell them it's off.
+        await sendInAppNotificationAndPush(String(data.acceptedBy), {
+          title: "Consultation request cancelled",
+          body: `The client cancelled their ${data.expertiseType || "consultation"} request before paying. You're free for other requests.`,
+          category: "consultation",
+          type: "consultation_request_cancelled",
+          link: "/field-experts/consultations?tab=incoming",
+          data: {type: "consultation_request_cancelled", requestId: String(requestId)},
+        }).catch((e) => logger.warn("Consultation cancel notification error:", e));
       }
 
       logger.log(`✅ Consultation request ${requestId} cancelled by user ${request.auth.uid}`);
@@ -6740,136 +6785,6 @@ function getVisionClient(): ImageAnnotatorClient {
 // Shared design: dark header, amber accent bar, white content card, clean footer.
 // =============================================================================
 
-/**
- * Escape text for safe placement inside HTML email markup.
- * @param {string} value Untrusted text (e.g. a user's name).
- * @return {string} The escaped text.
- */
-function escapeHtml(value: string): string {
-  return String(value)
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&#39;");
-}
-
-/**
- * Render the shared EazyBuka-branded HTML email shell (header, accent bar,
- * content card, footer) around a caller-supplied body.
- * @param {{preheader: string, headerTitle: string, headerEmoji: string, bodyHtml: string}} params The email's variable content.
- * @return {string} The complete HTML email document.
- */
-function buildBaseEmail(params: {
-    preheader: string;
-    headerTitle: string;
-    headerEmoji: string;
-    bodyHtml: string;
-}): string {
-  const year = new Date().getFullYear();
-  const appUrl = PRODUCTION_ORIGINS[0] || DEFAULT_APP_URL;
-  return `<!DOCTYPE html>
-<html lang="en" xmlns="http://www.w3.org/1999/xhtml">
-<head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <meta http-equiv="X-UA-Compatible" content="IE=edge" />
-  <title>${params.headerTitle} — EazyBuka</title>
-  <style>
-    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap');
-    *{box-sizing:border-box;margin:0;padding:0;}
-    body{font-family:'Inter',-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;background-color:#f1f5f9;color:#1e293b;-webkit-font-smoothing:antialiased;}
-    table{border-collapse:collapse;mso-table-lspace:0;mso-table-rspace:0;}
-    img{border:0;max-width:100%;}
-    .email-wrapper{width:100%;background-color:#f1f5f9;padding:40px 16px;}
-    .email-card{max-width:600px;margin:0 auto;background:#ffffff;border-radius:20px;overflow:hidden;border:1px solid #e2e8f0;box-shadow:0 4px 24px rgba(0,0,0,0.08);}
-    .email-header{background:#0f172a;padding:24px 32px;}
-    .email-accent-bar{height:4px;background:linear-gradient(90deg,#FFDB58 0%,#F59E0B 50%,#FFDB58 100%);}
-    .email-title-block{background:linear-gradient(160deg,#0f172a 0%,#1e293b 100%);padding:40px 40px 36px;text-align:center;}
-    .email-content{padding:40px 40px 32px;}
-    .greeting{font-size:17px;font-weight:700;color:#0f172a;margin-bottom:12px;}
-    .body-text{font-size:15px;color:#475569;line-height:1.75;margin-bottom:16px;}
-    .feature-list{background:#f8fafc;border:1px solid #e2e8f0;border-radius:14px;padding:8px 20px;margin:24px 0;}
-    .feature-item{display:flex;align-items:flex-start;gap:14px;padding:14px 0;border-bottom:1px solid #f1f5f9;}
-    .feature-item:last-child{border-bottom:none;}
-    .feature-icon{width:32px;height:32px;border-radius:50%;background:linear-gradient(135deg,#FFDB58,#F59E0B);display:flex;align-items:center;justify-content:center;font-size:14px;flex-shrink:0;margin-top:1px;text-align:center;line-height:32px;}
-    .feature-text{font-size:14px;color:#334155;line-height:1.6;}
-    .feature-label{font-size:13px;font-weight:700;color:#0f172a;display:block;margin-bottom:2px;}
-    .cta-block{text-align:center;margin:32px 0 24px;}
-    .cta-btn{display:inline-block;background:linear-gradient(135deg,#FFDB58 0%,#F59E0B 100%);color:#0f172a;font-size:15px;font-weight:800;text-decoration:none;padding:16px 40px;border-radius:50px;letter-spacing:-0.2px;box-shadow:0 4px 16px rgba(245,158,11,0.40);}
-    .info-card{background:#f8fafc;border:1px solid #e2e8f0;border-radius:12px;padding:16px 20px;margin:20px 0;}
-    .info-row{display:flex;align-items:center;gap:12px;padding:8px 0;border-bottom:1px solid #f1f5f9;}
-    .info-row:last-child{border-bottom:none;}
-    .security-note{background:#f0fdf4;border:1px solid #bbf7d0;border-radius:10px;padding:14px 18px;margin-top:20px;font-size:13px;color:#166534;line-height:1.6;}
-    .warning-note{background:#fffbeb;border:1px solid #fde68a;border-radius:10px;padding:14px 18px;margin-top:20px;font-size:13px;color:#92400e;line-height:1.6;}
-    .email-footer{background:#f8fafc;border-top:1px solid #e2e8f0;padding:24px 40px;text-align:center;}
-    .footer-text{font-size:12px;color:#94a3b8;line-height:1.7;}
-    .footer-link{color:#64748b;text-decoration:underline;}
-    @media(max-width:600px){.email-content{padding:28px 22px 24px;}.email-title-block{padding:30px 22px;}.email-footer{padding:20px 22px;}.cta-btn{padding:14px 28px;}.email-header{padding:20px 22px;}}
-  </style>
-</head>
-<body>
-  <div style="display:none;max-height:0;overflow:hidden;font-size:1px;line-height:1px;color:#f1f5f9;">${params.preheader}&nbsp;&#8204;&nbsp;&#8204;&nbsp;&#8204;&nbsp;&#8204;&nbsp;&#8204;&nbsp;&#8204;&nbsp;&#8204;&nbsp;&#8204;&nbsp;&#8204;&nbsp;&#8204;</div>
-  <div class="email-wrapper">
-    <div class="email-card">
-
-      <!-- Header -->
-      <div class="email-header">
-        <table width="100%" cellpadding="0" cellspacing="0">
-          <tr>
-            <td style="vertical-align:middle;">
-              <table cellpadding="0" cellspacing="0">
-                <tr>
-                  <td style="vertical-align:middle;">
-                    <div style="width:36px;height:36px;border-radius:10px;background:linear-gradient(135deg,#FFDB58,#F59E0B);text-align:center;line-height:36px;">
-                      <svg width="18" height="18" viewBox="0 0 24 24" fill="#0f172a" style="vertical-align:middle;"><path d="M14 4.4375C15.3462 4.4375 16.4375 3.34619 16.4375 2H17.5625C17.5625 3.34619 18.6538 4.4375 20 4.4375V5.5625C18.6538 5.5625 17.5625 6.65381 17.5625 8H16.4375C16.4375 6.65381 15.3462 5.5625 14 5.5625V4.4375ZM1 11C4.31371 11 7 8.31371 7 5H9C9 8.31371 11.6863 11 15 11V13C11.6863 13 9 15.6863 9 19H7C7 15.6863 4.31371 13 1 13V11ZM17.25 14C17.25 15.7949 15.7949 17.25 14 17.25V18.75C15.7949 18.75 17.25 20.2051 17.25 22H18.75C18.75 20.2051 20.2051 18.75 22 18.75V17.25C20.2051 17.25 18.75 15.7949 18.75 14H17.25Z"/></svg>
-                    </div>
-                  </td>
-                  <td style="vertical-align:middle;padding-left:12px;">
-                    <span style="font-size:20px;font-weight:900;color:#ffffff;letter-spacing:-0.5px;">EazyBuka</span>
-                    <span style="font-size:10px;color:#FFDB58;font-weight:600;margin-left:8px;text-transform:uppercase;letter-spacing:1.5px;">Trusted Services</span>
-                  </td>
-                </tr>
-              </table>
-            </td>
-          </tr>
-        </table>
-      </div>
-
-      <!-- Amber accent bar -->
-      <div class="email-accent-bar"></div>
-
-      <!-- Dark title block -->
-      <div class="email-title-block">
-        <div style="font-size:44px;margin-bottom:14px;">${params.headerEmoji}</div>
-        <h1 style="font-size:26px;font-weight:900;color:#ffffff;letter-spacing:-0.5px;margin:0;line-height:1.2;">${params.headerTitle}</h1>
-      </div>
-
-      <!-- Body content -->
-      <div class="email-content">
-        ${params.bodyHtml}
-      </div>
-
-      <!-- Footer -->
-      <div class="email-footer">
-        <p class="footer-text">
-          &copy; ${year} EazyBuka Technologies Ltd. All rights reserved.<br/>
-          <a href="${appUrl}" class="footer-link">Visit EazyBuka</a> &nbsp;&middot;&nbsp;
-          <a href="${appUrl}/help" class="footer-link">Help Center</a> &nbsp;&middot;&nbsp;
-          <a href="${appUrl}/privacy" class="footer-link">Privacy Policy</a>
-        </p>
-        <p class="footer-text" style="margin-top:10px;font-size:11px;color:#cbd5e1;">
-          You're receiving this email because you have a EazyBuka account.<br/>
-          EazyBuka Technologies Ltd &mdash; Lagos, Nigeria.
-        </p>
-      </div>
-
-    </div>
-  </div>
-</body>
-</html>`;
-}
-
 // Upgraded sendWelcomeEmail — differentiates Client vs Provider with tailored copy
 export const sendWelcomeEmail = onDocumentCreated(
   {
@@ -8519,6 +8434,16 @@ setPayoutNotifier(async (uid, outcome, amount, withdrawalId) => {
     link: "/wallet",
     data: {withdrawalId, amount: String(amount), type: `withdrawal_${outcome}`, click_action: "OPEN_WALLET"},
   });
+  const role = (await firestore.collection("users").doc(uid).get()).data()?.role;
+  await sendUserEmail(uid, {
+    subject: `${messages[outcome].title.replace(/^\S+\s/, "")}: ₦${amount.toLocaleString("en-NG")}`,
+    title: messages[outcome].title.replace(/^\S+\s/, ""),
+    emoji: outcome === "paid" ? "🏦" : "⚠️",
+    paragraphs: [messages[outcome].body,
+      ...(outcome === "paid" ? ["Banks can take a few minutes to show it."] : ["You can request the withdrawal again from your wallet."])],
+    details: [["Amount", `₦${amount.toLocaleString("en-NG")}`], ["Reference", withdrawalId]],
+    cta: {label: "Open your wallet", path: "/wallet", app: role === "provider" ? "provider" : "user"},
+  });
 });
 
 /**
@@ -8588,11 +8513,24 @@ setRefundNotifier(async (uid, kind, order) => {
     type: "event_refunded",
     data: {orderId: String(order.id || ""), eventId: String(order.eventId || "")},
   });
+  if (kind === "cancelled") {
+    await sendUserEmail(uid, {
+      subject: `Cancelled: ${title}`,
+      title: `${title} was cancelled`,
+      emoji: "📅",
+      paragraphs: [
+        "The organiser cancelled this event, so your ticket is no longer valid.",
+        `Your ${naira} is being refunded to the card you paid with. Banks usually take 3–10 working days to show it.`,
+      ],
+      details: [["Event", title], ["Refund", naira]],
+      cta: {label: "View your orders", path: "/order", app: "user"},
+    });
+  }
 });
 
 // Organiser (or an admin) cancels an event: buyers are refunded to their cards, the organiser isn't paid.
 export const cancelEvent = onCall(
-  {region: "us-central1", secrets: ["PAYSTACK_SECRET_KEY"], cors: true, timeoutSeconds: 300},
+  {region: "us-central1", secrets: ["PAYSTACK_SECRET_KEY", "EMAIL_PASSWORD"], cors: true, timeoutSeconds: 300},
   async (request) => {
     await guardMoneyCall(request, "event_cancel");
     if (!request.auth) throw new HttpsError("unauthenticated", "User must be authenticated");

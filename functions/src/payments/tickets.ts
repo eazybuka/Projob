@@ -1,6 +1,8 @@
 import * as crypto from "crypto";
 import * as admin from "firebase-admin";
 import * as logger from "firebase-functions/logger";
+import {sendInAppNotificationAndPush} from "../shared/notifications.js";
+import {naira, sendUserEmail} from "../shared/email.js";
 import axios from "axios";
 import {onCall} from "firebase-functions/https";
 import {PLATFORM_ACCOUNTS, postJournal} from "./ledger/index.js";
@@ -148,6 +150,55 @@ export const initializeTicketPayment = onCall(
   }
 );
 
+
+/**
+ * Tell the buyer their tickets are ready (in the app, plus an email with the
+ * codes they'll be asked for at the door) and the organiser that tickets sold.
+ * Never throws: the tickets exist whatever happens here.
+ * @param {object} o The order: buyer, organiser, event, quantity, total and ticket codes.
+ */
+async function tellTicketsIssued(o: {
+  userId: string; providerId: string; orderId: string; eventId: string; eventTitle: string;
+  totalQuantity: number; grandTotal: number; startDateTime: string; venue: string; codes: string[];
+}): Promise<void> {
+  const qty = `${o.totalQuantity} ticket${o.totalQuantity === 1 ? "" : "s"}`;
+  const paid = o.grandTotal > 0 ? naira(o.grandTotal) : "Free";
+  await sendInAppNotificationAndPush(o.userId, {
+    title: "🎟️ Your tickets are ready",
+    body: `${qty} for ${o.eventTitle}. Show the QR code at the entrance.`,
+    category: "order", type: "event_tickets_issued", link: `/order/event/${o.orderId}`,
+    data: {type: "event_tickets_issued", orderId: o.orderId, eventId: o.eventId},
+  }).catch((e) => logger.warn("Ticket buyer notification error:", e));
+  if (o.providerId && o.providerId !== o.userId) {
+    await sendInAppNotificationAndPush(o.providerId, {
+      title: "🎟️ Tickets sold",
+      body: `Someone got ${qty} for ${o.eventTitle}${o.grandTotal > 0 ? ` (${paid})` : ""}.`,
+      category: "order", type: "event_tickets_sold", link: `/events/event-details/${o.eventId}`,
+      data: {type: "event_tickets_sold", orderId: o.orderId, eventId: o.eventId},
+    }).catch((e) => logger.warn("Ticket organiser notification error:", e));
+  }
+  const when = o.startDateTime ? new Date(o.startDateTime) : null;
+  await sendUserEmail(o.userId, {
+    subject: `Your tickets for ${o.eventTitle}`,
+    title: "Your tickets are ready",
+    emoji: "🎟️",
+    paragraphs: [
+      `You have ${qty} for ${o.eventTitle}.`,
+      "Open the app at the entrance to show your QR code. If you can't, give the ticket code below.",
+    ],
+    details: [
+      ["Event", o.eventTitle],
+      ...(when && !isNaN(when.getTime()) ?
+        [["When", when.toLocaleString("en-NG", {dateStyle: "medium", timeStyle: "short", timeZone: "Africa/Lagos"})] as [string, string]] : []),
+      ["Where", o.venue],
+      ["Paid", paid],
+      ["Order", o.orderId],
+      ...o.codes.map((c, i) => [`Ticket ${i + 1}`, c] as [string, string]),
+    ],
+    cta: {label: "View your tickets", path: `/order/event/${o.orderId}`, app: "user"},
+  });
+}
+
 /**
  * Fulfil a paid ticket order: take the tickets out of stock, create the
  * order, one QR pass per ticket and the host's attendee rows, and hold the
@@ -251,12 +302,14 @@ const fulfillTicketPayment: PurposeHandler = async (t, {db, reference, payment, 
   });
 
   // One pass per ticket, plus the host's attendee row
+  const ticketCodes: string[] = [];
   let ticketIndex = 1;
   for (const item of selectedTiers) {
     for (let q = 0; q < (Number(item.quantity) || 0); q++) {
       const ticketId = `TKT_${orderId}_${ticketIndex++}`;
       const ticketCode = `${eventId.substring(0, 4).toUpperCase()}-${crypto.randomBytes(2).toString("hex").toUpperCase()}-${crypto.randomBytes(2).toString("hex").toUpperCase()}`;
       const qrPayload = JSON.stringify({ticketId, ticketCode, eventId, tierId: item.tierId, userId});
+      ticketCodes.push(ticketCode);
 
       t.set(db.collection("eventTickets").doc(ticketId), {
         id: ticketId,
@@ -299,14 +352,20 @@ const fulfillTicketPayment: PurposeHandler = async (t, {db, reference, payment, 
   return {
     result: {orderId, eventId},
     paymentFields: {orderId},
-    afterCommit: async () => logger.log(`✅ Ticket order ${orderId} issued for event ${eventId}`),
+    afterCommit: async () => {
+      logger.log(`✅ Ticket order ${orderId} issued for event ${eventId}`);
+      await tellTicketsIssued({
+        userId, providerId, orderId, eventId, eventTitle, totalQuantity, grandTotal: Number(grandTotal) || 0,
+        startDateTime: eventData.startDateTime || "", venue: venueDisplay, codes: ticketCodes,
+      });
+    },
   };
 };
 
 registerPurposeHandler("ticket", fulfillTicketPayment);
 
 export const verifyTicketPayment = onCall(
-  {region: "us-central1", secrets: ["PAYSTACK_SECRET_KEY"], cors: true},
+  {region: "us-central1", secrets: ["PAYSTACK_SECRET_KEY", "EMAIL_PASSWORD"], cors: true},
   async (request: any) => {
     await guardMoneyCall(request, "payment_verify");
     try {
@@ -344,7 +403,7 @@ export const verifyTicketPayment = onCall(
 );
 
 export const claimFreeTicket = onCall(
-  {region: "us-central1", cors: true},
+  {region: "us-central1", cors: true, secrets: ["EMAIL_PASSWORD"]},
   async (request: any) => {
     try {
       if (!request.auth) throw new Error("User must be authenticated");
@@ -375,7 +434,9 @@ export const claimFreeTicket = onCall(
 
       const orderId = `EVO_FREE_${Date.now()}_${Math.random().toString(36).substring(2, 6).toUpperCase()}`;
 
+      let ticketCodes: string[] = [];
       await db().runTransaction(async (transaction) => {
+        ticketCodes = []; // a retried transaction makes new codes
         const freshDoc = await transaction.get(db().collection("events").doc(eventId));
         const freshData = freshDoc.data()!;
         const updatedTiers = (freshData.ticketTiers || []).map((t: any) => {
@@ -428,6 +489,7 @@ export const claimFreeTicket = onCall(
         for (let i = 0; i < qty; i++) {
           const ticketId = `TKT_${orderId}_${i + 1}`;
           const ticketCode = `FREE-${eventId.substring(0, 4).toUpperCase()}-${Math.random().toString(36).substring(2, 6).toUpperCase()}`;
+          ticketCodes.push(ticketCode);
           const qrPayload = JSON.stringify({
             ticketId,
             ticketCode,
@@ -476,6 +538,13 @@ export const claimFreeTicket = onCall(
         }
       });
 
+      await tellTicketsIssued({
+        userId, providerId: eventData.providerId || eventData.userId || "", orderId, eventId,
+        eventTitle: eventData.title || eventData.eventName || "Event", totalQuantity: qty, grandTotal: 0,
+        startDateTime: eventData.startDateTime || "",
+        venue: eventData.venueName || eventData.venueAddress || (eventData.eventType === "virtual" ? "Virtual Event" : "Venue TBA"),
+        codes: ticketCodes,
+      });
       return {
         success: true,
         message: "Free ticket claimed successfully",
