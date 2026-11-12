@@ -357,7 +357,7 @@ export async function processEventRefunds(db: Firestore): Promise<Record<string,
 
 /** Every 15 minutes: refunds for cancelled events, including ones cancelled by editing the event. */
 export const processEventRefundsJob = onSchedule(
-  {schedule: "every 15 minutes", timeZone: "Africa/Lagos", region: "us-central1", secrets: ["PAYSTACK_SECRET_KEY"], maxInstances: 1},
+  {schedule: "every 15 minutes", timeZone: "Africa/Lagos", region: "us-central1", secrets: ["PAYSTACK_SECRET_KEY", "EMAIL_PASSWORD"], maxInstances: 1},
   async () => {
     const counts = await processEventRefunds(getFirestore());
     if (counts.queued || counts.started || counts.settled) logger.log("🎟️ Event refunds:", counts);

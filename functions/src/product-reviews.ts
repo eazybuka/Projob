@@ -2,6 +2,7 @@ import {FieldValue, getFirestore} from "firebase-admin/firestore";
 import * as logger from "firebase-functions/logger";
 import {onCall} from "firebase-functions/https";
 import {HttpsError} from "firebase-functions/v2/https";
+import {sendInAppNotificationAndPush} from "./shared/notifications.js";
 
 // =============================================================================
 // MARKETPLACE PRODUCT REVIEWS
@@ -70,6 +71,8 @@ export const submitProductReview = onCall(
     const buyerName = String(userSnap.get("fullName") || userSnap.get("name") || request.auth.token.name || "Buyer");
     const buyerAvatar = userSnap.get("photoURL") || userSnap.get("profileImage") || request.auth.token.picture || null;
 
+    let sellerId = "";
+    let productTitle = "";
     try {
       await db().runTransaction(async (t) => {
         const [orderSnap, productSnap, reviewSnap] = await Promise.all([t.get(orderRef), t.get(productRef), t.get(reviewRef)]);
@@ -85,6 +88,8 @@ export const submitProductReview = onCall(
           throw new HttpsError("already-exists", "You've already reviewed this item");
         }
 
+        sellerId = String(order.providerId || "");
+        productTitle = String(item.title || productSnap.get("title") || "your product");
         t.set(reviewRef, {
           productId: input.productId,
           productTitle: item.title || productSnap.get("title") || "",
@@ -122,6 +127,14 @@ export const submitProductReview = onCall(
       if (err instanceof HttpsError) throw err;
       logger.error("❌ submitProductReview error:", err);
       throw new HttpsError("internal", "Could not save your review");
+    }
+    if (sellerId) {
+      await sendInAppNotificationAndPush(sellerId, {
+        title: `⭐ New ${input.rating}-star review`,
+        body: `${buyerName} reviewed ${productTitle}${input.title ? `: "${input.title}"` : "."}`,
+        category: "order", type: "product_review", link: "/marketplace/products",
+        data: {type: "product_review", productId: input.productId, reviewId: reviewRef.id},
+      }).catch((e) => logger.warn("Review notification error:", e));
     }
     return {success: true, reviewId: reviewRef.id};
   }

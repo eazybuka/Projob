@@ -10,6 +10,8 @@ import {newPaymentReference} from "./paystack/client.js";
 import {resolveCallbackUrl} from "./callback-url.js";
 import {guardMoneyCall} from "./guards.js";
 import {COURSE_PROVIDER_SHARE} from "../shared/pricing.js";
+import {sendInAppNotificationAndPush} from "../shared/notifications.js";
+import {naira, sendUserEmail} from "../shared/email.js";
 
 // Firestore, resolved when called: index.ts initialises the app after these imports load.
 const db = () => admin.firestore();
@@ -123,6 +125,39 @@ export const initializeCoursePayment = onCall(
     }
   }
 );
+
+
+/**
+ * Tell the student they're in (app + an email receipt) and the instructor they
+ * have a new student. Used by the card and wallet paths. Never throws.
+ * @param {object} o Who, which course, what was paid.
+ */
+export async function tellCourseEnrolled(o: {
+  userId: string; studentName: string; providerId: string; courseId: string; courseTitle: string; amount: number;
+}): Promise<void> {
+  await sendInAppNotificationAndPush(o.userId, {
+    title: "🎓 You're enrolled!",
+    body: `You now have access to ${o.courseTitle}. Start learning whenever you're ready.`,
+    category: "order", type: "course_enrolled", link: `/courses/${o.courseId}/learn`,
+    data: {type: "course_enrolled", courseId: o.courseId},
+  }).catch((e) => logger.warn("Course student notification error:", e));
+  if (o.providerId && o.providerId !== o.userId) {
+    await sendInAppNotificationAndPush(o.providerId, {
+      title: "🎓 New student",
+      body: `${o.studentName} enrolled in ${o.courseTitle}.`,
+      category: "order", type: "course_sold", link: `/field-experts/course-details/${o.courseId}`,
+      data: {type: "course_sold", courseId: o.courseId},
+    }).catch((e) => logger.warn("Course instructor notification error:", e));
+  }
+  await sendUserEmail(o.userId, {
+    subject: `You're enrolled: ${o.courseTitle}`,
+    title: "You're enrolled!",
+    emoji: "🎓",
+    paragraphs: [`You now have access to ${o.courseTitle}.`, "Learn at your own pace, then take the exam to earn your certificate."],
+    details: [["Course", o.courseTitle], ["Paid", naira(o.amount)]],
+    cta: {label: "Start learning", path: `/courses/${o.courseId}/learn`, app: "user"},
+  });
+}
 
 /**
  * Fulfil a paid course: activate the learner's enrollment, add the course to
@@ -266,14 +301,17 @@ const fulfillCoursePayment: PurposeHandler = async (t, {db, reference, payment, 
   return {
     result: {enrollmentId, courseId},
     paymentFields: {enrollmentId},
-    afterCommit: async () => logger.log(`✅ Course enrollment created: ${enrollmentId} for user ${userId}`),
+    afterCommit: async () => {
+      logger.log(`✅ Course enrollment created: ${enrollmentId} for user ${userId}`);
+      await tellCourseEnrolled({userId, studentName, providerId, courseId, courseTitle, amount: Number(amountPaid) || 0});
+    },
   };
 };
 
 registerPurposeHandler("course", fulfillCoursePayment);
 
 export const verifyCoursePayment = onCall(
-  {region: "us-central1", secrets: ["PAYSTACK_SECRET_KEY"]},
+  {region: "us-central1", secrets: ["PAYSTACK_SECRET_KEY", "EMAIL_PASSWORD"]},
   async (request: any) => {
     await guardMoneyCall(request, "payment_verify");
     try {

@@ -18,6 +18,7 @@ import {
   quoteSellerShipping, resolveDestination, shippingLineOf,
 } from "./shipping.js";
 import {sendInAppNotificationAndPush} from "../shared/notifications.js";
+import {naira, sendUserEmail} from "../shared/email.js";
 import {PROMO_CODES, PromoCode, allocatePromoDiscount, commissionFor, loadPromoCode, normaliseCode} from "./promo-codes.js";
 import {PROMO_CAMPAIGNS} from "../promoters/campaigns.js";
 import {loadPromoterSettings} from "../promoters/profiles.js";
@@ -178,12 +179,84 @@ async function stageProductEscrowRelease(
   return payoutAmount;
 }
 
+
+/**
+ * A checkout was paid: tell the buyer (app + email receipt) and, unless the
+ * caller already has, each seller. Reads the orders after commit. Never throws.
+ * @param {string} buyerId The buyer.
+ * @param {string[]} orderIds The checkout's orders (one per seller).
+ * @param {boolean} tellSellers Whether to tell the sellers here.
+ */
+async function tellCheckoutPaid(buyerId: string, orderIds: string[], tellSellers: boolean): Promise<void> {
+  try {
+    const snaps = await db().getAll(...orderIds.map((id) => db().collection("product_orders").doc(id)));
+    const orders = snaps.map((s) => ({id: s.id, ...(s.data() || {})} as FirebaseFirestore.DocumentData));
+    const total = orders.reduce((sum, o) => sum + (Number(o.totalAmount) || 0), 0);
+    const label = String(orders[0]?.orderNumber || orderIds[0].slice(-6).toUpperCase()).replace(/-\d+$/, "");
+    if (tellSellers) {
+      for (const o of orders) {
+        await sendInAppNotificationAndPush(String(o.providerId), {
+          title: "🛍️ New Paid Order!",
+          body: `Order #${o.orderNumber} has been paid. Prepare the items for dispatch.`,
+          category: "order", type: "marketplace_order_paid", link: "/marketplace/orders",
+          data: {type: "marketplace_order_paid", orderNumber: String(o.orderNumber || "")},
+        }).catch((e) => logger.warn("Seller order notification error:", e));
+      }
+    }
+    await sendInAppNotificationAndPush(buyerId, {
+      title: "🛍️ Order placed",
+      body: `Your payment of ${naira(total)} is held safely until you confirm delivery.` +
+        (orders.length > 1 ? ` Your items come from ${orders.length} sellers, as separate orders.` : ""),
+      category: "order", type: "marketplace_order_placed", link: `/order/product/${orderIds[0]}`,
+      data: {type: "marketplace_order_placed", orderId: orderIds[0]},
+    }).catch((e) => logger.warn("Buyer order notification error:", e));
+    await sendUserEmail(buyerId, {
+      subject: `Order confirmed: #${label}`,
+      title: "Order confirmed",
+      emoji: "🛍️",
+      paragraphs: [
+        `Thanks for your order. Your payment of ${naira(total)} is held in escrow and only goes to the seller once you confirm delivery.`,
+        "Give your delivery PIN to the seller or rider only when you have the items.",
+      ],
+      details: orders.flatMap((o) => [
+        [`Order #${o.orderNumber}`, `${o.providerName || "Seller"} · ${naira(Number(o.totalAmount) || 0)}`] as [string, string],
+      ]),
+      cta: {label: "Track your order", path: `/order/product/${orderIds[0]}`, app: "user"},
+    });
+  } catch (e) {
+    logger.warn(`Checkout notifications for ${orderIds.join(",")} failed:`, e);
+  }
+}
+
+/**
+ * Escrow was released to the seller (PIN at handover, or support's decision):
+ * tell the buyer the order is complete and the seller they've been paid.
+ * @param {FirebaseFirestore.DocumentData} order The order (buyerId, providerId, orderNumber).
+ * @param {string} orderId The order id.
+ * @param {number} payoutAmount What the seller was credited.
+ */
+async function tellEscrowReleased(order: FirebaseFirestore.DocumentData, orderId: string, payoutAmount: number): Promise<void> {
+  const label = order.orderNumber || orderId.slice(-6).toUpperCase();
+  await sendInAppNotificationAndPush(String(order.providerId), {
+    title: "💰 Marketplace Payout Credited!",
+    body: `${naira(payoutAmount)} has been credited to your wallet for order #${label}.`,
+    category: "wallet", type: "wallet_payout", link: "/wallet",
+    data: {orderId, amount: String(payoutAmount), type: "wallet_payout", click_action: "OPEN_WALLET"},
+  }).catch((e) => logger.warn("Marketplace payout notification error:", e));
+  await sendInAppNotificationAndPush(String(order.buyerId), {
+    title: "✅ Order delivered",
+    body: `Order #${label} is complete. Enjoy your purchase, and leave a review to help other buyers.`,
+    category: "order", type: "marketplace_order_completed", link: `/order/product/${orderId}`,
+    data: {orderId, type: "marketplace_order_completed"},
+  }).catch((e) => logger.warn("Buyer delivered notification error:", e));
+}
+
 /**
  * Place a marketplace order. Prices, stock, coupon and shipping come from the
  * server's own documents; the client only says what it wants to buy.
  */
 export const placeProductOrder = onCall(
-  {region: "us-central1", secrets: ["PAYSTACK_SECRET_KEY"], cors: true},
+  {region: "us-central1", secrets: ["PAYSTACK_SECRET_KEY", "EMAIL_PASSWORD"], cors: true},
   async (request) => {
     await guardMoneyCall(request, "payment_init");
     if (!request.auth) throw new HttpsError("unauthenticated", "User must be authenticated");
@@ -499,6 +572,7 @@ export const placeProductOrder = onCall(
 
     logger.log(`🛒 Checkout ${checkoutId} by ${buyerId} via ${paymentMethod}: ${orderIds.length} order(s), ₦${totalAmount}`);
     if (paymentMethod === "wallet") {
+      await tellCheckoutPaid(buyerId, orderIds, true);
       return {success: true, checkoutId, orderId: orderIds[0], orderIds, orderNumber: checkoutNumber, totalAmount};
     }
 
@@ -773,6 +847,8 @@ export const verifyProductDeliveryPin = onCall(
     if (outcome === "wrong_pin") {
       throw new HttpsError("invalid-argument", "Incorrect Delivery PIN. Please confirm with the buyer or dispatch rider.");
     }
+    const delivered = (await orderRef.get()).data();
+    if (delivered) await tellEscrowReleased(delivered, orderRef.id, payoutAmount);
     return {success: true, payoutAmount};
   }
 );
@@ -781,7 +857,7 @@ export const verifyProductDeliveryPin = onCall(
  * Admin escrow decision on a product order: release to seller or refund buyer.
  */
 export const adminSettleProductOrder = onCall(
-  {region: "us-central1", cors: true},
+  {region: "us-central1", cors: true, secrets: ["EMAIL_PASSWORD"]},
   async (request) => {
     await guardMoneyCall(request, "admin_money");
     const isAdmin = await verifyAdminAuth(request);
@@ -847,6 +923,33 @@ export const adminSettleProductOrder = onCall(
     });
 
     logger.log(`🧾 Admin ${request.auth!.uid} ${resolution}d product order ${orderId}: ₦${amount}`);
+    const settled = (await orderRef.get()).data();
+    if (settled && resolution === "release") {
+      await tellEscrowReleased(settled, orderRef.id, amount);
+    } else if (settled) {
+      const label = settled.orderNumber || orderRef.id.slice(-6).toUpperCase();
+      await sendInAppNotificationAndPush(String(settled.buyerId), {
+        title: "💰 Order refunded",
+        body: `${naira(amount)} for order #${label} is back in your wallet.`,
+        category: "wallet", type: "marketplace_refund", link: "/wallet",
+        data: {orderId: orderRef.id, amount: String(amount), type: "marketplace_refund"},
+      }).catch((e) => logger.warn("Buyer refund notification error:", e));
+      await sendInAppNotificationAndPush(String(settled.providerId), {
+        title: "Order refunded by support",
+        body: `EazyBuka support refunded order #${label} to the buyer${notes ? `: ${String(notes)}` : ""}.`,
+        category: "order", type: "marketplace_order_refunded", link: "/marketplace/orders",
+        data: {orderId: orderRef.id, type: "marketplace_order_refunded"},
+      }).catch((e) => logger.warn("Seller refund notification error:", e));
+      await sendUserEmail(String(settled.buyerId), {
+        subject: `Refund for order #${label}`,
+        title: "Your order was refunded",
+        emoji: "💰",
+        paragraphs: [`EazyBuka support refunded order #${label}. ${naira(amount)} is back in your wallet.`,
+          ...(notes ? [`Note from support: ${String(notes)}`] : [])],
+        details: [["Order", `#${label}`], ["Refund", naira(amount)]],
+        cta: {label: "Open your wallet", path: "/wallet", app: "user"},
+      });
+    }
     return {success: true, resolution, amount};
   }
 );
@@ -1052,16 +1155,7 @@ const fulfillMarketplacePayment: PurposeHandler = async (t, {db, reference, paym
     result: {orderIds, orderId: orderIds[0], checkoutId: payment.checkoutId || null},
     afterCommit: async () => {
       logger.log(`✅ Marketplace checkout ${payment.checkoutId} paid by card: ${orderIds.length} order(s)`);
-      for (const order of orders) {
-        await sendInAppNotificationAndPush(order.providerId, {
-          title: "🛍️ New Paid Order!",
-          body: `Order #${order.orderNumber} has been paid. Prepare the items for dispatch.`,
-          category: "order",
-          type: "marketplace_order_paid",
-          link: "/marketplace/orders",
-          data: {type: "marketplace_order_paid", orderNumber: String(order.orderNumber || "")},
-        }).catch((e) => logger.warn("Seller order notification error:", e));
-      }
+      await tellCheckoutPaid(buyerId, orderIds, true);
     },
   };
 };
@@ -1092,7 +1186,7 @@ registerPurposeHandler("marketplace", fulfillMarketplacePayment, {
  * checkout. The signed webhook normally marks the orders paid first.
  */
 export const verifyMarketplacePayment = onCall(
-  {region: "us-central1", secrets: ["PAYSTACK_SECRET_KEY"], cors: true},
+  {region: "us-central1", secrets: ["PAYSTACK_SECRET_KEY", "EMAIL_PASSWORD"], cors: true},
   async (request) => {
     if (!request.auth) throw new HttpsError("unauthenticated", "User must be authenticated");
     const {reference} = request.data || {};

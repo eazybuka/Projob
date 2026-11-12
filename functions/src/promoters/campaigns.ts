@@ -1,11 +1,16 @@
 import * as admin from "firebase-admin";
 import * as logger from "firebase-functions/logger";
 import {onCall} from "firebase-functions/https";
+import {onSchedule} from "firebase-functions/v2/scheduler";
 import {HttpsError} from "firebase-functions/v2/https";
 import {PROMO_CODES} from "../payments/promo-codes.js";
 import {guardMoneyCall} from "../payments/guards.js";
 import {sendInAppNotificationAndPush} from "../shared/notifications.js";
 import {PROMOTERS, PromoterSettings, loadPromoterSettings} from "./profiles.js";
+import {sendUserEmail} from "../shared/email.js";
+import {
+  PROMOTER_LINK, PROVIDER_PROMOTERS_LINK, campaignChanges, campaignStatusMessage, notify, notifyCampaignMembers,
+} from "./notifications.js";
 
 // =============================================================================
 // PROMO CAMPAIGNS (spec 0007 §4.2–4.3, §5, build step 4)
@@ -155,10 +160,38 @@ async function requireProvider(uid: string): Promise<string> {
 }
 
 /**
+ * After a provider's edit: tell active members if the campaign was paused,
+ * resumed or ended, or if its terms changed while it's running.
+ * @param {string} campaignId The campaign.
+ * @param {FirebaseFirestore.DocumentData} before The campaign before the edit.
+ * @param {FirebaseFirestore.DocumentData} after The new terms and status.
+ * @param {string} seller The provider's name.
+ */
+async function tellMembersAboutEdit(
+  campaignId: string, before: FirebaseFirestore.DocumentData, after: FirebaseFirestore.DocumentData, seller: string
+): Promise<void> {
+  const title = String(after.title || before.title || "your campaign");
+  const statusMsg = campaignStatusMessage(before.status, after.status, title, seller);
+  if (statusMsg) {
+    const ended = after.status === "ended";
+    await notifyCampaignMembers(campaignId, statusMsg, `promo_campaign_${after.status}`,
+      ended ? {subject: `Campaign ended: ${title}`, emoji: "🏁"} : undefined);
+    return;
+  }
+  if (after.status !== "active" && after.status !== "paused") return;
+  const changes = campaignChanges(before, after);
+  if (changes.length === 0) return;
+  await notifyCampaignMembers(campaignId, {
+    title: "Campaign terms changed",
+    body: `${seller} updated "${title}". ${changes.join(". ")}.`,
+  }, "promo_campaign_updated");
+}
+
+/**
  * Provider: create or edit a campaign. Ended campaigns can't be changed.
  */
 export const upsertPromoCampaign = onCall(
-  {region: "us-central1", cors: true},
+  {region: "us-central1", cors: true, secrets: ["EMAIL_PASSWORD"]},
   async (request) => {
     if (!request.auth) throw new HttpsError("unauthenticated", "Please sign in first");
     const providerId = request.auth.uid;
@@ -191,8 +224,10 @@ export const upsertPromoCampaign = onCall(
 
     const terms = checkCampaignTerms(request.data, await loadPromoterSettings(db()), Math.min(...prices));
     const ref = campaignId ? db().collection(PROMO_CAMPAIGNS).doc(campaignId) : db().collection(PROMO_CAMPAIGNS).doc();
+    let before: FirebaseFirestore.DocumentData | null = null;
     await db().runTransaction(async (t) => {
       const existing = campaignId ? await t.get(ref) : null;
+      before = existing?.data() || null;
       if (existing) {
         if (!existing.exists || existing.data()?.providerId !== providerId) throw new HttpsError("not-found", "Campaign not found");
         if (existing.data()?.status === "ended") throw new HttpsError("failed-precondition", "This campaign has ended and can't be changed");
@@ -208,7 +243,9 @@ export const upsertPromoCampaign = onCall(
         updatedAt: admin.firestore.FieldValue.serverTimestamp(),
       };
       if (existing) {
-        t.update(ref, fields);
+        // A new end date gets its own "ends soon" warning.
+        const endChanged = (existing.data()?.endsAt?.toMillis?.() ?? null) !== terms.endsAt;
+        t.update(ref, endChanged ? {...fields, endingSoonNotifiedAt: null} : fields);
       } else {
         t.set(ref, {
           ...fields,
@@ -219,6 +256,7 @@ export const upsertPromoCampaign = onCall(
     });
 
     logger.log(`📣 Campaign ${ref.id} ${campaignId ? "updated" : "created"} by ${providerId} (${status})`);
+    if (before) await tellMembersAboutEdit(ref.id, before, {...terms, status}, providerName);
     return {success: true, campaignId: ref.id};
   }
 );
@@ -239,9 +277,11 @@ function codeSuffix(name: string): string {
  * @param {string} campaignId The campaign.
  * @param {string} promoterId The promoter.
  * @param {"open" | "invite"} via How they joined; invites skip the open-campaign check.
- * @return {Promise<string>} The new code.
+ * @return {Promise<object>} The new code, and who to tell.
  */
-async function stageJoin(t: FirebaseFirestore.Transaction, campaignId: string, promoterId: string, via: "open" | "invite"): Promise<string> {
+async function stageJoin(
+  t: FirebaseFirestore.Transaction, campaignId: string, promoterId: string, via: "open" | "invite"
+): Promise<{code: string; providerId: string; title: string; handle: string}> {
   const campaignRef = db().collection(PROMO_CAMPAIGNS).doc(campaignId);
   const memberRef = campaignRef.collection("members").doc(promoterId);
   const [campaignSnap, promoterSnap, memberSnap] = await Promise.all([
@@ -292,7 +332,7 @@ async function stageJoin(t: FirebaseFirestore.Transaction, campaignId: string, p
     joinedAt: admin.firestore.FieldValue.serverTimestamp(),
   });
   t.update(campaignRef, {"stats.promoters": admin.firestore.FieldValue.increment(1)});
-  return code;
+  return {code, providerId: c.providerId, title: c.title, handle: p.handle};
 }
 
 /**
@@ -305,9 +345,13 @@ export const joinPromoCampaign = onCall(
     const uid = request.auth.uid;
     const campaignId = String(request.data?.campaignId || "");
     if (!campaignId) throw new HttpsError("invalid-argument", "campaignId is required");
-    const code = await db().runTransaction((t) => stageJoin(t, campaignId, uid, "open"));
-    logger.log(`📣 ${uid} joined campaign ${campaignId} as ${code}`);
-    return {success: true, code};
+    const joined = await db().runTransaction((t) => stageJoin(t, campaignId, uid, "open"));
+    logger.log(`📣 ${uid} joined campaign ${campaignId} as ${joined.code}`);
+    await notify(joined.providerId, {
+      title: "New promoter joined",
+      body: `${joined.handle} joined "${joined.title}" and is sharing code ${joined.code}.`,
+    }, "promo_member_joined", PROVIDER_PROMOTERS_LINK);
+    return {success: true, code: joined.code};
   }
 );
 
@@ -391,15 +435,20 @@ export const respondPromoInvite = onCall(
     const inviteRef = db().collection(PROMO_INVITES).doc(String(request.data?.inviteId || "x"));
     const accept = request.data?.accept === true;
 
-    const code = await db().runTransaction(async (t) => {
-      const invite = (await t.get(inviteRef)).data();
-      if (!invite || invite.promoterId !== uid) throw new HttpsError("not-found", "Invite not found");
+    let invite: FirebaseFirestore.DocumentData = {};
+    const joined = await db().runTransaction(async (t) => {
+      invite = (await t.get(inviteRef)).data() || {};
+      if (!invite.promoterId || invite.promoterId !== uid) throw new HttpsError("not-found", "Invite not found");
       if (invite.status !== "pending") throw new HttpsError("failed-precondition", `This invite was already ${invite.status}`);
-      const joined = accept ? await stageJoin(t, invite.campaignId, uid, "invite") : null;
+      const j = accept ? await stageJoin(t, invite.campaignId, uid, "invite") : null;
       t.update(inviteRef, {status: accept ? "accepted" : "declined", updatedAt: admin.firestore.FieldValue.serverTimestamp()});
-      return joined;
+      return j;
     });
-    return {success: true, code};
+    await notify(String(invite.providerId), joined ?
+      {title: "Invite accepted", body: `${invite.promoterHandle} accepted your invite to "${invite.campaignTitle}" and is sharing code ${joined.code}.`} :
+      {title: "Invite declined", body: `${invite.promoterHandle} declined your invite to "${invite.campaignTitle}".`},
+    joined ? "promo_invite_accepted" : "promo_invite_declined", PROVIDER_PROMOTERS_LINK);
+    return {success: true, code: joined?.code ?? null};
   }
 );
 
@@ -408,20 +457,33 @@ export const respondPromoInvite = onCall(
  * orders keep their attribution.
  */
 export const removePromoterFromCampaign = onCall(
-  {region: "us-central1", cors: true},
+  {region: "us-central1", cors: true, secrets: ["EMAIL_PASSWORD"]},
   async (request) => {
     if (!request.auth) throw new HttpsError("unauthenticated", "Please sign in first");
     const providerId = request.auth.uid;
     const campaignRef = db().collection(PROMO_CAMPAIGNS).doc(String(request.data?.campaignId || "x"));
-    const memberRef = campaignRef.collection("members").doc(String(request.data?.promoterId || "x"));
+    const promoterId = String(request.data?.promoterId || "x");
+    const memberRef = campaignRef.collection("members").doc(promoterId);
+    let c: FirebaseFirestore.DocumentData = {};
     await db().runTransaction(async (t) => {
       const [campaign, member] = await Promise.all([t.get(campaignRef), t.get(memberRef)]);
-      if (campaign.data()?.providerId !== providerId) throw new HttpsError("not-found", "Campaign not found");
+      c = campaign.data() || {};
+      if (c.providerId !== providerId) throw new HttpsError("not-found", "Campaign not found");
       const m = member.data();
       if (!m || m.status !== "active") throw new HttpsError("failed-precondition", "That promoter isn't in this campaign");
       t.update(memberRef, {status: "removed", removedAt: admin.firestore.FieldValue.serverTimestamp()});
       t.update(db().collection(PROMO_CODES).doc(m.code), {isActive: false, updatedAt: admin.firestore.FieldValue.serverTimestamp()});
       t.update(campaignRef, {"stats.promoters": admin.firestore.FieldValue.increment(-1)});
+    });
+    const m = {
+      title: "Removed from a campaign",
+      body: `${c.providerName || "The seller"} removed you from "${c.title}". Your code for it no longer works; ` +
+        "commission on orders already placed is still paid.",
+    };
+    await notify(promoterId, m, "promo_member_removed", PROMOTER_LINK);
+    await sendUserEmail(promoterId, {
+      subject: `You were removed from "${c.title}"`, title: m.title, emoji: "📣", paragraphs: [m.body],
+      cta: {label: "Find other campaigns", path: PROMOTER_LINK, app: "user"},
     });
     return {success: true};
   }
@@ -450,5 +512,81 @@ export const trackPromoClick = onCall(
     batch.set(db().collection(PROMOTERS).doc(String(c.promoterId)), one, {merge: true});
     await batch.commit();
     return {success: true};
+  }
+);
+
+const ENDING_SOON_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * @param {FirebaseFirestore.DocumentData} c A campaign.
+ * @param {number} nowMs Now.
+ * @return {"end" | "warn" | null} What the scheduler should do with it.
+ */
+export function campaignDue(c: FirebaseFirestore.DocumentData, nowMs: number): "end" | "warn" | null {
+  const endsAt = c.endsAt?.toMillis?.() ?? (typeof c.endsAt === "number" ? c.endsAt : null);
+  if (endsAt == null || (c.status !== "active" && c.status !== "paused")) return null;
+  if (endsAt <= nowMs) return "end";
+  if (c.status === "active" && endsAt - nowMs <= ENDING_SOON_MS && !c.endingSoonNotifiedAt) return "warn";
+  return null;
+}
+
+/**
+ * Hourly: end campaigns whose end date has passed (codes already stop working
+ * then; this makes the status say so and tells everyone), and warn members and
+ * the provider a day before a running campaign ends.
+ */
+export const endExpiredPromoCampaigns = onSchedule(
+  {schedule: "every 60 minutes", timeZone: "Africa/Lagos", region: "us-central1", secrets: ["EMAIL_PASSWORD"]},
+  async () => {
+    const nowMs = Date.now();
+    const horizon = admin.firestore.Timestamp.fromMillis(nowMs + ENDING_SOON_MS);
+    const snap = await db().collection(PROMO_CAMPAIGNS)
+      .where("status", "in", ["active", "paused"]).where("endsAt", "<=", horizon).get();
+    let ended = 0;
+    let warned = 0;
+    for (const doc of snap.docs) {
+      try {
+        const due = campaignDue(doc.data(), nowMs);
+        if (!due) continue;
+        // Claim it in a transaction so an overlapping run or a provider edit can't double-send.
+        const c = await db().runTransaction(async (t) => {
+          const fresh = await t.get(doc.ref);
+          const data = fresh.data();
+          if (!data || campaignDue(data, Date.now()) !== due) return null;
+          t.update(doc.ref, due === "end" ?
+            {status: "ended", endedAt: admin.firestore.FieldValue.serverTimestamp(), endedBy: "schedule",
+              updatedAt: admin.firestore.FieldValue.serverTimestamp()} :
+            {endingSoonNotifiedAt: admin.firestore.FieldValue.serverTimestamp()});
+          return data;
+        });
+        if (!c) continue;
+        const seller = c.providerName || "The seller";
+        if (due === "end") {
+          ended++;
+          const m = campaignStatusMessage(c.status, "ended", c.title, seller, "schedule");
+          if (m) {
+            await notifyCampaignMembers(doc.id, m, "promo_campaign_ended",
+              {subject: `Campaign ended: ${c.title}`, emoji: "🏁"});
+          }
+          await notify(c.providerId, {
+            title: "Your campaign ended",
+            body: `"${c.title}" reached its end date. Promoters' codes for it no longer work.`,
+          }, "promo_campaign_ended", PROVIDER_PROMOTERS_LINK);
+        } else {
+          warned++;
+          await notifyCampaignMembers(doc.id, {
+            title: "Campaign ends soon",
+            body: `"${c.title}" by ${seller} ends within 24 hours. Share your code while it still works.`,
+          }, "promo_campaign_ending_soon");
+          await notify(c.providerId, {
+            title: "Campaign ends soon",
+            body: `"${c.title}" ends within 24 hours. Edit its end date to keep it running.`,
+          }, "promo_campaign_ending_soon", PROVIDER_PROMOTERS_LINK);
+        }
+      } catch (e) {
+        logger.error(`❌ endExpiredPromoCampaigns: campaign ${doc.id} failed:`, e);
+      }
+    }
+    if (ended || warned) logger.log(`📣 Campaign scheduler: ${ended} ended, ${warned} warned`);
   }
 );

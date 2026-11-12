@@ -120,7 +120,7 @@ export const paystackWebhook = onRequest(
 );
 
 export const processPaystackEvent = onDocumentCreated(
-  {document: `${EVENTS}/{eventId}`, region: REGION, secrets: ["PAYSTACK_SECRET_KEY"], maxInstances: 5, retry: true},
+  {document: `${EVENTS}/{eventId}`, region: REGION, secrets: ["PAYSTACK_SECRET_KEY", "EMAIL_PASSWORD"], maxInstances: 5, retry: true},
   async (event) => {
     const snap = event.data;
     if (!snap) return;
@@ -171,7 +171,7 @@ export const processPaystackEvent = onDocumentCreated(
 );
 
 export const reconcilePendingPayments = onSchedule(
-  {schedule: "every 30 minutes", timeZone: "Africa/Lagos", region: REGION, secrets: ["PAYSTACK_SECRET_KEY"], maxInstances: 1},
+  {schedule: "every 30 minutes", timeZone: "Africa/Lagos", region: REGION, secrets: ["PAYSTACK_SECRET_KEY", "EMAIL_PASSWORD"], maxInstances: 1},
   async () => {
     const db = getFirestore();
     const pending = await db.collection("payments").where("status", "==", "pending").limit(300).get();

@@ -17,6 +17,7 @@ import {onSchedule} from "firebase-functions/v2/scheduler";
 import {promoterPendingAccount, providerPendingAccount, userWalletAccount} from "./ledger/index.js";
 import {stageAttributionPaidOut} from "../promoters/attribution.js";
 import {EntryBuilder, moveMoney, toKobo} from "./wallets.js";
+import {sendInAppNotificationAndPush} from "../shared/notifications.js";
 
 export const PROVIDER_EARNINGS_HOLD_MS = 48 * 60 * 60 * 1000;
 export const EARNING_HOLDS = "earning_holds";
@@ -121,12 +122,33 @@ export async function releaseDueHolds(db: Firestore, limit = 300): Promise<numbe
     .limit(limit)
     .get();
   let released = 0;
+  // One "earnings available" notice per provider per run, not one per order.
+  // (Promoter holds are told by the commission trigger when their attribution is paid.)
+  const perProvider = new Map<string, {amount: number; count: number}>();
   for (const doc of due.docs) {
     try {
-      if (await releaseHold(db, doc.id)) released++;
+      if (await releaseHold(db, doc.id)) {
+        released++;
+        const h = doc.data();
+        if (h.holderType !== "promoter" && h.providerId) {
+          const sum = perProvider.get(h.providerId) || {amount: 0, count: 0};
+          perProvider.set(h.providerId, {amount: sum.amount + (Number(h.amountKobo) || 0) / 100, count: sum.count + 1});
+        }
+      }
     } catch (err) {
       logger.error(`❌ Could not release earnings hold ${doc.id}:`, err);
     }
+  }
+  for (const [uid, {amount, count}] of perProvider) {
+    await sendInAppNotificationAndPush(uid, {
+      title: "💰 Earnings available",
+      body: `₦${amount.toLocaleString("en-NG")} from ${count === 1 ? "an order" : `${count} orders`} cleared the 48-hour hold ` +
+        "and is now in your wallet, ready to withdraw.",
+      category: "wallet",
+      type: "earnings_released",
+      link: "/wallet",
+      data: {type: "earnings_released", amount: String(amount)},
+    }).catch((e) => logger.warn(`Earnings notice for ${uid} failed:`, e));
   }
   return released;
 }
