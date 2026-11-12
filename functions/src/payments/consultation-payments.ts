@@ -8,6 +8,7 @@ import {newPaymentReference} from "./paystack/client.js";
 import {resolveCallbackUrl} from "./callback-url.js";
 import {guardMoneyCall} from "./guards.js";
 import {sendInAppNotificationAndPush} from "../shared/notifications.js";
+import {expertPrivateRef, expertUpcomingConsultations} from "../shared/expert-private.js";
 import {START_OTP_TTL_MS, generateStartOtp, toWatInstant, curfewViolation} from "../shared/scheduling.js";
 
 // Firestore, resolved when called: index.ts initialises the app after these imports load.
@@ -67,8 +68,8 @@ export const initializeConsultationPayment = onCall(
       const newHours = Number(requestData.preferences?.hours) || 1;
       if (newStart) {
         const newEnd = newStart.getTime() + newHours * 3600 * 1000;
-        const expertDoc = await db().collection("field-experts").doc(requestData.acceptedBy).get();
-        const upcoming: any[] = expertDoc.data()?.upcomingConsultations || [];
+        // Bookings live on the expert's private doc (they hold client details).
+        const upcoming: any[] = await expertUpcomingConsultations(requestData.acceptedBy, db());
         const overlaps = upcoming.some((c) => {
           if (c.status === "cancelled") return false;
           const existingStart = toWatInstant(c.preferredDate || "", c.preferredTime || "");
@@ -364,9 +365,11 @@ const fulfillConsultationPayment: PurposeHandler = async (t, {db, reference, pay
     updatedAt: admin.firestore.FieldValue.serverTimestamp(),
   });
 
-  // Feed the expert's dashboard queue (kept for the expert app).
+  // Feed the expert's booking queue (the double-booking check reads it). It
+  // holds the client's address and phone, so it goes on the private doc, never
+  // the public field-experts profile.
   if (expertSnap.exists) {
-    t.update(expertRef, {
+    t.set(expertPrivateRef(expertId, db), {
       upcomingConsultations: admin.firestore.FieldValue.arrayUnion({
         bookingId,
         requestId,
@@ -385,7 +388,7 @@ const fulfillConsultationPayment: PurposeHandler = async (t, {db, reference, pay
         createdAt: new Date().toISOString(),
       }),
       updatedAt: admin.firestore.FieldValue.serverTimestamp(),
-    });
+    }, {merge: true});
   }
 
   const afterCommit = async () => {

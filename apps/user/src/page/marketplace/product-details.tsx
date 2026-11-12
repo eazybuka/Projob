@@ -54,11 +54,13 @@ import {
 import { toast } from "sonner";
 import { ProductCard } from "./components/ProductCard";
 import { useGeoRegions, useSavedDestination, useShippingQuote } from "@/lib/shipping";
+import { useRequireAuth } from "@/hooks/use-require-auth";
 
 export default function ProductDetailsPage() {
     const { id } = useParams<{ id: string }>();
     const navigate = useNavigate();
     const { user } = useAuth();
+    const requireAuth = useRequireAuth();
     const { addToCart, isItemInCart } = useCart();
     const { isInWishlist, toggleWishlist } = useWishlist();
 
@@ -219,16 +221,14 @@ export default function ProductDetailsPage() {
     const handleBuyNow = async () => {
         if (!product) return;
         await handleAddToCart();
-        navigate("/cart");
+        // A guest is asked to sign in by addToCart and comes back here with
+        // the item in their cart; only a signed-in buyer goes on to the cart.
+        if (user) navigate("/cart");
     };
 
     const handleChatSeller = async () => {
         if (!product) return;
-        if (!user) {
-            toast.error("Please login to message the seller");
-            navigate("/auth/sign-in");
-            return;
-        }
+        if (!requireAuth("message the seller") || !user) return;
 
         if (user.uid === product.providerId) {
             toast.info("You cannot start a chat with your own listing");

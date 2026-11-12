@@ -13,6 +13,8 @@ import type { EventDocument, EventOrder, EventTicketPass } from "@easybuka/share
 const EVENTS_COLLECTION = "events";
 const ORDERS_COLLECTION = "eventOrders";
 const TICKETS_COLLECTION = "eventTickets";
+/** Statuses an event is visible in; must match the guest read rule in firestore.rules. */
+const PUBLIC_EVENT_STATUSES = ["published", "Active"];
 
 const toTime = (value?: string) => {
     const t = value ? new Date(value).getTime() : NaN;
@@ -34,8 +36,12 @@ export const hasEventEnded = (event: Pick<EventDocument, "startDateTime" | "endD
  */
 export const getPublishedEvents = async (): Promise<EventDocument[]> => {
     try {
-        const eventsRef = collection(db, EVENTS_COLLECTION);
-        const snap = await getDocs(eventsRef);
+        // Filter on status in the query, not only in code: guests may read
+        // published events only, and Firestore refuses a query whose filters
+        // don't prove that (rules are not filters).
+        const snap = await getDocs(
+            query(collection(db, EVENTS_COLLECTION), where("status", "in", PUBLIC_EVENT_STATUSES))
+        );
         const events: EventDocument[] = [];
 
         snap.forEach((docSnap) => {

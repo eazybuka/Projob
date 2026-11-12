@@ -1,6 +1,7 @@
 // src/pages/field-expert/FieldExpertPage.tsx
 
 import { useEffect, useState } from "react";
+import { subscribeToProviderConsultationOrders } from "@/services/services.tsx";
 import { Button } from "@/components/ui/button.tsx";
 import { Switch } from "@/components/ui/switch.tsx";
 import { Header } from "@/components/ui/header.tsx";
@@ -57,6 +58,15 @@ function FieldExpertPage() {
     const { user } = useAuth();
 
     const expertId = user?.uid || "";
+    // Real earnings: the payout settled on each consultation order (the old
+    // field-experts.amountEarned was never updated and is no longer public).
+    const [amountEarned, setAmountEarned] = useState(0);
+    useEffect(() => {
+        if (!expertId) return;
+        return subscribeToProviderConsultationOrders(expertId, (orders) => {
+            setAmountEarned(orders.reduce((sum, o) => sum + (Number((o as { payoutAmount?: number }).payoutAmount) || 0), 0));
+        });
+    }, [expertId]);
 
     const {
         fieldExpert,
@@ -733,7 +743,7 @@ function FieldExpertPage() {
                                     </div>
                                 </div>
                                 <p className="text-2xl font-bold text-emerald-600 tracking-tight">
-                                    ₦{Number(fieldExpert?.amountEarned || 0).toLocaleString()}
+                                    ₦{amountEarned.toLocaleString()}
                                 </p>
                                 <span className="text-[11px] text-emerald-600/80 font-medium">Consultation rev</span>
                             </CardContent>

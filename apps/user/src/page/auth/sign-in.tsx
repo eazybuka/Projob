@@ -4,6 +4,7 @@ import { z } from "zod";
 import { FaEnvelope } from "react-icons/fa6";
 import { Eye, EyeOff, Lock, Sparkles, ArrowRight } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { returnPathFrom } from "@/lib/return-to";
 import { useNavigate, useLocation, Link } from "react-router-dom";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Label } from "@/components/ui/label";
@@ -53,7 +54,7 @@ export function SignInPage() {
     // Read once: after a Google redirect the router state is gone, so the
     // destination comes from what signInWithGoogle saved before leaving.
     const [from] = useState(() =>
-        (location.state as { from?: { pathname?: string } } | null)?.from?.pathname || peekGoogleReturnTo() || "/dashboard");
+        returnPathFrom(location.state) || peekGoogleReturnTo() || "/dashboard");
     const handledRedirect = useRef(false);
 
     const [loading, setLoading] = useState(false);
@@ -206,7 +207,7 @@ export function SignInPage() {
         <div className="min-h-screen w-full flex bg-[#FAFAFA]">
             <div className="flex-1 flex flex-col justify-between p-6 sm:p-10 lg:p-14 overflow-y-auto">
                 <div className="flex items-center justify-between w-full max-w-md mx-auto">
-                    <BrandLogo variant="portal" size="md" onClick={() => navigate("/")} />
+                    <BrandLogo variant="portal" size="md" onClick={() => navigate("/dashboard")} />
                     <Link
                         to="/sign-up"
                         state={location.state}

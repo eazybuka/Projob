@@ -24,6 +24,7 @@ import {onSchedule} from "firebase-functions/v2/scheduler";
 import {onCall, HttpsError} from "firebase-functions/v2/https";
 import {expertiseKeys, geohashOf, productSearchTerms, sameList} from "./shared/indexing.js";
 import {verifyAdminAuth} from "./payments/guards.js";
+import {hasPrivateFields, moveExpertPrivateFields} from "./shared/expert-private.js";
 
 const db = () => admin.firestore();
 const del = () => admin.firestore.FieldValue.delete();
@@ -65,7 +66,17 @@ export const onFieldExpertIndexed = onDocumentWritten(
   async (event) => {
     const after = event.data?.after;
     if (!after?.exists) return;
-    const update = expertIndexUpdate(after.data() || {});
+    const data = after.data() || {};
+    // Private fields (client bookings, the expert's phone...) never stay on
+    // the public profile: move them to field-experts/{uid}/private/profile.
+    if (hasPrivateFields(data)) {
+      try {
+        await moveExpertPrivateFields(after.id);
+      } catch (e) {
+        logger.error(`❌ Moving private fields off field-experts/${after.id} failed:`, e);
+      }
+    }
+    const update = expertIndexUpdate(data);
     if (update) await after.ref.update(update);
   }
 );
@@ -186,9 +197,38 @@ async function backfill(
 }
 
 /**
+ * Move private fields off every existing expert profile.
+ * @return {Promise<{scanned: number, moved: number}>} What was done.
+ */
+async function backfillExpertPrivate(): Promise<{scanned: number; moved: number}> {
+  let scanned = 0;
+  let moved = 0;
+  let last: FirebaseFirestore.QueryDocumentSnapshot | null = null;
+  for (;;) {
+    let q = db().collection("field-experts").orderBy(admin.firestore.FieldPath.documentId()).limit(BACKFILL_PAGE);
+    if (last) q = q.startAfter(last);
+    const page = await q.get();
+    if (page.empty) break;
+    for (const doc of page.docs) {
+      scanned++;
+      if (!hasPrivateFields(doc.data())) continue;
+      try {
+        if (await moveExpertPrivateFields(doc.id)) moved++;
+      } catch (e) {
+        logger.error(`Backfill expertPrivate field-experts/${doc.id} failed:`, e);
+      }
+    }
+    last = page.docs[page.docs.length - 1];
+    if (page.size < BACKFILL_PAGE) break;
+  }
+  return {scanned, moved};
+}
+
+/**
  * Admin: fill expertiseKeys, locationGeohash and searchTerms on existing
  * documents and rebuild the expert directory stats. Safe to run again.
- * Pass {only: "experts" | "providers" | "products" | "stats"} to do one part.
+ * Pass {only: "experts" | "providers" | "products" | "stats" | "expertPrivate"} to do one part.
+ * expertPrivate moves private fields off public expert profiles.
  */
 export const runIndexBackfill = onCall(
   {region: "us-central1", timeoutSeconds: 540, memory: "512MiB", maxInstances: 1},
@@ -206,6 +246,7 @@ export const runIndexBackfill = onCall(
     }
     if (!only || only === "products") result.products = await backfill("products", productIndexUpdate);
     if (!only || only === "stats") result.expertDirectoryTotal = await rebuildExpertDirectoryStats();
+    if (!only || only === "expertPrivate") result.expertPrivate = await backfillExpertPrivate();
     logger.log("🧭 Index backfill done:", result);
     return {success: true, ...result};
   }

@@ -4510,18 +4510,8 @@ export const notifyNearbyFieldExperts = onDocumentCreated(
             .set(incomingConsultation)
         );
 
-        expertRequests.push(
-          firestore.collection("field-experts").doc(expertId).update({
-            pendingConsultationRequests: admin.firestore.FieldValue.arrayUnion({
-              requestId,
-              userId: request.userId,
-              userName: request.userName || "",
-              expertiseType: request.expertiseType,
-              status: "pending",
-              createdAt: new Date().toISOString(),
-            }),
-          })
-        );
+        // (The request used to be copied into field-experts.pendingConsultationRequests
+        // too. Nothing read it, and that doc is public, so it's no longer written.)
 
         const expertUserDoc = await firestore.collection("users").doc(expertId).get();
         const expertUserData = expertUserDoc.data();
@@ -7631,13 +7621,9 @@ async function createUserProfileDocs(userId: string, input: UserProfileInput): P
     rating: 0,
     totalReviews: 0,
     verified: false,
-    amountEarned: 0,
+    // Public profile only: bookings, earnings and contact details live on
+    // field-experts/{uid}/private/profile (see shared/expert-private.ts).
     courses: [],
-    upcomingConsultations: [],
-    upcomingExams: [],
-    bookings: [],
-    completedExams: [],
-    completedConsultations: [],
     createdAt: admin.firestore.FieldValue.serverTimestamp(),
     updatedAt: admin.firestore.FieldValue.serverTimestamp(),
   });

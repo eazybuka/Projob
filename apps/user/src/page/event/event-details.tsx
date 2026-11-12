@@ -24,10 +24,12 @@ import {
 import { getEventById } from "@/services/eventService";
 import type { EventDocument, TicketTier } from "@easybuka/shared";
 import { toast } from "sonner";
+import { useRequireAuth } from "@/hooks/use-require-auth";
 
 function EventDetailsPage() {
     const { id } = useParams<{ id: string }>();
     const navigate = useNavigate();
+    const requireAuth = useRequireAuth();
 
     const [event, setEvent] = useState<EventDocument | null>(null);
     const [isLoading, setIsLoading] = useState(true);
@@ -93,6 +95,7 @@ function EventDetailsPage() {
             toast.error("Please select at least 1 ticket to proceed");
             return;
         }
+        if (!requireAuth("get tickets")) return;
 
         navigate(`/events/checkout/${id}`, {
             state: { selectedTiers: selectedTiersPayload },

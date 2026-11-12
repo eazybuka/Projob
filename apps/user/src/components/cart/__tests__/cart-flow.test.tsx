@@ -3,6 +3,7 @@ import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { CartProvider, useCart } from "@/context/cart-context";
+import { AuthPromptProvider } from "@/context/auth-prompt-context";
 import { CartDrawer } from "../CartDrawer";
 
 vi.mock("@/config/firebase", () => ({ db: {} }));
@@ -57,9 +58,11 @@ describe("Cart System", () => {
     it("renders CartDrawer with both tabs and empty state", () => {
         render(
             <MemoryRouter>
+                <AuthPromptProvider>
                 <CartProvider>
                     <CartDrawer />
                 </CartProvider>
+                </AuthPromptProvider>
             </MemoryRouter>
         );
 
@@ -72,10 +75,12 @@ describe("Cart System", () => {
         const user = userEvent.setup();
         render(
             <MemoryRouter>
+                <AuthPromptProvider>
                 <CartProvider>
                     <ConsumerComponent />
                     <CartDrawer />
                 </CartProvider>
+                </AuthPromptProvider>
             </MemoryRouter>
         );
 
@@ -92,10 +97,12 @@ describe("Cart System", () => {
         const user = userEvent.setup();
         render(
             <MemoryRouter>
+                <AuthPromptProvider>
                 <CartProvider>
                     <ConsumerComponent />
                     <CartDrawer />
                 </CartProvider>
+                </AuthPromptProvider>
             </MemoryRouter>
         );
 

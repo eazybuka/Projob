@@ -55,26 +55,30 @@ export function CommunityReviews() {
         const load = async () => {
             const list: ReviewItem[] = [];
 
-            try {
-                const snap = await getDocs(query(collection(db, "reviews"), limit(20)));
-                snap.forEach((d) => {
-                    const data = d.data();
-                    const raw = data.review || data.comment;
-                    const comment = typeof raw === "string" ? raw.trim() : "";
-                    const name = data.userName || data.clientName || "Verified client";
-                    if (!comment) return;
-                    list.push({
-                        id: `review-${d.id}`,
-                        name,
-                        role: "Verified client",
-                        avatar: data.userProfileImage || data.userAvatar || avatarFor(name),
-                        rating: stars(data.rating),
-                        comment,
-                        date: formatDate(data.createdAt),
+            // Service reviews are readable only when signed in (services are paused
+            // for launch, so guests aren't let into that collection).
+            if (user?.uid) {
+                try {
+                    const snap = await getDocs(query(collection(db, "reviews"), limit(20)));
+                    snap.forEach((d) => {
+                        const data = d.data();
+                        const raw = data.review || data.comment;
+                        const comment = typeof raw === "string" ? raw.trim() : "";
+                        const name = data.userName || data.clientName || "Verified client";
+                        if (!comment) return;
+                        list.push({
+                            id: `review-${d.id}`,
+                            name,
+                            role: "Verified client",
+                            avatar: data.userProfileImage || data.userAvatar || avatarFor(name),
+                            rating: stars(data.rating),
+                            comment,
+                            date: formatDate(data.createdAt),
+                        });
                     });
-                });
-            } catch (err) {
-                console.warn("Dashboard: could not load reviews:", err);
+                } catch (err) {
+                    console.warn("Dashboard: could not load reviews:", err);
+                }
             }
 
             try {

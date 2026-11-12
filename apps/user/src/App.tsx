@@ -2,7 +2,10 @@ import './App.css'
 import { useEffect, useState } from "react";
 import { doc, onSnapshot } from "firebase/firestore";
 import { db } from "@/config/firebase";
-import { BrowserRouter as Router, Link, Outlet, Route, Routes, useNavigate } from "react-router-dom";
+import { BrowserRouter as Router, Link, Navigate, Outlet, Route, Routes, useLocation, useNavigate } from "react-router-dom";
+import { useRequireAuth } from "@/hooks/use-require-auth";
+import { returnStateFor, SIGN_IN_PATH, SIGN_UP_PATH } from "@/lib/return-to";
+import { AuthPromptProvider } from "@/context/auth-prompt-context";
 import { toast } from "sonner";
 import ProtectedRoute from "@/components/protected-route.tsx";
 import PublicRoute from "@/components/public-route.tsx";
@@ -107,6 +110,47 @@ const HEADER_ICON_BUTTON =
 const HEADER_BADGE =
     "absolute -top-0.5 -right-0.5 flex h-4 min-w-4 items-center justify-center rounded-full px-1 text-[10px] font-bold leading-none text-white ring-2 ring-white";
 
+/** Header actions for visitors browsing without an account. */
+function GuestHeaderActions() {
+    const navigate = useNavigate();
+    const location = useLocation();
+    const requireAuth = useRequireAuth();
+    const state = returnStateFor(location);
+
+    return (
+        <>
+            <button
+                onClick={() => requireAuth("view your cart")}
+                className={HEADER_ICON_BUTTON}
+                title="Cart"
+                aria-label="Open Cart"
+            >
+                <ShoppingCart className="h-[18px] w-[18px]" />
+            </button>
+            <Button
+                variant="ghost"
+                onClick={() => navigate(SIGN_IN_PATH, { state })}
+                className="hidden sm:inline-flex h-9 rounded-full px-3 text-xs font-bold text-gray-800 hover:bg-gray-100 cursor-pointer"
+            >
+                Sign in
+            </Button>
+            {/* Phones get one button; the sign-in page links to sign-up. */}
+            <Button
+                onClick={() => navigate(SIGN_IN_PATH, { state })}
+                className="sm:hidden ml-1 h-9 rounded-full bg-[#FFDB58] hover:bg-[#f5cf3f] px-3 text-xs font-bold text-gray-950 cursor-pointer"
+            >
+                Sign in
+            </Button>
+            <Button
+                onClick={() => navigate(SIGN_UP_PATH, { state })}
+                className="hidden sm:inline-flex ml-1 h-9 rounded-full bg-[#FFDB58] hover:bg-[#f5cf3f] px-4 text-xs font-bold text-gray-950 cursor-pointer"
+            >
+                Sign up free
+            </Button>
+        </>
+    );
+}
+
 function DashboardHeader() {
     const { user, signOut } = useAuth();
     const { totalActiveCount, hasAcceptedUnpaid, openCart } = useCart();
@@ -170,7 +214,7 @@ function DashboardHeader() {
         try {
             await signOut();
             toast.success("Signed out");
-            navigate("/", { replace: true });
+            navigate("/sign-in", { replace: true });
         } catch (e: any) {
             console.error("Error signing out:", e);
             toast.error(e?.message || "Failed to sign out. Please try again.");
@@ -211,189 +255,195 @@ function DashboardHeader() {
                 {/* Right: search (phones), wallet, cart, saved, notifications, messages, account */}
                 <div className="flex shrink-0 items-center gap-0.5 sm:gap-1.5">
                     <SearchIconButton className={HEADER_ICON_BUTTON} />
-                    {/* Wallet chip from tablet up; on phones the balance lives in the account menu and on the dashboard. */}
-                    <div className="mr-1 hidden sm:flex items-center rounded-full border border-amber-200 bg-amber-50 text-xs font-semibold text-gray-950">
-                        <button
-                            onClick={handleWalletClick}
-                            className="flex items-center gap-1.5 rounded-l-full py-1.5 pl-3 pr-1 hover:bg-amber-100 transition-colors cursor-pointer"
-                            title="View wallet"
-                        >
-                            <FaWallet className="h-3.5 w-3.5 shrink-0 text-amber-600" />
-                            <span className="whitespace-nowrap font-bold tabular-nums">{balanceLabel}</span>
-                        </button>
-                        <button
-                            onClick={toggleBalance}
-                            className="flex items-center rounded-r-full py-1.5 pl-1 pr-2.5 text-amber-700 hover:bg-amber-100 transition-colors cursor-pointer"
-                            title={balanceHidden ? "Show balance" : "Hide balance"}
-                            aria-label={balanceHidden ? "Show balance" : "Hide balance"}
-                            aria-pressed={balanceHidden}
-                        >
-                            {balanceHidden ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
-                        </button>
-                    </div>
-
-                    <button
-                        onClick={openCart}
-                        className={HEADER_ICON_BUTTON}
-                        title="Cart"
-                        aria-label="Open Cart"
-                    >
-                        <ShoppingCart className="h-[18px] w-[18px]" />
-                        {totalActiveCount > 0 && (
-                            <span className={`${HEADER_BADGE} ${hasAcceptedUnpaid ? "bg-red-500" : "bg-amber-600"}`}>
-                                {totalActiveCount > 9 ? "9+" : totalActiveCount}
-                            </span>
-                        )}
-                    </button>
-
-                    <button
-                        onClick={() => navigate("/marketplace/wishlist")}
-                        className={`${HEADER_ICON_BUTTON} hidden md:flex`}
-                        title="Saved items"
-                        aria-label="Saved Items"
-                    >
-                        <Heart className="h-[18px] w-[18px]" />
-                        {wishlistCount > 0 && (
-                            <span className={`${HEADER_BADGE} bg-rose-500`}>{wishlistCount > 9 ? "9+" : wishlistCount}</span>
-                        )}
-                    </button>
-
-                    <NotificationDrawer />
-
-                    <button
-                        onClick={() => navigate("/messages")}
-                        className={HEADER_ICON_BUTTON}
-                        title="Messages"
-                        aria-label="Messages"
-                    >
-                        <MessageSquare className="h-[18px] w-[18px]" />
-                        {unreadMessagesCount > 0 && (
-                            <span className={`${HEADER_BADGE} bg-red-500`}>{unreadMessagesCount > 9 ? "9+" : unreadMessagesCount}</span>
-                        )}
-                    </button>
-
-                    <button
-                        onClick={() => navigate("/order")}
-                        className="hidden lg:flex items-center rounded-full px-3 py-1.5 text-xs font-semibold text-gray-700 hover:bg-gray-100 hover:text-gray-900 transition-colors cursor-pointer"
-                    >
-                        My Orders
-                    </button>
-
-                    {/* Account menu */}
-                    <DropdownMenu>
-                        <DropdownMenuTrigger asChild>
+                    {user ? (
+                        <>
+                        {/* Wallet chip from tablet up; on phones the balance lives in the account menu and on the dashboard. */}
+                        <div className="mr-1 hidden sm:flex items-center rounded-full border border-amber-200 bg-amber-50 text-xs font-semibold text-gray-950">
                             <button
-                                className="ml-0.5 flex shrink-0 items-center gap-2 rounded-full p-0.5 lg:py-1 lg:pl-1 lg:pr-3 hover:bg-gray-100 transition-colors cursor-pointer focus:outline-hidden focus-visible:ring-2 focus-visible:ring-amber-400"
-                                aria-label="User menu"
-                            >
-                                <img
-                                    src={avatarSrc}
-                                    alt=""
-                                    className="h-8 w-8 rounded-full object-cover ring-2 ring-amber-300"
-                                />
-                                <span className="hidden lg:inline max-w-[96px] truncate text-xs font-bold text-gray-800">
-                                    {displayName}
-                                </span>
-                            </button>
-                        </DropdownMenuTrigger>
-                        <DropdownMenuContent align="end" className="w-60 p-2 shadow-xl border border-slate-200/80 rounded-2xl bg-white animate-in fade-in slide-in-from-top-2 duration-150">
-                            <div className="px-3 py-2.5 mb-1.5 bg-gradient-to-r from-amber-50/80 via-yellow-50/60 to-amber-50/40 rounded-xl border border-amber-100">
-                                <p className="font-bold text-sm text-gray-950 truncate">{displayName}</p>
-                                <p className="text-xs text-gray-500 truncate">{user?.email}</p>
-                            </div>
-
-                            {/* Phones have no wallet chip in the bar, so the balance (still respecting the hide toggle) sits here. */}
-                            <div className="sm:hidden mb-1.5 flex items-center justify-between rounded-xl border border-amber-100 px-3 py-2">
-                                <button onClick={handleWalletClick} className="flex items-center gap-2 text-left cursor-pointer">
-                                    <FaWallet className="h-4 w-4 text-amber-600" />
-                                    <span>
-                                        <span className="block text-[10px] text-gray-500">Wallet balance</span>
-                                        <span className="block text-sm font-bold tabular-nums text-gray-950">{balanceLabel}</span>
-                                    </span>
-                                </button>
-                                <button
-                                    onClick={toggleBalance}
-                                    className="rounded-full p-1.5 text-amber-700 hover:bg-amber-50 cursor-pointer"
-                                    aria-label={balanceHidden ? "Show balance" : "Hide balance"}
-                                    aria-pressed={balanceHidden}
-                                >
-                                    {balanceHidden ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                                </button>
-                            </div>
-
-                            <DropdownMenuItem
-                                onClick={handleProfileClick}
-                                className="cursor-pointer rounded-xl hover:bg-amber-50/80 py-2.5 text-xs font-medium"
-                            >
-                                <FaUserCircle className="mr-2.5 h-4 w-4 text-blue-600" />
-                                <span>Profile & Identity</span>
-                            </DropdownMenuItem>
-
-                            {/* Wishlist option in dropdown for easy mobile access */}
-                            <DropdownMenuItem
-                                onClick={() => navigate("/marketplace/wishlist")}
-                                className="cursor-pointer rounded-xl hover:bg-rose-50/80 py-2.5 text-xs font-medium text-gray-800"
-                            >
-                                <Heart className="mr-2.5 h-4 w-4 text-rose-500" />
-                                <span className="flex-1">Saved Items (Wishlist)</span>
-                                {wishlistCount > 0 && (
-                                    <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-rose-100 text-rose-600">
-                                        {wishlistCount}
-                                    </span>
-                                )}
-                            </DropdownMenuItem>
-
-                            <DropdownMenuItem
                                 onClick={handleWalletClick}
-                                className="cursor-pointer rounded-xl hover:bg-amber-50/80 py-2.5 text-xs font-medium"
+                                className="flex items-center gap-1.5 rounded-l-full py-1.5 pl-3 pr-1 hover:bg-amber-100 transition-colors cursor-pointer"
+                                title="View wallet"
                             >
-                                <FaWallet className="mr-2.5 h-4 w-4 text-emerald-600" />
-                                <span>Wallet & Balance</span>
-                            </DropdownMenuItem>
-
-                            <DropdownMenuItem
-                                onClick={handleBanksClick}
-                                className="cursor-pointer rounded-xl hover:bg-amber-50/80 py-2.5 text-xs font-medium"
+                                <FaWallet className="h-3.5 w-3.5 shrink-0 text-amber-600" />
+                                <span className="whitespace-nowrap font-bold tabular-nums">{balanceLabel}</span>
+                            </button>
+                            <button
+                                onClick={toggleBalance}
+                                className="flex items-center rounded-r-full py-1.5 pl-1 pr-2.5 text-amber-700 hover:bg-amber-100 transition-colors cursor-pointer"
+                                title={balanceHidden ? "Show balance" : "Hide balance"}
+                                aria-label={balanceHidden ? "Show balance" : "Hide balance"}
+                                aria-pressed={balanceHidden}
                             >
-                                <FaUniversity className="mr-2.5 h-4 w-4 text-purple-600" />
-                                <span>Connected Bank Accounts</span>
-                            </DropdownMenuItem>
+                                {balanceHidden ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+                            </button>
+                        </div>
 
-                            <DropdownMenuItem
-                                onClick={handleSettingsClick}
-                                className="cursor-pointer rounded-xl hover:bg-amber-50/80 py-2.5 text-xs font-medium"
-                            >
-                                <FaCog className="mr-2.5 h-4 w-4 text-gray-600" />
-                                <span>Account Settings</span>
-                            </DropdownMenuItem>
+                        <button
+                            onClick={openCart}
+                            className={HEADER_ICON_BUTTON}
+                            title="Cart"
+                            aria-label="Open Cart"
+                        >
+                            <ShoppingCart className="h-[18px] w-[18px]" />
+                            {totalActiveCount > 0 && (
+                                <span className={`${HEADER_BADGE} ${hasAcceptedUnpaid ? "bg-red-500" : "bg-amber-600"}`}>
+                                    {totalActiveCount > 9 ? "9+" : totalActiveCount}
+                                </span>
+                            )}
+                        </button>
 
-                            <DropdownMenuItem
-                                onClick={handleReferClick}
-                                className="cursor-pointer rounded-xl hover:bg-amber-50/80 py-2.5 text-xs font-medium"
-                            >
-                                <FaGift className="mr-2.5 h-4 w-4 text-amber-600" />
-                                <span>Refer and Earn</span>
-                            </DropdownMenuItem>
+                        <button
+                            onClick={() => navigate("/marketplace/wishlist")}
+                            className={`${HEADER_ICON_BUTTON} hidden md:flex`}
+                            title="Saved items"
+                            aria-label="Saved Items"
+                        >
+                            <Heart className="h-[18px] w-[18px]" />
+                            {wishlistCount > 0 && (
+                                <span className={`${HEADER_BADGE} bg-rose-500`}>{wishlistCount > 9 ? "9+" : wishlistCount}</span>
+                            )}
+                        </button>
 
-                            <DropdownMenuItem
-                                onClick={() => navigate("/promote")}
-                                className="cursor-pointer rounded-xl hover:bg-amber-50/80 py-2.5 text-xs font-medium"
-                            >
-                                <FaBullhorn className="mr-2.5 h-4 w-4 text-amber-600" />
-                                <span>Promoter Dashboard</span>
-                            </DropdownMenuItem>
+                        <NotificationDrawer />
 
-                            <DropdownMenuSeparator className="my-1.5" />
+                        <button
+                            onClick={() => navigate("/messages")}
+                            className={HEADER_ICON_BUTTON}
+                            title="Messages"
+                            aria-label="Messages"
+                        >
+                            <MessageSquare className="h-[18px] w-[18px]" />
+                            {unreadMessagesCount > 0 && (
+                                <span className={`${HEADER_BADGE} bg-red-500`}>{unreadMessagesCount > 9 ? "9+" : unreadMessagesCount}</span>
+                            )}
+                        </button>
 
-                            <DropdownMenuItem
-                                onClick={handleSignOut}
-                                className="cursor-pointer rounded-xl hover:bg-red-50 text-red-600 py-2.5 text-xs font-semibold"
-                            >
-                                <FaSignOutAlt className="mr-2.5 h-4 w-4 text-red-600" />
-                                <span>Sign Out</span>
-                            </DropdownMenuItem>
-                        </DropdownMenuContent>
-                    </DropdownMenu>
+                        <button
+                            onClick={() => navigate("/order")}
+                            className="hidden lg:flex items-center rounded-full px-3 py-1.5 text-xs font-semibold text-gray-700 hover:bg-gray-100 hover:text-gray-900 transition-colors cursor-pointer"
+                        >
+                            My Orders
+                        </button>
+
+                        {/* Account menu */}
+                        <DropdownMenu>
+                            <DropdownMenuTrigger asChild>
+                                <button
+                                    className="ml-0.5 flex shrink-0 items-center gap-2 rounded-full p-0.5 lg:py-1 lg:pl-1 lg:pr-3 hover:bg-gray-100 transition-colors cursor-pointer focus:outline-hidden focus-visible:ring-2 focus-visible:ring-amber-400"
+                                    aria-label="User menu"
+                                >
+                                    <img
+                                        src={avatarSrc}
+                                        alt=""
+                                        className="h-8 w-8 rounded-full object-cover ring-2 ring-amber-300"
+                                    />
+                                    <span className="hidden lg:inline max-w-[96px] truncate text-xs font-bold text-gray-800">
+                                        {displayName}
+                                    </span>
+                                </button>
+                            </DropdownMenuTrigger>
+                            <DropdownMenuContent align="end" className="w-60 p-2 shadow-xl border border-slate-200/80 rounded-2xl bg-white animate-in fade-in slide-in-from-top-2 duration-150">
+                                <div className="px-3 py-2.5 mb-1.5 bg-gradient-to-r from-amber-50/80 via-yellow-50/60 to-amber-50/40 rounded-xl border border-amber-100">
+                                    <p className="font-bold text-sm text-gray-950 truncate">{displayName}</p>
+                                    <p className="text-xs text-gray-500 truncate">{user?.email}</p>
+                                </div>
+
+                                {/* Phones have no wallet chip in the bar, so the balance (still respecting the hide toggle) sits here. */}
+                                <div className="sm:hidden mb-1.5 flex items-center justify-between rounded-xl border border-amber-100 px-3 py-2">
+                                    <button onClick={handleWalletClick} className="flex items-center gap-2 text-left cursor-pointer">
+                                        <FaWallet className="h-4 w-4 text-amber-600" />
+                                        <span>
+                                            <span className="block text-[10px] text-gray-500">Wallet balance</span>
+                                            <span className="block text-sm font-bold tabular-nums text-gray-950">{balanceLabel}</span>
+                                        </span>
+                                    </button>
+                                    <button
+                                        onClick={toggleBalance}
+                                        className="rounded-full p-1.5 text-amber-700 hover:bg-amber-50 cursor-pointer"
+                                        aria-label={balanceHidden ? "Show balance" : "Hide balance"}
+                                        aria-pressed={balanceHidden}
+                                    >
+                                        {balanceHidden ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                                    </button>
+                                </div>
+
+                                <DropdownMenuItem
+                                    onClick={handleProfileClick}
+                                    className="cursor-pointer rounded-xl hover:bg-amber-50/80 py-2.5 text-xs font-medium"
+                                >
+                                    <FaUserCircle className="mr-2.5 h-4 w-4 text-blue-600" />
+                                    <span>Profile & Identity</span>
+                                </DropdownMenuItem>
+
+                                {/* Wishlist option in dropdown for easy mobile access */}
+                                <DropdownMenuItem
+                                    onClick={() => navigate("/marketplace/wishlist")}
+                                    className="cursor-pointer rounded-xl hover:bg-rose-50/80 py-2.5 text-xs font-medium text-gray-800"
+                                >
+                                    <Heart className="mr-2.5 h-4 w-4 text-rose-500" />
+                                    <span className="flex-1">Saved Items (Wishlist)</span>
+                                    {wishlistCount > 0 && (
+                                        <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-rose-100 text-rose-600">
+                                            {wishlistCount}
+                                        </span>
+                                    )}
+                                </DropdownMenuItem>
+
+                                <DropdownMenuItem
+                                    onClick={handleWalletClick}
+                                    className="cursor-pointer rounded-xl hover:bg-amber-50/80 py-2.5 text-xs font-medium"
+                                >
+                                    <FaWallet className="mr-2.5 h-4 w-4 text-emerald-600" />
+                                    <span>Wallet & Balance</span>
+                                </DropdownMenuItem>
+
+                                <DropdownMenuItem
+                                    onClick={handleBanksClick}
+                                    className="cursor-pointer rounded-xl hover:bg-amber-50/80 py-2.5 text-xs font-medium"
+                                >
+                                    <FaUniversity className="mr-2.5 h-4 w-4 text-purple-600" />
+                                    <span>Connected Bank Accounts</span>
+                                </DropdownMenuItem>
+
+                                <DropdownMenuItem
+                                    onClick={handleSettingsClick}
+                                    className="cursor-pointer rounded-xl hover:bg-amber-50/80 py-2.5 text-xs font-medium"
+                                >
+                                    <FaCog className="mr-2.5 h-4 w-4 text-gray-600" />
+                                    <span>Account Settings</span>
+                                </DropdownMenuItem>
+
+                                <DropdownMenuItem
+                                    onClick={handleReferClick}
+                                    className="cursor-pointer rounded-xl hover:bg-amber-50/80 py-2.5 text-xs font-medium"
+                                >
+                                    <FaGift className="mr-2.5 h-4 w-4 text-amber-600" />
+                                    <span>Refer and Earn</span>
+                                </DropdownMenuItem>
+
+                                <DropdownMenuItem
+                                    onClick={() => navigate("/promote")}
+                                    className="cursor-pointer rounded-xl hover:bg-amber-50/80 py-2.5 text-xs font-medium"
+                                >
+                                    <FaBullhorn className="mr-2.5 h-4 w-4 text-amber-600" />
+                                    <span>Promoter Dashboard</span>
+                                </DropdownMenuItem>
+
+                                <DropdownMenuSeparator className="my-1.5" />
+
+                                <DropdownMenuItem
+                                    onClick={handleSignOut}
+                                    className="cursor-pointer rounded-xl hover:bg-red-50 text-red-600 py-2.5 text-xs font-semibold"
+                                >
+                                    <FaSignOutAlt className="mr-2.5 h-4 w-4 text-red-600" />
+                                    <span>Sign Out</span>
+                                </DropdownMenuItem>
+                            </DropdownMenuContent>
+                        </DropdownMenu>
+                        </>
+                    ) : (
+                        <GuestHeaderActions />
+                    )}
                 </div>
             </div>
             <GlobalSearch />
@@ -514,32 +564,54 @@ function App() {
                     <BrandLoader size="lg" message="Loading EazyBuka Portal..." />
                 </div>
             }>
-                <CartProvider>
-                    <WishlistProvider>
-                        <Router>
+                <Router>
+                  <AuthPromptProvider>
+                    <CartProvider>
+                        <WishlistProvider>
                             <RouteTitle />
                             <CallProvider>
                                 <Routes>
-                                    {/* Public auth routes — a signed-in user is sent to the app instead */}
+                                    {/* Auth pages — a signed-in user is sent to the app instead */}
                                     <Route element={<PublicRoute />}>
-                                        <Route path={'/'} element={<AuthLayout />}>
-                                            <Route index element={<SignIn />} />
+                                        <Route element={<AuthLayout />}>
+                                            <Route path={'/sign-in'} element={<SignIn />} />
                                             <Route path={'/sign-up'} element={<SignUp />} />
                                             <Route path={'/forgot-password'} element={<ForgotPassword />} />
                                         </Route>
                                     </Route>
 
+                                    {/* Visitors land on the dashboard and browse without an account */}
+                                    <Route path={'/'} element={<Navigate to="/dashboard" replace />} />
 
-                                    {/* Protected routes — require an authenticated Firebase user */}
+                                    {/* Guest-browsable pages. Actions on them (add to cart, buy,
+                                        enrol, book, message) ask for sign-in via useRequireAuth. */}
+                                    <Route path={'/dashboard'} element={<DashboardLayout />}>
+                                        <Route index element={<HomePage/>} />
+                                    </Route>
+                                    <Route path={'/marketplace'} element={<DashboardLayout />}>
+                                        <Route index element={<MarketplaceHomePage />} />
+                                        <Route path={'search'} element={<MarketplaceSearchPage />} />
+                                        <Route path={'product/:id'} element={<ProductDetailsPage />} />
+                                        <Route path={'store/:providerId'} element={<ProviderStorefrontPage />} />
+                                    </Route>
+                                    <Route path={'/events'} element={<DashboardLayout />}>
+                                        <Route index element={<EventPage/>} />
+                                        <Route path={':id'} element={<EventDetailsPage/>}/>
+                                    </Route>
+                                    <Route path={'/courses'} element={<DashboardLayout />}>
+                                        <Route index element={<CoursesPage/>} />
+                                        <Route path={':id'} element={<CourseDetailsPage/>}/>
+                                    </Route>
+                                    <Route path={'/field-experts'} element={<DashboardLayout />}>
+                                        <Route index element={<FieldExpertPage/>} />
+                                        <Route path={':id'} element={<FieldExpertDetails/>}/>
+                                    </Route>
+
+                                    {/* Account-only routes — require an authenticated Firebase user */}
                                     <Route element={<ProtectedRoute />}>
-                                        <Route path={'/dashboard'} element={<DashboardLayout />}>
-                                            <Route index element={<HomePage/>} />
-                                        </Route>
-
                                         <Route path={'/cart'} element={<DashboardLayout />}>
                                             <Route index element={<CartPage />} />
                                         </Route>
-
 
                                         {/* On-demand services are paused for launch (features.ts);
                                             the routes stay so the flag can switch them back on. */}
@@ -554,22 +626,15 @@ function App() {
                                             </Route>
                                         </Route>
 
-
                                         <Route path={'/events'} element={<DashboardLayout />}>
-                                            <Route index element={<EventPage/>} />
-                                            <Route path={':id'} element={<EventDetailsPage/>}/>
                                             <Route path={'checkout/:id'} element={<EventCheckoutPage/>}/>
                                         </Route>
-
 
                                         <Route path= {'/payment/callback'} element={<DashboardLayout />}>
                                             <Route index element={<PaymentCallback/>} />
                                         </Route>
 
-
                                         <Route path={'/field-experts'} element={<DashboardLayout />}>
-                                            <Route index element={<FieldExpertPage/>} />
-                                            <Route path={':id'} element={<FieldExpertDetails/>}/>
                                             <Route path={'book-consultation'} element={<BookConsultationPage/>}/>
                                             <Route path={'message-expert'} element={<MessageExpert/>}/>
                                             <Route path={'match-result/:id'} element={<ConsultationMatchResult/>}/>
@@ -579,13 +644,8 @@ function App() {
                                             Stream video call renders edge-to-edge like the provider app. */}
                                         <Route path={'/field-experts/consultation-call'} element={<ConsultationCall/>}/>
 
-
                                         <Route path={'/marketplace'} element={<DashboardLayout />}>
-                                            <Route index element={<MarketplaceHomePage />} />
-                                            <Route path={'search'} element={<MarketplaceSearchPage />} />
-                                            <Route path={'product/:id'} element={<ProductDetailsPage />} />
                                             <Route path={'checkout'} element={<MarketplaceCheckoutPage />} />
-                                            <Route path={'store/:providerId'} element={<ProviderStorefrontPage />} />
                                             <Route path={'wishlist'} element={<WishlistPage />} />
                                         </Route>
 
@@ -632,21 +692,14 @@ function App() {
                                         <Route index element={<SettingsPage/>} />
                                     </Route>
 
-
-                                    <Route path={'/courses'} element={<DashboardLayout />}>
-                                        <Route index element={<CoursesPage/>} />
-                                        <Route path={':id'} element={<CourseDetailsPage/>}/>
-                                    </Route>
-
                                     {/* Full-bleed course classroom, exam & certificate routes */}
                                     <Route path={'/courses/:id/learn'} element={<CoursePlayerPage />} />
                                     <Route path={'/courses/:id/exam'} element={<CourseExamPage />} />
                                     <Route path={'/courses/:id/exam/result'} element={<ExamResultPage />} />
                                     <Route path={'/courses/:id/certificate'} element={<CertificateViewPage />} />
-                                    <Route path={'/verify-certificate/:id'} element={<CertificateViewPage />} />
                                 </Route>
 
-                                {/* Public verification fallback */}
+                                {/* Public certificate verification, signed in or out */}
                                 <Route path={'/verify-certificate/:id'} element={<CertificateViewPage />} />
 
                                 {/* Public "Become a promoter" page, signed in or out (spec 0007 §4.1) */}
@@ -657,9 +710,10 @@ function App() {
 
                             </Routes>
                         </CallProvider>
-                    </Router>
-                </WishlistProvider>
-            </CartProvider>
+                        </WishlistProvider>
+                    </CartProvider>
+                  </AuthPromptProvider>
+                </Router>
         </Suspense>
         </>
     )

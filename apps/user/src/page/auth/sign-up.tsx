@@ -5,6 +5,7 @@ import { FaEnvelope, FaRegUser } from "react-icons/fa6";
 import { Eye, EyeOff, Lock, Sparkles, ArrowRight } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Link, useLocation, useNavigate } from "react-router-dom";
+import { returnPathFrom, SIGN_IN_PATH } from "@/lib/return-to";
 import {
     Form,
     FormControl,
@@ -67,7 +68,7 @@ export function SignUpPage() {
     // Read once: after a Google redirect the router state is gone, so it comes
     // from what signInWithGoogle saved before leaving.
     const [from] = useState(() =>
-        (location.state as { from?: { pathname?: string } } | null)?.from?.pathname || peekGoogleReturnTo() || "/dashboard");
+        returnPathFrom(location.state) || peekGoogleReturnTo() || "/dashboard");
     const handledRedirect = useRef(false);
     const [urlReferral] = useState(() => referralFromUrl(location.search));
 
@@ -202,7 +203,7 @@ export function SignUpPage() {
             if (code === "functions/already-exists") {
                 form.setError("email", { message: "This email already has an account." });
                 toast.error("This email already has an account.", {
-                    action: { label: "Sign in", onClick: () => navigate("/", { state: location.state }) },
+                    action: { label: "Sign in", onClick: () => navigate(SIGN_IN_PATH, { state: location.state }) },
                 });
             } else if (code === "functions/invalid-argument") {
                 form.setError("email", { message: message || "Please enter a valid email address." });
@@ -259,7 +260,7 @@ export function SignUpPage() {
                 setCodeError(message || "This code has expired. Send a new one.");
             } else if (errCode === "functions/already-exists") {
                 toast.error("This email already has an account. Please sign in.");
-                navigate("/", { state: location.state });
+                navigate(SIGN_IN_PATH, { state: location.state });
             } else {
                 setCodeError(`Something went wrong (${errCode || "unknown error"}). Please try again.`);
             }
@@ -273,9 +274,9 @@ export function SignUpPage() {
         <div className="min-h-screen w-full flex bg-[#FAFAFA]">
             <div className="flex-1 flex flex-col justify-between p-6 sm:p-10 lg:p-14 overflow-y-auto">
                 <div className="flex items-center justify-between w-full max-w-md mx-auto">
-                    <BrandLogo variant="portal" size="md" onClick={() => navigate("/")} />
+                    <BrandLogo variant="portal" size="md" onClick={() => navigate("/dashboard")} />
                     <Link
-                        to="/"
+                        to={SIGN_IN_PATH}
                         state={location.state}
                         className="text-xs sm:text-sm font-semibold text-amber-700 hover:text-amber-900 transition-colors"
                     >
@@ -488,7 +489,7 @@ export function SignUpPage() {
                             <div className="text-center pt-2">
                                 <p className="text-xs sm:text-sm text-gray-500">
                                     Already have an account?{" "}
-                                    <Link to="/" state={location.state} className="text-amber-800 hover:text-amber-950 font-bold underline">
+                                    <Link to={SIGN_IN_PATH} state={location.state} className="text-amber-800 hover:text-amber-950 font-bold underline">
                                         Sign in
                                     </Link>
                                 </p>

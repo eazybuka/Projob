@@ -1,6 +1,7 @@
 import { Navigate, Outlet, useLocation } from "react-router-dom";
 import { useAuth } from "@/context/auth-context";
 import { BrandLoader } from "@/components/auth/BrandLoader";
+import { returnPathFrom } from "@/lib/return-to";
 
 /**
  * Route guard for guest-only pages (sign-in, sign-up, forgot-password).
@@ -34,8 +35,7 @@ function PublicRoute() {
     }
 
     if (user && hasProfile) {
-        const from = (location.state as { from?: { pathname?: string } } | null)?.from?.pathname;
-        return <Navigate to={from || "/dashboard"} replace />;
+        return <Navigate to={returnPathFrom(location.state) || "/dashboard"} replace />;
     }
 
     return <Outlet />;
