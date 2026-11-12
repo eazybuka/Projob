@@ -3,7 +3,6 @@ import { useEffect, useState } from "react";
 import { doc, onSnapshot } from "firebase/firestore";
 import { db } from "@/config/firebase";
 import { BrowserRouter as Router, Link, Navigate, Outlet, Route, Routes, useLocation, useNavigate } from "react-router-dom";
-import { useRequireAuth } from "@/hooks/use-require-auth";
 import { returnStateFor, SIGN_IN_PATH, SIGN_UP_PATH } from "@/lib/return-to";
 import { AuthPromptProvider } from "@/context/auth-prompt-context";
 import { toast } from "sonner";
@@ -114,18 +113,22 @@ const HEADER_BADGE =
 function GuestHeaderActions() {
     const navigate = useNavigate();
     const location = useLocation();
-    const requireAuth = useRequireAuth();
+    const { cartCount, openCart } = useCart();
     const state = returnStateFor(location);
 
     return (
         <>
+            {/* Guests keep a cart on this device; checkout asks them to sign in. */}
             <button
-                onClick={() => requireAuth("view your cart")}
+                onClick={openCart}
                 className={HEADER_ICON_BUTTON}
                 title="Cart"
                 aria-label="Open Cart"
             >
                 <ShoppingCart className="h-[18px] w-[18px]" />
+                {cartCount > 0 && (
+                    <span className={`${HEADER_BADGE} bg-amber-600`}>{cartCount > 9 ? "9+" : cartCount}</span>
+                )}
             </button>
             <Button
                 variant="ghost"

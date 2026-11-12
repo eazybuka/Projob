@@ -1,10 +1,13 @@
-import { describe, it, expect, vi } from "vitest";
+import { afterEach, describe, it, expect, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { CartProvider, useCart } from "@/context/cart-context";
 import { AuthPromptProvider } from "@/context/auth-prompt-context";
 import { CartDrawer } from "../CartDrawer";
+import { installMemoryLocalStorage } from "@/test/memory-storage";
+
+installMemoryLocalStorage();
 
 vi.mock("@/config/firebase", () => ({ db: {} }));
 
@@ -17,8 +20,10 @@ vi.mock("@/lib/features", () => ({
     featureEnabled: () => features.servicesEnabled,
 }));
 
+// Signed in by default; a test can set auth.user = null to browse as a guest.
+const auth = vi.hoisted(() => ({ user: { uid: "test-user-123", email: "test@example.com" } as { uid: string; email: string } | null }));
 vi.mock("@/context/auth-context", () => ({
-    useAuth: () => ({ user: { uid: "test-user-123", email: "test@example.com" } }),
+    useAuth: () => ({ user: auth.user }),
 }));
 
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn(), info: vi.fn() } }));
@@ -118,5 +123,47 @@ describe("Cart System", () => {
         // Clicking Pending Payments switches view
         await user.click(pendingTab);
         expect(screen.getByText(/no pending payments/i)).toBeInTheDocument();
+    });
+
+    describe("as a guest", () => {
+        afterEach(() => {
+            auth.user = { uid: "test-user-123", email: "test@example.com" };
+            localStorage.clear();
+        });
+
+        function GuestShopper() {
+            const { cartCount, cartItems, addToCart } = useCart();
+            const add = () => addToCart({ type: "product", productId: "p1", productTitle: "Shea butter", price: 2500, quantity: 1 });
+            return (
+                <div>
+                    <span data-testid="guest-count">{cartCount}</span>
+                    <span data-testid="guest-qty">{cartItems[0]?.quantity ?? 0}</span>
+                    <button onClick={add}>Add</button>
+                </div>
+            );
+        }
+
+        it("keeps products on the device, adding to the quantity of a repeat", async () => {
+            auth.user = null;
+            const user = userEvent.setup();
+            render(
+                <MemoryRouter>
+                    <AuthPromptProvider>
+                        <CartProvider>
+                            <GuestShopper />
+                        </CartProvider>
+                    </AuthPromptProvider>
+                </MemoryRouter>
+            );
+
+            await user.click(screen.getByText("Add"));
+            await user.click(screen.getByText("Add"));
+
+            expect(screen.getByTestId("guest-count").textContent).toBe("1");
+            expect(screen.getByTestId("guest-qty").textContent).toBe("2");
+            const saved = JSON.parse(localStorage.getItem("eb.guestCart") || "[]");
+            expect(saved).toHaveLength(1);
+            expect(saved[0].id.startsWith("guest-")).toBe(true);
+        });
     });
 });
