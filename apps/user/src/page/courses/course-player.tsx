@@ -955,7 +955,7 @@ function CoursePlayerPage() {
                         onMouseMove={triggerShowControls}
                         className={`sticky lg:static top-0 z-20 w-full ${
                             isFullscreen
-                                ? "fixed inset-0 z-50 w-screen h-screen bg-black"
+                                ? "fixed inset-0 z-50 w-screen h-dvh bg-black"
                                 : isTheaterMode
                                 ? "aspect-[21/9] sm:aspect-video min-h-[300px] sm:min-h-[420px] md:min-h-[520px] lg:min-h-[600px] xl:min-h-[680px] max-h-[82vh]"
                                 : "aspect-video min-h-[220px] sm:min-h-[320px] md:min-h-[440px] lg:min-h-[520px] xl:min-h-[580px] 2xl:min-h-[640px] max-h-[78vh]"

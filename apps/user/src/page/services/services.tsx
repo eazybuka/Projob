@@ -81,7 +81,7 @@ function ServicesPage() {
     // Loading state
     if (loading) {
         return (
-            <div className="flex flex-col items-center justify-center h-screen">
+            <div className="flex flex-col items-center justify-center h-dvh">
                 <BrandLoader size="md" message="Loading services..." />
             </div>
         );
