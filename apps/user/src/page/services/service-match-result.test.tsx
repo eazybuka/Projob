@@ -62,6 +62,12 @@ vi.mock("react-router-dom", async (orig) => {
     return { ...actual, useNavigate: () => h.navigate, useParams: () => ({ id: "req1" }) };
 });
 
+// The waiting view is a live radar map (Leaflet + its own provider query); its
+// internals are a browser concern, so stand it in with a marker we can assert on.
+vi.mock("@/components/map/searching-radar-map.tsx", () => ({
+    SearchingRadarMap: () => <div data-testid="searching-radar" />,
+}));
+
 import ServiceMatchResult from "./service-match-result.tsx";
 
 const acceptedData = (over: Record<string, unknown> = {}) => ({
@@ -106,14 +112,14 @@ describe("ServiceMatchResult", () => {
     it("shows the waiting state before any snapshot arrives", () => {
         // covers: AC-2
         render(<ServiceMatchResult />);
-        expect(screen.getByText(/finding your provider/i)).toBeInTheDocument();
+        expect(screen.getByTestId("searching-radar")).toBeInTheDocument();
     });
 
     it("keeps showing the waiting state while the request is pending", async () => {
         // covers: AC-2
         render(<ServiceMatchResult />);
         await emit({ status: "pending" });
-        expect(screen.getByText(/finding your provider/i)).toBeInTheDocument();
+        expect(screen.getByTestId("searching-radar")).toBeInTheDocument();
     });
 
     it("renders the matched provider with identity, rating, reviews, distance and arrival", async () => {
@@ -161,7 +167,8 @@ describe("ServiceMatchResult", () => {
         render(<ServiceMatchResult />);
         await emit({ status: "no_providers_available", cartIds: ["c1", "c2"] });
 
-        expect(screen.getByText(/no providers available right now/i)).toBeInTheDocument();
+        expect(screen.getByRole("heading", { name: /no provider found/i })).toBeInTheDocument();
+        expect(screen.queryByTestId("searching-radar")).not.toBeInTheDocument();
 
         const user = userEvent.setup();
         await user.click(screen.getByRole("button", { name: /try again/i }));

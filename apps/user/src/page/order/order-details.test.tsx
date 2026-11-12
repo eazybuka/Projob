@@ -22,7 +22,7 @@ const h = vi.hoisted(() => ({
     resultFor: {} as Record<string, () => Promise<unknown>>,
 }));
 
-vi.mock("@/config/firebase", () => ({ db: {}, functions: {}, auth: { currentUser: null } }));
+vi.mock("@/config/firebase", () => ({ db: {}, functions: {}, auth: { currentUser: { uid: "client1" } } }));
 
 vi.mock("firebase/firestore", () => ({
     doc: (_db: unknown, coll: string, id: string) => ({ coll, id }),
@@ -50,6 +50,24 @@ vi.mock("react-router-dom", async (orig) => {
     const actual = await orig<typeof import("react-router-dom")>();
     return { ...actual, useParams: () => ({ id: "order1" }) };
 });
+
+// Approving or disputing asks for photo evidence first. The camera dialog is a
+// browser concern: stand it in with a button that hands back one photo.
+vi.mock("@/components/modals/photo-capture-modal", () => ({
+    PhotoCaptureModal: ({ isOpen, onPhotosCapture }: { isOpen: boolean; onPhotosCapture: (p: unknown[]) => Promise<void> }) =>
+        isOpen ? <button onClick={() => onPhotosCapture([TEST_PHOTO])}>Submit photos</button> : null,
+}));
+
+// Storage upload is a boundary; it returns each photo with a download URL.
+vi.mock("@/services/storage-service", () => ({
+    uploadPhotosToStorage: (_order: string, _uid: string, _isProvider: boolean, photos: object[]) =>
+        Promise.resolve(photos.map((p) => ({ ...p, url: "https://storage.test/photo-1.jpg" }))),
+}));
+
+const TEST_PHOTO = { blob: new Blob(["x"]), timestamp: 1_700_000_000_000, deviceSource: "web", location: null, sequenceNumber: 1 };
+const EXPECTED_PHOTOS = [
+    { url: "https://storage.test/photo-1.jpg", timestamp: 1_700_000_000_000, deviceSource: "web", location: null, sequenceNumber: 1 },
+];
 
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn(), info: vi.fn() } }));
 
@@ -131,20 +149,25 @@ describe("OrderDetailsPage — settlement (spec 0003a)", () => {
         expect(screen.queryByRole("button", { name: /report a problem/i })).not.toBeInTheDocument();
     });
 
-    it("Approve calls updateOrderStatus with newStatus approved", async () => {
+    it("Approve asks for photos, then calls updateOrderStatus with newStatus approved", async () => {
         // covers: AC-4
         render(<OrderDetailsPage />);
         await emitOrder(baseOrder({ orderStatus: "completed" }));
 
         const user = userEvent.setup();
         await user.click(await screen.findByRole("button", { name: /approve service/i }));
+        expect(h.calls.some((c) => c.name === "updateOrderStatus")).toBe(false);
+        await user.click(await screen.findByRole("button", { name: /submit photos/i }));
 
         await waitFor(() =>
-            expect(h.calls).toContainEqual({ name: "updateOrderStatus", payload: { orderId: "order1", newStatus: "approved" } })
+            expect(h.calls).toContainEqual({
+                name: "updateOrderStatus",
+                payload: { orderId: "order1", newStatus: "approved", userApprovalPhotos: EXPECTED_PHOTOS },
+            })
         );
     });
 
-    it("Report a problem reveals a reason box and disputes with the typed reason", async () => {
+    it("Report a problem reveals a reason box, asks for photos, and disputes with the typed reason", async () => {
         // covers: AC-4
         render(<OrderDetailsPage />);
         await emitOrder(baseOrder({ orderStatus: "completed" }));
@@ -154,12 +177,18 @@ describe("OrderDetailsPage — settlement (spec 0003a)", () => {
 
         const reason = await screen.findByPlaceholderText(/what went wrong/i);
         await user.type(reason, "Provider never arrived");
-        await user.click(screen.getByRole("button", { name: /submit report/i }));
+        await user.click(screen.getByRole("button", { name: /add evidence/i }));
+        await user.click(await screen.findByRole("button", { name: /submit photos/i }));
 
         await waitFor(() =>
             expect(h.calls).toContainEqual({
                 name: "updateOrderStatus",
-                payload: { orderId: "order1", newStatus: "disputed", disputeReason: "Provider never arrived" },
+                payload: {
+                    orderId: "order1",
+                    newStatus: "disputed",
+                    disputeReason: "Provider never arrived",
+                    disputePhotos: EXPECTED_PHOTOS,
+                },
             })
         );
     });
@@ -171,9 +200,10 @@ describe("OrderDetailsPage — settlement (spec 0003a)", () => {
 
         const user = userEvent.setup();
         await user.click(await screen.findByRole("button", { name: /report a problem/i }));
-        await user.click(await screen.findByRole("button", { name: /submit report/i }));
+        await user.click(await screen.findByRole("button", { name: /add evidence/i }));
 
         expect(toast.error).toHaveBeenCalled();
+        expect(screen.queryByRole("button", { name: /submit photos/i })).not.toBeInTheDocument();
         expect(h.calls.some((c) => c.name === "updateOrderStatus")).toBe(false);
     });
 

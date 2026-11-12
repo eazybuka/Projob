@@ -48,9 +48,9 @@ const acceptedRequest = (over: Record<string, unknown> = {}) => ({
         status: "accepted",
         paymentStatus: "unpaid",
         services: [
-            { subServiceName: "Pipe fix", subcategoryName: "Plumbing", duration: "1h", price: 5000 },
+            { subServiceName: "Pipe fix", subcategoryName: "Plumbing", duration: "1h", price: 4000 },
         ],
-        totalAmount: 5000,
+        totalAmount: 4000,
         cartIds: ["c1"],
         acceptedByName: "Ada Provider",
         acceptedByProfileImage: "",
@@ -71,19 +71,18 @@ beforeEach(() => {
 });
 
 describe("PaymentSummary", () => {
-    it("loads the request by id and computes transport, VAT and total from the stored distance", async () => {
+    it("loads the request by id and computes VAT, service fee, transport and total", async () => {
         // covers: AC-4
         h.getDoc.mockResolvedValue(acceptedRequest());
         render(<PaymentSummary />);
 
-        // booking fee 5000 + transport (1000 + 3*50 = 1150) = 6150; VAT 7.5% = 461.25;
-        // total 6611.25 -> rounded 6611.
+        // booking fee 4000; VAT 7.5% of booking = 300; service fee 2.5% of booking = 100;
+        // flat transport 5000 (no VAT or fee on it). Total 9400.
         expect(await screen.findByText("Ada Provider")).toBeInTheDocument();
-        expect(screen.getByText("₦1,150")).toBeInTheDocument();
-        expect(screen.getByText("₦461")).toBeInTheDocument();
-        expect(
-            screen.getByRole("button", { name: /(proceed to checkout - ₦6,611|pay ₦6,611)/i })
-        ).toBeInTheDocument();
+        expect(screen.getByText("₦300")).toBeInTheDocument();
+        expect(screen.getByText("₦100")).toBeInTheDocument();
+        expect(screen.getByText("₦5,000")).toBeInTheDocument();
+        expect(screen.getByRole("button", { name: /pay .*₦9,400/i })).toBeInTheDocument();
     });
 
     it("shows the error state when no requestId is in the URL", async () => {
@@ -126,6 +125,6 @@ describe("PaymentSummary", () => {
         const payload = h.initFn.mock.calls[0][0] as Record<string, unknown>;
         expect(payload.requestId).toBe("req1");
         expect(payload.cartIds).toEqual(["c1"]);
-        expect(payload.amount).toBe(6611);
+        expect(payload.amount).toBe(9400);
     });
 });
