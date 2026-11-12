@@ -1,4 +1,4 @@
-import { Home, LogOut, BriefcaseBusiness, GraduationCap, CalendarDays, Wallet, Book, ReceiptText, Settings, Sparkles, ShoppingCart, MessageSquare, Bell, Store, Heart, Download } from "lucide-react";
+import { Home, LogOut, BriefcaseBusiness, GraduationCap, CalendarDays, Wallet, Book, ReceiptText, Settings, Sparkles, ShoppingCart, MessageSquare, Bell, Store, Heart, Download, Lock, LogIn } from "lucide-react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
@@ -24,6 +24,8 @@ import {
 
 import { useAuth } from "@/context/auth-context.tsx";
 import { useUserProfile } from "@/hooks/use-user-profile";
+import { useRequireAuth } from "@/hooks/use-require-auth";
+import { returnStateFor, SIGN_IN_PATH, SIGN_UP_PATH } from "@/lib/return-to";
 import { Button } from "./button.tsx";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./tooltip.tsx";
 
@@ -104,6 +106,9 @@ const allItems: NavItem[] = [
     },
 ];
 
+/** Sections a guest can browse; every other link needs an account. */
+const GUEST_URLS = new Set(["/dashboard", "/marketplace", "/events", "/courses", "/field-experts"]);
+
 const items = allItems.filter((item) => !item.feature || featureEnabled(item.feature));
 
 export function AppSidebar() {
@@ -116,6 +121,8 @@ export function AppSidebar() {
     const { isMobile, state, setOpenMobile } = useSidebar();
     const [signingOut, setSigningOut] = useState(false);
     const [showInstall] = useState(() => !isStandalone());
+    const requireAuth = useRequireAuth();
+    const isGuest = !user;
 
     // On phones the sidebar is a slide-over sheet: close it once the user picks
     // a page (menu item, account card, anything that navigates).
@@ -142,7 +149,7 @@ export function AppSidebar() {
             setSigningOut(true);
             await signOut();
             toast.success("Signed out");
-            navigate("/", { replace: true });
+            navigate("/sign-in", { replace: true });
         } catch (e: any) {
             console.error("Error signing out:", e);
             toast.error(e?.message || "Failed to sign out. Please try again.");
@@ -172,6 +179,7 @@ export function AppSidebar() {
                         <SidebarMenu className="gap-1">
                             {items.map((item) => {
                                 const active = isActive(item.url);
+                                const locked = isGuest && !GUEST_URLS.has(item.url);
                                 return (
                                     <SidebarMenuItem key={item.title}>
                                         <SidebarMenuButton
@@ -187,9 +195,21 @@ export function AppSidebar() {
                                                 }
                                             `}
                                         >
-                                            <Link to={item.url} onClick={() => setOpenMobile(false)} className="flex items-center gap-3 w-full group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:gap-0">
+                                            <Link
+                                                to={item.url}
+                                                onClick={(e) => {
+                                                    setOpenMobile(false);
+                                                    if (locked) {
+                                                        e.preventDefault();
+                                                        requireAuth(`open ${item.title}`);
+                                                    }
+                                                }}
+                                                className="flex items-center gap-3 w-full group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:gap-0">
                                                 <item.icon className={`w-4 h-4 shrink-0 ${active ? 'text-amber-600' : 'text-gray-500'}`} />
                                                 <span className="flex-1 text-left truncate group-data-[collapsible=icon]:hidden">{item.title}</span>
+                                                {locked && (
+                                                    <Lock className="w-3 h-3 shrink-0 text-gray-300 group-data-[collapsible=icon]:hidden" aria-label="Sign in required" />
+                                                )}
                                                 {item.title === "Cart" && totalActiveCount > 0 && (
                                                     <span className={`px-1.5 py-0.2 rounded-full text-[10px] font-black text-white group-data-[collapsible=icon]:absolute group-data-[collapsible=icon]:top-1 group-data-[collapsible=icon]:right-1 group-data-[collapsible=icon]:w-2 group-data-[collapsible=icon]:h-2 group-data-[collapsible=icon]:p-0 ${hasAcceptedUnpaid ? "bg-red-500 animate-pulse" : "bg-amber-600"}`}>
                                                         <span className="group-data-[collapsible=icon]:hidden">{totalActiveCount}</span>
@@ -217,7 +237,32 @@ export function AppSidebar() {
 
             <SidebarFooter className="p-2.5 sm:p-3 border-t border-slate-200/80 bg-white/60 group-data-[collapsible=icon]:p-1.5">
                 <div className="space-y-2">
-                    {/* User summary card */}
+                    {isGuest ? (
+                        <div className="space-y-2">
+                            <Button
+                                onClick={() => navigate(SIGN_UP_PATH, { state: returnStateFor(location) })}
+                                className="w-full h-9 rounded-xl bg-[#FFDB58] hover:bg-[#f5cf3f] text-gray-950 text-xs font-bold cursor-pointer group-data-[collapsible=icon]:hidden"
+                            >
+                                Create free account
+                            </Button>
+                            <Tooltip>
+                                <TooltipTrigger asChild>
+                                    <Button
+                                        variant="outline"
+                                        onClick={() => navigate(SIGN_IN_PATH, { state: returnStateFor(location) })}
+                                        className="w-full justify-start gap-2 h-9 rounded-xl text-xs font-semibold text-gray-700 cursor-pointer group-data-[collapsible=icon]:w-9 group-data-[collapsible=icon]:h-9 group-data-[collapsible=icon]:p-0 group-data-[collapsible=icon]:mx-auto group-data-[collapsible=icon]:justify-center"
+                                    >
+                                        <LogIn className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                                        <span className="group-data-[collapsible=icon]:hidden truncate">Sign in</span>
+                                    </Button>
+                                </TooltipTrigger>
+                                <TooltipContent side="right" align="center" hidden={state !== "collapsed" || isMobile}>
+                                    Sign in
+                                </TooltipContent>
+                            </Tooltip>
+                        </div>
+                    ) : (
+                    /* User summary card */
                     <Tooltip>
                         <TooltipTrigger asChild>
                             <div
@@ -243,6 +288,7 @@ export function AppSidebar() {
                             {userName}
                         </TooltipContent>
                     </Tooltip>
+                    )}
 
                     {/* Install app: hidden once running as the installed app */}
                     {showInstall && (
@@ -264,6 +310,7 @@ export function AppSidebar() {
                     )}
 
                     {/* Sign out button */}
+                    {!isGuest && (
                     <Tooltip>
                         <TooltipTrigger asChild>
                             <Button
@@ -280,6 +327,7 @@ export function AppSidebar() {
                             Sign Out
                         </TooltipContent>
                     </Tooltip>
+                    )}
                 </div>
             </SidebarFooter>
         </Sidebar>

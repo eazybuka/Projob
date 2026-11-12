@@ -54,6 +54,7 @@ import {
     Loader2,
 } from "lucide-react";
 import { toast } from "sonner";
+import { useRequireAuth } from "@/hooks/use-require-auth";
 
 /* ─────────────────────────────────────────────
    Types
@@ -487,6 +488,7 @@ function MatchingLoadingModal() {
 export default function FieldExpertDetailsPage() {
     const { id } = useParams<{ id: string }>();
     const navigate = useNavigate();
+    const requireAuth = useRequireAuth();
 
     const [service, setService] = useState<ServiceCatalog | null>(null);
     const [loading, setLoading] = useState(true);
@@ -981,7 +983,7 @@ export default function FieldExpertDetailsPage() {
                             </div>
                             <Button
                                 variant="ghost"
-                                onClick={() => setShowModal(true)}
+                                onClick={() => requireAuth("book a consultation") && setShowModal(true)}
                                 className="text-xs font-bold text-amber-700 hover:text-amber-800"
                             >
                                 Match Me Now →
@@ -1092,7 +1094,7 @@ export default function FieldExpertDetailsPage() {
                     </div>
 
                     <Button
-                        onClick={() => setShowModal(true)}
+                        onClick={() => requireAuth("book a consultation") && setShowModal(true)}
                         className="h-12 px-8 rounded-2xl bg-amber-400 hover:bg-amber-500 text-slate-950 font-black text-sm shadow-md flex items-center gap-2"
                     >
                         <Sparkles className="w-4 h-4" />

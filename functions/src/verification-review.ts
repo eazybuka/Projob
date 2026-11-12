@@ -2,6 +2,7 @@ import {FieldValue, getFirestore, type DocumentData} from "firebase-admin/firest
 import * as logger from "firebase-functions/logger";
 import {onDocumentUpdated} from "firebase-functions/v2/firestore";
 import {sendInAppNotificationAndPush} from "./shared/notifications.js";
+import {expertPrivateRef, splitExpertUpdate} from "./shared/expert-private.js";
 
 // =============================================================================
 // VERIFICATION REVIEW
@@ -175,16 +176,23 @@ const notify = (uid: string, title: string, body: string, link: string) =>
 async function applyExpertApproval(uid: string, appId: string, app: DocumentData): Promise<void> {
   const expertRef = db().collection("field-experts").doc(uid);
   const appRef = db().collection("verification").doc(appId);
+  const privateRef = expertPrivateRef(uid, db());
   await db().runTransaction(async (tx) => {
-    const [expertSnap, appSnap] = await Promise.all([tx.get(expertRef), tx.get(appRef)]);
+    const [expertSnap, appSnap, privateSnap] = await Promise.all([tx.get(expertRef), tx.get(appRef), tx.get(privateRef)]);
     if (appSnap.get("appliedAt")) return; // already live
-    const update = expertApprovalUpdate(expertSnap.data() || {}, app, appId);
+    // Certificates and the phone number are private: merge against the private
+    // doc's copy and write them there, not on the public profile.
+    const update = expertApprovalUpdate({...(expertSnap.data() || {}), ...(privateSnap.data() || {})}, app, appId);
+    const {publicPart, privatePart} = splitExpertUpdate(update);
     tx.set(expertRef, {
-      ...update,
+      ...publicPart,
       verifiedAt: FieldValue.serverTimestamp(),
       updatedAt: FieldValue.serverTimestamp(),
       ...(expertSnap.exists ? {} : {createdAt: FieldValue.serverTimestamp()}),
     }, {merge: true});
+    if (Object.keys(privatePart).length > 0) {
+      tx.set(privateRef, {...privatePart, updatedAt: FieldValue.serverTimestamp()}, {merge: true});
+    }
     tx.update(appRef, {appliedAt: FieldValue.serverTimestamp(), awaitingKyc: false});
   });
   await notify(uid, "You're a verified field expert",

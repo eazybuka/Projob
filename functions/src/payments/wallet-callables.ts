@@ -21,6 +21,7 @@ import {guardMoneyCall} from "./guards.js";
 import {SERVICE_MAINTENANCE_FEE, computeServicePricing, COURSE_PROVIDER_SHARE} from "../shared/pricing.js";
 import {START_OTP_TTL_MS, generateStartOtp, parseServiceDateTime, toWatInstant} from "../shared/scheduling.js";
 import {sendInAppNotificationAndPush} from "../shared/notifications.js";
+import {expertPrivateRef} from "../shared/expert-private.js";
 
 // Firestore, resolved when called: index.ts initialises the app after these imports load.
 const db = () => admin.firestore();
@@ -672,8 +673,9 @@ export const payWithWallet = onCall(
         });
       });
 
-      // Update expert queue and send push notification
-      await db().collection("field-experts").doc(expertId).update({
+      // Update the expert's booking queue (private: it holds the client's
+      // address and phone) and send a push notification.
+      await expertPrivateRef(expertId, db()).set({
         upcomingConsultations: admin.firestore.FieldValue.arrayUnion({
           bookingId,
           requestId,
@@ -692,7 +694,7 @@ export const payWithWallet = onCall(
           createdAt: new Date().toISOString(),
         }),
         updatedAt: admin.firestore.FieldValue.serverTimestamp(),
-      }).catch((e) => logger.warn("Failed to update field-experts doc:", e));
+      }, {merge: true}).catch((e) => logger.warn("Failed to update the expert's booking queue:", e));
 
       await sendInAppNotificationAndPush(expertId, {
         title: "📅 New Consultation Booked!",

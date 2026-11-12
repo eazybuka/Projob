@@ -1,19 +1,20 @@
 import { Navigate, Outlet, useLocation } from "react-router-dom";
 import { useAuth } from "@/context/auth-context";
 import { BrandLoader } from "@/components/auth/BrandLoader";
+import { returnStateFor, SIGN_IN_PATH } from "@/lib/return-to";
 
 /**
- * Route guard for authenticated-only areas of the app.
+ * Route guard for authenticated-only areas of the app (checkout, orders,
+ * wallet, messages, settings…). Browsing pages are open to guests instead.
  *
  * Used as a layout route: any child routes render through <Outlet /> only when
  * a Firebase user is present. Unauthenticated visitors are redirected to the
- * sign-in page ("/"), and the location they tried to reach is preserved in
- * `state.from` so we can send them back there after a successful sign-in.
+ * sign-in page, and the location they tried to reach (query string included)
+ * is preserved in `state.from` so we can send them back there after signing in.
  *
  * NOTE: This is a UX/navigation guard, not a security boundary. The real
  * authorization must live in Firestore Security Rules — a determined user can
- * always bypass client-side routing. This simply keeps unauthenticated users
- * out of the app shell.
+ * always bypass client-side routing.
  */
 function ProtectedRoute() {
     const { user, loading } = useAuth();
@@ -30,7 +31,7 @@ function ProtectedRoute() {
     }
 
     if (!user) {
-        return <Navigate to="/" replace state={{ from: location }} />;
+        return <Navigate to={SIGN_IN_PATH} replace state={returnStateFor(location)} />;
     }
 
     return <Outlet />;

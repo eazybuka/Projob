@@ -35,11 +35,13 @@ import { toast } from "sonner";
 import { BrandLoader } from "@/components/auth/BrandLoader";
 import { MiniSpinner } from "@/components/ui/mini-spinner";
 import { plural } from "@/lib/utils";
+import { useRequireAuth } from "@/hooks/use-require-auth";
 
 function CourseDetailsPage() {
     const { id } = useParams<{ id: string }>();
     const navigate = useNavigate();
     const { user } = useAuth();
+    const requireAuth = useRequireAuth();
 
     const [course, setCourse] = useState<CourseDocument | null>(null);
     const [enrollment, setEnrollment] = useState<CourseEnrollment | null>(null);
@@ -71,11 +73,7 @@ function CourseDetailsPage() {
     };
 
     const handleEnrollNow = async () => {
-        if (!user?.uid || !user.email) {
-            toast.error("Please log in to enroll in this course");
-            navigate("/sign-in");
-            return;
-        }
+        if (!requireAuth("enrol in this course") || !user?.uid || !user.email) return;
 
         if (!course) return;
 

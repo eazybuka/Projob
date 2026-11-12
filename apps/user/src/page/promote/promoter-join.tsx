@@ -41,7 +41,7 @@ export default function PromoterJoinPage() {
             <Button onClick={() => navigate("/sign-up", { state: BACK_TO_PROMOTE })} className="bg-[#FFDB58] hover:bg-[#f5cf3f] text-gray-950 font-bold px-6 py-5 rounded-2xl cursor-pointer">
                 Apply now
             </Button>
-            <Button variant="outline" onClick={() => navigate("/", { state: BACK_TO_PROMOTE })} className="font-bold px-6 py-5 rounded-2xl cursor-pointer">
+            <Button variant="outline" onClick={() => navigate("/sign-in", { state: BACK_TO_PROMOTE })} className="font-bold px-6 py-5 rounded-2xl cursor-pointer">
                 I already have an account
             </Button>
         </div>
@@ -50,7 +50,7 @@ export default function PromoterJoinPage() {
     return (
         <div className="min-h-screen w-full bg-[#FAFAFA]">
             <header className="w-full max-w-5xl mx-auto flex items-center justify-between px-4 sm:px-6 py-5">
-                <BrandLogo variant="portal" size="md" onClick={() => navigate("/")} />
+                <BrandLogo variant="portal" size="md" onClick={() => navigate("/dashboard")} />
             </header>
 
             <main className="w-full max-w-5xl mx-auto px-4 sm:px-6 pb-16 flex flex-col gap-12">

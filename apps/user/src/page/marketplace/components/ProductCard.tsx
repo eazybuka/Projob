@@ -7,6 +7,7 @@ import { useCart } from "@/context/cart-context";
 import { useWishlist } from "@/context/wishlist-context";
 import { type Product } from "@easybuka/shared";
 import { toast } from "sonner";
+import { useRequireAuth } from "@/hooks/use-require-auth";
 
 interface ProductCardProps {
     product: Product;
@@ -21,6 +22,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product }) => {
         ? Math.round(((product.compareAtPrice - product.price) / product.compareAtPrice) * 100)
         : null;
 
+    const requireAuth = useRequireAuth();
     const inCart = isItemInCart({ productId: product.id });
     const isWishlisted = isInWishlist(product.id);
 
@@ -51,6 +53,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product }) => {
     const handleChatSeller = (e: React.MouseEvent) => {
         e.stopPropagation();
         e.preventDefault();
+        if (!requireAuth("message the seller")) return;
         // Redirect to messages with pre-composed query param
         navigate(`/messages?recipientId=${product.providerId}&productId=${product.id}&productTitle=${encodeURIComponent(product.title)}`);
     };

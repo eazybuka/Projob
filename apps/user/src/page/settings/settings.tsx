@@ -624,7 +624,7 @@ export default function SettingsPage() {
             toast.info("Signing you out of EazyBuka...");
             setIsDeleteDialogOpen(false);
             await signOut();
-            navigate("/");
+            navigate("/sign-in", { replace: true });
             toast.success("Account session closed.");
         } catch (err: any) {
             toast.error("Error signing out");

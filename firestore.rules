@@ -230,12 +230,13 @@ service cloud.firestore {
       allow delete: if isSignedIn() && isDocOwner();
     }
 
-    // Field experts collection - anyone signed in can read, only owner can modify
+    // Field experts collection - anyone signed in can read; guests (browsing before
+    // sign-up) can read verified experts only. Only the owner can modify.
     // The live expertise (what consultation matching reads) is written only by
     // onVerificationReviewed when an admin approves an application; the owner
     // records a new application in pendingExpertise.
     match /field-experts/{expertId} {
-      allow read: if isSignedIn();
+      allow read: if isSignedIn() || resource.data.get('verified', false) == true;
       allow create: if isSignedIn() && (isOwner(expertId) || willBeOwner()) && createsWithoutTrust()
         && request.resource.data.get('expertise', []).size() == 0
         && !request.resource.data.keys().hasAny(expertTrustFields());
@@ -243,11 +244,20 @@ service cloud.firestore {
         && trustFieldsUntouched(['verified', 'verifiedAt', 'ratingSum', 'ratingCount', 'rating',
           'expertise'].concat(expertTrustFields()));
       allow delete: if isSignedIn() && (isOwner(expertId) || isDocOwner());
+
+      // Private side of the profile: client bookings (names, addresses, phones),
+      // the expert's phone, certificates and earnings. The parent doc is public,
+      // so these live here. Owner and admins read; only Cloud Functions write
+      // (onFieldExpertIndexed moves anything that lands on the public doc).
+      match /private/{docId} {
+        allow read: if isSignedIn() && (isOwner(expertId) || isAdmin());
+      }
     }
 
-    // Events collection - anyone signed in can read; provider/creator or admin can modify
+    // Events collection - anyone signed in can read; guests can read published events
+    // only (queries must filter on status). Provider/creator or admin can modify.
     match /events/{eventId} {
-      allow read: if isSignedIn();
+      allow read: if isSignedIn() || resource.data.get('status', '') in ['published', 'Active'];
       // A new event waits for admin review: an organiser can't publish it,
       // seed its sales counters or mark it cancelled or paid out.
       allow create: if isSignedIn() && (
@@ -377,10 +387,10 @@ service cloud.firestore {
       allow delete: if isSignedIn() && isDocOwner();
     }
 
-    // Services catalog: read by signed-in users. Only admins edit it (through
-    // the catch-all); submitReview keeps its rating totals.
+    // Services catalog: public (guests browse fields of expertise). Only admins
+    // edit it (through the catch-all); submitReview keeps its rating totals.
     match /services-catalog/{docId} {
-      allow read: if isSignedIn();
+      allow read: if true;
     }
 
     // Cart - document ID is userId.
@@ -469,11 +479,11 @@ service cloud.firestore {
     }
 
     // Consultation reviews - one per consultation order (doc id = orderId).
-    // Readable by any signed-in user (they render on public field pages); writes
+    // Public (they render on field pages guests can browse); writes
     // are backend-only (submitConsultationReview via the Admin SDK), so a client
     // cannot forge a consultation review or an expert rating. See spec 0004 AC-12.
     match /consultationReviews/{orderId} {
-      allow read: if isSignedIn();
+      allow read: if true;
     }
 
     // Consultation Sessions - forensic audit log of real-time attendance, join/leave timestamps,
@@ -903,7 +913,7 @@ service cloud.firestore {
     // Expert directory counts and ratings per field, rebuilt hourly by
     // refreshExpertDirectoryStats so the directory doesn't read every expert.
     match /public_stats/expertDirectory {
-      allow read: if isSignedIn();
+      allow read: if true;
     }
 
     // A provider's delivery price lists. Public, because buyers see the fees.

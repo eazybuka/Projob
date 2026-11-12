@@ -14,6 +14,8 @@ import { db } from "@/config/firebase";
 import { useAuth } from "@/context/auth-context";
 import { toast } from "sonner";
 import { SERVICES_ENABLED } from "@/lib/features";
+import { useAuthPrompt } from "@/context/auth-prompt-context";
+import { savePendingAction, takePendingAction } from "@/lib/pending-action";
 
 export interface CartItem {
     id: string;
@@ -127,7 +129,11 @@ const CartContext = createContext<CartContextType | undefined>(undefined);
 
 export function CartProvider({ children }: { children: React.ReactNode }) {
     const { user } = useAuth();
+    const { promptSignIn } = useAuthPrompt();
     const [cartItems, setCartItems] = useState<CartItem[]>([]);
+    // The uid whose cart has finished loading, so a guest's pending "add to
+    // cart" is replayed against the real cart (duplicates, quantities).
+    const [cartLoadedFor, setCartLoadedFor] = useState<string | null>(null);
     const [selectedItemIds, setSelectedItemIds] = useState<string[]>([]);
     const [pendingRequests, setPendingRequests] = useState<PendingServiceRequest[]>([]);
     const [pendingCourses, setPendingCourses] = useState<PendingCoursePayment[]>([]);
@@ -187,6 +193,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
         if (!user?.uid) {
             setCartItems([]);
             setLoadingCart(false);
+            setCartLoadedFor(null);
             return;
         }
 
@@ -207,6 +214,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
                 // While services are paused, service lines stay in Firestore but out of the cart UI.
                 setCartItems(SERVICES_ENABLED ? items : items.filter((item) => !isServiceCartItem(item)));
                 setLoadingCart(false);
+                setCartLoadedFor(user.uid);
             },
             (error) => {
                 console.error("CartContext: error listening to cart:", error);
@@ -339,7 +347,9 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
         item: Omit<CartItem, "id" | "userId" | "madePayment" | "createdAt">
     ): Promise<string | null> => {
         if (!user?.uid) {
-            toast.error("Please login to add items to your cart");
+            // Guest: ask them to sign in, then add it once their cart loads.
+            savePendingAction("cart-add", item);
+            promptSignIn({ reason: "add items to your cart" });
             return null;
         }
 
@@ -397,6 +407,19 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
             return null;
         }
     };
+
+    // Finish an "add to cart" a guest started before signing in.
+    useEffect(() => {
+        if (!user?.uid || cartLoadedFor !== user.uid) return;
+        const pending = takePendingAction<Parameters<typeof addToCart>[0]>("cart-add");
+        if (pending) {
+            addToCart(pending).then((id) => {
+                if (id) setIsCartOpen(true);
+            });
+        }
+        // Runs once per loaded cart; addToCart is recreated every render.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [user?.uid, cartLoadedFor]);
 
     const removeFromCart = async (cartItemId: string): Promise<boolean> => {
         try {

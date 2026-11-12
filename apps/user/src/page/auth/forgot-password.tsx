@@ -5,6 +5,7 @@ import { FaEnvelope } from "react-icons/fa6";
 import { ArrowLeft, CheckCircle2, KeyRound, Sparkles, Mail } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useNavigate, Link } from "react-router-dom";
+import { SIGN_IN_PATH } from "@/lib/return-to";
 import {
     Form,
     FormControl,
@@ -82,9 +83,9 @@ export function ForgotPasswordPage() {
             <div className="flex-1 flex flex-col justify-between p-6 sm:p-10 lg:p-14 overflow-y-auto">
                 {/* Brand Header */}
                 <div className="flex items-center justify-between w-full max-w-md mx-auto">
-                    <BrandLogo variant="portal" size="md" onClick={() => navigate("/")} />
+                    <BrandLogo variant="portal" size="md" onClick={() => navigate("/dashboard")} />
                     <Link
-                        to="/"
+                        to={SIGN_IN_PATH}
                         className="text-xs sm:text-sm font-semibold text-amber-700 hover:text-amber-900 transition-colors"
                     >
                         Back to sign in
@@ -133,7 +134,7 @@ export function ForgotPasswordPage() {
 
                                 <Button
                                     type="button"
-                                    onClick={() => navigate("/")}
+                                    onClick={() => navigate(SIGN_IN_PATH)}
                                     className="w-full h-11 bg-gradient-to-r from-[#FFDB58] via-amber-400 to-yellow-500 hover:brightness-105 text-gray-950 font-bold shadow-md shadow-amber-500/20 rounded-xl cursor-pointer"
                                 >
                                     Return to Sign In
@@ -145,7 +146,7 @@ export function ForgotPasswordPage() {
                         <div className="space-y-6">
                             <button
                                 type="button"
-                                onClick={() => navigate("/")}
+                                onClick={() => navigate(SIGN_IN_PATH)}
                                 className="inline-flex items-center gap-1.5 text-xs sm:text-sm font-medium text-gray-500 hover:text-gray-900 transition-colors cursor-pointer group"
                             >
                                 <ArrowLeft className="w-4 h-4 group-hover:-translate-x-0.5 transition-transform" />

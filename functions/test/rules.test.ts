@@ -13,7 +13,7 @@ const PROJECT = "demo-easybuka-rules";
 const host = process.env.FIRESTORE_EMULATOR_HOST;
 const base = `http://${host}/v1/projects/${PROJECT}/databases/(default)/documents`;
 
-type Who = "B" | "O" | "S" | "A" | "P" | "owner" | null;
+type Who = "B" | "O" | "S" | "A" | "P" | "E" | "owner" | null;
 type Value = string | number | boolean | Value[] | {[k: string]: Value};
 
 /**
@@ -105,6 +105,37 @@ async function query(who: Who, collection: string, where: Record<string, Value>)
   const filters = Object.entries(where).map(([f, v]) => ({fieldFilter: {field: {fieldPath: f}, op: "EQUAL", value: Object.values(fields({[f]: v}))[0]}}));
   const res = await fetch(`${base}:runQuery`, {method: "POST", headers: headers(who), body: JSON.stringify({
     structuredQuery: {from: [{collectionId: collection}], where: {compositeFilter: {op: "AND", filters}}},
+  })});
+  await res.text();
+  return res.status;
+}
+
+/**
+ * Run a single-filter query with any operator ("IN", "EQUAL", ...).
+ * @param {Who} who Who is asking.
+ * @param {string} collection Collection id.
+ * @param {string} field Field path.
+ * @param {string} op Firestore REST operator.
+ * @param {Value} v The value.
+ * @return {Promise<number>} The HTTP status.
+ */
+async function queryOp(who: Who, collection: string, field: string, op: string, v: Value): Promise<number> {
+  const res = await fetch(`${base}:runQuery`, {method: "POST", headers: headers(who), body: JSON.stringify({
+    structuredQuery: {from: [{collectionId: collection}], where: {fieldFilter: {field: {fieldPath: field}, op, value: value(v)}}},
+  })});
+  await res.text();
+  return res.status;
+}
+
+/**
+ * Read a whole collection with no filter.
+ * @param {Who} who Who is asking.
+ * @param {string} collection Collection id.
+ * @return {Promise<number>} The HTTP status.
+ */
+async function listAll(who: Who, collection: string): Promise<number> {
+  const res = await fetch(`${base}:runQuery`, {method: "POST", headers: headers(who), body: JSON.stringify({
+    structuredQuery: {from: [{collectionId: collection}]},
   })});
   await res.text();
   return res.status;
@@ -529,5 +560,67 @@ describe("marketplace reviews, listings and catalogs", () => {
     assert.equal(await get(null, "product_categories/cat_beauty"), ALLOW);
     assert.equal(await update("S", "product_categories/cat_beauty", {name: "Hijacked"}), DENY);
     assert.equal(await update("A", "product_categories/cat_beauty", {name: "Beauty & Care"}), ALLOW);
+  });
+});
+
+describe("guest browsing (signed out)", () => {
+  before(async () => {
+    await seed("events/draft", {title: "Draft", providerId: "O", status: "pending_approval"});
+    await seed("field-experts/E", {userId: "E", userName: "Ada", verified: true, offersConsultation: true, rating: 5});
+    await seed("field-experts/U", {userId: "U", userName: "Unverified", verified: false});
+    await seed("services-catalog/law", {serviceName: "Law", rating: 4});
+    await seed("consultationReviews/c1", {expertId: "E", rating: 5, comment: "Great"});
+    await seed("public_stats/expertDirectory", {total: 1});
+    await seed("users/E", {role: "provider", email: "e@example.com", phoneNumber: "+2348000000000"});
+    await seed("services/E", {userId: "E", verified: true});
+    await seed("reviews/r1", {providerId: "E", rating: 5});
+  });
+
+  it("see published events, never drafts", async () => {
+    assert.equal(await get(null, "events/paid"), ALLOW);
+    assert.equal(await get(null, "events/draft"), DENY);
+    assert.equal(await queryOp(null, "events", "status", "IN", ["published", "Active"]), ALLOW);
+    assert.equal(await listAll(null, "events"), DENY);
+    assert.equal(await listAll("S", "events"), ALLOW);
+  });
+
+  it("see verified field experts only", async () => {
+    assert.equal(await get(null, "field-experts/E"), ALLOW);
+    assert.equal(await get(null, "field-experts/U"), DENY);
+    assert.equal(await query(null, "field-experts", {verified: true}), ALLOW);
+    assert.equal(await listAll(null, "field-experts"), DENY);
+    assert.equal(await get("S", "field-experts/U"), ALLOW);
+  });
+
+  it("see the services catalog, consultation reviews and directory stats", async () => {
+    assert.equal(await get(null, "services-catalog/law"), ALLOW);
+    assert.equal(await listAll(null, "services-catalog"), ALLOW);
+    assert.equal(await get(null, "consultationReviews/c1"), ALLOW);
+    assert.equal(await get(null, "public_stats/expertDirectory"), ALLOW);
+  });
+
+  it("can't read profiles, services, service reviews or anything private", async () => {
+    assert.equal(await get(null, "users/E"), DENY);
+    assert.equal(await get(null, "services/E"), DENY);
+    assert.equal(await get(null, "reviews/r1"), DENY);
+    assert.equal(await get(null, "wallets/B"), DENY);
+    assert.equal(await get(null, "eventOrders/o1"), DENY);
+  });
+
+  it("never see an expert's private side, which only the expert and admins read", async () => {
+    await seed("field-experts/E/private/profile", {phoneNumber: "+2348000000000", upcomingConsultations: [{bookingId: "b1", address: "1 Home St"}]});
+    assert.equal(await get(null, "field-experts/E/private/profile"), DENY);
+    assert.equal(await get("S", "field-experts/E/private/profile"), DENY);
+    assert.equal(await get("E", "field-experts/E/private/profile"), ALLOW);
+    assert.equal(await get("A", "field-experts/E/private/profile"), ALLOW);
+    assert.equal(await create("E", "field-experts/E/private/profile", {amountEarned: 1000000}), DENY);
+    assert.equal(await create("E", "field-experts/E/private/other", {note: "x"}), DENY);
+  });
+
+  it("still can't write any of the public collections", async () => {
+    assert.equal(await create(null, "events/guest", {title: "Guest", status: "pending_approval"}), DENY);
+    assert.equal(await update(null, "field-experts/E", {rating: 1}), DENY);
+    assert.equal(await create(null, "consultationReviews/forged", {expertId: "E", rating: 1}), DENY);
+    assert.equal(await update(null, "services-catalog/law", {rating: 1}), DENY);
   });
 });

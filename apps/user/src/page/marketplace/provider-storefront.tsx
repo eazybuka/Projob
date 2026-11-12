@@ -42,6 +42,7 @@ import {
     Sparkles,
 } from "lucide-react";
 import { toast } from "sonner";
+import { useRequireAuth } from "@/hooks/use-require-auth";
 
 interface ProviderProfile {
     id: string;
@@ -67,6 +68,7 @@ export default function ProviderStorefrontPage() {
     const { providerId } = useParams<{ providerId: string }>();
     const navigate = useNavigate();
     const { user } = useAuth();
+    const requireAuth = useRequireAuth();
 
     const [provider, setProvider] = useState<ProviderProfile | null>(null);
     const [products, setProducts] = useState<Product[]>([]);
@@ -77,7 +79,9 @@ export default function ProviderStorefrontPage() {
 
     // 1. Fetch provider profile details
     useEffect(() => {
-        if (!providerId) return;
+        // Profiles are private to signed-in users; guests see the store name
+        // and photo carried on the products instead (storeName below).
+        if (!providerId || !user?.uid) return;
 
         const fetchProvider = async () => {
             try {
@@ -102,7 +106,7 @@ export default function ProviderStorefrontPage() {
         };
 
         fetchProvider();
-    }, [providerId]);
+    }, [providerId, user?.uid]);
 
     // 2. Fetch all active products by this provider
     useEffect(() => {
@@ -200,11 +204,7 @@ export default function ProviderStorefrontPage() {
     };
 
     const handleChatStore = async () => {
-        if (!user) {
-            toast.error("Please login to message this store");
-            navigate("/auth/sign-in");
-            return;
-        }
+        if (!requireAuth("message this store") || !user) return;
 
         if (!providerId) return;
 
