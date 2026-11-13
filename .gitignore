@@ -23,3 +23,5 @@ dist/
 
 # IDE
 .idea/
+# Public staging web config is committed (docs/qa/staging.md); secrets stay in *.local.
+!apps/*/.env.staging
