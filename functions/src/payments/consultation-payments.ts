@@ -14,6 +14,41 @@ import {START_OTP_TTL_MS, generateStartOtp, toWatInstant, curfewViolation} from 
 // Firestore, resolved when called: index.ts initialises the app after these imports load.
 const db = () => admin.firestore();
 
+/**
+ * Refuse a slot that can't be booked, before any money moves. Card checkout
+ * (initializeConsultationPayment) and wallet checkout (payWithWallet) both call this:
+ *  - physical consultations must start by 10 PM (online is unrestricted);
+ *  - the window must not overlap a consultation the expert has already booked.
+ * The booking page's finalized session type wins; falls back to the dialog preference.
+ * @param {any} requestData The accepted consultationRequests document.
+ * @param {any} metadata The booking page's choices: sessionType, preferredDate, preferredTime.
+ * @param {admin.firestore.Firestore} firestore The database.
+ */
+export async function assertConsultationSlotBookable(requestData: any, metadata: any, firestore: admin.firestore.Firestore): Promise<void> {
+  const sessionType = metadata?.sessionType || requestData.preferences?.sessionType || "physical";
+  if (sessionType === "physical") {
+    const violation = curfewViolation(metadata?.preferredDate || "", metadata?.preferredTime || "", "start-by");
+    if (violation) throw new Error(violation);
+  }
+
+  const newStart = toWatInstant(metadata?.preferredDate || "", metadata?.preferredTime || "");
+  if (!newStart) return;
+  const newHours = Number(requestData.preferences?.hours) || 1;
+  const newEnd = newStart.getTime() + newHours * 3600 * 1000;
+  // Bookings live on the expert's private doc (they hold client details).
+  const upcoming: any[] = await expertUpcomingConsultations(requestData.acceptedBy, firestore);
+  const overlaps = upcoming.some((c) => {
+    if (c.status === "cancelled") return false;
+    const existingStart = toWatInstant(c.preferredDate || "", c.preferredTime || "");
+    if (!existingStart) return false;
+    const existingEnd = existingStart.getTime() + (Number(c.hours) || 1) * 3600 * 1000;
+    return newStart.getTime() < existingEnd && existingStart.getTime() < newEnd;
+  });
+  if (overlaps) {
+    throw new Error("This expert already has a booking that overlaps your selected time. Please choose a different time.");
+  }
+}
+
 
 export const initializeConsultationPayment = onCall(
   {region: "us-central1", secrets: ["PAYSTACK_SECRET_KEY"]},
@@ -47,40 +82,10 @@ export const initializeConsultationPayment = onCall(
         throw new Error("This request has no valid quote; cannot take payment");
       }
 
-      // Curfew: physical consultations must start by 10 PM (online is unrestricted).
+      // Curfew and double-booking: the last checkpoint before money moves, and the
+      // earliest point preferredDate/preferredTime are known (chosen after acceptance).
       // Throws before any Paystack init, so no payment is created for an invalid booking.
-      // The booking page's finalized session type wins; falls back to the dialog preference.
-      const sessionType = metadata?.sessionType || requestData.preferences?.sessionType || "physical";
-      if (sessionType === "physical") {
-        const violation = curfewViolation(
-          metadata?.preferredDate || "",
-          metadata?.preferredTime || "",
-          "start-by",
-        );
-        if (violation) throw new Error(violation);
-      }
-
-      // Double-booking guard: block payment if the requested window overlaps a
-      // consultation the same expert has already booked. This is the earliest
-      // point preferredDate/preferredTime are known (chosen on this same booking
-      // page, after acceptance) and the last checkpoint before money moves.
-      const newStart = toWatInstant(metadata?.preferredDate || "", metadata?.preferredTime || "");
-      const newHours = Number(requestData.preferences?.hours) || 1;
-      if (newStart) {
-        const newEnd = newStart.getTime() + newHours * 3600 * 1000;
-        // Bookings live on the expert's private doc (they hold client details).
-        const upcoming: any[] = await expertUpcomingConsultations(requestData.acceptedBy, db());
-        const overlaps = upcoming.some((c) => {
-          if (c.status === "cancelled") return false;
-          const existingStart = toWatInstant(c.preferredDate || "", c.preferredTime || "");
-          if (!existingStart) return false;
-          const existingEnd = existingStart.getTime() + (Number(c.hours) || 1) * 3600 * 1000;
-          return newStart.getTime() < existingEnd && existingStart.getTime() < newEnd;
-        });
-        if (overlaps) {
-          throw new Error("This expert already has a booking that overlaps your selected time. Please choose a different time.");
-        }
-      }
+      await assertConsultationSlotBookable(requestData, metadata, db());
 
       // Reuse an existing unconsumed payment attempt instead of minting a new
       // Paystack transaction on every call — a double-click or retry would
