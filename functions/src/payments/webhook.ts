@@ -22,6 +22,7 @@ import {onRequest} from "firebase-functions/v2/https";
 import {onSchedule} from "firebase-functions/v2/scheduler";
 import {raiseAlert} from "./alerts.js";
 import {settleRefundByReference} from "./event-refunds.js";
+import {settleConsultationRefundByReference} from "./consultation-refunds.js";
 import {fulfillPayment, isFulfillablePurpose, purposeOf} from "./fulfillment.js";
 import {isValidPaystackSignature} from "./paystack/signature.js";
 import {settleTransfer} from "./payouts.js";
@@ -154,8 +155,10 @@ export const processPaystackEvent = onDocumentCreated(
         detail = {withdrawalStatus};
         status = withdrawalStatus === "unknown" ? "ignored" : "processed";
       } else if (String(data.event).startsWith("refund.") && data.reference) {
-        // Event cancellation refunds: settleOrderRefund re-checks the refund with Paystack.
-        const refundStatus = await settleRefundByReference(getFirestore(), data.reference);
+        // Event cancellation refunds, then consultation card refunds; each re-checks the
+        // refund with Paystack rather than trusting the webhook body.
+        let refundStatus = await settleRefundByReference(getFirestore(), data.reference);
+        if (refundStatus === "unknown") refundStatus = await settleConsultationRefundByReference(getFirestore(), data.reference);
         detail = {refundStatus};
         status = refundStatus === "unknown" ? "ignored" : "processed";
       } else {
