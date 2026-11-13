@@ -16,7 +16,11 @@
     "build": "turbo run build",
     "build:admin": "turbo run build --filter=admin",
     "build:landing": "turbo run build --filter=landing",
-    "lint": "turbo run lint"
+    "lint": "turbo run lint",
+    "dev:user:staging": "npm run dev:staging --workspace=user",
+    "dev:provider:staging": "npm run dev:staging --workspace=client",
+    "dev:admin:staging": "npm run dev:staging --workspace=admin",
+    "deploy:staging": "firebase deploy --project staging --only firestore,storage,functions"
   },
   "devDependencies": {
     "turbo": "^2.3.0"

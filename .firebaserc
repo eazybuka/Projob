@@ -1,5 +1,7 @@
 {
   "projects": {
-    "default": "eazybuka-v2"
+    "default": "eazybuka-v2",
+    "staging": "eazybuka-staging",
+    "production": "eazybuka-v2"
   }
 }
