@@ -122,3 +122,109 @@ describe("course exams", () => {
     assert.equal((await db.collection("certificates").doc("EB-CERT-2026-VICTIM").get()).data()?.finalGrade, 60);
   });
 });
+
+describe("expert grading, disputes and certificates", () => {
+  /**
+   * Call a callable as a user, optionally an admin.
+   * @param {unknown} fn The callable.
+   * @param {string} uid The caller.
+   * @param {object} data The request data.
+   * @param {boolean} isAdmin Whether the caller has the admin claim.
+   * @return {Promise<unknown>} The result.
+   */
+  function call(fn: unknown, uid: string, data: object, isAdmin = false) {
+    return fft.wrap(fn as never)({data, auth: {uid, token: isAdmin ? {admin: true} : {}}} as never) as Promise<unknown>;
+  }
+  const grade = (uid: string, student: string, score: unknown, isAdmin = false) =>
+    call(fns.gradeStudentCourseExam, uid, {enrollmentId: `${student}_course_essay`, finalScorePercentage: score, feedback: "ok"}, isAdmin);
+  const dispute = (student: string) =>
+    call(fns.flagExamGradeDispute, student, {enrollmentId: `${student}_course_essay`, reason: "Question 1 was marked wrong", category: "marking"});
+  const resolve = (student: string, resolution: string, overrideScorePercentage?: number) =>
+    call(fns.resolveExamGradeDispute, "qa_admin", {enrollmentId: `${student}_course_essay`, resolution, overrideScorePercentage}, true);
+
+  /**
+   * A student who has sat the written exam, waiting for the expert to grade it.
+   * @param {string} uid The student.
+   */
+  async function sat(uid: string) {
+    await enrolled(uid, {}, "course_essay");
+    await sit(uid, {e1: "My answer"}, "course_essay");
+  }
+  const cert = async (uid: string) => {
+    const id = (await enrollment(uid, "course_essay")).certificateId;
+    return id ? (await db.collection("certificates").doc(id).get()).data() : undefined;
+  };
+
+  it("the expert grades a written exam: a pass issues the certificate", async () => {
+    await sat("gr_pass");
+    await grade(EXPERT, "gr_pass", 80);
+    const e = await enrollment("gr_pass", "course_essay");
+    assert.equal(e.passed, true);
+    assert.equal((await cert("gr_pass"))?.isValid, true);
+    assert.match(e.certificateId, /^EB-CERT-\d{4}-[0-9A-Z]+-\d{4}$/);
+  });
+
+  it("refuses scores outside 0-100, someone else's course, and a student grading themselves", async () => {
+    await sat("gr_bad");
+    for (const score of [250, -5, "lots", null]) await assert.rejects(grade(EXPERT, "gr_bad", score), /0 to 100|Missing/);
+    await assert.rejects(grade("other_expert", "gr_bad", 90), /Unauthorized/);
+    // An author holding an enrollment in their own course (as one bought before that was blocked).
+    await db.collection("courseEnrollments").doc(`${EXPERT}_course_essay`).set({
+      userId: EXPERT, courseId: "course_essay", providerId: EXPERT, paymentStatus: "paid", examAttempts: [{attemptNumber: 1}],
+    });
+    await assert.rejects(grade(EXPERT, EXPERT, 100), /your own exam/);
+  });
+
+  it("re-grading below the pass mark revokes the certificate, and passing again reinstates it", async () => {
+    await sat("gr_regrade");
+    await grade(EXPERT, "gr_regrade", 80);
+    await grade(EXPERT, "gr_regrade", 30);
+    assert.equal((await enrollment("gr_regrade", "course_essay")).passed, false);
+    assert.equal((await cert("gr_regrade"))?.isValid, false);
+    await grade(EXPERT, "gr_regrade", 75);
+    const c = await cert("gr_regrade");
+    assert.equal(c?.isValid, true);
+    assert.equal(c?.finalGrade, 75);
+  });
+
+  it("a passing re-grade never reinstates a certificate an admin revoked", async () => {
+    await sat("gr_revoked");
+    await grade(EXPERT, "gr_revoked", 80);
+    const id = (await enrollment("gr_revoked", "course_essay")).certificateId;
+    await call(fns.revokeCertificate, "qa_admin", {certificateId: id, reason: "Plagiarism"}, true);
+    await assert.rejects(call(fns.revokeCertificate, EXPERT, {certificateId: id}), /Admin/);
+    await grade(EXPERT, "gr_revoked", 90);
+    assert.equal((await cert("gr_revoked"))?.isValid, false);
+  });
+
+  it("only a graded exam can be disputed, once at a time, and the expert can't re-grade during the review", async () => {
+    await sat("gr_dispute");
+    await assert.rejects(dispute("gr_dispute"), /graded/);
+    await grade(EXPERT, "gr_dispute", 40);
+    await dispute("gr_dispute");
+    await assert.rejects(dispute("gr_dispute"), /already has an open dispute/);
+    await assert.rejects(grade(EXPERT, "gr_dispute", 90), /admin is reviewing/);
+    await call(fns.submitCourseDisputeRebuttal, EXPERT, {enrollmentId: "gr_dispute_course_essay", rebuttal: "Marked to the scheme"});
+  });
+
+  it("an admin override moves the grade and the certificate together", async () => {
+    await sat("gr_override");
+    await grade(EXPERT, "gr_override", 40);
+    await dispute("gr_override");
+    await assert.rejects(resolve("gr_override", "override", 140), /0 to 100/);
+    await resolve("gr_override", "override", 85);
+    assert.equal((await enrollment("gr_override", "course_essay")).passed, true);
+    assert.equal((await cert("gr_override"))?.isValid, true);
+    // A second dispute, overridden down: the certificate goes with the grade.
+    await dispute("gr_override");
+    await resolve("gr_override", "override", 20);
+    assert.equal((await cert("gr_override"))?.isValid, false);
+  });
+
+  it("an author can't buy their own course by card either", async () => {
+    await assert.rejects(
+      call(fns.initializeCoursePayment, EXPERT, {courseId: COURSE, email: "e@example.com"}),
+      /your own course/
+    );
+  });
+});

@@ -218,7 +218,9 @@ service cloud.firestore {
       // Any authenticated party or Cloud Function can create a notification.
       match /notifications/{notificationId} {
         allow read, update, delete: if isSignedIn() && isOwner(userId);
-        allow create: if isSignedIn();
+        // Notifications to other people come from Cloud Functions (Admin SDK) or an admin.
+        // Any signed-in user could create one before, with any title and link, in anyone's inbox.
+        allow create: if isSignedIn() && (isOwner(userId) || isAdmin());
       }
     }
 
@@ -726,9 +728,10 @@ service cloud.firestore {
         isAdmin() ||
         (
           resource.data.get('userId', '') == request.auth.uid &&
+          // Disputes go through flagExamGradeDispute, which checks the exam was graded
+          // and nothing is already open; writing the fields directly skipped both.
           request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-            'progress', 'examSchedule', 'updatedAt', 'disputeStatus', 'disputeCategory',
-            'disputeReason', 'disputedQuestionIds', 'disputedAt'
+            'progress', 'examSchedule', 'updatedAt'
           ]) &&
           // Cannot self-grade or manipulate pass status
           request.resource.data.get('examSchedule', {}).get('status', '') != 'graded' &&

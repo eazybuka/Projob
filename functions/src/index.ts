@@ -89,6 +89,9 @@ firestore.settings({
 
 const DEMO_MODE = false;
 
+// How long before a physical consultation the expert may mark themselves en route.
+const EN_ROUTE_EARLIEST_HOURS = 3;
+
 /**
  * Check and record an idempotency key to prevent duplicate processing of offline sync queue items.
  * Each Cloud Functions callable that can be queued offline MUST check this before processing.
@@ -3317,8 +3320,7 @@ export const submitCourseExam = onCall(
 
       // If fully objective, passed, certification enabled, and no prior certificate, issue certificate
       if (passed && certificationEnabled && !certificateId) {
-        const certRandom = `${Date.now().toString(36).toUpperCase()}-${Math.floor(1000 + Math.random() * 9000)}`;
-        certificateId = `EB-CERT-${new Date().getFullYear()}-${certRandom}`;
+        certificateId = newCertificateId();
         const certRef = firestore.collection("certificates").doc(certificateId);
 
         await certRef.set({
@@ -3422,6 +3424,63 @@ export const submitCourseExam = onCall(
   }
 );
 
+/**
+ * A new certificate id: the year, a millisecond timestamp and a random suffix, so two
+ * certificates issued in the same year can't collide (a 4-digit suffix alone allowed 9,000).
+ * @return {string} The id, e.g. EB-CERT-2026-MH2K9Q1Z-4821.
+ */
+function newCertificateId(): string {
+  return `EB-CERT-${new Date().getFullYear()}-${Date.now().toString(36).toUpperCase()}-${Math.floor(1000 + Math.random() * 9000)}`;
+}
+
+/**
+ * An instructor's or admin's exam score: a number from 0 to 100.
+ * @param {unknown} raw What the client sent.
+ * @return {number} The score.
+ */
+function parseExamScore(raw: unknown): number {
+  const score = typeof raw === "string" && raw.trim() !== "" ? Number(raw) : raw;
+  if (typeof score !== "number" || !Number.isFinite(score) || score < 0 || score > 100) {
+    throw new HttpsError("invalid-argument", "The score must be a number from 0 to 100");
+  }
+  return score;
+}
+
+/**
+ * Keep an existing certificate in step with a new grade. Below the pass mark it is revoked
+ * (marked as revoked for a re-grade); a later passing grade reinstates only a certificate
+ * revoked that way, never one an admin revoked. Only touches the student's own certificate.
+ * @param {string | undefined} certificateId The enrollment's certificate, if any.
+ * @param {any} enrollmentData The enrollment.
+ * @param {boolean} passed Whether the new grade passes.
+ * @param {number} score The new grade.
+ */
+async function syncCertificateWithGrade(certificateId: string | undefined, enrollmentData: any, passed: boolean, score: number): Promise<void> {
+  if (!certificateId) return;
+  const ref = firestore.collection("certificates").doc(certificateId);
+  const snap = await ref.get();
+  const cert = snap.data();
+  if (!cert || cert.userId !== enrollmentData.userId || cert.courseId !== enrollmentData.courseId) return;
+  const now = admin.firestore.FieldValue.serverTimestamp();
+  if (passed) {
+    const update: Record<string, unknown> = {finalGrade: score, updatedAt: now};
+    if (cert.isValid === false && cert.revokedFor === "regrade") {
+      Object.assign(update, {
+        isValid: true,
+        revokedFor: admin.firestore.FieldValue.delete(),
+        revokedAt: admin.firestore.FieldValue.delete(),
+        revokeReason: admin.firestore.FieldValue.delete(),
+      });
+    }
+    await ref.update(update);
+  } else if (cert.isValid !== false) {
+    await ref.update({
+      isValid: false, revokedFor: "regrade", revokedAt: now, updatedAt: now,
+      revokeReason: `Re-graded to ${score}%, below the pass mark`,
+    });
+  }
+}
+
 export const gradeStudentCourseExam = onCall(
   {region: "us-central1"},
   async (request: any) => {
@@ -3435,6 +3494,7 @@ export const gradeStudentCourseExam = onCall(
       if (!enrollmentId || finalScorePercentage === undefined) {
         throw new HttpsError("invalid-argument", "Missing enrollmentId or finalScorePercentage");
       }
+      const score = parseExamScore(finalScorePercentage);
 
       const enrollmentRef = firestore.collection("courseEnrollments").doc(enrollmentId);
       const enrollmentSnap = await enrollmentRef.get();
@@ -3443,11 +3503,12 @@ export const gradeStudentCourseExam = onCall(
       }
 
       const enrollmentData = enrollmentSnap.data()!;
+      const isAdminCaller = await verifyAdminAuth(request);
       let isAuthorized =
         enrollmentData.providerId === providerId ||
         enrollmentData.instructorId === providerId ||
         enrollmentData.expertId === providerId ||
-        (await verifyAdminAuth(request));
+        isAdminCaller;
 
       if (!isAuthorized && enrollmentData.courseId) {
         try {
@@ -3471,6 +3532,14 @@ export const gradeStudentCourseExam = onCall(
       if (!isAuthorized) {
         throw new HttpsError("permission-denied", "Unauthorized to grade this exam");
       }
+      if (enrollmentData.userId === providerId && !isAdminCaller) {
+        throw new HttpsError("permission-denied", "You can't grade your own exam");
+      }
+      // While a dispute is open the admin decides (resolveExamGradeDispute); the instructor
+      // answers it with a rebuttal instead of changing the grade underneath the review.
+      if (enrollmentData.disputeStatus === "open" && !isAdminCaller) {
+        throw new HttpsError("failed-precondition", "This grade is disputed and an admin is reviewing it. Add your response to the dispute instead.");
+      }
 
       // Check: Candidate must have actually submitted an attempt before grading
       const attempts = enrollmentData.examAttempts || [];
@@ -3481,13 +3550,14 @@ export const gradeStudentCourseExam = onCall(
       const courseDoc = await firestore.collection("courses").doc(enrollmentData.courseId).get();
       const courseData = courseDoc.data() || {};
       const passingScore = courseData.examConfig?.passingScorePercentage || 70;
-      const passed = Number(finalScorePercentage) >= passingScore;
+      const passed = score >= passingScore;
       const certificationEnabled = courseData.certificationEnabled !== false;
 
       let certificateId = enrollmentData.certificateId;
+      // A re-grade moves an existing certificate with it (revoked below the pass mark).
+      await syncCertificateWithGrade(certificateId, enrollmentData, passed, score);
       if (passed && certificationEnabled && !certificateId) {
-        const certRandom = `${Date.now().toString(36).toUpperCase()}-${Math.floor(1000 + Math.random() * 9000)}`;
-        certificateId = `EB-CERT-${new Date().getFullYear()}-${certRandom}`;
+        certificateId = newCertificateId();
         await firestore.collection("certificates").doc(certificateId).set({
           id: certificateId,
           userId: enrollmentData.userId,
@@ -3498,7 +3568,7 @@ export const gradeStudentCourseExam = onCall(
           providerName: courseData.providerName || "Course Instructor",
           instructorSignatureUrl: courseData.instructorSignatureUrl || "",
           issueDate: admin.firestore.FieldValue.serverTimestamp(),
-          finalGrade: finalScorePercentage,
+          finalGrade: score,
           enrollmentId,
           verificationUrl: `/verify-certificate/${certificateId}`,
           isValid: true,
@@ -3513,8 +3583,8 @@ export const gradeStudentCourseExam = onCall(
         const prevObjective = updatedAttempts[lastAttemptIdx].objectiveScore || 0;
         updatedAttempts[lastAttemptIdx] = {
           ...updatedAttempts[lastAttemptIdx],
-          totalScorePercentage: finalScorePercentage,
-          subjectiveScore: Math.max(0, finalScorePercentage - prevObjective),
+          totalScorePercentage: score,
+          subjectiveScore: Math.max(0, score - prevObjective),
           passed,
           gradedBy: providerId,
           status: "graded",
@@ -3525,7 +3595,7 @@ export const gradeStudentCourseExam = onCall(
 
       // Record every grading action in gradeHistory for complete audit trail
       const gradeHistoryEntry: Record<string, any> = {
-        finalScorePercentage,
+        finalScorePercentage: score,
         passed,
         feedback: feedback || "",
         gradedBy: providerId,
@@ -3538,7 +3608,7 @@ export const gradeStudentCourseExam = onCall(
 
       const updatePayload: Record<string, any> = {
         "examSchedule.status": "graded",
-        "finalGradePercentage": finalScorePercentage,
+        "finalGradePercentage": score,
         passed,
         "instructorFeedback": feedback || "",
         "examAttempts": updatedAttempts,
@@ -3557,7 +3627,7 @@ export const gradeStudentCourseExam = onCall(
       const courseTitle = enrollmentData.courseTitle || courseData.title || "your course";
       await sendInAppNotificationAndPush(String(enrollmentData.userId || ""), passed ? {
         title: "🎉 You passed!",
-        body: `Your ${courseTitle} exam was graded: ${finalScorePercentage}%.` +
+        body: `Your ${courseTitle} exam was graded: ${score}%.` +
           (certificateId ? " Your certificate is ready." : ""),
         category: "order",
         type: "course_exam_graded",
@@ -3565,7 +3635,7 @@ export const gradeStudentCourseExam = onCall(
         data: {type: "course_exam_graded", enrollmentId, courseId: String(enrollmentData.courseId || "")},
       } : {
         title: "Exam graded",
-        body: `Your ${courseTitle} exam was graded: ${finalScorePercentage}% (pass mark ${passingScore}%).` +
+        body: `Your ${courseTitle} exam was graded: ${score}% (pass mark ${passingScore}%).` +
           (feedback ? " Read your instructor's feedback, then try again." : " You can try again."),
         category: "order",
         type: "course_exam_graded",
@@ -3576,7 +3646,7 @@ export const gradeStudentCourseExam = onCall(
       return {
         success: true,
         message: "Exam graded successfully",
-        finalScorePercentage,
+        finalScorePercentage: score,
         passed,
         certificateId,
       };
@@ -3986,6 +4056,7 @@ export const resolveExamGradeDispute = onCall(
     if (resolution === "override" && overrideScorePercentage === undefined) {
       throw new HttpsError("invalid-argument", "overrideScorePercentage is required when overriding");
     }
+    const overrideScore = resolution === "override" ? parseExamScore(overrideScorePercentage) : undefined;
 
     const enrollmentRef = firestore.collection("courseEnrollments").doc(enrollmentId);
 
@@ -4010,7 +4081,7 @@ export const resolveExamGradeDispute = onCall(
           resolution,
           overrode: resolution === "override",
           grantedRetake: resolution === "grant_retake",
-          overrideScore: resolution === "override" ? Number(overrideScorePercentage) : undefined,
+          overrideScore,
         },
         updatedAt: admin.firestore.FieldValue.serverTimestamp(),
       };
@@ -4019,12 +4090,15 @@ export const resolveExamGradeDispute = onCall(
         const courseDoc = await firestore.collection("courses").doc(enrollmentData.courseId).get();
         const courseData = courseDoc.data() || {};
         const passingScore = courseData.examConfig?.passingScorePercentage || 70;
-        const passed = Number(overrideScorePercentage) >= passingScore;
+        const score = overrideScore as number;
+        const passed = score >= passingScore;
 
+        // An existing certificate follows the new grade (revoked below the pass mark).
+        await syncCertificateWithGrade(certificateId, enrollmentData, passed, score);
         if (passed && !certificateId) {
-          const certRandom = Math.floor(1000 + Math.random() * 9000);
-          certificateId = `EB-CERT-${new Date().getFullYear()}-${certRandom}`;
-          await firestore.collection("certificates").doc(certificateId).set({
+          certificateId = newCertificateId();
+          // create(), not set(): never overwrite a certificate that already has this id.
+          await firestore.collection("certificates").doc(certificateId).create({
             id: certificateId,
             userId: enrollmentData.userId,
             studentName: enrollmentData.userName || "Learner",
@@ -4034,7 +4108,7 @@ export const resolveExamGradeDispute = onCall(
             providerName: courseData.providerName || "Course Instructor",
             instructorSignatureUrl: courseData.instructorSignatureUrl || "",
             issueDate: admin.firestore.FieldValue.serverTimestamp(),
-            finalGrade: overrideScorePercentage,
+            finalGrade: score,
             enrollmentId,
             verificationUrl: `/verify-certificate/${certificateId}`,
             isValid: true,
@@ -4043,7 +4117,7 @@ export const resolveExamGradeDispute = onCall(
         }
 
         const gradeHistoryEntry: Record<string, any> = {
-          finalScorePercentage: overrideScorePercentage,
+          finalScorePercentage: score,
           passed,
           feedback: adminNotes || "Dispute resolution override by admin",
           gradedBy: adminUid,
@@ -4052,7 +4126,7 @@ export const resolveExamGradeDispute = onCall(
           previousPassed: Boolean(enrollmentData.passed),
         };
 
-        updatePayload.finalGradePercentage = overrideScorePercentage;
+        updatePayload.finalGradePercentage = score;
         updatePayload.passed = passed;
         updatePayload.gradeHistory = admin.firestore.FieldValue.arrayUnion(gradeHistoryEntry);
         if (certificateId) updatePayload.certificateId = certificateId;
@@ -4080,7 +4154,7 @@ export const resolveExamGradeDispute = onCall(
       // Notify student
       const studentNotifBody =
         resolution === "override"
-          ? `Your disputed exam grade was updated to ${overrideScorePercentage}%.`
+          ? `Your disputed exam grade was updated to ${overrideScore}%.`
           : resolution === "grant_retake"
           ? "Your exam dispute was reviewed and an extra exam attempt has been granted. You can retake the exam now!"
           : "Your exam grade dispute was reviewed and the original grade was upheld.";
@@ -4977,11 +5051,19 @@ export const cancelConsultationRequest = onCall(
         throw new HttpsError("failed-precondition", `This request can no longer be cancelled (status: ${data.status}).`);
       }
 
-      await requestRef.update({
-        "status": "cancelled",
-        "cancelledReason": "Cancelled by user",
-        "cancelledAt": admin.firestore.FieldValue.serverTimestamp(),
-        "updatedAt": admin.firestore.FieldValue.serverTimestamp(),
+      // Re-checked in a transaction: a payment confirming at the same moment wins, instead
+      // of the request being marked cancelled on top of a paid booking.
+      await firestore.runTransaction(async (t) => {
+        const fresh = (await t.get(requestRef)).data() || {};
+        if (fresh.paymentStatus === "paid" || !["pending", "accepted"].includes(fresh.status)) {
+          throw new HttpsError("failed-precondition", "This consultation was just paid for or changed, so it can't be cancelled here. Contact support if you need to cancel.");
+        }
+        t.update(requestRef, {
+          "status": "cancelled",
+          "cancelledReason": "Cancelled by user",
+          "cancelledAt": admin.firestore.FieldValue.serverTimestamp(),
+          "updatedAt": admin.firestore.FieldValue.serverTimestamp(),
+        });
       });
 
       // Release the expert's queue entry, mirroring the payment-timeout path.
@@ -5268,6 +5350,16 @@ export const updateConsultationSessionStatus = onCall(
       const allowedNext = VALID_TRANSITIONS[currentStatus] || [];
       if (!allowedNext.includes(newStatus)) {
         throw new HttpsError("failed-precondition", `Invalid transition: ${currentStatus} → ${newStatus}`);
+      }
+
+      // "On my way" only in the hours before the session. Once en route, a client who cancels
+      // pays the expert a transport allowance, so setting it days early charged them for a
+      // trip that hadn't started.
+      if (newStatus === "provider_en_route") {
+        const startInstant = toWatInstant(order.preferredDate || "", order.preferredTime || "");
+        if (startInstant && Date.now() < startInstant.getTime() - EN_ROUTE_EARLIEST_HOURS * 3600 * 1000) {
+          throw new HttpsError("failed-precondition", `You can set off from ${EN_ROUTE_EARLIEST_HOURS} hours before the session.`);
+        }
       }
 
       let startOtpWasVerified = false;
@@ -5794,7 +5886,13 @@ export const getServiceCallToken = onCall(
       }
 
       // 4-hour token — plenty for any service booking call
-      const token = client.generateUserToken({user_id: userId, validity_in_seconds: 4 * 3600});
+      // A call token works only in this call. A user token is valid in any call of the
+      // type, so anyone holding one (e.g. from their own booking) could join others.
+      const token = client.generateCallToken({
+        user_id: userId,
+        call_cids: [`default:consult-${targetId}`],
+        validity_in_seconds: 4 * 3600,
+      });
 
       const callId = `consult-${targetId}`;
       try {
@@ -5895,7 +5993,10 @@ export const getStreamVideoToken = onCall(
       const nowMs = Date.now();
 
       const callStartedAtMs = await firestore.runTransaction(async (tx) => {
+        // Both reads first: Firestore refuses a transaction that reads after it writes, which
+        // made the first token for every consultation fail (callStartedAt was never set).
         const freshSnap = await tx.get(orderRef);
+        const freshSessionSnap = await tx.get(sessionRef);
         const freshOrder = freshSnap.data() || order;
         const existing = freshOrder.callStartedAt;
         let startedMs = existing?.toMillis?.();
@@ -5904,7 +6005,6 @@ export const getStreamVideoToken = onCall(
           startedMs = nowTs.toMillis();
         }
 
-        const freshSessionSnap = await tx.get(sessionRef);
         const sessionData = freshSessionSnap.data() || {};
         const startMs = startInstant?.getTime?.() || nowMs;
         const bookedEndMs = freshOrder.sessionEndsAt?.toMillis?.() ?? (startMs + hours * 60 * 60 * 1000);
@@ -6019,9 +6119,14 @@ export const getStreamVideoToken = onCall(
       let token: string;
       try {
         const validity = Math.min(Math.max(hours * 3600 + 1800, 3600), 86400);
-        token = client.generateUserToken({user_id: userId, validity_in_seconds: validity});
+        // Scoped to this consultation's call only (callIdFor(requestId) in @easybuka/shared).
+        token = client.generateCallToken({
+          user_id: userId,
+          call_cids: [`default:consult-${order.requestId || orderId}`],
+          validity_in_seconds: validity,
+        });
       } catch (e: any) {
-        logger.error("❌ getStreamVideoToken: generateUserToken failed:", e);
+        logger.error("❌ getStreamVideoToken: generateCallToken failed:", e);
         throw new Error("Could not generate video call credentials: " + (e?.message || "unknown error"));
       }
 
@@ -6187,10 +6292,38 @@ export const syncConsultationCallEvent = onCall(
         const order = orderSnap.data()!;
         const isParticipant = callerId === order.userId || callerId === order.expertId || callerId === order.providerId;
         if (!isParticipant) throw new HttpsError("permission-denied", "Not a participant in this consultation");
+        // The call room is for online sessions. An in-person session starts with the doorstep
+        // code (updateConsultationSessionStatus); "completed" from here skipped it entirely.
+        if (order.sessionType !== "online") {
+          throw new HttpsError("failed-precondition", "This is an in-person consultation; it has no call room");
+        }
 
         const isClient = callerId === order.userId;
         const sessionSnap = await tx.get(sessionRef);
         const session = sessionSnap.data() || {};
+
+        // Events that move the order only count inside the booked window, the same one
+        // getStreamVideoToken lets people in for. Before, any participant could mark a
+        // session started or completed days early, and a completed order is paid out.
+        if (event === "joined" || event === "connected" || event === "completed") {
+          const startInstant = toWatInstant(order.preferredDate || "", order.preferredTime || "");
+          if (startInstant) {
+            const hours = Number(order.hours) > 0 ? Number(order.hours) : 1;
+            const startMs = startInstant.getTime();
+            const endMs = order.sessionEndsAt?.toMillis?.() ?? startMs + hours * 3600 * 1000;
+            if (nowTs.toMillis() < startMs - CALL_JOIN_EARLY_GRACE_MIN * 60 * 1000) {
+              throw new HttpsError("failed-precondition", "This consultation hasn't started yet");
+            }
+            if (event !== "completed" && nowTs.toMillis() > endMs) {
+              throw new HttpsError("failed-precondition", "This consultation's booked time has passed");
+            }
+          }
+        }
+        // Only a session both sides attended can be completed; anything else is a no-show,
+        // which the no-show claim and the settlement sweep decide from the join times.
+        if (event === "completed" && !(session.clientJoinedAt && session.providerJoinedAt)) {
+          throw new HttpsError("failed-precondition", "Both of you need to have joined before the session can be completed");
+        }
         const sessionUpdates: any = {updatedAt: nowTs};
 
         if (event === "joined") {
