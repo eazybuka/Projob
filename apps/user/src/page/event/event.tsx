@@ -8,6 +8,7 @@ import { useNavigate } from "react-router-dom";
 import { getPublishedEvents, hasEventEnded } from "@/services/eventService";
 import type { EventDocument } from "@easybuka/shared";
 import { BrandLoader } from "@/components/auth/BrandLoader";
+import { ProviderByline } from "@/components/provider/provider-byline";
 
 const CATEGORIES: { label: string; value: string }[] = [
     { label: "All Events", value: "all" },
@@ -258,6 +259,17 @@ function EventPage() {
                                                 : evt.venueName || evt.venueAddress || "Venue TBA"}
                                         </span>
                                     </p>
+
+                                    {evt.providerId && (
+                                        <ProviderByline
+                                            providerId={evt.providerId}
+                                            name={evt.providerName}
+                                            avatar={evt.providerAvatar}
+                                            tab="events"
+                                            size="sm"
+                                            className="w-fit max-w-full"
+                                        />
+                                    )}
 
                                     {/* Date & Time */}
                                     <div className="space-y-1.5 text-xs text-gray-600 pt-1">

@@ -11,3 +11,4 @@ export * from "./event-types.js";
 export * from "./product-types.js";
 export * from "./shipping-types.js";
 export * from "./kyc.js";
+export * from "./locations.js";

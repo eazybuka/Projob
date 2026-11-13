@@ -1,4 +1,5 @@
 import { useMemo } from "react";
+import { providerProfilePath } from "@/lib/provider-profile";
 import { Link } from "react-router-dom";
 import { BadgeCheck, ChevronRight, Star } from "lucide-react";
 import type { Product } from "@easybuka/shared";
@@ -50,7 +51,7 @@ export function TopStores({ products }: { products: Product[] }) {
                 {stores.map((store) => (
                     <li key={store.id} className="min-w-0">
                         <Link
-                            to={`/marketplace/store/${store.id}`}
+                            to={providerProfilePath(store.id, "products")}
                             className="group flex items-center gap-3 rounded-2xl bg-card p-4 ring-1 ring-border transition hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
                         >
                             <img

@@ -24,6 +24,7 @@ import {
 } from "lucide-react";
 import { BrandLoader } from "@/components/auth/BrandLoader";
 import { plural } from "@/lib/utils";
+import { ProviderByline } from "@/components/provider/provider-byline";
 
 function CoursesPage() {
     const navigate = useNavigate();
@@ -221,6 +222,17 @@ function CoursesPage() {
                                             <p className="text-xs text-gray-500 mt-2 line-clamp-2 leading-relaxed">
                                                 {course.description || course.bio || "Comprehensive masterclass featuring hands-on practice, in-video quizzes, and an accredited certification exam."}
                                             </p>
+
+                                            {course.providerId && (
+                                                <ProviderByline
+                                                    providerId={course.providerId}
+                                                    name={course.providerName}
+                                                    avatar={course.providerAvatar}
+                                                    tab="courses"
+                                                    size="sm"
+                                                    className="mt-3 w-fit max-w-full"
+                                                />
+                                            )}
                                         </div>
 
                                         {/* Metadata Footer */}
