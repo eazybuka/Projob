@@ -13,7 +13,7 @@ const PROJECT = "demo-easybuka-rules";
 const host = process.env.FIRESTORE_EMULATOR_HOST;
 const base = `http://${host}/v1/projects/${PROJECT}/databases/(default)/documents`;
 
-type Who = "B" | "O" | "S" | "A" | "P" | "E" | "owner" | null;
+type Who = "B" | "C" | "O" | "S" | "A" | "P" | "E" | "owner" | null;
 type Value = string | number | boolean | Value[] | {[k: string]: Value};
 
 /**
@@ -698,5 +698,116 @@ describe("public provider profiles", () => {
     assert.equal(await update("S", "users/S", {coverImage: "x".repeat(1025)}), DENY);
     assert.equal(await update("B", "users/S", {publicBio: "Not mine"}), DENY);
     await seed("users/S", {role: "provider", verified: false});
+  });
+});
+
+/**
+ * A collection-group query (every collection with this id, at any depth).
+ * @param {Who} who Who is asking.
+ * @param {string} collection The collection id.
+ * @return {Promise<number>} The HTTP status.
+ */
+async function listGroup(who: Who, collection: string): Promise<number> {
+  const res = await fetch(`${base}:runQuery`, {method: "POST", headers: headers(who), body: JSON.stringify({
+    structuredQuery: {from: [{collectionId: collection, allDescendants: true}]},
+  })});
+  await res.text();
+  return res.status;
+}
+
+describe("access control between users", () => {
+  before(async () => {
+    await seed("users/C", {firstName: "Chi", email: "chi@example.com", phoneNumber: "08011111111", role: "client", location: {latitude: 6, longitude: 3}}); // the helper sends whole numbers
+    await seed("users/O", {firstName: "Ola", email: "ola@example.com", role: "provider", kycStatus: "approved"});
+    await seed("users/O/incomingConsultations/req1", {userId: "C", status: "pending", userName: "Chi", address: "1 Lagos Rd"});
+    await seed("users/O/incomingBookings/bk1", {userId: "C", status: "pending"});
+    await seed("serviceRequests/sr1", {userId: "C", status: "searching", services: [{id: "s1", price: 20000}]});
+    await seed("orders/co1", {userId: "C", providerId: "O", expertId: "O", orderType: "consultation", totalAmount: 5500});
+    await seed("consultationRequests/cr1", {userId: "C", status: "accepted", quotedAmount: 5500});
+    await seed("consultationSessions/co1", {userId: "C", expertId: "O", providerId: "O"});
+    await seed("orderSecrets/co1", {userId: "C", startOtp: "1234"});
+    await seed("conversations/cv1", {participants: ["C", "O"], userId: "C", expertId: "O"});
+    await seed("conversations/cv1/messages/m1", {senderId: "C", text: "Hello"});
+    await seed("admins/A", {role: "admin"});
+  });
+
+  it("a user's profile (email, phone, location, KYC) is read only by them and admins", async () => {
+    assert.equal(await get("C", "users/C"), ALLOW);
+    assert.equal(await get("B", "users/C"), DENY);
+    assert.equal(await get("O", "users/C"), DENY);
+    assert.equal(await get("C", "users/O"), DENY);
+    assert.equal(await get(null, "users/C"), DENY);
+    assert.equal(await query("B", "users", {role: "provider"}), DENY);
+    assert.equal(await listAll("B", "users"), DENY);
+    assert.equal(await get("A", "users/C"), ALLOW);
+  });
+
+  it("nobody makes themselves a provider, admin or verified", async () => {
+    assert.equal(await update("C", "users/C", {role: "provider"}), DENY);
+    assert.equal(await update("C", "users/C", {role: "admin"}), DENY);
+    assert.equal(await update("C", "users/C", {kycStatus: "approved"}), DENY);
+    assert.equal(await update("C", "users/C", {emailVerified: true}), DENY);
+    assert.equal(await create("C", "admins/C", {role: "admin"}), DENY);
+  });
+
+  it("a user can check whether they're an admin, but not list who the admins are", async () => {
+    // No entry for C: allowed, and "not found" (404) is the answer.
+    assert.notEqual(await get("C", "admins/C"), DENY);
+    assert.equal(await get("C", "admins/A"), DENY);
+    assert.equal(await listAll("C", "admins"), DENY);
+    assert.equal(await listAll("A", "admins"), ALLOW);
+  });
+
+  it("a provider's incoming queues are theirs alone, and only the backend adds to them", async () => {
+    assert.equal(await get("O", "users/O/incomingConsultations/req1"), ALLOW);
+    assert.equal(await update("O", "users/O/incomingConsultations/req1", {status: "accepted"}), ALLOW);
+    assert.equal(await get("B", "users/O/incomingConsultations/req1"), DENY);
+    assert.equal(await listGroup("B", "incomingConsultations"), DENY);
+    assert.equal(await create("B", "users/O/incomingConsultations/fake", {userId: "B", status: "pending"}), DENY);
+    assert.equal(await create("B", "users/O/incomingBookings/fake", {userId: "B", status: "pending"}), DENY);
+    // Planting a request in their own queue would let them accept one never offered to them.
+    assert.equal(await create("O", "users/O/incomingConsultations/planted", {userId: "C", status: "pending"}), DENY);
+  });
+
+  it("a client only cancels their own service request, never edits its prices", async () => {
+    assert.equal(await update("C", "serviceRequests/sr1", {services: [{id: "s1", price: 1}]}), DENY);
+    assert.equal(await update("C", "serviceRequests/sr1", {status: "accepted"}), DENY);
+    assert.equal(await update("B", "serviceRequests/sr1", {status: "cancelled"}), DENY);
+    assert.equal(await del("C", "serviceRequests/sr1"), DENY);
+    assert.equal(await update("C", "serviceRequests/sr1", {status: "cancelled", cancelledReason: "Changed my mind"}), ALLOW);
+  });
+
+  it("orders, requests, sessions and doorstep codes are read only by their own parties", async () => {
+    assert.equal(await get("C", "orders/co1"), ALLOW);
+    assert.equal(await get("O", "orders/co1"), ALLOW);
+    assert.equal(await get("B", "orders/co1"), DENY);
+    assert.equal(await update("C", "orders/co1", {totalAmount: 1}), DENY);
+    assert.equal(await get("B", "consultationRequests/cr1"), DENY);
+    assert.equal(await update("C", "consultationRequests/cr1", {quotedAmount: 1}), DENY);
+    assert.equal(await get("B", "consultationSessions/co1"), DENY);
+    assert.equal(await create("O", "consultationSessions/co1", {providerJoinedAt: "now"}), DENY);
+    assert.equal(await get("C", "orderSecrets/co1"), ALLOW);
+    assert.equal(await get("O", "orderSecrets/co1"), DENY); // the expert must be given the code in person
+  });
+
+  it("conversations are read and written only by their participants, as themselves", async () => {
+    assert.equal(await get("C", "conversations/cv1"), ALLOW);
+    assert.equal(await get("O", "conversations/cv1/messages/m1"), ALLOW);
+    assert.equal(await get("B", "conversations/cv1"), DENY);
+    assert.equal(await get("B", "conversations/cv1/messages/m1"), DENY);
+    assert.equal(await create("O", "conversations/cv1/messages/spoof", {senderId: "C", text: "I approve"}), DENY);
+    assert.equal(await update("C", "conversations/cv1/messages/m1", {text: "edited"}), DENY);
+  });
+
+  it("backend-only collections are closed to every client", async () => {
+    // Real documents: some rules let a client ask about a document that doesn't exist.
+    const closed = ["mail_queue/x", "paystack_events/x", "emailSignupCodes/x", "phoneVerificationCodes/C", "emailRateLimits/x",
+      "phoneOtpRateLimits/x", "earning_holds/x", "promo_clicks/x", "config/payouts", "payments/x", "withdrawals/x"];
+    for (const path of closed) await seed(path, {userId: "B", note: "backend only"});
+    for (const path of closed) {
+      assert.equal(await get("C", path), DENY, `read ${path}`);
+      assert.equal(await create("C", path, {anything: true}), DENY, `write ${path}`);
+      assert.equal(await get(null, path), DENY, `guest read ${path}`);
+    }
   });
 });
