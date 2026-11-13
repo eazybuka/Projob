@@ -25,3 +25,8 @@ dist/
 .idea/
 # Public staging web config is committed (docs/qa/staging.md); secrets stay in *.local.
 !apps/*/.env.staging
+
+# QA test account credentials (functions/scripts/qa-accounts.cjs) and Playwright output
+e2e/.qa-accounts.json
+e2e/test-results/
+e2e/playwright-report/
