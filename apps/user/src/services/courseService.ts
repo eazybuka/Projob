@@ -133,6 +133,21 @@ export const getAllCourses = async (): Promise<CourseDocument[]> => {
 };
 
 /**
+ * One provider's published courses. The status filter is in the query so
+ * guests may run it. Throws on failure.
+ */
+export const getProviderCourses = async (providerId: string): Promise<CourseDocument[]> => {
+    const snap = await getDocs(
+        query(
+            collection(db, COURSES_COLLECTION),
+            where("providerId", "==", providerId),
+            where("status", "==", "published")
+        )
+    );
+    return snap.docs.map((d) => ({ ...(d.data() as CourseDocument), id: d.id }));
+};
+
+/**
  * Fetch single course by ID
  */
 export const getCourseById = async (courseId: string): Promise<CourseDocument | null> => {

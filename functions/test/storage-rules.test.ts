@@ -112,6 +112,19 @@ describe("profile photos", () => {
   });
 });
 
+describe("profile cover photos", () => {
+  it("only the owner uploads an image of at most 5MB; anyone reads it", async () => {
+    assert.equal(await upload("S", "users/S/profile-cover"), OK);
+    assert.equal(await read(null, "users/S/profile-cover"), OK);
+    assert.equal(await upload("O", "users/S/profile-cover"), DENY);
+    assert.equal(await upload(null, "users/S/profile-cover"), DENY);
+    assert.equal(await upload("S", "users/S/profile-cover", "application/pdf"), DENY);
+    assert.equal(await upload("S", "users/S/profile-cover", "image/png", 5 * MB + 1), DENY);
+    assert.equal(await del("O", "users/S/profile-cover"), DENY);
+    assert.equal(await del("S", "users/S/profile-cover"), OK_DELETE);
+  });
+});
+
 describe("verification documents", () => {
   it("accept images and PDFs up to 5MB from the owner, and stay private", async () => {
     for (const folder of ["verification", "kyc", "field-experts"]) {

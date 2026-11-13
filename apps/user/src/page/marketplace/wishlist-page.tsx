@@ -1,4 +1,5 @@
 import React from "react";
+import { providerProfilePath } from "@/lib/provider-profile";
 import { Link, useNavigate } from "react-router-dom";
 import { useWishlist } from "@/context/wishlist-context";
 import { useCart } from "@/context/cart-context";
@@ -194,7 +195,7 @@ export default function WishlistPage() {
                                     </Link>
 
                                     <Link
-                                        to={`/marketplace/store/${item.providerId}`}
+                                        to={providerProfilePath(item.providerId, "products")}
                                         className="text-[11px] text-gray-500 hover:text-amber-800 flex items-center gap-1 truncate"
                                     >
                                         <Store className="w-3 h-3 text-gray-400" />
