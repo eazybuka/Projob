@@ -14,7 +14,8 @@
 // document instead of every expert.
 //
 // runIndexBackfill (admin callable) fills all of the above for existing
-// documents; run it once after deploying, and any time to rebuild.
+// documents, and builds publicProfiles/{uid} (src/public-profile.ts); run it
+// once after deploying, and any time to rebuild.
 // =============================================================================
 
 import * as admin from "firebase-admin";
@@ -25,6 +26,7 @@ import {onCall, HttpsError} from "firebase-functions/v2/https";
 import {expertiseKeys, geohashOf, productSearchTerms, sameList} from "./shared/indexing.js";
 import {verifyAdminAuth} from "./payments/guards.js";
 import {hasPrivateFields, moveExpertPrivateFields} from "./shared/expert-private.js";
+import {backfillPublicProfiles} from "./public-profile.js";
 
 const db = () => admin.firestore();
 const del = () => admin.firestore.FieldValue.delete();
@@ -227,8 +229,9 @@ async function backfillExpertPrivate(): Promise<{scanned: number; moved: number}
 /**
  * Admin: fill expertiseKeys, locationGeohash and searchTerms on existing
  * documents and rebuild the expert directory stats. Safe to run again.
- * Pass {only: "experts" | "providers" | "products" | "stats" | "expertPrivate"} to do one part.
- * expertPrivate moves private fields off public expert profiles.
+ * Pass {only: "experts" | "providers" | "products" | "stats" | "expertPrivate" | "publicProfiles"} to do one part.
+ * expertPrivate moves private fields off public expert profiles; publicProfiles
+ * builds every provider's publicProfiles/{uid} record.
  */
 export const runIndexBackfill = onCall(
   {region: "us-central1", timeoutSeconds: 540, memory: "512MiB", maxInstances: 1},
@@ -247,6 +250,7 @@ export const runIndexBackfill = onCall(
     if (!only || only === "products") result.products = await backfill("products", productIndexUpdate);
     if (!only || only === "stats") result.expertDirectoryTotal = await rebuildExpertDirectoryStats();
     if (!only || only === "expertPrivate") result.expertPrivate = await backfillExpertPrivate();
+    if (!only || only === "publicProfiles") result.publicProfiles = await backfillPublicProfiles();
     logger.log("🧭 Index backfill done:", result);
     return {success: true, ...result};
   }
