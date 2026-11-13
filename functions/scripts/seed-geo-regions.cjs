@@ -5,7 +5,7 @@
 // documents are left alone unless --force is passed.
 //
 //   cd functions
-//   node scripts/seed-geo-regions.cjs            # production (secrete_key.json)
+//   node scripts/seed-geo-regions.cjs            # production (your gcloud sign-in; see admin-app.cjs)
 //   node scripts/seed-geo-regions.cjs --force    # overwrite admin edits
 //   FIRESTORE_EMULATOR_HOST=127.0.0.1:8080 GCLOUD_PROJECT=demo-x node scripts/seed-geo-regions.cjs
 const admin = require("firebase-admin");
@@ -16,7 +16,7 @@ const force = process.argv.includes("--force");
 if (process.env.FIRESTORE_EMULATOR_HOST) {
   admin.initializeApp({projectId: process.env.GCLOUD_PROJECT || "demo-easybuka"});
 } else {
-  admin.initializeApp({credential: admin.credential.cert(require("../secrete_key.json"))});
+  require("./admin-app.cjs").adminApp();
 }
 const db = admin.firestore();
 

@@ -7,16 +7,13 @@
  * don't add up so a human can review them. It never writes anything.
  *
  * Usage (from functions/):  node audit-wallet-balances.cjs [toleranceNaira]
- * Needs ./secrete_key.json (same as seed-marketplace.cjs).
+ * Uses your gcloud sign-in (`gcloud auth application-default login`); see scripts/admin-app.cjs.
  */
 const admin = require("firebase-admin");
 
-const serviceAccount = require("./secrete_key.json");
 
 if (!admin.apps.length) {
-    admin.initializeApp({
-        credential: admin.credential.cert(serviceAccount),
-    });
+    require("./scripts/admin-app.cjs").adminApp();
 }
 
 const db = admin.firestore();

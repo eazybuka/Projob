@@ -23,7 +23,7 @@ const notify = !process.argv.includes("--no-notify");
 if (process.env.FIRESTORE_EMULATOR_HOST) {
   admin.initializeApp({projectId: process.env.GCLOUD_PROJECT || "demo-easybuka"});
 } else {
-  admin.initializeApp({credential: admin.credential.cert(require("../secrete_key.json"))});
+  require("./admin-app.cjs").adminApp();
 }
 const db = admin.firestore();
 
