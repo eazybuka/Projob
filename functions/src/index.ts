@@ -66,6 +66,8 @@ export {processMailQueue} from "./mail-queue.js";
 export {submitContactMessage} from "./contact.js";
 // Marketplace "Verified" badge follows users/{uid}.verified.
 export {syncSellerVerification} from "./seller-verification.js";
+// publicProfiles/{uid}: the whitelisted public side of a provider's users doc.
+export {syncPublicProfile} from "./public-profile.js";
 export {onVerificationReviewed} from "./verification-review.js";
 export {submitProductReview} from "./product-reviews.js";
 // Wallet top-up (card) and paying from the wallet.

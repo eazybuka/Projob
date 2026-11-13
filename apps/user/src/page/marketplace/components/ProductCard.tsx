@@ -1,4 +1,5 @@
 import React from "react";
+import { providerProfilePath } from "@/lib/provider-profile";
 import { Link, useNavigate } from "react-router-dom";
 import { Star, ShieldCheck, MapPin, ShoppingCart, MessageSquare, Flame, Heart } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -136,7 +137,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product }) => {
                     <div
                         onClick={(e) => {
                             e.stopPropagation();
-                            navigate(`/marketplace/store/${product.providerId}`);
+                            navigate(providerProfilePath(product.providerId, "products"));
                         }}
                         className="flex items-center gap-1 truncate max-w-[130px] hover:text-amber-700 transition-colors cursor-pointer group/seller"
                         title={`View ${product.providerName}'s Store`}

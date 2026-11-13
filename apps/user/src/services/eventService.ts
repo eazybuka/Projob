@@ -5,6 +5,7 @@ import {
     getDocs,
     query,
     where,
+    type DocumentData,
 } from "firebase/firestore";
 import { httpsCallable } from "firebase/functions";
 import { auth, db, functions } from "@/config/firebase";
@@ -31,6 +32,27 @@ export const hasEventEnded = (event: Pick<EventDocument, "startDateTime" | "endD
 };
 
 /**
+ * Shape a published event for the catalog, filling defaults for older
+ * documents. Returns null for events without a title or not public.
+ */
+const toPublicEvent = (id: string, data: DocumentData): EventDocument | null => {
+    const title = String(data.title || data.eventName || "").trim();
+    if (!title || !PUBLIC_EVENT_STATUSES.includes(data.status)) return null;
+    return {
+        ...(data as EventDocument),
+        id,
+        title,
+        bannerUrl: data.bannerUrl || data.eventBannerUrl || "https://images.unsplash.com/photo-1501281668745-f7f57925c3b4?auto=format&fit=crop&w=1200&q=80",
+        ticketTiers: data.ticketTiers || [],
+        totalCapacity: data.totalCapacity || Number(data.totalTicket) || 100,
+        totalTicketsSold: data.totalTicketsSold || Number(data.ticketSoldCount) || 0,
+        grossRevenue: data.grossRevenue || 0,
+        eventType: data.eventType || "physical",
+        category: data.category || "Business & Networking",
+    };
+};
+
+/**
  * Fetch all published events for user catalog: upcoming first (soonest first),
  * then ended events (most recent first). Events without a title are skipped.
  */
@@ -42,27 +64,9 @@ export const getPublishedEvents = async (): Promise<EventDocument[]> => {
         const snap = await getDocs(
             query(collection(db, EVENTS_COLLECTION), where("status", "in", PUBLIC_EVENT_STATUSES))
         );
-        const events: EventDocument[] = [];
-
-        snap.forEach((docSnap) => {
-            const data = docSnap.data() as any;
-            // Strictly require manual approval: only include published or active events
-            const title = String(data.title || data.eventName || "").trim();
-            if (title && (data.status === "published" || data.status === "Active")) {
-                events.push({
-                    ...data,
-                    id: docSnap.id,
-                    title,
-                    bannerUrl: data.bannerUrl || data.eventBannerUrl || "https://images.unsplash.com/photo-1501281668745-f7f57925c3b4?auto=format&fit=crop&w=1200&q=80",
-                    ticketTiers: data.ticketTiers || [],
-                    totalCapacity: data.totalCapacity || Number(data.totalTicket) || 100,
-                    totalTicketsSold: data.totalTicketsSold || Number(data.ticketSoldCount) || 0,
-                    grossRevenue: data.grossRevenue || 0,
-                    eventType: data.eventType || "physical",
-                    category: data.category || "Business & Networking",
-                });
-            }
-        });
+        const events = snap.docs
+            .map((docSnap) => toPublicEvent(docSnap.id, docSnap.data()))
+            .filter((e): e is EventDocument => e !== null);
 
         const now = Date.now();
         const start = (e: EventDocument) => toTime(e.startDateTime) ?? Number.MAX_SAFE_INTEGER;
@@ -73,6 +77,23 @@ export const getPublishedEvents = async (): Promise<EventDocument[]> => {
         console.error("Error fetching published events:", error);
         return [];
     }
+};
+
+/**
+ * One provider's published events, in no particular order. The status filter
+ * is in the query so guests may run it. Throws on failure.
+ */
+export const getProviderPublishedEvents = async (providerId: string): Promise<EventDocument[]> => {
+    const snap = await getDocs(
+        query(
+            collection(db, EVENTS_COLLECTION),
+            where("providerId", "==", providerId),
+            where("status", "in", PUBLIC_EVENT_STATUSES)
+        )
+    );
+    return snap.docs
+        .map((docSnap) => toPublicEvent(docSnap.id, docSnap.data()))
+        .filter((e): e is EventDocument => e !== null);
 };
 
 /**

@@ -62,6 +62,7 @@ import {
 import {RadioGroup, RadioGroupItem} from "@/components/ui/radio-group.tsx";
 import { SERVICES_ENABLED } from "@/lib/features";
 import { compressImage } from "@/lib/compress-image";
+import { PublicProfileCard } from "@/components/settings/public-profile-card";
 
 const nameSchema = z.object({
     firstName: z.string().trim().min(1, "Enter your first name").max(40, "First name must be at most 40 characters"),
@@ -115,6 +116,10 @@ interface ProviderUserDoc {
     phoneNumber?: string;
     photoURL?: string | null;
     address?: string;
+    publicBio?: string;
+    publicCity?: string;
+    publicState?: string;
+    coverImage?: string | null;
     location?: { latitude: number; longitude: number } | null;
 }
 
@@ -393,6 +398,7 @@ function ProfileTab({ userDoc, loading }: { userDoc: ProviderUserDoc | null; loa
     }
 
     return (
+        <div className="flex flex-col gap-2">
         <form onSubmit={handleSaveProfile} className={'flex flex-col gap-4 lg:w-[35%] py-4'}>
             {/* Profile Photo Section */}
             <div className={'space-y-3'}>
@@ -537,6 +543,8 @@ function ProfileTab({ userDoc, loading }: { userDoc: ProviderUserDoc | null; loa
                 )}
             </Button>
         </form>
+        {user?.uid && <PublicProfileCard uid={user.uid} saved={userDoc} />}
+        </div>
     );
 }
 

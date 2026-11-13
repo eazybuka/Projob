@@ -85,6 +85,16 @@ service cloud.firestore {
 
     // users.kycStatus: the owner may set it to 'pending' (on submitting KYC) and
     // nothing else; 'approved'/'rejected' come from onVerificationReviewed.
+    // Public profile fields a provider sets in Settings. syncPublicProfile copies
+    // them (cleaned) to publicProfiles/{uid}; these caps stop huge values.
+    function publicProfileFieldsValid() {
+      let d = request.resource.data;
+      return (!('publicBio' in d) || (d.publicBio is string && d.publicBio.size() <= 500))
+        && (!('publicCity' in d) || (d.publicCity is string && d.publicCity.size() <= 60))
+        && (!('publicState' in d) || (d.publicState is string && d.publicState.size() <= 60))
+        && (!('coverImage' in d) || d.coverImage == null || (d.coverImage is string && d.coverImage.size() <= 1024));
+    }
+
     function kycStatusOnlyToPending() {
       return !request.resource.data.diff(resource.data).affectedKeys().hasAny(['kycStatus'])
         || request.resource.data.get('kycStatus', null) == 'pending';
@@ -176,9 +186,9 @@ service cloud.firestore {
     // collection and restrict `/users` reads to the owner.
     match /users/{userId} {
       allow read: if isSignedIn();
-      allow create: if isSignedIn() && isOwner(userId) && roleLockedOnCreate() && createsWithoutTrust()
+      allow create: if isSignedIn() && isOwner(userId) && roleLockedOnCreate() && createsWithoutTrust() && publicProfileFieldsValid()
         && !request.resource.data.keys().hasAny(['kycStatus', 'kycApprovedAt', 'kycRejectionNotes', 'kycApplicationId']);
-      allow update: if isSignedIn() && isOwner(userId) && roleLockedOnUpdate()
+      allow update: if isSignedIn() && isOwner(userId) && roleLockedOnUpdate() && publicProfileFieldsValid()
         && trustFieldsUntouched(['verified', 'isVerified', 'isCertified', 'ratingSum', 'ratingCount', 'rating',
           'emailVerified', 'phoneVerified', 'phoneVerifiedAt', 'phoneVerificationChannel',
           'kycApprovedAt', 'kycRejectionNotes', 'kycApplicationId'])
@@ -915,6 +925,13 @@ service cloud.firestore {
     // Expert directory counts and ratings per field, rebuilt hourly by
     // refreshExpertDirectoryStats so the directory doesn't read every expert.
     match /public_stats/expertDirectory {
+      allow read: if true;
+    }
+
+    // A provider's public profile (name, photo, cover, bio, city, verified,
+    // member since). Anyone may read it; only syncPublicProfile writes it,
+    // from a whitelist of users/{uid} fields.
+    match /publicProfiles/{uid} {
       allow read: if true;
     }
 

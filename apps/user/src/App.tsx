@@ -2,7 +2,7 @@ import './App.css'
 import { useEffect, useState } from "react";
 import { doc, onSnapshot } from "firebase/firestore";
 import { db } from "@/config/firebase";
-import { BrowserRouter as Router, Link, Navigate, Outlet, Route, Routes, useLocation, useNavigate } from "react-router-dom";
+import { BrowserRouter as Router, Link, Navigate, Outlet, Route, Routes, useLocation, useNavigate, useParams } from "react-router-dom";
 import { returnStateFor, SIGN_IN_PATH, SIGN_UP_PATH } from "@/lib/return-to";
 import { AuthPromptProvider } from "@/context/auth-prompt-context";
 import { toast } from "sonner";
@@ -63,7 +63,7 @@ import MarketplaceHomePage from "@/page/marketplace/marketplace-home.tsx";
 import ProductDetailsPage from "@/page/marketplace/product-details.tsx";
 import MarketplaceSearchPage from "@/page/marketplace/marketplace-search.tsx";
 import MarketplaceCheckoutPage from "@/page/marketplace/marketplace-checkout.tsx";
-import ProviderStorefrontPage from "@/page/marketplace/provider-storefront.tsx";
+import ProviderProfilePage from "@/page/provider/provider-profile.tsx";
 import WishlistPage from "@/page/marketplace/wishlist-page.tsx";
 import ProductOrderDetailsPage from "@/page/order/product-order-details.tsx";
 import { requestNotificationPermission, listenToForegroundMessages } from '@/services/fcmServices.ts';
@@ -75,6 +75,7 @@ import SettingsPage from "@/page/settings/settings.tsx";
 import PromotePage from "@/page/promote/promote.tsx";
 import PromoterJoinPage from "@/page/promote/promoter-join.tsx";
 import { captureRefFromUrl } from "@/lib/promo-ref";
+import { providerProfilePath } from "@/lib/provider-profile";
 import { CartProvider, useCart } from "@/context/cart-context.tsx";
 import { WishlistProvider, useWishlist } from "@/context/wishlist-context.tsx";
 import { CartDrawer } from "@/components/cart/CartDrawer.tsx";
@@ -487,6 +488,12 @@ function AuthLayout() {
 }
 
 // Sets the browser-tab title for the current route; renders nothing.
+/** Old store links (/marketplace/store/:id) open the provider's profile on its Products tab. */
+function StoreRedirect() {
+    const { providerId = "" } = useParams<{ providerId: string }>();
+    return <Navigate to={providerProfilePath(providerId, "products")} replace />;
+}
+
 function RouteTitle() {
     useRouteTitle();
     return null;
@@ -596,7 +603,7 @@ function App() {
                                         <Route index element={<MarketplaceHomePage />} />
                                         <Route path={'search'} element={<MarketplaceSearchPage />} />
                                         <Route path={'product/:id'} element={<ProductDetailsPage />} />
-                                        <Route path={'store/:providerId'} element={<ProviderStorefrontPage />} />
+                                        <Route path={'store/:providerId'} element={<StoreRedirect />} />
                                     </Route>
                                     <Route path={'/events'} element={<DashboardLayout />}>
                                         <Route index element={<EventPage/>} />
@@ -605,6 +612,10 @@ function App() {
                                     <Route path={'/courses'} element={<DashboardLayout />}>
                                         <Route index element={<CoursesPage/>} />
                                         <Route path={':id'} element={<CourseDetailsPage/>}/>
+                                    </Route>
+                                    <Route path={'/providers'} element={<DashboardLayout />}>
+                                        <Route index element={<Navigate to="/dashboard" replace />} />
+                                        <Route path={':providerId'} element={<ProviderProfilePage />} />
                                     </Route>
                                     <Route path={'/field-experts'} element={<DashboardLayout />}>
                                         <Route index element={<FieldExpertPage/>} />
