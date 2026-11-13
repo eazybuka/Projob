@@ -3336,12 +3336,19 @@ export const submitCourseExam = onCall(
           createdAt: admin.firestore.FieldValue.serverTimestamp(),
         });
       } else if (passed && certificateId && objectiveScorePercentage > (enrollmentData.finalGradePercentage || 0)) {
-        // If student retook and achieved a higher score, update their verified certificate
+        // If student retook and achieved a higher score, update their verified certificate,
+        // and only theirs: the id comes from the enrollment, so check who it was issued to.
         try {
-          await firestore.collection("certificates").doc(certificateId).update({
-            finalGrade: objectiveScorePercentage,
-            updatedAt: admin.firestore.FieldValue.serverTimestamp(),
-          });
+          const certRef = firestore.collection("certificates").doc(certificateId);
+          const certSnap = await certRef.get();
+          if (certSnap.exists && certSnap.data()?.userId === userId && certSnap.data()?.courseId === courseId) {
+            await certRef.update({
+              finalGrade: objectiveScorePercentage,
+              updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+            });
+          } else {
+            logger.warn(`⚠️ Enrollment ${enrollmentId} points at certificate ${certificateId}, which isn't this student's; not updating it`);
+          }
         } catch (certErr) {
           logger.error("Failed to update certificate grade:", certErr);
         }

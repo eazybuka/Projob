@@ -179,6 +179,9 @@ before(async () => {
   await seed("platform_settings/secret", {note: "admins only"});
   await seed("platform_settings/promoters", {minWithdrawal: 1000, attributionWindowDays: 7});
   await seed("shipping_profiles/sp1", shippingProfile("S"));
+  await seed("courses/c1", {providerId: "S", status: "published", title: "Law 101", price: 5000, enrolledCount: 3});
+  await seed("courseEnrollments/B_c1", {userId: "B", courseId: "c1", providerId: "S", paymentStatus: "paid", passed: false});
+  await seed("certificates/EB-CERT-2026-AAAA", {userId: "P", courseId: "c1", studentName: "Pat", finalGrade: 90});
 });
 
 /**
@@ -622,5 +625,32 @@ describe("guest browsing (signed out)", () => {
     assert.equal(await update(null, "field-experts/E", {rating: 1}), DENY);
     assert.equal(await create(null, "consultationReviews/forged", {expertId: "E", rating: 1}), DENY);
     assert.equal(await update(null, "services-catalog/law", {rating: 1}), DENY);
+  });
+});
+
+describe("courses and certificates", () => {
+  it("only the server creates enrollments, so a student can't plant fields before paying", async () => {
+    assert.equal(await create("B", "courseEnrollments/B_c2", {userId: "B", courseId: "c2", paymentStatus: "unpaid", certificateId: "EB-CERT-2026-AAAA"}), DENY);
+    assert.equal(await create("B", "courseEnrollments/B_c3", {userId: "B", courseId: "c3"}), DENY);
+  });
+
+  it("a student updates their progress and exam date, but never their result", async () => {
+    assert.equal(await update("B", "courseEnrollments/B_c1", {progress: {completionPercentage: 40}}), ALLOW);
+    assert.equal(await update("B", "courseEnrollments/B_c1", {passed: true}), DENY);
+    assert.equal(await update("B", "courseEnrollments/B_c1", {certificateId: "EB-CERT-2026-AAAA"}), DENY);
+  });
+
+  it("anyone can verify a certificate by its id, but only admins can list them", async () => {
+    assert.equal(await get(null, "certificates/EB-CERT-2026-AAAA"), ALLOW);
+    assert.equal(await listAll(null, "certificates"), DENY);
+    assert.equal(await listAll("B", "certificates"), DENY);
+    assert.equal(await listAll("A", "certificates"), ALLOW);
+    assert.equal(await create("B", "certificates/EB-CERT-2026-FAKE", {userId: "B", courseId: "c1"}), DENY);
+  });
+
+  it("a course author edits the course but not the enrolled count that locks its price", async () => {
+    assert.equal(await update("S", "courses/c1", {title: "Law 101 (2nd edition)"}), ALLOW);
+    assert.equal(await update("S", "courses/c1", {enrolledCount: 0}), DENY);
+    assert.equal(await update("S", "courses/c1", {price: 1}), DENY);
   });
 });
