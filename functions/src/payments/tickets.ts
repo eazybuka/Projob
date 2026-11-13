@@ -14,6 +14,38 @@ import {guardMoneyCall, ADMIN_UID} from "./guards.js";
 // Firestore, resolved when called: index.ts initialises the app after these imports load.
 const db = () => admin.firestore();
 
+/** Most tickets of one tier in one order, when the tier sets no `maxPerOrder` (the provider form allows 1-100). */
+export const MAX_TICKETS_PER_TIER = 100;
+
+/**
+ * The most of this tier one order may take: the organiser's `maxPerOrder`, capped at MAX_TICKETS_PER_TIER.
+ * @param {any} tier The ticket tier from the event document.
+ * @return {number} The per-order limit.
+ */
+function tierOrderLimit(tier: any): number {
+  const set = Number(tier?.maxPerOrder);
+  return Number.isInteger(set) && set >= 1 ? Math.min(set, MAX_TICKETS_PER_TIER) : MAX_TICKETS_PER_TIER;
+}
+
+/**
+ * Check a client-supplied ticket quantity. Prices are multiplied by it and tickets are issued
+ * in a `for (q < quantity)` loop, so a fraction would be charged pro rata but still issue a
+ * whole ticket, and a negative would cancel out the price of other tiers in the same order.
+ * @param {unknown} raw The quantity the client sent.
+ * @param {any} tier The ticket tier it is for.
+ * @return {number} The quantity, a whole number from 1 to the tier's per-order limit.
+ */
+export function checkTicketQuantity(raw: unknown, tier: any): number {
+  const qty = typeof raw === "string" && raw.trim() !== "" ? Number(raw) : raw;
+  const name = tier?.name || "this tier";
+  if (typeof qty !== "number" || !Number.isInteger(qty) || qty < 1) {
+    throw new Error(`Choose a whole number of tickets for ${name}, at least 1`);
+  }
+  const limit = tierOrderLimit(tier);
+  if (qty > limit) throw new Error(`You can take at most ${limit} ticket(s) for ${name} in one order`);
+  return qty;
+}
+
 
 // ============================================================================
 // EVENT & TICKETING SYSTEM: PAYMENTS, TICKETS & GATE CHECK-IN
@@ -46,22 +78,27 @@ export const initializeTicketPayment = onCall(
       const orderItems: any[] = [];
       const availableTiers = eventData.ticketTiers || [];
 
+      const seenTiers = new Set<string>();
       for (const item of selectedTiers) {
-        const tier = availableTiers.find((t: any) => t.id === item.tierId);
-        if (!tier) throw new Error(`Ticket tier '${item.tierId}' not found`);
-        if (tier.remainingStock < item.quantity) {
+        const tier = availableTiers.find((t: any) => t.id === item?.tierId);
+        if (!tier) throw new Error(`Ticket tier '${item?.tierId}' not found`);
+        // One line per tier: stock is checked per line, so a repeated tier could oversell.
+        if (seenTiers.has(tier.id)) throw new Error(`${tier.name || "A ticket tier"} is listed twice in this order`);
+        seenTiers.add(tier.id);
+        const quantity = checkTicketQuantity(item.quantity, tier);
+        if ((Number(tier.remainingStock) || 0) < quantity) {
           throw new Error(`Not enough tickets remaining for ${tier.name}`);
         }
         const unitPrice = Number(tier.price) || 0;
-        const itemSubtotal = unitPrice * item.quantity;
+        const itemSubtotal = unitPrice * quantity;
         subtotal += itemSubtotal;
-        totalQuantity += item.quantity;
+        totalQuantity += quantity;
 
         orderItems.push({
           tierId: tier.id,
           tierName: tier.name,
           unitPrice,
-          quantity: item.quantity,
+          quantity,
           subtotal: itemSubtotal,
         });
       }
@@ -236,6 +273,18 @@ const fulfillTicketPayment: PurposeHandler = async (t, {db, reference, payment, 
 
   // Never oversell: if a tier sold out while this buyer was paying, refund instead.
   const tiers: any[] = eventData.ticketTiers || [];
+  // A pending payment made before quantities were checked at checkout could carry a fraction,
+  // a negative or a repeated tier; the charge doesn't match the tickets, so an admin refunds it.
+  const lineTiers = selectedTiers.map((item) => String(item?.tierId));
+  if (new Set(lineTiers).size !== lineTiers.length) {
+    throw new PaymentFlaggedError("Ticket payment lists a tier twice; this charge needs a refund");
+  }
+  for (const item of selectedTiers) {
+    const quantity = Number(item?.quantity);
+    if (!Number.isInteger(quantity) || quantity < 1) {
+      throw new PaymentFlaggedError(`Ticket payment has an invalid quantity (${item?.quantity}); this charge needs a refund`);
+    }
+  }
   for (const item of selectedTiers) {
     const tier = tiers.find((tt: any) => tt.id === item.tierId);
     if (!tier) throw new PaymentFlaggedError(`Ticket tier '${item.tierId}' no longer exists; this charge needs a refund`);
@@ -411,7 +460,6 @@ export const claimFreeTicket = onCall(
       const {eventId, tierId, quantity, attendeeDetails} = request.data;
 
       if (!eventId || !tierId) throw new Error("Missing eventId or tierId");
-      const qty = Number(quantity) || 1;
 
       const eventDoc = await db().collection("events").doc(eventId).get();
       if (!eventDoc.exists) throw new Error("Event not found");
@@ -424,7 +472,8 @@ export const claimFreeTicket = onCall(
       const tier = (eventData.ticketTiers || []).find((t: any) => t.id === tierId);
       if (!tier) throw new Error("Ticket tier not found");
       if (Number(tier.price) > 0) throw new Error("This tier is not free. Payment required.");
-      if ((tier.remainingStock || 0) < qty) throw new Error("No tickets remaining in this tier");
+      const qty = checkTicketQuantity(quantity ?? 1, tier);
+      if ((Number(tier.remainingStock) || 0) < qty) throw new Error("No tickets remaining in this tier");
 
       const userDoc = await db().collection("users").doc(userId).get();
       const userData = userDoc.data() || {};
@@ -439,11 +488,16 @@ export const claimFreeTicket = onCall(
         ticketCodes = []; // a retried transaction makes new codes
         const freshDoc = await transaction.get(db().collection("events").doc(eventId));
         const freshData = freshDoc.data()!;
+        // Re-check stock here: two claims for the last seats both pass the check above.
+        const freshTier = (freshData.ticketTiers || []).find((t: any) => t.id === tierId);
+        if (!freshTier || (Number(freshTier.remainingStock) || 0) < qty) {
+          throw new Error("No tickets remaining in this tier");
+        }
         const updatedTiers = (freshData.ticketTiers || []).map((t: any) => {
           if (t.id === tierId) {
             return {
               ...t,
-              remainingStock: Math.max(0, (t.remainingStock || 0) - qty),
+              remainingStock: (Number(t.remainingStock) || 0) - qty,
             };
           }
           return t;
