@@ -433,6 +433,100 @@ describe("no-show claims", () => {
   });
 });
 
+describe("call room and session status", () => {
+  /**
+   * A booking slot in Lagos time, `minutes` from now.
+   * @param {number} minutes Offset from now.
+   * @return {{preferredDate: string, preferredTime: string}} The slot.
+   */
+  function watSlot(minutes: number) {
+    const wat = new Date(Date.now() + minutes * 60 * 1000 + 60 * 60 * 1000).toISOString();
+    return {preferredDate: wat.slice(0, 10), preferredTime: wat.slice(11, 16)};
+  }
+
+  /**
+   * A paid consultation booked for `slot`.
+   * @param {string} id The ids' suffix.
+   * @param {"online" | "physical"} sessionType The session type.
+   * @param {object} slot preferredDate/preferredTime.
+   * @return {Promise<{orderId: string, requestId: string, client: string, expert: string}>} The ids.
+   */
+  async function booked(id: string, sessionType: "online" | "physical", slot: {preferredDate: string; preferredTime: string}) {
+    const {requestId, reference, client, expert} = await acceptedAndPending(id, sessionType);
+    await fulfillPayment(db, reference, "webhook", paystackPaid(5500));
+    const orderId = (await ordersFor(requestId))[0].id;
+    const startMs = Date.parse(`${slot.preferredDate}T${slot.preferredTime}:00+01:00`);
+    await db.collection("orders").doc(orderId).update({
+      ...slot, date: slot.preferredDate, time: slot.preferredTime, hours: 1,
+      sessionEndsAt: Timestamp.fromMillis(startMs + 3600 * 1000),
+    });
+    return {orderId, requestId, client, expert};
+  }
+  const callEvent = (uid: string, orderId: string, event: string) =>
+    fft.wrap(fns.syncConsultationCallEvent as never)({data: {orderId, event}, auth: {uid, token: {}}} as never) as Promise<unknown>;
+  const setStatus = (uid: string, orderId: string, newStatus: string) =>
+    fft.wrap(fns.updateConsultationSessionStatus as never)({data: {orderId, newStatus}, auth: {uid, token: {}}} as never) as Promise<unknown>;
+  const status = async (orderId: string) => (await db.collection("orders").doc(orderId).get()).data()?.orderStatus;
+
+  it("won't let anyone mark a session started or completed days before it", async () => {
+    const {orderId, expert} = await booked("call_early", "online", watSlot(3 * 24 * 60));
+    await assert.rejects(callEvent(expert, orderId, "joined"), /hasn't started/);
+    await assert.rejects(callEvent(expert, orderId, "completed"), /hasn't started/);
+    assert.equal(await status(orderId), "confirmed");
+  });
+
+  it("completes a session only when both sides joined", async () => {
+    const {orderId, client, expert} = await booked("call_alone", "online", watSlot(-5));
+    await callEvent(expert, orderId, "joined");
+    await assert.rejects(callEvent(expert, orderId, "completed"), /Both of you/);
+    await callEvent(client, orderId, "joined");
+    await callEvent(expert, orderId, "completed");
+    assert.equal(await status(orderId), "completed");
+  });
+
+  it("has no call room for an in-person session, so it can't skip the doorstep code", async () => {
+    const {orderId, expert} = await booked("call_physical", "physical", watSlot(-5));
+    await assert.rejects(callEvent(expert, orderId, "completed"), /in-person/);
+    await assert.rejects(callEvent(expert, orderId, "joined"), /in-person/);
+    assert.equal(await status(orderId), "confirmed");
+  });
+
+  it("lets the expert set off only in the hours before an in-person session", async () => {
+    const far = await booked("enroute_far", "physical", watSlot(2 * 24 * 60));
+    await assert.rejects(setStatus(far.expert, far.orderId, "provider_en_route"), /hours before/);
+    const near = await booked("enroute_near", "physical", watSlot(60));
+    await setStatus(near.expert, near.orderId, "provider_en_route");
+    assert.equal(await status(near.orderId), "provider_en_route");
+  });
+
+  it("gives participants a video token for their own call only", async () => {
+    process.env.STREAM_API_KEY = "qa_key";
+    process.env.STREAM_API_SECRET = "qa_secret_for_tests_only";
+    const {orderId, requestId, client} = await booked("token", "online", watSlot(0));
+    const res = await fft.wrap(fns.getStreamVideoToken as never)({data: {orderId}, auth: {uid: client, token: {}}} as never) as {token: string};
+    const claims = JSON.parse(Buffer.from(res.token.split(".")[1], "base64url").toString());
+    assert.deepEqual(claims.call_cids, [`default:consult-${requestId}`]);
+    await assert.rejects(
+      fft.wrap(fns.getStreamVideoToken as never)({data: {orderId}, auth: {uid: "stranger", token: {}}} as never) as Promise<unknown>,
+      /not a participant/
+    );
+  });
+});
+
+describe("cancelling an unpaid request", () => {
+  const cancel = (uid: string, requestId: string) =>
+    fft.wrap(fns.cancelConsultationRequest as never)({data: {requestId}, auth: {uid, token: {}}} as never) as Promise<unknown>;
+
+  it("lets only the client cancel before paying, and not once it's paid", async () => {
+    const open = await acceptedAndPending("cancel_open");
+    await assert.rejects(cancel("someone_else", open.requestId), /your own/);
+    const paid = await acceptedAndPending("cancel_paid");
+    await fulfillPayment(db, paid.reference, "webhook", paystackPaid(5500));
+    await assert.rejects(cancel(paid.client, paid.requestId), /already been paid|can no longer/);
+    assert.equal((await ordersFor(paid.requestId)).length, 1);
+  });
+});
+
 describe("consultation books", () => {
   it("the trial balance still balances", async () => {
     const tb = await computeTrialBalance(db);

@@ -87,6 +87,9 @@ firestore.settings({
 
 const DEMO_MODE = false;
 
+// How long before a physical consultation the expert may mark themselves en route.
+const EN_ROUTE_EARLIEST_HOURS = 3;
+
 /**
  * Check and record an idempotency key to prevent duplicate processing of offline sync queue items.
  * Each Cloud Functions callable that can be queued offline MUST check this before processing.
@@ -5046,11 +5049,19 @@ export const cancelConsultationRequest = onCall(
         throw new HttpsError("failed-precondition", `This request can no longer be cancelled (status: ${data.status}).`);
       }
 
-      await requestRef.update({
-        "status": "cancelled",
-        "cancelledReason": "Cancelled by user",
-        "cancelledAt": admin.firestore.FieldValue.serverTimestamp(),
-        "updatedAt": admin.firestore.FieldValue.serverTimestamp(),
+      // Re-checked in a transaction: a payment confirming at the same moment wins, instead
+      // of the request being marked cancelled on top of a paid booking.
+      await firestore.runTransaction(async (t) => {
+        const fresh = (await t.get(requestRef)).data() || {};
+        if (fresh.paymentStatus === "paid" || !["pending", "accepted"].includes(fresh.status)) {
+          throw new HttpsError("failed-precondition", "This consultation was just paid for or changed, so it can't be cancelled here. Contact support if you need to cancel.");
+        }
+        t.update(requestRef, {
+          "status": "cancelled",
+          "cancelledReason": "Cancelled by user",
+          "cancelledAt": admin.firestore.FieldValue.serverTimestamp(),
+          "updatedAt": admin.firestore.FieldValue.serverTimestamp(),
+        });
       });
 
       // Release the expert's queue entry, mirroring the payment-timeout path.
@@ -5337,6 +5348,16 @@ export const updateConsultationSessionStatus = onCall(
       const allowedNext = VALID_TRANSITIONS[currentStatus] || [];
       if (!allowedNext.includes(newStatus)) {
         throw new HttpsError("failed-precondition", `Invalid transition: ${currentStatus} → ${newStatus}`);
+      }
+
+      // "On my way" only in the hours before the session. Once en route, a client who cancels
+      // pays the expert a transport allowance, so setting it days early charged them for a
+      // trip that hadn't started.
+      if (newStatus === "provider_en_route") {
+        const startInstant = toWatInstant(order.preferredDate || "", order.preferredTime || "");
+        if (startInstant && Date.now() < startInstant.getTime() - EN_ROUTE_EARLIEST_HOURS * 3600 * 1000) {
+          throw new HttpsError("failed-precondition", `You can set off from ${EN_ROUTE_EARLIEST_HOURS} hours before the session.`);
+        }
       }
 
       let startOtpWasVerified = false;
@@ -5863,7 +5884,13 @@ export const getServiceCallToken = onCall(
       }
 
       // 4-hour token — plenty for any service booking call
-      const token = client.generateUserToken({user_id: userId, validity_in_seconds: 4 * 3600});
+      // A call token works only in this call. A user token is valid in any call of the
+      // type, so anyone holding one (e.g. from their own booking) could join others.
+      const token = client.generateCallToken({
+        user_id: userId,
+        call_cids: [`default:consult-${targetId}`],
+        validity_in_seconds: 4 * 3600,
+      });
 
       const callId = `consult-${targetId}`;
       try {
@@ -5964,7 +5991,10 @@ export const getStreamVideoToken = onCall(
       const nowMs = Date.now();
 
       const callStartedAtMs = await firestore.runTransaction(async (tx) => {
+        // Both reads first: Firestore refuses a transaction that reads after it writes, which
+        // made the first token for every consultation fail (callStartedAt was never set).
         const freshSnap = await tx.get(orderRef);
+        const freshSessionSnap = await tx.get(sessionRef);
         const freshOrder = freshSnap.data() || order;
         const existing = freshOrder.callStartedAt;
         let startedMs = existing?.toMillis?.();
@@ -5973,7 +6003,6 @@ export const getStreamVideoToken = onCall(
           startedMs = nowTs.toMillis();
         }
 
-        const freshSessionSnap = await tx.get(sessionRef);
         const sessionData = freshSessionSnap.data() || {};
         const startMs = startInstant?.getTime?.() || nowMs;
         const bookedEndMs = freshOrder.sessionEndsAt?.toMillis?.() ?? (startMs + hours * 60 * 60 * 1000);
@@ -6088,9 +6117,14 @@ export const getStreamVideoToken = onCall(
       let token: string;
       try {
         const validity = Math.min(Math.max(hours * 3600 + 1800, 3600), 86400);
-        token = client.generateUserToken({user_id: userId, validity_in_seconds: validity});
+        // Scoped to this consultation's call only (callIdFor(requestId) in @easybuka/shared).
+        token = client.generateCallToken({
+          user_id: userId,
+          call_cids: [`default:consult-${order.requestId || orderId}`],
+          validity_in_seconds: validity,
+        });
       } catch (e: any) {
-        logger.error("❌ getStreamVideoToken: generateUserToken failed:", e);
+        logger.error("❌ getStreamVideoToken: generateCallToken failed:", e);
         throw new Error("Could not generate video call credentials: " + (e?.message || "unknown error"));
       }
 
@@ -6256,10 +6290,38 @@ export const syncConsultationCallEvent = onCall(
         const order = orderSnap.data()!;
         const isParticipant = callerId === order.userId || callerId === order.expertId || callerId === order.providerId;
         if (!isParticipant) throw new HttpsError("permission-denied", "Not a participant in this consultation");
+        // The call room is for online sessions. An in-person session starts with the doorstep
+        // code (updateConsultationSessionStatus); "completed" from here skipped it entirely.
+        if (order.sessionType !== "online") {
+          throw new HttpsError("failed-precondition", "This is an in-person consultation; it has no call room");
+        }
 
         const isClient = callerId === order.userId;
         const sessionSnap = await tx.get(sessionRef);
         const session = sessionSnap.data() || {};
+
+        // Events that move the order only count inside the booked window, the same one
+        // getStreamVideoToken lets people in for. Before, any participant could mark a
+        // session started or completed days early, and a completed order is paid out.
+        if (event === "joined" || event === "connected" || event === "completed") {
+          const startInstant = toWatInstant(order.preferredDate || "", order.preferredTime || "");
+          if (startInstant) {
+            const hours = Number(order.hours) > 0 ? Number(order.hours) : 1;
+            const startMs = startInstant.getTime();
+            const endMs = order.sessionEndsAt?.toMillis?.() ?? startMs + hours * 3600 * 1000;
+            if (nowTs.toMillis() < startMs - CALL_JOIN_EARLY_GRACE_MIN * 60 * 1000) {
+              throw new HttpsError("failed-precondition", "This consultation hasn't started yet");
+            }
+            if (event !== "completed" && nowTs.toMillis() > endMs) {
+              throw new HttpsError("failed-precondition", "This consultation's booked time has passed");
+            }
+          }
+        }
+        // Only a session both sides attended can be completed; anything else is a no-show,
+        // which the no-show claim and the settlement sweep decide from the join times.
+        if (event === "completed" && !(session.clientJoinedAt && session.providerJoinedAt)) {
+          throw new HttpsError("failed-precondition", "Both of you need to have joined before the session can be completed");
+        }
         const sessionUpdates: any = {updatedAt: nowTs};
 
         if (event === "joined") {
