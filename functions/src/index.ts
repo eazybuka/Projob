@@ -6934,7 +6934,8 @@ export const cancelPhysicalConsultationEnRoute = onCall(
  * platform keeps), marks the request cancelled, frees the expert's slot and tells the other side.
  */
 export const cancelPaidConsultation = onCall(
-  {region: "us-central1"},
+  // Starts card refunds right away (startConsultationCardRefund calls Paystack).
+  {region: "us-central1", secrets: ["PAYSTACK_SECRET_KEY"]},
   async (request: any) => {
     try {
       if (!request.auth) throw new HttpsError("unauthenticated", "User must be authenticated");
