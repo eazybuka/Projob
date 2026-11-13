@@ -25,6 +25,7 @@ import { getEventById } from "@/services/eventService";
 import type { EventDocument, TicketTier } from "@easybuka/shared";
 import { toast } from "sonner";
 import { useRequireAuth } from "@/hooks/use-require-auth";
+import { ProviderByline } from "@/components/provider/provider-byline";
 
 function EventDetailsPage() {
     const { id } = useParams<{ id: string }>();
@@ -236,21 +237,19 @@ function EventDetailsPage() {
                         </div>
                     </div>
 
-                    {/* Organizer Profile */}
-                    <div className="flex items-center gap-3 p-4 bg-white rounded-xl border border-gray-200">
-                        <div className="w-12 h-12 rounded-full bg-[#FFDB58]/20 flex items-center justify-center font-bold text-[#CCAB46] text-base flex-shrink-0">
-                            {event.providerName?.charAt(0) || "H"}
+                    {/* Organiser: links to their public profile */}
+                    {event.providerId && (
+                        <div className="p-4 bg-white rounded-xl border border-gray-200">
+                            <ProviderByline
+                                providerId={event.providerId}
+                                name={event.providerName || "Event Host"}
+                                avatar={event.providerAvatar}
+                                caption="Event organiser · view profile and more events"
+                                cta="Profile"
+                                tab="events"
+                            />
                         </div>
-                        <div>
-                            <div className="flex items-center gap-1.5">
-                                <span className="font-bold text-gray-900 text-sm">{event.providerName || "Event Host"}</span>
-                                <span className="bg-blue-100 text-blue-700 text-[10px] px-2 py-0.5 rounded-full font-medium">
-                                    Verified Host
-                                </span>
-                            </div>
-                            <p className="text-xs text-gray-500">Event Organizer</p>
-                        </div>
-                    </div>
+                    )}
 
                     {/* Description Section */}
                     <div className="space-y-3 pt-2">

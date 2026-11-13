@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { useParams, useNavigate } from "react-router-dom";
+import { Link, useParams, useNavigate } from "react-router-dom";
 import {
     doc,
     getDoc,
@@ -55,6 +55,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { useRequireAuth } from "@/hooks/use-require-auth";
+import { providerProfilePath } from "@/lib/provider-profile";
 
 /* ─────────────────────────────────────────────
    Types
@@ -995,9 +996,11 @@ export default function FieldExpertDetailsPage() {
                         ) : topExperts.length > 0 ? (
                             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                                 {topExperts.map((exp) => (
-                                    <div
+                                    <Link
                                         key={exp.id}
-                                        className="p-5 rounded-3xl bg-white border border-slate-200/80 shadow-2xs hover:shadow-md transition-all space-y-3"
+                                        to={providerProfilePath(exp.id, "consultations")}
+                                        aria-label={`View ${exp.userName || "this expert"}'s profile`}
+                                        className="block p-5 rounded-3xl bg-white border border-slate-200/80 shadow-2xs hover:shadow-md hover:border-amber-300 transition-all space-y-3"
                                     >
                                         <div className="flex items-center gap-3">
                                             {exp.profileImage ? (
@@ -1026,7 +1029,7 @@ export default function FieldExpertDetailsPage() {
                                             </div>
                                             <span className="font-bold text-amber-800">{formatNaira(ratePerHour)}/hr</span>
                                         </div>
-                                    </div>
+                                    </Link>
                                 ))}
                             </div>
                         ) : (

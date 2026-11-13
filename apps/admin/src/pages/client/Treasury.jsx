@@ -61,12 +61,13 @@ const Treasury = () => {
     // Search, matching and the expert directory read index fields that triggers keep up
     // to date; this fills them on documents written before those triggers existed.
     const rebuildIndexes = async () => {
-        if (!window.confirm("Rebuild search and matching indexes? This reads every expert, provider and product once and can take a few minutes.")) return;
+        if (!window.confirm("Rebuild search and matching indexes and public provider profiles? This reads every expert, provider and product once and can take a few minutes.")) return;
         setIndexing(true);
         try {
             const r = await runIndexBackfill();
             const n = (part) => (part ? `${part.updated} of ${part.scanned}` : "0");
-            toast.success(`Indexes rebuilt. Updated experts ${n(r.experts)}, users ${n(r.providers)}, products ${n(r.products)}.`, { duration: 8000 });
+            const profiles = r.publicProfiles ? `${r.publicProfiles.written} of ${r.publicProfiles.scanned}` : "0";
+            toast.success(`Indexes rebuilt. Updated experts ${n(r.experts)}, users ${n(r.providers)}, products ${n(r.products)}, public profiles ${profiles}.`, { duration: 8000 });
         } catch (err) {
             toast.error(errorMessage(err));
         } finally {
