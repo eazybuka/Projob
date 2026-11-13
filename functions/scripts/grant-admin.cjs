@@ -42,6 +42,7 @@ admin.initializeApp({projectId: project});
 (async () => {
   console.log(`Project: ${project} (${mode})`);
   let failed = 0;
+  let changed = 0;
   for (const id of who) {
     try {
       const user = id.includes("@") ? await admin.auth().getUserByEmail(id) : await admin.auth().getUser(id);
@@ -60,12 +61,18 @@ admin.initializeApp({projectId: project});
       } else {
         await ref.delete();
       }
+      changed++;
       console.log(`${mode === "grant" ? "Granted" : "Revoked"} admin: ${user.email || user.uid} (${user.uid})`);
     } catch (err) {
       failed++;
       console.error(`Could not ${mode} ${id}: ${err.message}`);
+      if (/default credentials|access token/i.test(String(err.message))) {
+        console.error("No Google credentials on this machine. Either run `gcloud auth application-default login`,\n" +
+          "or set GOOGLE_APPLICATION_CREDENTIALS to a service-account key file (see the comment at the top of this script).");
+        break;
+      }
     }
   }
-  if (mode !== "check") console.log("They must sign out and back in for the change to apply.");
+  if (changed) console.log("They must sign out and back in for the change to apply.");
   process.exit(failed ? 1 : 0);
 })();
