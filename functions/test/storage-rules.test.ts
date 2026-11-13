@@ -197,3 +197,16 @@ describe("unknown folders", () => {
     assert.equal(await upload("A", "anything/file.jpg"), DENY);
   });
 });
+
+describe("file types", () => {
+  it("public image folders take photos, never SVG (which can carry script)", async () => {
+    for (const type of ["image/jpeg", "image/png", "image/webp", "image/heic"]) {
+      assert.equal(await upload("S", "users/S/profile-photo", type), OK, type);
+    }
+    assert.equal(await upload("S", "users/S/profile-photo", "image/svg+xml"), DENY);
+    assert.equal(await upload("S", "products/S/evil.svg", "image/svg+xml"), DENY);
+    assert.equal(await upload("S", "verification/S/id.svg", "image/svg+xml"), DENY);
+    assert.equal(await upload("S", "verification/S/id.html", "text/html"), DENY);
+    assert.equal(await upload("S", "verification/S/id.pdf", "application/pdf"), OK);
+  });
+});

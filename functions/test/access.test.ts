@@ -13,7 +13,7 @@ let db: Firestore;
 // Callables meant for people who aren't signed in. They still validate their input.
 const PUBLIC = new Set([
   "startEmailSignup", "completeEmailSignup", "sendPasswordResetLink", // sign-up and recovery
-  "checkContactAvailability", "checkPhoneOtpRateLimit", // pre-sign-up checks (BUG-004 tracks the first)
+  "checkPhoneOtpRateLimit", // pre-sign-up check (checkContactAvailability was removed: BUG-004)
   "verifyTicketPayment", // confirms a payment by its reference; returns only the order and event ids
   "getNigerianBanks", // public bank list (calls Paystack, so it isn't invoked here)
   "trackPromoClick", // share-link visits, counted with no buyer data

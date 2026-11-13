@@ -131,6 +131,21 @@ onBackgroundMessage(messaging, (payload) => {
 // Handle notification clicks with support for deep linking and action buttons
 // Consultation-call rings carry { orderId, mode, click_action: "OPEN_CONSULTATION_CALL" }
 // so we can deep-link straight into the call instead of dumping on the root.
+/**
+ * A notification link reduced to a path on this app's origin, or undefined: tapping a
+ * notification must never open another site (or a javascript: URL).
+ */
+function internalPath(link: unknown): string | undefined {
+    if (typeof link !== "string" || !link.trim()) return undefined;
+    try {
+        const url = new URL(link.trim(), self.location.origin);
+        if (url.origin !== self.location.origin || !/^https?:$/.test(url.protocol)) return undefined;
+        return `${url.pathname}${url.search}${url.hash}`;
+    } catch {
+        return undefined;
+    }
+}
+
 self.addEventListener("notificationclick", (event) => {
     if (event.action === "close") {
         event.notification.close();
@@ -181,10 +196,10 @@ self.addEventListener("notificationclick", (event) => {
         target = `/order/${data.orderId}`;
     } else if (data.click_action === "OPEN_WALLET") {
         target = `/wallet`;
-    } else if (data.actionUrl) {
-        target = data.actionUrl;
-    } else if (data.link) {
-        target = data.link;
+    } else if (internalPath(data.actionUrl)) {
+        target = internalPath(data.actionUrl) as string;
+    } else if (internalPath(data.link)) {
+        target = internalPath(data.link) as string;
     } else if (data.orderId) {
         target = `/order/${data.orderId}`;
     } else if (data.requestId) {
