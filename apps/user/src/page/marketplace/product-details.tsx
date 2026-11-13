@@ -3,8 +3,6 @@ import { useParams, useNavigate, Link } from "react-router-dom";
 import {
     doc,
     getDoc,
-    setDoc,
-    serverTimestamp,
     collection,
     query,
     where,
@@ -55,6 +53,8 @@ import { toast } from "sonner";
 import { ProductCard } from "./components/ProductCard";
 import { useGeoRegions, useSavedDestination, useShippingQuote } from "@/lib/shipping";
 import { useRequireAuth } from "@/hooks/use-require-auth";
+import { openProviderChat } from "@/lib/provider-chat";
+import { providerProfilePath } from "@/lib/provider-profile";
 
 export default function ProductDetailsPage() {
     const { id } = useParams<{ id: string }>();
@@ -237,38 +237,15 @@ export default function ProductDetailsPage() {
 
         setStartingChat(true);
         try {
-            const convId = `market_${[user.uid, product.providerId].sort().join("_")}`;
-            const convRef = doc(db, "conversations", convId);
-            const convSnap = await getDoc(convRef);
-
-            const storeName = product.providerName || "Merchant Storefront";
-            const storeAvatar = product.providerProfileImage || "";
-
-            if (!convSnap.exists()) {
-                await setDoc(convRef, {
-                    requestId: convId,
-                    participants: [user.uid, product.providerId],
-                    userId: user.uid,
-                    userName: user.displayName || "Buyer",
-                    userProfileImage: user.photoURL || "",
-                    expertId: product.providerId,
-                    expertName: storeName,
-                    expertProfileImage: storeAvatar,
-                    title: `Inquiry: ${product.title}`,
-                    type: "marketplace",
-                    lastMessage: `Inquiry regarding "${product.title}"`,
-                    lastMessageAt: serverTimestamp(),
-                    lastSenderId: user.uid,
-                    createdAt: serverTimestamp(),
-                    updatedAt: serverTimestamp(),
-                });
-            }
-
-            navigate(
-                `/field-experts/message-expert?requestId=${convId}&providerId=${product.providerId}&storeName=${encodeURIComponent(
-                    storeName
-                )}&productTitle=${encodeURIComponent(product.title)}`
-            );
+            const url = await openProviderChat(user, {
+                providerId: product.providerId,
+                providerName: product.providerName || "Merchant Storefront",
+                providerAvatar: product.providerProfileImage || "",
+                title: `Inquiry: ${product.title}`,
+                lastMessage: `Inquiry regarding "${product.title}"`,
+                productTitle: product.title,
+            });
+            navigate(url);
         } catch (err) {
             console.error("Error creating or opening product chat:", err);
             toast.error("Failed to connect to seller. Please try again.");
@@ -597,9 +574,9 @@ export default function ProductDetailsPage() {
                     <div className="p-4 rounded-2xl bg-white border border-slate-200/90 shadow-xs space-y-3">
                         <div className="flex items-center justify-between">
                             <div
-                                onClick={() => navigate(`/marketplace/store/${product.providerId}`)}
+                                onClick={() => navigate(providerProfilePath(product.providerId))}
                                 className="flex items-center gap-3 cursor-pointer group/seller"
-                                title={`Visit ${product.providerName}'s Storefront`}
+                                title={`View ${product.providerName}'s profile`}
                             >
                                 <img
                                     src={product.providerProfileImage || `https://ui-avatars.com/api/?name=${encodeURIComponent(product.providerName)}&background=FFDB58&color=000&bold=true`}
@@ -614,7 +591,7 @@ export default function ProductDetailsPage() {
                                         {product.providerVerified && <ShieldCheck className="w-4 h-4 text-emerald-600" aria-label="Verified seller" />}
                                     </div>
                                     <p className="text-[11px] text-gray-500">
-                                        {product.providerVerified ? "Verified Seller" : "Seller"} • <span className="text-amber-700 font-bold">View Store &rarr;</span>
+                                        {product.providerVerified ? "Verified Seller" : "Seller"} • <span className="text-amber-700 font-bold">View Profile &rarr;</span>
                                     </p>
                                 </div>
                             </div>

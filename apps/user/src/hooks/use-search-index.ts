@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { providerProfilePath } from "@/lib/provider-profile";
 import { collection, getDocs, limit, query, where } from "firebase/firestore";
 import type { Product } from "@easybuka/shared";
 import { db } from "@/config/firebase";
@@ -69,7 +70,7 @@ async function loadProducts(): Promise<SearchDoc[]> {
             title: s.name,
             subtitle: `${s.count} ${s.count === 1 ? "product" : "products"}${s.categories.size ? ` · ${[...s.categories].slice(0, 2).join(", ")}` : ""}`,
             image: s.image,
-            href: `/marketplace/store/${id}`,
+            href: providerProfilePath(id, "products"),
             keywords: ["store", "seller", "shop", ...s.categories],
             boost: Math.min(1, s.count / 10),
         });

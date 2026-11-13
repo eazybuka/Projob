@@ -672,3 +672,29 @@ describe("notifications", () => {
     assert.equal(await get("B", "users/S/notifications/n_admin"), DENY);
   });
 });
+
+describe("public provider profiles", () => {
+  it("anyone reads a provider's public record; no client writes it", async () => {
+    await seed("publicProfiles/S", {displayName: "Seyi Stores", bio: "Phones and repairs", verified: false});
+    assert.equal(await get(null, "publicProfiles/S"), ALLOW);
+    assert.equal(await get("B", "publicProfiles/S"), ALLOW);
+    assert.equal(await update("S", "publicProfiles/S", {verified: true}), DENY);
+    assert.equal(await update("S", "publicProfiles/S", {bio: "Edited"}), DENY);
+    assert.equal(await create("S", "publicProfiles/new", {displayName: "Forged"}), DENY);
+    assert.equal(await create(null, "publicProfiles/guest", {displayName: "Forged"}), DENY);
+    assert.equal(await del("S", "publicProfiles/S"), DENY);
+  });
+
+  it("the owner sets bio, city, state and cover on their users doc, within limits", async () => {
+    await seed("users/S", {role: "provider", verified: false});
+    assert.equal(await update("S", "users/S", {publicBio: "x".repeat(500), publicCity: "Ikeja", publicState: "Lagos"}), ALLOW);
+    assert.equal(await update("S", "users/S", {coverImage: "https://example.com/cover.jpg"}), ALLOW);
+    assert.equal(await update("S", "users/S", {publicBio: "x".repeat(501)}), DENY);
+    assert.equal(await update("S", "users/S", {publicCity: "x".repeat(61)}), DENY);
+    assert.equal(await update("S", "users/S", {publicState: "x".repeat(61)}), DENY);
+    assert.equal(await update("S", "users/S", {publicBio: 42}), DENY);
+    assert.equal(await update("S", "users/S", {coverImage: "x".repeat(1025)}), DENY);
+    assert.equal(await update("B", "users/S", {publicBio: "Not mine"}), DENY);
+    await seed("users/S", {role: "provider", verified: false});
+  });
+});
