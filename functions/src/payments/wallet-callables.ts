@@ -610,6 +610,9 @@ export const payWithWallet = onCall(
           ratePerHour,
           subtotal,
           vat,
+          // The expert's payout is 95% of `subtotal` plus this (consultationExpertPayout).
+          transportFee: Number(requestData.transportFee) || 0,
+          maintenanceFee: Number(requestData.maintenanceFee) || 0,
           totalAmount,
           amount: totalAmount,
 

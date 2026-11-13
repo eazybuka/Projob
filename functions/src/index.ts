@@ -20,7 +20,7 @@ import {getAccountLedger, getTreasurySummary} from "./payments/treasury.js";
 import {resolveException, runLedgerReconciliation} from "./payments/reconciliation.js";
 import {approveAdjustment, proposeAdjustment, rejectAdjustment} from "./payments/adjustments.js";
 import {ADMIN_ALERTS} from "./payments/alerts.js";
-import {FLAT_TRANSPORTATION_FEE, CONSULTATION_VAT, CONSULTATION_TRANSPORT_MAINTENANCE_FEE, MIN_HOURS, MAX_HOURS, DEFAULT_CONSULTATION_RATE} from "./shared/pricing.js";
+import {FLAT_TRANSPORTATION_FEE, CONSULTATION_VAT, CONSULTATION_TRANSPORT_MAINTENANCE_FEE, MIN_HOURS, MAX_HOURS, DEFAULT_CONSULTATION_RATE, consultationExpertPayout} from "./shared/pricing.js";
 import {START_OTP_MAX_ATTEMPTS, parseServiceDateTime, CALL_JOIN_EARLY_GRACE_MIN, parseDurationToMinutes, minutesToTimeStr, toWatInstant, curfewViolation} from "./shared/scheduling.js";
 import {buildBaseEmail, escapeHtml, sendMailWithRetry, sendUserEmail} from "./shared/email.js";
 import {distanceKm, expertiseQueryKeys, geohashRanges} from "./shared/indexing.js";
@@ -1630,6 +1630,9 @@ async function settleOrderEscrow(
   if (isNaN(payoutAmount) || payoutAmount <= 0) {
     if (servicesSubtotal > 0) {
       payoutAmount = Math.round(servicesSubtotal * 0.85) + transportFee;
+    } else if (orderData.orderType === "consultation") {
+      // 95% of the consultation fee plus transport; the VAT and platform fee stay with the platform.
+      payoutAmount = consultationExpertPayout(orderData);
     } else {
       payoutAmount = Math.round(totalAmount * 0.95);
     }
@@ -2529,7 +2532,7 @@ async function autoCompleteEndedOnlineConsultations(): Promise<void> {
     const pricing = data.pricing || {};
     let fullProviderPayout = Number(pricing.providerTotalPayout);
     if (isNaN(fullProviderPayout) || fullProviderPayout <= 0) {
-      fullProviderPayout = Math.round(totalAmount * 0.95);
+      fullProviderPayout = consultationExpertPayout(data);
     }
     const fullPlatformFee = Math.max(0, totalAmount - fullProviderPayout);
 
@@ -2584,13 +2587,13 @@ async function autoCompleteEndedOnlineConsultations(): Promise<void> {
     if (session.providerJoinedLate && session.extensionAccepted === false) {
       const lateMin = Math.max(Number(session.providerLateMinutes) || 15, 15);
       const clientRefund = Math.round(totalAmount * 0.25);
-      const remainingForSettlement = Math.max(0, totalAmount - clientRefund);
-
       const commRate = typeof pricing.platformCommissionRate === "number" && pricing.platformCommissionRate > 0
         ? pricing.platformCommissionRate
         : 0.10;
-      const platformFee = Math.round(remainingForSettlement * commRate);
-      const providerPayout = Math.max(0, remainingForSettlement - platformFee);
+      // The expert is paid for the 75% of the fee left after the refund, at the late rate, plus
+      // transport. Never VAT: the platform keeps the rest and records the VAT on it in full.
+      const providerPayout = consultationExpertPayout(data, 0.75, 1 - commRate);
+      const platformFee = Math.max(0, totalAmount - clientRefund - providerPayout);
 
       await processConsultationAutoResolution(docSnap.ref, data, {
         orderStatus: "completed",
@@ -5366,13 +5369,13 @@ export const updateConsultationSessionStatus = onCall(
               const pricing = freshOrder.pricing || {};
               const lateMin = Math.max(Number(freshOrder.lateMinutes || freshSession.providerLateMinutes) || 15, 15);
               const clientRefund = Math.round(totalAmount * 0.25);
-              const remainingForSettlement = Math.max(0, totalAmount - clientRefund);
-
               const commRate = typeof pricing.platformCommissionRate === "number" && pricing.platformCommissionRate > 0
                 ? pricing.platformCommissionRate
                 : 0.10;
-              const platformFee = Math.round(remainingForSettlement * commRate);
-              const providerPayout = Math.max(0, remainingForSettlement - platformFee);
+              // The expert is paid for the 75% of the fee left after the refund, at the late rate, plus
+              // transport. Never VAT: the platform keeps the rest and records the VAT on it in full.
+              const providerPayout = consultationExpertPayout(freshOrder, 0.75, 1 - commRate);
+              const platformFee = Math.max(0, totalAmount - clientRefund - providerPayout);
 
               await processConsultationAutoResolution(orderRef, freshOrder, {
                 orderStatus: "completed",
@@ -5388,7 +5391,7 @@ export const updateConsultationSessionStatus = onCall(
               const pricing = freshOrder.pricing || {};
               let providerPayout = Number(pricing.providerTotalPayout);
               if (isNaN(providerPayout) || providerPayout <= 0) {
-                providerPayout = Math.round(totalAmount * 0.95);
+                providerPayout = consultationExpertPayout(freshOrder);
               }
               const platformFee = Math.max(0, totalAmount - providerPayout);
 
@@ -6257,13 +6260,13 @@ export const syncConsultationCallEvent = onCall(
               const pricing = freshOrder.pricing || {};
               const lateMin = Math.max(Number(freshSession.providerLateMinutes) || 15, 15);
               const clientRefund = Math.round(totalAmount * 0.25);
-              const remainingForSettlement = Math.max(0, totalAmount - clientRefund);
-
               const commRate = typeof pricing.platformCommissionRate === "number" && pricing.platformCommissionRate > 0
                 ? pricing.platformCommissionRate
                 : 0.10;
-              const platformFee = Math.round(remainingForSettlement * commRate);
-              const providerPayout = Math.max(0, remainingForSettlement - platformFee);
+              // The expert is paid for the 75% of the fee left after the refund, at the late rate, plus
+              // transport. Never VAT: the platform keeps the rest and records the VAT on it in full.
+              const providerPayout = consultationExpertPayout(freshOrder, 0.75, 1 - commRate);
+              const platformFee = Math.max(0, totalAmount - clientRefund - providerPayout);
 
               await processConsultationAutoResolution(orderRef, freshOrder, {
                 orderStatus: "completed",
@@ -6444,7 +6447,7 @@ export const resolveConsultationNoShow = onCall(
       const pricing = order.pricing || {};
       let fullProviderPayout = Number(pricing.providerTotalPayout);
       if (isNaN(fullProviderPayout) || fullProviderPayout <= 0) {
-        fullProviderPayout = Math.round(totalAmount * 0.95);
+        fullProviderPayout = consultationExpertPayout(order);
       }
       const fullPlatformFee = Math.max(0, totalAmount - fullProviderPayout);
 
@@ -6599,7 +6602,7 @@ export const resolvePhysicalConsultationNoShow = onCall(
 
         let fullProviderPayout = Number(pricing.providerTotalPayout);
         if (isNaN(fullProviderPayout) || fullProviderPayout <= 0) {
-          fullProviderPayout = Math.round(totalAmount * 0.95);
+          fullProviderPayout = consultationExpertPayout(order);
         }
         const fullPlatformFee = Math.max(0, totalAmount - fullProviderPayout);
 

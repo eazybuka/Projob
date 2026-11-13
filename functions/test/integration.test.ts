@@ -17,6 +17,10 @@ import {EARNING_HOLDS, releaseDueHolds} from "../src/payments/holds.js";
 import {rollUpClicks} from "../src/promoters/campaigns.js";
 
 const ADMIN_UID = "hrYD5ThwGlR43wNRQtR9hG0Dsv13";
+// The project `npm run test:ledger` runs under, where index.ts's default app writes. Not read
+// from GCLOUD_PROJECT: functionsTest() below overwrites it with "not-a-project", so the wipe
+// in before() used to clear an empty project and leave other files' data behind.
+const PROJECT_ID = "demo-easybuka-ledger";
 const fft = functionsTest();
 let db: Firestore;
 
@@ -46,8 +50,7 @@ before(async () => {
   const host = process.env.FIRESTORE_EMULATOR_HOST;
   if (!host) throw new Error("FIRESTORE_EMULATOR_HOST is not set — refusing to run against a real project");
   db = getFirestore();
-  const project = process.env.GCLOUD_PROJECT;
-  await fetch(`http://${host}/emulator/v1/projects/${project}/databases/(default)/documents`, {method: "DELETE"});
+  await fetch(`http://${host}/emulator/v1/projects/${PROJECT_ID}/databases/(default)/documents`, {method: "DELETE"});
 
   await db.collection("users").doc("buyer").set({firstName: "Ada", lastName: "Buyer", email: "ada@example.com", role: "client"});
   await db.collection("users").doc("seller").set({firstName: "Seyi", lastName: "Seller", email: "seyi@example.com", role: "provider"});
