@@ -24,6 +24,7 @@ import {
     Wallet,
 } from "lucide-react";
 import { toast } from "sonner";
+import { CancelConsultationButton } from "@/components/consultation/cancel-consultation-button";
 import { otpCode } from "@/lib/validation";
 
 const doorstepCode = otpCode(4, "Please enter a valid 4-digit Doorstep Code.");
@@ -561,6 +562,14 @@ export default function ConsultationDetailsPage() {
                             An admin reviewed the client's dispute in your favor{order.disputeResolution.adminNotes ? `: ${order.disputeResolution.adminNotes}` : "."} Your escrow payout has been released.
                         </p>
                     </div>
+                </div>
+            )}
+
+            {/* Cancel a paid booking before it starts (client refunded in full) */}
+            {id && (currentStatus === "confirmed" || currentStatus === "provider_en_route") &&
+                startInstant && Date.now() < startInstant.getTime() && (
+                <div className="mb-6 flex justify-end">
+                    <CancelConsultationButton orderId={id} />
                 </div>
             )}
 
