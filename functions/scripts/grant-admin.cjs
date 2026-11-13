@@ -37,6 +37,9 @@ if (who.length === 0) {
   process.exit(1);
 }
 
+// Personal gcloud sign-ins (application-default login) have no quota project, and the Auth
+// API refuses them without one; bill the calls to the project being changed.
+process.env.GOOGLE_CLOUD_QUOTA_PROJECT = process.env.GOOGLE_CLOUD_QUOTA_PROJECT || project;
 admin.initializeApp({projectId: project});
 
 (async () => {
@@ -66,7 +69,11 @@ admin.initializeApp({projectId: project});
     } catch (err) {
       failed++;
       console.error(`Could not ${mode} ${id}: ${err.message}`);
-      if (/default credentials|access token/i.test(String(err.message))) {
+      if (/quota project/i.test(String(err.message))) {
+        console.error(`Your sign-in has no quota project. Run: gcloud auth application-default set-quota-project ${project}`);
+        break;
+      }
+      if (/Could not load the default credentials|failed to fetch a valid Google OAuth2 access token/i.test(String(err.message))) {
         console.error("No Google credentials on this machine. Either run `gcloud auth application-default login`,\n" +
           "or set GOOGLE_APPLICATION_CREDENTIALS to a service-account key file (see the comment at the top of this script).");
         break;
