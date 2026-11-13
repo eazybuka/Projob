@@ -299,6 +299,9 @@ const fulfillConsultationPayment: PurposeHandler = async (t, {db, reference, pay
     ratePerHour,
     subtotal,
     vat,
+    // The expert's payout is 95% of `subtotal` plus this (consultationExpertPayout).
+    transportFee: Number(preData.transportFee) || 0,
+    maintenanceFee: Number(preData.maintenanceFee) || 0,
     totalAmount,
     amount: totalAmount,
 

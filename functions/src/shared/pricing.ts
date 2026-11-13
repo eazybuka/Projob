@@ -16,6 +16,40 @@ export const MAX_HOURS = 8;
 // Placeholder until per-field rates are set in admin/expert tooling (migration
 // phase 3); a field left unset silently bills this default.
 export const DEFAULT_CONSULTATION_RATE = 5000;
+// The expert's share of the consultation fee (hours × rate). VAT and the 2.5% fee are never theirs.
+export const CONSULTATION_EXPERT_SHARE = 0.95;
+
+/**
+ * The fee, VAT and transport a consultation order was charged, in naira. Orders booked
+ * before these were stored on the order are read back from the quote they were priced
+ * with (computeConsultationQuote): total = fee + VAT + 2.5% of the fee + transport.
+ * @param {any} order The consultation order (orders/{id}).
+ * @return {{fee: number, vat: number, transport: number, total: number}} The parts.
+ */
+export function consultationCharges(order: any): {fee: number; vat: number; transport: number; total: number} {
+  const total = Number(order?.totalAmount) || 0;
+  const fee = Number(order?.subtotal) || (Number(order?.hours) || 0) * (Number(order?.ratePerHour) || 0);
+  const vat = Number(order?.vat) || Math.round(fee * CONSULTATION_VAT);
+  const stored = Number(order?.transportFee);
+  const transport = Number.isFinite(stored) && order?.transportFee != null ?
+    stored :
+    Math.max(0, total - fee - vat - Math.round(fee * CONSULTATION_TRANSPORT_MAINTENANCE_FEE));
+  return {fee, vat, transport, total};
+}
+
+/**
+ * What the expert earns from a consultation: a share of the consultation fee plus the
+ * full transport fee (it pays for their trip, as on service bookings). Never any VAT
+ * or platform fee, so the platform always keeps enough to record the VAT in full.
+ * @param {any} order The consultation order.
+ * @param {number} [feePortion] The part of the session the expert is paid for (0.75 when 25% went back to the client).
+ * @param {number} [share] The expert's share of that fee; CONSULTATION_EXPERT_SHARE unless a penalty rate applies.
+ * @return {number} The payout in naira, never more than the order's total.
+ */
+export function consultationExpertPayout(order: any, feePortion = 1, share = CONSULTATION_EXPERT_SHARE): number {
+  const {fee, transport, total} = consultationCharges(order);
+  return Math.min(total, Math.max(0, Math.round(fee * feePortion * share) + transport));
+}
 
 /**
  * Single source of truth for what a service booking costs and how it splits.

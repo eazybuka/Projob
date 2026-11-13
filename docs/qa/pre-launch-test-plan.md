@@ -1,0 +1,420 @@
+# EazyBuka pre-launch test plan
+
+**Started:** 2026-11-13 · **Branch at audit:** `feat/provider-public-profile` (86efb53)
+**Goal:** prove, with evidence, that EazyBuka is safe to open to real users and real money, and end with a GO / CONDITIONAL GO / NO-GO call.
+
+> Rule for this document: a test is only ticked `PASS` when there is execution evidence (test output, screenshot, Firestore record, log line). "The code looks right" is `UNTESTED`, not `PASS`.
+
+Status values: `TODO` · `PASS` · `FAIL` (link a bug) · `BLOCKED` (say why) · `N/A`
+How values: `AUTO` (existing automated test) · `AUTO+` (automated test we must add) · `E2E` (browser automation) · `MANUAL` (a person on a real device) · `EMU` (Firebase emulator)
+
+---
+
+## 0. How we work through this
+
+1. **Phase 0, set up the test environment.** Nothing financial gets tested until this is done (see §2).
+2. **Phase 1, baseline.** Run every existing build, lint and test suite and record the result (§3).
+3. **Phase 2, money.** Payments, ledger, wallets, withdrawals and payouts (§4.1 to §4.3). Highest priority.
+4. **Phase 3, promoters** (§4.4).
+5. **Phase 4, access control and security** (§4.5, §4.6).
+6. **Phase 5, user journeys per role** in a browser (§4.7).
+7. **Phase 6, mobile, PWA, performance** (§4.8, §4.9).
+8. **Phase 7, unfinished features** decided one by one (§5).
+9. **Phase 8, fix and regress.** Fix P0/P1 first, rerun the affected tests, then the full regression list (§6).
+10. **Phase 9, launch configuration and the final report** (§7, §8).
+
+Each phase ends with a short entry in the results log (§9) before the next one starts.
+
+---
+
+## 1. What exists (audit, 2026-11-13)
+
+### 1.1 Apps
+
+| App | Path | Stack | Who uses it | Automated tests |
+|---|---|---|---|---|
+| User app (PWA) | `apps/user` | Vite, React 19, TS | Customers, promoters (`/promote`) | 22 Vitest files |
+| Provider app (PWA) | `apps/provider` | Vite, React 19, TS | Sellers, service providers, field experts, event organisers | 1 Vitest file |
+| Admin | `apps/admin` | Vite, React 19, JS | Admins (custom claim `admin`) | none |
+| Landing | `apps/landing` | static HTML | public | none |
+| Backend | `functions` | Cloud Functions v2, Node 24 | everything trusted | 21 `node:test` files (~290 cases) |
+| Rules | `firestore.rules`, `storage.rules` | | | 54 rules cases |
+
+All three apps are hardcoded to the **production** Firebase project `eazybuka-v2` and have no emulator wiring. See §2.
+
+### 1.2 Roles
+
+| Role | How it's granted | Where enforced |
+|---|---|---|
+| Guest | not signed in (guest browsing + guest cart) | user app, rules public reads |
+| Customer (`role: "client"`) | sign-up; rules force `client` on create and lock `role` on update | `firestore.rules` |
+| Provider / seller / organiser | provider app sign-up, then KYC (`verification/{id}`, `type: identity_kyc`) | functions + rules |
+| Field expert | expert application (`type: expert`), live only after KYC | `onVerificationReviewed` |
+| Promoter | `promoters/{uid}` add-on to any account, admin-approved (or auto-approve setting) | `functions/src/promoters/*` |
+| Admin | custom claim `admin == true`, **plus one hardcoded UID in `firestore.rules`** | rules + each admin callable |
+
+### 1.3 Modules and status
+
+| Module | Status | Notes |
+|---|---|---|
+| Email-code sign-up, Google sign-in, password reset | Implemented | `startEmailSignup` / `completeEmailSignup`, rate limited |
+| Phone verification (Termii) | Implemented | KYC only, no phone sign-in |
+| KYC and expert verification | Implemented | admin review → `onVerificationReviewed` |
+| Marketplace (products, cart, guest cart, checkout, shipping quotes, coupons, delivery PIN, reviews) | Implemented | escrow → 48h hold → seller wallet |
+| Marketplace promoters (campaigns, codes, share links, clicks, commission, withdrawals) | Implemented | spec `docs/specs/0007-marketplace-promoters.md` |
+| Wallet (top-up, pay with wallet, history) | Implemented | double-entry ledger |
+| Withdrawals and automatic payouts (Paystack transfers) | Implemented | policy: small routine payouts auto, the rest to an admin |
+| Treasury, daily reconciliation, two-admin ledger adjustments | Implemented | admin Treasury page |
+| Courses (buy, learn, quizzes, exam, grading, disputes, certificates) | Implemented | 95/5 split |
+| Events and tickets (paid, free, check-in, cancel + refunds, organiser payouts) | Implemented | |
+| Field-expert consultations (video via Stream, physical, no-shows, late extensions, reviews) | Implemented | |
+| Messaging with access control | Implemented | `checkMessagePermission` |
+| Public provider profiles | Implemented, **not merged** | current branch |
+| On-demand services (provider matching, booking, service payments) | **Disabled by flag** (`LAUNCH_FEATURES.services = false`) | backend callables still deployed |
+| Referrals (Settings → Refer) | **Not implemented, but the UI is live** | `referralCode` is stored and shown with "Referral Program" text; nothing reads it or pays anything (spec 0007 §1) |
+| Settings | Mostly implemented | tabs: profile, account, banks, alternative, privacy, refer, other. Each tab is checked in §5 |
+
+### 1.4 Money paths (everything that moves or records money)
+
+Paystack charges, each with a purpose handler run by the webhook **and** by the redirect callback through the same `fulfillPayment`:
+
+| Purpose | Init | Verify (redirect) | Handler file |
+|---|---|---|---|
+| `wallet_topup` | `initializeWalletTopUp` | `verifyWalletTopUp` | `payments/handlers/wallet-topup.ts` |
+| `marketplace` | `placeProductOrder` | `verifyMarketplacePayment` | `payments/marketplace.ts` |
+| `course` | `initializeCoursePayment` | `verifyCoursePayment` | `payments/course-payments.ts` |
+| `ticket` | `initializeTicketPayment` | `verifyTicketPayment` | `payments/tickets.ts` |
+| `consultation` | `initializeConsultationPayment` | `verifyConsultationPayment` | `payments/consultation-payments.ts` |
+| `service` (flag off) | `initializePayment` | `verifyPayment` | `payments/service-payments.ts` |
+
+Other money movement: `payWithWallet`, escrow release (`confirmProductOrderReceived`, `verifyProductDeliveryPin`, `adminSettleProductOrder`), `releaseProviderEarnings` (holds), `adminRefundDeliveredProductOrder`, `cancelEvent` + `processEventRefundsJob`, `settleEventPayouts`, `requestWithdrawal` / `approveWithdrawal` / `rejectWithdrawal`, `reconcilePayouts`, `reconcilePendingPayments`, `reconcileLedgerDaily`, `proposeLedgerAdjustment` / `approveLedgerAdjustment`, promoter commission (`promoters/attribution.ts`).
+
+---
+
+## 2. Test environment and safety rules (Phase 0)
+
+### 2.1 Blockers found in the audit
+
+| # | Blocker | Why it matters | Proposed fix | Status |
+|---|---|---|---|---|
+| ENV-1 | The apps talk only to production (`eazybuka-v2`). No staging project, no emulator switch. | Running the apps locally reads and writes real user data. Any manual test creates real records. | Create a staging Firebase project (e.g. `eazybuka-staging`) and make the apps pick the Firebase config from env (`VITE_FIREBASE_*`), defaulting to staging in dev. | TODO, **needs your decision** |
+| ENV-2 | Paystack mode follows the deployed `PAYSTACK_SECRET_KEY`. The functions README says test-mode webhooks only work on a project whose secret is the test key. | Real end-to-end payment tests need a project on Paystack **test** keys, otherwise every test is a real charge. | Staging project gets the test secret key and the Paystack **Test Webhook URL** points at staging's `paystackWebhook`. | TODO |
+| ENV-3 | Transfers (payouts) in test mode | Paystack test transfers need a test balance and test bank details. | Use Paystack test mode only; never call `approveWithdrawal` on production during testing. | TODO |
+| ENV-4 | Third-party services: Stream (video), Termii (SMS), SMTP email, Google Vision (OCR), Sentry | Tests can send real SMS/emails and cost money. | Staging gets its own (or test) keys; Termii and email limited to team addresses. | TODO |
+| ENV-6 | No Java runtime (`/usr/bin/java` is the macOS stub) | The Firestore emulator needs a JDK, so `test:ledger` (~170 money cases) and `test:rules` can't run. | `brew install openjdk@21` and put it on PATH. | Done 2026-11-13 (JDK at `/opt/homebrew/opt/openjdk@21/bin`, add it to PATH in `~/.zshrc`) |
+| ENV-5 | No browser test tool (no Playwright). | Phase 5 journeys need it to be repeatable. | Add Playwright at the repo root, pointed at staging. | TODO |
+
+Until ENV-1 and ENV-2 are done, Phases 1 to 4 run against the **emulators** (which the backend tests already use: Firestore 8181/8282, Storage 9299) and Paystack calls are mocked. Browser journeys wait for staging.
+
+### 2.2 Safety rules (apply to every phase)
+
+- No real charges, real transfers or real refunds. Paystack test mode only.
+- No writes to production data. If a step needs production, stop and ask first.
+- No secrets printed, logged or committed. Env files are read by variable name only.
+- Never delete or edit existing user or financial records to make a test pass.
+- Test accounts use a `+qa` email alias and the display-name prefix `QA `, so they are easy to find and clean up on staging.
+- `DEMO_MODE` in `functions/src/index.ts` must stay `false` (it is `false` today). Tests that need fast timers set them in the test, not by flipping the flag.
+
+### 2.3 Test accounts (staging)
+
+| Account | Role | Used for |
+|---|---|---|
+| `qa-customer-1`, `qa-customer-2` | customer | buying, cross-account access attempts |
+| `qa-seller-1`, `qa-seller-2` | provider, KYC approved, sells products | marketplace, campaigns, withdrawals |
+| `qa-seller-unverified` | provider, no KYC | blocked paths |
+| `qa-expert-1` | field expert | consultations, courses |
+| `qa-organiser-1` | provider running events | tickets, check-in, cancel |
+| `qa-promoter-1`, `qa-promoter-2` | promoter (one is also `qa-seller-2`) | attribution, self-referral |
+| `qa-admin-1`, `qa-admin-2` | admin claim | approvals, two-person adjustments |
+
+---
+
+## 3. Baseline (Phase 1)
+
+Run on 2026-11-13 from a clean tree. Results go here; failures get a bug ID in §6.
+
+| ID | Check | Command | Result |
+|---|---|---|---|
+| BL-01 | Functions type check + build | `cd functions && npm run build` | PASS |
+| BL-02 | Functions unit tests | `npm run test:unit` | PASS, 102/102 on the profile branch; 96/96 on `main` + `consultation-pricing.test` |
+| BL-03 | Payments/ledger tests (emulator) | `npm run test:ledger` | PASS, 114/114 on `main`; 138/138 with `tickets.test`, `consultations.test` and the BUG-005 fix |
+| BL-04 | Firestore + Storage rules tests (emulator) | `npm run test:rules` | PASS, 51/51 (Firestore + Storage). Storage rule line 21 logs `Property admin is undefined` for non-admins: it fails closed, so harmless, but `token.get('admin', false)` would silence it |
+| BL-05 | User app tests | `cd apps/user && npx vitest run` | PASS, 139/139 in 22 files |
+| BL-06 | Provider app tests | `cd apps/provider && npx vitest run` | PASS, 8/8 in 1 file |
+| BL-07 | User app build (tsc + vite) | `npm run build` | PASS |
+| BL-08 | Provider app build | `npm run build` | PASS |
+| BL-09 | Admin build | `npm run build` | PASS (chunk-size warning) |
+| BL-10 | Lint, all workspaces | `npm run lint` | FAIL: user 303 errors, provider 243, admin 188. Mostly `no-explicit-any` (346) and unused vars (322); 53 `exhaustive-deps` worth reading. P3 except where a rule hides a real bug (BUG-001) |
+| BL-11 | Dependency audit | `npm audit --omit=dev` (root and `functions`) | TODO |
+| BL-12 | No secrets in client bundles | grep `dist/` for `sk_`, `PAYSTACK_SECRET`, `STREAM_API_SECRET`, private keys | PASS: only matches are Firebase's `EMAIL_PASSWORD` provider constant and an error-message check; no secret values |
+
+---
+
+## 4. Test cases
+
+### 4.1 Payments (Phase 2, P0 area)
+
+Every case below runs for **each purpose** in §1.4 unless it says otherwise. Existing coverage is mostly `wallet_topup`; the other purposes need the `AUTO+` versions.
+
+| ID | Scenario | Expected | How | Existing coverage | Status |
+|---|---|---|---|---|---|
+| PAY-01 | Successful payment, redirect verify only | Paid once, entitlement granted once (order / ticket / course access / booking / wallet credit) | AUTO+ / E2E | wallet_topup only | TODO |
+| PAY-02 | Successful payment, webhook only (browser closed mid-checkout) | Same result as PAY-01 with no user action | AUTO+ / E2E | wallet_topup only | TODO |
+| PAY-03 | Webhook and redirect race | Exactly one fulfilment | AUTO+ | `fulfillment.test` "credits once when the webhook and the callback race" (wallet) | TODO |
+| PAY-04 | Same webhook delivered twice | Second is a no-op, `paystack_events` shows it | AUTO+ | partial | TODO |
+| PAY-05 | User refreshes the confirmation page / calls verify again | Same `orderId` / `bookingId` returned, nothing new created | AUTO+ / E2E | | TODO |
+| PAY-06 | Invalid, missing or tampered webhook signature | 401, nothing stored | AUTO | `fulfillment.test` signature cases | TODO |
+| PAY-07 | Amount mismatch (Paystack reports a different amount) | Flagged, no entitlement, admin alert | AUTO+ | wallet only | TODO |
+| PAY-08 | Currency mismatch | Flagged, no entitlement | AUTO+ | wallet only | TODO |
+| PAY-09 | Abandoned / failed / cancelled charge | Nothing granted, stock/seat released, status shows failed | AUTO+ / E2E | wallet only | TODO |
+| PAY-10 | Pending charge | Not marked paid; `reconcilePendingPayments` resolves it later | AUTO+ | | TODO |
+| PAY-11 | Unknown or reused reference; reference from another user | Rejected; user B can't verify user A's reference | AUTO+ | unknown ref only | Code review OK: all 6 verify callables check ownership (`verifyTicketPayment` also accepts signed-out callers but returns only order/event IDs). Execution test TODO |
+| PAY-12 | Verify called with a reference of the wrong purpose | Rejected ("not a ticket payment" etc.) | AUTO+ | | Code review OK in all 6. Execution test TODO |
+| PAY-13 | Client-supplied price / amount / quantity tampered | Server recomputes from Firestore; tampered values ignored | AUTO+ | `tickets.test` | PASS after BUG-002/003 fix (was FAIL). Prices come from Firestore everywhere; marketplace quantities were already validated |
+| PAY-14 | Callback URL tampered (open redirect) | `resolveCallbackUrl` rejects non-allowlisted origins | AUTO+ | | Code review PASS (anchored localhost regex + exact allowlist). Note: with no `APP_URL`/`ALLOWED_ORIGINS` set, users are sent to `127.0.0.1` after paying (see §7) |
+| PAY-15 | Item sold out / event full between init and payment | No oversell; buyer refunded or flagged per design | AUTO+ | | TODO |
+| PAY-16 | Payment timeout (`enforceConsultationPaymentTimeout`, `enforcePaymentTimeout`) | Unpaid bookings expire, late payment still reconciles correctly | AUTO+ | | TODO |
+| PAY-17 | Wallet payment (`payWithWallet`) with insufficient balance | Refused, nothing written | AUTO | `ledger.test` "refuses an overdraft" | TODO |
+| PAY-18 | Two simultaneous wallet payments draining the same balance | Only what the balance covers succeeds | AUTO+ | | TODO |
+| PAY-19 | Paystack fee booked as expense, trial balance stays zero | Books balance after every scenario above | AUTO | several "trial balance" cases | TODO |
+| PAY-20 | One real Paystack **test-mode** payment per purpose on staging | Record in `paystack_events` with `processed`, UI shows success | E2E / MANUAL | | BLOCKED (ENV-1/2) |
+| PAY-21 | Network killed right after Paystack success, before redirect | Webhook completes it; user sees it on next visit | MANUAL | | BLOCKED (ENV-1/2) |
+
+### 4.2 Wallets, holds and the ledger
+
+| ID | Scenario | Expected | How | Existing coverage | Status |
+|---|---|---|---|---|---|
+| LED-01 | Every journal balances | Debits = credits | AUTO | `ledger.test` | TODO |
+| LED-02 | Replay of the same journal | No double posting | AUTO | `ledger.test` | TODO |
+| LED-03 | Marketplace escrow → buyer confirms → 48h hold → seller wallet, once | Released once only | AUTO | `integration.test` | TODO |
+| LED-04 | Delivery PIN wrong / reused / from another order | Refused | AUTO+ | | TODO |
+| LED-05 | Admin refund before and after delivery | Buyer refunded, seller and promoter shares reversed | AUTO | `integration.test` | TODO |
+| LED-06 | Course purchase 95/5 split, can't buy own course | | AUTO | `integration.test` | TODO |
+| LED-07 | Event cancelled → full card refunds, organiser never paid; can't cancel twice | | AUTO | `event-refunds.test` | TODO |
+| LED-08 | Organiser payout after settlement, once | | AUTO | `payouts.test` | TODO |
+| LED-09 | Daily reconciliation flags each mismatch once; Paystack unreachable is recorded | | AUTO | `treasury.test` | TODO |
+| LED-10 | Two-person adjustment: same admin can't approve own proposal; can't push wallet below zero | | AUTO | `treasury.test` | TODO |
+| LED-11 | Displayed wallet balance = ledger balance for every QA account after Phase 5 | No drift | MANUAL (`audit-wallet-balances.cjs` on staging) | | TODO |
+| LED-12 | "Total Spending" counts card payments too (old bug B5) | Correct total | E2E | | TODO |
+
+### 4.3 Withdrawals and automatic payouts
+
+| ID | Scenario | Expected | How | Existing coverage | Status |
+|---|---|---|---|---|---|
+| WD-01 | Withdraw within balance, small routine amount | Sent automatically, marked paid only when Paystack confirms | AUTO | `payouts.test` | TODO |
+| WD-02 | Unusual amount / first withdrawal / new bank | Goes to admin approval, never auto-sent | AUTO | `payouts.test` | TODO |
+| WD-03 | Over daily limit | Refused | AUTO | `payouts.test` | TODO |
+| WD-04 | Transfer fails or is reversed | Money back in wallet, once | AUTO | `payouts.test` | TODO |
+| WD-05 | Paystack unreachable | Money stays in transit, retried once, no double send | AUTO | `payouts.test` | TODO |
+| WD-06 | Double-click / two simultaneous withdrawal requests | Only one goes through; balance never negative | AUTO+ | | TODO |
+| WD-07 | Withdraw to an unresolved / mismatched bank account | Refused by `resolveBankAccount` check | AUTO+ | | TODO |
+| WD-08 | Customer (not provider, not promoter) tries to withdraw | Refused | AUTO | `integration.test` | TODO |
+| WD-09 | Non-admin calls `approveWithdrawal` / `rejectWithdrawal` | Refused | AUTO+ | | TODO |
+| WD-10 | Transfer needing OTP | Parked, admin alerted | AUTO | `payouts.test` | TODO |
+| WD-11 | One test-mode transfer end to end on staging | | E2E | | BLOCKED (ENV-1/3) |
+
+### 4.4 Promoters (Phase 3)
+
+| ID | Scenario | Expected | How | Existing coverage | Status |
+|---|---|---|---|---|---|
+| PR-01 | Apply as promoter, wait for approval; second application, taken handle, bad input refused | | AUTO | `integration.test` promoter profiles | TODO |
+| PR-02 | Only admin approves; suspend needs a reason; auto-approve setting works | | AUTO | `integration.test` | TODO |
+| PR-03 | Only providers create campaigns, for their own products; discount + commission within limits | | AUTO | `integration.test` | TODO |
+| PR-04 | Join open campaign → code; invite-only via invite; removed promoter's code dies and can't rejoin | | AUTO | `integration.test` | TODO |
+| PR-05 | Paused / ended / expired campaign codes refused; `endExpiredPromoCampaigns` ends them | | AUTO / AUTO+ (scheduler) | partial | TODO |
+| PR-06 | Self-referral: seller's own code on own products; promoter buying with own code | Refused | AUTO | `integration.test` | TODO |
+| PR-07 | Code only discounts its own seller's in-scope items; preview matches the charge | | AUTO | `integration.test` | TODO |
+| PR-08 | Commission on delivery only, held, then paid once; refund before delivery pays nothing | | AUTO | `integration.test` | TODO |
+| PR-09 | Refund after delivery claws commission back from hold or wallet | | AUTO | `integration.test` | TODO |
+| PR-10 | Budget cap: `reject` vs `discount_only` | | AUTO | `integration.test` | TODO |
+| PR-11 | Usage limit and per-buyer limit (across all promoter codes in a campaign) | | AUTO | `integration.test` | TODO |
+| PR-12 | Webhook retry / duplicate verify does not double commission | One attribution per seller order | AUTO+ | | TODO |
+| PR-13 | Promoter withdrawal capped at earned commission, including two simultaneous requests | | AUTO / AUTO+ (concurrency is untested per spec §6) | partial | TODO |
+| PR-14 | `?ref=` share link remembered 7 days (`attributionWindowDays`) and applied at checkout; tampered / unknown ref ignored | | E2E | | TODO |
+| PR-15 | Two promoters' links visited: which one wins | Matches the rule in code; **confirm with you** that last-click is intended | E2E | | TODO |
+| PR-16 | Click tracking: counted once per browser, rate limited, lag ≤ 5 min (`rollupPromoClicks`) | | AUTO / E2E | `integration.test` share-link | TODO |
+| PR-17 | Promoter can't read another promoter's profile, codes, earnings, bank details | | AUTO (rules) | spec says covered; confirm | TODO |
+| PR-18 | Provider dashboard and admin Commission report numbers match the ledger | | MANUAL | | TODO |
+| PR-19 | Promoter notifications and emails (commission, invites) | | AUTO | `promo-notifications.test` | TODO |
+
+### 4.4b Field experts: consultations and courses
+
+Existing coverage (2026-11-13): expert verification, private fields, expertise index, directory stats and rules are tested; a wallet course purchase (95/5 split, can't buy own course) is tested. **Consultations have no tests**, and course exams, grading, disputes and certificates have none.
+
+| ID | Scenario | Expected | How | Existing coverage | Status |
+|---|---|---|---|---|---|
+| FE-01 | Create consultation request; matching only offers verified experts in that field | | AUTO+ | | TODO |
+| FE-02 | Expert accepts; customer pays by card (webhook and redirect) and by wallet | Booking confirmed once; money in escrow | AUTO+ | `consultations.test` (card) | Card: PASS (webhook/redirect race books once; second charge, wrong amount, cancelled request are flagged; a stranger can't verify). Wallet path TODO. Pricing reviewed: rate from `services-catalog`, hours 1–8, quote server-only |
+| FE-03 | Payment timeout (`enforceConsultationPaymentTimeout`); a late payment still reconciles | | AUTO+ | | TODO |
+| FE-04 | Customer cancels (`cancelConsultationRequest`), expert cancels en route (`cancelPhysicalConsultationEnRoute`) | Correct refund, expert paid nothing or the agreed share | AUTO+ | | TODO |
+| FE-05 | No-show by either side, admin resolution (`resolveConsultationNoShow`, `resolvePhysicalConsultationNoShow`) | Money goes to the right side, once | AUTO+ | `consultations.test` (sweeps) | Sweeps PASS: mutual no-show and expert no-show refund the client in full (expert strike recorded), client no-show pays the expert, sweeps run twice move money once, abandoned physical session refunded. VAT on payout FAIL (BUG-005). Admin resolution callables TODO |
+| FE-06 | Late-extension requests accepted / declined (`respondToPhysicalLateExtension`, `respondToProviderLateExtension`) | | AUTO+ | | TODO |
+| FE-07 | Session completed → expert earnings held, then released once | Books balance | AUTO+ | | Both-attended session moves to `completed` with money still in escrow: PASS. Approval payout affected by BUG-005; release TODO |
+| FE-08 | Only the booked customer and expert get a Stream token for `consult-{requestId}`; a stranger is refused | | AUTO+ | | TODO |
+| FE-09 | Consultation review only by the customer, once, after completion | | AUTO+ | | TODO |
+| FE-10 | Course card purchase (webhook + redirect, duplicates, mismatched amount) | Access granted once | AUTO+ | wallet path only | TODO |
+| FE-11 | Course approval by admin only; unpublished course can't be bought | | AUTO+ | | TODO |
+| FE-12 | Quizzes and exam: answers checked server-side, can't submit for another student or retake past the limit | | AUTO+ | | TODO |
+| FE-13 | Expert grades exam; student disputes; rebuttal; admin resolves; certificate issued / revoked and `/verify-certificate/:id` shows the right state | | AUTO+ / E2E | | TODO |
+
+### 4.5 Access control (Phase 4)
+
+| ID | Scenario | Expected | How | Status |
+|---|---|---|---|---|
+| AC-01 | Customer sets own `role` to `provider`/`admin`, or `verified`, `kycStatus`, `emailVerified`, `phoneVerified`, wallet balance | Denied by rules | AUTO (rules) | TODO |
+| AC-02 | User A reads user B's orders, wallet, ledger entries, withdrawals, verification docs, messages | Denied | AUTO (rules) + AUTO+ for `getLedgerEntries` | TODO |
+| AC-03 | Seller edits another seller's product, campaign or order status | Denied | AUTO (rules) + AUTO+ callables | TODO |
+| AC-04 | Non-admin calls each admin callable (`approveCourse`, `setPromoterStatus`, `adminRefund…`, `adminSettle…`, `approveLedgerAdjustment`, `runIndexBackfill`, `getTreasuryOverview`, `resolve*Dispute`, `revokeCertificate`, …) | Every one refuses | AUTO+ (loop over all admin callables) | Code scan PASS 2026-11-13: all 21 admin callables call `requireAdmin`/`verifyAdminAuth`. Execution test still TODO |
+| AC-05 | Non-admin opens admin app routes | Signed out / blocked | E2E | TODO |
+| AC-06 | Every `onCall` checks `request.auth` where it should (≈100 callables) | Audit list; unauthenticated calls refused except the intended public ones (`trackPromoClick`, `checkContactAvailability`, sign-up, password reset) | AUTO+ / code review | Code scan 2026-11-13: 82 of 89 callables check auth. The 7 public ones are sign-up/reset (4), `getNigerianBanks`, `trackPromoClick`, `checkContactAvailability` (BUG-004). Execution test TODO |
+| AC-07 | Disabled services feature: service callables still deployed | Decide: refuse while `services` is off, or accept the risk | code review | TODO |
+| AC-08 | `publicProfiles` exposes only the whitelisted fields; contacts masked in bio | | AUTO | `public-profile.test` | TODO |
+| AC-09 | Messaging: can't message someone without a qualifying order/booking | | AUTO+ | TODO |
+| AC-10 | Storage: can't read others' KYC files; upload type and size limits | | AUTO | `storage-rules.test` | TODO |
+| AC-11 | Hardcoded admin UID in `firestore.rules` | Confirm it's intended, or move to claim only | review | TODO |
+| AC-12 | Collections with no rule (`mail_queue`, `paystack_events`, `emailSignupCodes`, …) are unreadable by clients | | AUTO (rules) | TODO |
+
+### 4.6 Security and abuse
+
+| ID | Scenario | Expected | How | Status |
+|---|---|---|---|---|
+| SEC-01 | Rate limits: sign-up code, password reset, phone OTP, promo clicks, contact form, payment init | Limits hold; refused calls don't count | AUTO (some) + AUTO+ | TODO |
+| SEC-02 | Sign-up code brute force (5 tries, 10 min TTL) | Locked after 5 | AUTO+ | TODO |
+| SEC-03 | XSS in names, product titles, bios, messages, reviews, event descriptions | Rendered as text everywhere (incl. admin) | E2E + grep for `dangerouslySetInnerHTML` | TODO |
+| SEC-04 | File uploads: wrong type, huge file, image with script | Refused or harmless | AUTO / MANUAL | TODO |
+| SEC-05 | Error messages don't leak stack traces, keys or other users' data | | review + E2E | TODO |
+| SEC-06 | Secrets only in Firebase secrets; none in repo history or bundles | | BL-12 + `git log -p` scan | TODO |
+| SEC-07 | CORS / `submitContactMessage` (`onRequest`) can't be used for spam | | AUTO | TODO |
+| SEC-08 | Firebase App Check / API key restrictions | Decide whether to enable before launch | review | TODO |
+
+### 4.7 User journeys (Phase 5, browser)
+
+Run on staging with the QA accounts, first on desktop Chrome, then on a phone (§4.8). Each journey is one Playwright spec where practical.
+
+| ID | Journey | Role | How | Status |
+|---|---|---|---|---|
+| J-01 | Guest browses marketplace, events, courses, experts, provider profiles; adds to guest cart; signs up; cart is merged | guest → customer | E2E | TODO |
+| J-02 | Email-code sign-up, sign-out, sign-in, Google sign-in, forgot password | all | E2E | TODO |
+| J-03 | Customer buys products from two sellers with a promoter code, pays by card; seller ships; buyer confirms / gives PIN; reviews product | customer, seller | E2E | TODO |
+| J-04 | Customer tops up wallet, pays for an order by wallet | customer | E2E | TODO |
+| J-05 | Customer buys a course, learns, passes quiz, takes exam, expert grades, certificate issued and verifiable at `/verify-certificate/:id`; dispute path | customer, expert | E2E | TODO |
+| J-06 | Organiser creates a paid event (3-step wizard); customer buys ticket; organiser checks the ticket in; second check-in refused; free ticket claim | organiser, customer | E2E | TODO |
+| J-07 | Organiser cancels an event → buyers refunded | organiser | E2E | TODO |
+| J-08 | Customer books a video consultation, pays, both join the Stream call; late joiner; review | customer, expert | E2E + MANUAL (two devices) | TODO |
+| J-09 | Physical consultation: en-route cancel, late extension, no-show resolution | customer, expert | E2E | TODO |
+| J-10 | Provider sign-up → KYC (phone OTP via Termii, ID upload, OCR date) → admin approves → Verified badge on listings and public profile | provider, admin | E2E | TODO |
+| J-11 | Expert application → approved before / after KYC (`awaitingKyc`) | expert, admin | E2E | TODO |
+| J-12 | Seller adds product with shipping rates, edits, unpublishes | seller | E2E | TODO |
+| J-13 | Seller creates campaign, invites promoter; promoter applies, is approved, accepts, shares link; a buyer uses it; commission appears, is held, released, withdrawn | seller, promoter, admin | E2E | TODO |
+| J-14 | Seller withdraws earnings (auto path and admin-approval path) | seller, admin | E2E | TODO |
+| J-15 | Messaging between customer and seller / expert; blocked when not allowed | all | E2E | TODO |
+| J-16 | Notifications: in-app, push (FCM), email for each key event | all | MANUAL | TODO |
+| J-17 | Admin: users, verification queue, courses approval, events, marketplace coupons, promoters, commission report, wallets, treasury, two-admin adjustment | admin | E2E | TODO |
+| J-18 | Every page in every app loads with no console errors; every primary button and link works; data persists after refresh | all | E2E crawl | TODO |
+| J-19 | Services (flag off): no entry point visible anywhere; direct URLs to `/services/*` don't break | customer | E2E | TODO |
+
+### 4.8 Mobile, PWA, UI
+
+| ID | Check | How | Status |
+|---|---|---|---|
+| UI-01 | Every page at 360 px, 390 px (iPhone), 768 px, 1280 px: no horizontal scroll, nothing cut off, safe-area insets respected | E2E screenshots + MANUAL | TODO |
+| UI-02 | Real devices: one Android Chrome, one iPhone Safari | MANUAL | TODO |
+| UI-03 | PWA install, offline page, service-worker update doesn't strand users on an old build | MANUAL | TODO |
+| UI-04 | Forms: required fields, inline errors, disabled submit while sending (no double submit) | E2E | TODO |
+| UI-05 | Loading, empty and error states on every list page | E2E | TODO |
+| UI-06 | Paystack checkout on mobile and back-navigation after it | MANUAL | TODO |
+
+### 4.9 Performance and reliability
+
+| ID | Check | How | Status |
+|---|---|---|---|
+| PERF-01 | Lighthouse (mobile) on landing, dashboard, marketplace, product page | E2E | TODO |
+| PERF-02 | Bundle sizes for each app | build output | TODO |
+| PERF-03 | Slow 3G / offline: actions fail clearly and can be retried | E2E (network throttling) | TODO |
+| PERF-04 | Cold-start time of the hot callables (checkout, verify) | staging logs | TODO |
+| PERF-05 | Function capacity: `HOT_OPTIONS`, 10-instance default vs the 20 vCPU quota | review | TODO |
+| PERF-06 | Every scheduled job runs and finishes on staging (logs) | staging logs | TODO |
+| PERF-07 | Firestore indexes deployed for every query (no "requires an index" errors during Phase 5) | logs | TODO |
+| PERF-08 | Sentry receives errors from all three apps; email `failed` queue alerting works | MANUAL | TODO |
+
+---
+
+## 5. Unfinished features: finish, disable or defer (Phase 7)
+
+| Feature | Today | Recommendation | Your decision |
+|---|---|---|---|
+| Referrals (Settings → Refer) | UI promises a "Referral Program" and share link; nothing rewards anyone | **Hide the tab before launch** (it misleads users), or reword as "Invite a friend" with no reward promised | |
+| On-demand services | Flag off in the UI; backend still live | Keep off; make service callables refuse while the flag is off (AC-07) | |
+| Settings tabs (profile, account, banks, alternative, privacy, other) | To be walked through in J-18 | Any tab that doesn't save → hide it | |
+| Public provider profiles | Built on this branch, not merged | Merge after this branch's tests pass | |
+| Commission clawback after payout when the wallet is empty | Admin settles with a ledger adjustment (spec 0007) | Defer; document the admin procedure | |
+| Retire `marketplace_coupons` | Old collection still read as a fallback | Defer unless it shows up in a bug | |
+| Privacy policy and terms | `apps/landing/policy.html` exists | Review the content before launch | |
+
+---
+
+## 6. Bug log
+
+Severity: **P0** security or money integrity · **P1** core journey broken · **P2** important, has a workaround · **P3** cosmetic
+
+| Bug | Found by | Sev | Summary | Repro | Fix (commit) | Retest |
+|---|---|---|---|---|---|---|
+| BUG-002 | PAY-13 review | **P0** | Paid tickets: per-tier `quantity` from the client is never checked to be a positive whole number (`functions/src/payments/tickets.ts:49-58`, only the total is checked). A fraction is charged pro rata but the issue loop (`for q < quantity`) still issues a whole ticket; a negative quantity on an expensive tier cancels out the price of cheap ones and *adds* stock back to it. | `initializeTicketPayment` with `selectedTiers: [{tierId: VIP(₦50k), quantity: 0.1}]` → charged ₦5k + fees, 1 VIP ticket issued. Or `[{Regular ₦5k, 11}, {VIP ₦50k, -1}]` → charged ₦5k, 11 tickets, VIP stock +1. Both shapes need a failing emulator test before the fix | Branch `fix/ticket-quantity`: `checkTicketQuantity` (whole number, 1 to the tier's `maxPerOrder`, max 100), each tier once per order, and fulfilment flags old pending payments with bad lines. `test/tickets.test.ts`: 9 of 11 fail on the old code, all pass with the fix | PASS 2026-11-13 |
+| BUG-003 | PAY-13 review | P2 | Free tickets: `claimFreeTicket` takes `quantity` with no whole-number or upper-bound check (negative inflates stock, 0.5 issues 1 ticket and leaves fractional stock), the stock check is outside the transaction (oversell under concurrency), and there is no per-user cap | `claimFreeTicket({quantity: -50})` | Same branch: quantity checked, stock re-checked inside the transaction (race test). **Not done:** a per-user cap on free tickets (product decision) | PASS 2026-11-13 |
+| BUG-005 | FE tests | **P1, needs your decision** | Every consultation pays the expert 95% of what the client paid, **VAT and the 2.5% fee included** (`settleOrderEscrow` and the no-show sweeps fall back to `totalAmount * 0.95` because consultation orders have no `pricing`). On an online session the platform keeps 5% but owes 7.5% VAT, so `vatOnRetainedKobo` caps VAT payable at what's left: the books show less VAT than was collected, and the expert is paid more than their fee | 1h online at ₦5,000/hr: client pays ₦5,500 (5,000 + 375 VAT + 125 fee); expert gets ₦5,225; VAT payable ₦275 instead of ₦375. `consultations.test` "records all the VAT…" (marked `todo`) | Decided 2026-11-13: expert gets 95% of the consultation fee plus transport, never VAT or the 2.5% fee. `consultationExpertPayout` (`src/shared/pricing.ts`) used by completion, all no-show paths and the late-expert split (90% of the 75% left); new bookings store `transportFee`. Old orders are read back from their quote. En-route cancellation allowance unchanged | PASS 2026-11-13: `consultations.test` VAT check now passes (₦375 recorded, expert ₦4,750), late-expert case added, 6 unit tests in `consultation-pricing.test` |
+| BUG-006 | FE tests | P2 (test reliability) | `integration.test` wiped `projects/not-a-project` instead of its own data, because `functionsTest()` overwrites `GCLOUD_PROJECT` before `before()` reads it. Any earlier test file leaving money in escrow made the marketplace checks fail | add any test file that leaves a paid booking, sorted before `integration` | `PROJECT_ID = "demo-easybuka-ledger"`, like the other files | PASS 2026-11-13 |
+| BUG-004 | AC-06 scan | P3 | `checkContactAvailability` (`functions/src/index.ts:7329`) is a signed-out callable that tells anyone whether an email or phone has an account. No app calls it any more. Rate-limited by IP and a client-supplied fingerprint only | call it with a known email | Remove the export | |
+| BUG-001 | BL-10 | P3 | Lint fails in all three apps (734 errors) | `npm run lint` | | |
+
+Each fix: root cause, files changed, test added. Rerun the failing case, then the regression list below.
+
+**Regression list** (run after every fix batch and before launch): BL-01 to BL-10, PAY-01 to PAY-19, LED-01 to LED-10, WD-01 to WD-10, PR-01 to PR-13, FE-02 to FE-07, `tickets.test`, AC-01 to AC-06, J-02, J-03, J-04, J-13.
+
+---
+
+## 7. Launch configuration checklist
+
+| Item | Status |
+|---|---|
+| Production Paystack keys are **live**, staging keys are **test**, and neither app has the other's | TODO |
+| Live webhook URL points at production `paystackWebhook`; one small real payment shows `processed` in `paystack_events` | TODO |
+| `APP_URL`, `ALLOWED_ORIGINS`, `PROVIDER_APP_URL` set to the real domain(s). **If unset, Paystack sends paying customers to `http://127.0.0.1:5173`** | TODO |
+| Firebase Auth authorised domains include the new domain; Google sign-in works on it | TODO |
+| All secrets set in production (`PAYSTACK_SECRET_KEY`, `STREAM_*`, `EMAIL_PASSWORD`, `TERMII_*`) | TODO |
+| `DEMO_MODE = false` | Done (checked 2026-11-13) |
+| Rules and indexes deployed from the tested commit | TODO |
+| Payout policy limits (`config/payouts`) and promoter settings reviewed | TODO |
+| Firestore backups (scheduled export) on | TODO |
+| Sentry, function error alerts, `email_failed` alerts reach someone | TODO |
+| HTTPS and redirects on the domain; PWA manifests use the domain | TODO |
+| Privacy policy and terms published | TODO |
+| Seeded / test data removed from production (bad events, wrong product photos from the 26 Oct review) | TODO |
+
+---
+
+## 8. Final release report (fill in at the end)
+
+1. Features audited:
+2. Tests run, with pass / fail / blocked / untested counts:
+3. Open bugs by severity:
+4. Payment results:
+5. Promoter results:
+6. Security findings:
+7. Build and deploy readiness:
+8. Unfinished features and what we did:
+9. Fixes and regression results:
+10. Remaining risks and manual checks:
+11. **Recommendation:** GO / CONDITIONAL GO / NO-GO
+
+---
+
+## 9. Results log
+
+| Date | Phase | What ran | Outcome | Next |
+|---|---|---|---|---|
+| 2026-11-13 | Audit | Codebase audit, this plan | Plan written; ENV-1/ENV-2 block browser and live-payment tests | Baseline (§3), decide on staging |
+| 2026-11-13 | Baseline | BL-01 to BL-10, BL-12 | Builds and 249 unit/app tests pass; ledger and rules suites blocked by missing JDK (ENV-6); lint fails (BUG-001) | Install JDK, rerun BL-03/BL-04, then Phase 2 |
+| 2026-11-13 | Phase 2/4 (code review) | Callable auth scan (AC-04, AC-06), verify ownership/purpose (PAY-11, PAY-12), price/quantity tampering (PAY-13) | BUG-002 (P0 tickets), BUG-003, BUG-004 found | Emulator jar downloading; then BL-03/BL-04 and a failing test for BUG-002 |
+| 2026-11-13 | Phase 2 | `test:ledger` baseline; BUG-002/003 fix with `tickets.test` | 114/114 on main; new test fails 9/11 on old code, 125/125 with the fix. Field-expert gap found, §4.4b added | Commit and PR the fix; `test:rules` (needs Storage emulator); write FE tests |
+| 2026-11-13 | Phase 2 (field experts) | `consultations.test` (12 cases): card fulfilment, duplicates, no-show sweeps | 11 pass; VAT-on-payout fails (BUG-005, kept as `todo`). Found and fixed BUG-006 (integration test wiped the wrong project) | Your decision on BUG-005; `test:rules` once the Storage emulator finishes downloading |
+| 2026-11-13 | Phase 2 | BUG-005 fixed per your decision (95% of the fee); `test:rules` run | 138/138 payments, 96/96 unit, 51/51 rules | Merge the PR, then FE wallet path, admin no-show callables, course exams (FE-10 to FE-13) |
