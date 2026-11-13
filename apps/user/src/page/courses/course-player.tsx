@@ -136,11 +136,6 @@ function CoursePlayerPage() {
                 disputeReason.trim(),
                 disputeCategory,
                 selectedDisputedQuestions,
-                {
-                    providerId: course?.providerId || enrollment.providerId,
-                    courseTitle: course?.title || enrollment.courseTitle,
-                    userName: enrollment.userName,
-                }
             );
             toast.success("Dispute submitted — our academic team will inspect the marking scheme.");
             setEnrollment((prev) =>

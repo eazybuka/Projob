@@ -3315,8 +3315,7 @@ export const submitCourseExam = onCall(
 
       // If fully objective, passed, certification enabled, and no prior certificate, issue certificate
       if (passed && certificationEnabled && !certificateId) {
-        const certRandom = `${Date.now().toString(36).toUpperCase()}-${Math.floor(1000 + Math.random() * 9000)}`;
-        certificateId = `EB-CERT-${new Date().getFullYear()}-${certRandom}`;
+        certificateId = newCertificateId();
         const certRef = firestore.collection("certificates").doc(certificateId);
 
         await certRef.set({
@@ -3420,6 +3419,63 @@ export const submitCourseExam = onCall(
   }
 );
 
+/**
+ * A new certificate id: the year, a millisecond timestamp and a random suffix, so two
+ * certificates issued in the same year can't collide (a 4-digit suffix alone allowed 9,000).
+ * @return {string} The id, e.g. EB-CERT-2026-MH2K9Q1Z-4821.
+ */
+function newCertificateId(): string {
+  return `EB-CERT-${new Date().getFullYear()}-${Date.now().toString(36).toUpperCase()}-${Math.floor(1000 + Math.random() * 9000)}`;
+}
+
+/**
+ * An instructor's or admin's exam score: a number from 0 to 100.
+ * @param {unknown} raw What the client sent.
+ * @return {number} The score.
+ */
+function parseExamScore(raw: unknown): number {
+  const score = typeof raw === "string" && raw.trim() !== "" ? Number(raw) : raw;
+  if (typeof score !== "number" || !Number.isFinite(score) || score < 0 || score > 100) {
+    throw new HttpsError("invalid-argument", "The score must be a number from 0 to 100");
+  }
+  return score;
+}
+
+/**
+ * Keep an existing certificate in step with a new grade. Below the pass mark it is revoked
+ * (marked as revoked for a re-grade); a later passing grade reinstates only a certificate
+ * revoked that way, never one an admin revoked. Only touches the student's own certificate.
+ * @param {string | undefined} certificateId The enrollment's certificate, if any.
+ * @param {any} enrollmentData The enrollment.
+ * @param {boolean} passed Whether the new grade passes.
+ * @param {number} score The new grade.
+ */
+async function syncCertificateWithGrade(certificateId: string | undefined, enrollmentData: any, passed: boolean, score: number): Promise<void> {
+  if (!certificateId) return;
+  const ref = firestore.collection("certificates").doc(certificateId);
+  const snap = await ref.get();
+  const cert = snap.data();
+  if (!cert || cert.userId !== enrollmentData.userId || cert.courseId !== enrollmentData.courseId) return;
+  const now = admin.firestore.FieldValue.serverTimestamp();
+  if (passed) {
+    const update: Record<string, unknown> = {finalGrade: score, updatedAt: now};
+    if (cert.isValid === false && cert.revokedFor === "regrade") {
+      Object.assign(update, {
+        isValid: true,
+        revokedFor: admin.firestore.FieldValue.delete(),
+        revokedAt: admin.firestore.FieldValue.delete(),
+        revokeReason: admin.firestore.FieldValue.delete(),
+      });
+    }
+    await ref.update(update);
+  } else if (cert.isValid !== false) {
+    await ref.update({
+      isValid: false, revokedFor: "regrade", revokedAt: now, updatedAt: now,
+      revokeReason: `Re-graded to ${score}%, below the pass mark`,
+    });
+  }
+}
+
 export const gradeStudentCourseExam = onCall(
   {region: "us-central1"},
   async (request: any) => {
@@ -3433,6 +3489,7 @@ export const gradeStudentCourseExam = onCall(
       if (!enrollmentId || finalScorePercentage === undefined) {
         throw new HttpsError("invalid-argument", "Missing enrollmentId or finalScorePercentage");
       }
+      const score = parseExamScore(finalScorePercentage);
 
       const enrollmentRef = firestore.collection("courseEnrollments").doc(enrollmentId);
       const enrollmentSnap = await enrollmentRef.get();
@@ -3441,11 +3498,12 @@ export const gradeStudentCourseExam = onCall(
       }
 
       const enrollmentData = enrollmentSnap.data()!;
+      const isAdminCaller = await verifyAdminAuth(request);
       let isAuthorized =
         enrollmentData.providerId === providerId ||
         enrollmentData.instructorId === providerId ||
         enrollmentData.expertId === providerId ||
-        (await verifyAdminAuth(request));
+        isAdminCaller;
 
       if (!isAuthorized && enrollmentData.courseId) {
         try {
@@ -3469,6 +3527,14 @@ export const gradeStudentCourseExam = onCall(
       if (!isAuthorized) {
         throw new HttpsError("permission-denied", "Unauthorized to grade this exam");
       }
+      if (enrollmentData.userId === providerId && !isAdminCaller) {
+        throw new HttpsError("permission-denied", "You can't grade your own exam");
+      }
+      // While a dispute is open the admin decides (resolveExamGradeDispute); the instructor
+      // answers it with a rebuttal instead of changing the grade underneath the review.
+      if (enrollmentData.disputeStatus === "open" && !isAdminCaller) {
+        throw new HttpsError("failed-precondition", "This grade is disputed and an admin is reviewing it. Add your response to the dispute instead.");
+      }
 
       // Check: Candidate must have actually submitted an attempt before grading
       const attempts = enrollmentData.examAttempts || [];
@@ -3479,13 +3545,14 @@ export const gradeStudentCourseExam = onCall(
       const courseDoc = await firestore.collection("courses").doc(enrollmentData.courseId).get();
       const courseData = courseDoc.data() || {};
       const passingScore = courseData.examConfig?.passingScorePercentage || 70;
-      const passed = Number(finalScorePercentage) >= passingScore;
+      const passed = score >= passingScore;
       const certificationEnabled = courseData.certificationEnabled !== false;
 
       let certificateId = enrollmentData.certificateId;
+      // A re-grade moves an existing certificate with it (revoked below the pass mark).
+      await syncCertificateWithGrade(certificateId, enrollmentData, passed, score);
       if (passed && certificationEnabled && !certificateId) {
-        const certRandom = `${Date.now().toString(36).toUpperCase()}-${Math.floor(1000 + Math.random() * 9000)}`;
-        certificateId = `EB-CERT-${new Date().getFullYear()}-${certRandom}`;
+        certificateId = newCertificateId();
         await firestore.collection("certificates").doc(certificateId).set({
           id: certificateId,
           userId: enrollmentData.userId,
@@ -3496,7 +3563,7 @@ export const gradeStudentCourseExam = onCall(
           providerName: courseData.providerName || "Course Instructor",
           instructorSignatureUrl: courseData.instructorSignatureUrl || "",
           issueDate: admin.firestore.FieldValue.serverTimestamp(),
-          finalGrade: finalScorePercentage,
+          finalGrade: score,
           enrollmentId,
           verificationUrl: `/verify-certificate/${certificateId}`,
           isValid: true,
@@ -3511,8 +3578,8 @@ export const gradeStudentCourseExam = onCall(
         const prevObjective = updatedAttempts[lastAttemptIdx].objectiveScore || 0;
         updatedAttempts[lastAttemptIdx] = {
           ...updatedAttempts[lastAttemptIdx],
-          totalScorePercentage: finalScorePercentage,
-          subjectiveScore: Math.max(0, finalScorePercentage - prevObjective),
+          totalScorePercentage: score,
+          subjectiveScore: Math.max(0, score - prevObjective),
           passed,
           gradedBy: providerId,
           status: "graded",
@@ -3523,7 +3590,7 @@ export const gradeStudentCourseExam = onCall(
 
       // Record every grading action in gradeHistory for complete audit trail
       const gradeHistoryEntry: Record<string, any> = {
-        finalScorePercentage,
+        finalScorePercentage: score,
         passed,
         feedback: feedback || "",
         gradedBy: providerId,
@@ -3536,7 +3603,7 @@ export const gradeStudentCourseExam = onCall(
 
       const updatePayload: Record<string, any> = {
         "examSchedule.status": "graded",
-        "finalGradePercentage": finalScorePercentage,
+        "finalGradePercentage": score,
         passed,
         "instructorFeedback": feedback || "",
         "examAttempts": updatedAttempts,
@@ -3555,7 +3622,7 @@ export const gradeStudentCourseExam = onCall(
       const courseTitle = enrollmentData.courseTitle || courseData.title || "your course";
       await sendInAppNotificationAndPush(String(enrollmentData.userId || ""), passed ? {
         title: "🎉 You passed!",
-        body: `Your ${courseTitle} exam was graded: ${finalScorePercentage}%.` +
+        body: `Your ${courseTitle} exam was graded: ${score}%.` +
           (certificateId ? " Your certificate is ready." : ""),
         category: "order",
         type: "course_exam_graded",
@@ -3563,7 +3630,7 @@ export const gradeStudentCourseExam = onCall(
         data: {type: "course_exam_graded", enrollmentId, courseId: String(enrollmentData.courseId || "")},
       } : {
         title: "Exam graded",
-        body: `Your ${courseTitle} exam was graded: ${finalScorePercentage}% (pass mark ${passingScore}%).` +
+        body: `Your ${courseTitle} exam was graded: ${score}% (pass mark ${passingScore}%).` +
           (feedback ? " Read your instructor's feedback, then try again." : " You can try again."),
         category: "order",
         type: "course_exam_graded",
@@ -3574,7 +3641,7 @@ export const gradeStudentCourseExam = onCall(
       return {
         success: true,
         message: "Exam graded successfully",
-        finalScorePercentage,
+        finalScorePercentage: score,
         passed,
         certificateId,
       };
@@ -3984,6 +4051,7 @@ export const resolveExamGradeDispute = onCall(
     if (resolution === "override" && overrideScorePercentage === undefined) {
       throw new HttpsError("invalid-argument", "overrideScorePercentage is required when overriding");
     }
+    const overrideScore = resolution === "override" ? parseExamScore(overrideScorePercentage) : undefined;
 
     const enrollmentRef = firestore.collection("courseEnrollments").doc(enrollmentId);
 
@@ -4008,7 +4076,7 @@ export const resolveExamGradeDispute = onCall(
           resolution,
           overrode: resolution === "override",
           grantedRetake: resolution === "grant_retake",
-          overrideScore: resolution === "override" ? Number(overrideScorePercentage) : undefined,
+          overrideScore,
         },
         updatedAt: admin.firestore.FieldValue.serverTimestamp(),
       };
@@ -4017,12 +4085,15 @@ export const resolveExamGradeDispute = onCall(
         const courseDoc = await firestore.collection("courses").doc(enrollmentData.courseId).get();
         const courseData = courseDoc.data() || {};
         const passingScore = courseData.examConfig?.passingScorePercentage || 70;
-        const passed = Number(overrideScorePercentage) >= passingScore;
+        const score = overrideScore as number;
+        const passed = score >= passingScore;
 
+        // An existing certificate follows the new grade (revoked below the pass mark).
+        await syncCertificateWithGrade(certificateId, enrollmentData, passed, score);
         if (passed && !certificateId) {
-          const certRandom = Math.floor(1000 + Math.random() * 9000);
-          certificateId = `EB-CERT-${new Date().getFullYear()}-${certRandom}`;
-          await firestore.collection("certificates").doc(certificateId).set({
+          certificateId = newCertificateId();
+          // create(), not set(): never overwrite a certificate that already has this id.
+          await firestore.collection("certificates").doc(certificateId).create({
             id: certificateId,
             userId: enrollmentData.userId,
             studentName: enrollmentData.userName || "Learner",
@@ -4032,7 +4103,7 @@ export const resolveExamGradeDispute = onCall(
             providerName: courseData.providerName || "Course Instructor",
             instructorSignatureUrl: courseData.instructorSignatureUrl || "",
             issueDate: admin.firestore.FieldValue.serverTimestamp(),
-            finalGrade: overrideScorePercentage,
+            finalGrade: score,
             enrollmentId,
             verificationUrl: `/verify-certificate/${certificateId}`,
             isValid: true,
@@ -4041,7 +4112,7 @@ export const resolveExamGradeDispute = onCall(
         }
 
         const gradeHistoryEntry: Record<string, any> = {
-          finalScorePercentage: overrideScorePercentage,
+          finalScorePercentage: score,
           passed,
           feedback: adminNotes || "Dispute resolution override by admin",
           gradedBy: adminUid,
@@ -4050,7 +4121,7 @@ export const resolveExamGradeDispute = onCall(
           previousPassed: Boolean(enrollmentData.passed),
         };
 
-        updatePayload.finalGradePercentage = overrideScorePercentage;
+        updatePayload.finalGradePercentage = score;
         updatePayload.passed = passed;
         updatePayload.gradeHistory = admin.firestore.FieldValue.arrayUnion(gradeHistoryEntry);
         if (certificateId) updatePayload.certificateId = certificateId;
@@ -4078,7 +4149,7 @@ export const resolveExamGradeDispute = onCall(
       // Notify student
       const studentNotifBody =
         resolution === "override"
-          ? `Your disputed exam grade was updated to ${overrideScorePercentage}%.`
+          ? `Your disputed exam grade was updated to ${overrideScore}%.`
           : resolution === "grant_retake"
           ? "Your exam dispute was reviewed and an extra exam attempt has been granted. You can retake the exam now!"
           : "Your exam grade dispute was reviewed and the original grade was upheld.";

@@ -6,7 +6,6 @@ import {
     query,
     where,
     updateDoc,
-    addDoc,
     serverTimestamp,
 } from "firebase/firestore";
 import { httpsCallable } from "firebase/functions";
@@ -418,82 +417,26 @@ export const submitExamAnswers = async (
 };
 
 /**
- * Dispute a hand-graded exam result
+ * Dispute a hand-graded exam result. The server (flagExamGradeDispute) checks the exam was
+ * graded and has no open dispute, records it and notifies the instructor; its refusal is
+ * shown to the student as is. There is no direct-write fallback: the rules no longer let a
+ * student set the dispute fields, and the fallback is what used to skip the server's checks.
  */
 export const flagExamDispute = async (
     enrollmentId: string,
     reason: string,
     category: string = "other",
     disputedQuestionIds: string[] = [],
-    extraData?: {
-        providerId?: string;
-        courseTitle?: string;
-        userName?: string;
-    }
 ): Promise<{ success: boolean; message: string }> => {
-    let cfSucceeded = false;
     try {
         const disputeFn = httpsCallable(functions, "flagExamGradeDispute");
-        await disputeFn({ enrollmentId, reason, category, disputedQuestionIds });
-        cfSucceeded = true;
+        await disputeFn({ enrollmentId, reason: reason.trim(), category, disputedQuestionIds });
+        return { success: true, message: "Dispute submitted successfully" };
     } catch (error) {
-        console.warn("Cloud Function flagExamGradeDispute failed, using direct Firestore fallback:", error);
+        console.error("flagExamGradeDispute failed:", error);
+        const message = (error as { message?: string })?.message;
+        throw new Error(message || "We couldn't submit your dispute. Please try again.");
     }
-
-    try {
-        const enrollmentRef = doc(db, ENROLLMENTS_COLLECTION, enrollmentId);
-
-        // Fallback update if CF failed
-        if (!cfSucceeded) {
-            await updateDoc(enrollmentRef, {
-                disputeStatus: "open",
-                disputeCategory: category,
-                disputeReason: reason.trim(),
-                disputedQuestionIds: disputedQuestionIds,
-                disputedAt: serverTimestamp(),
-                updatedAt: serverTimestamp(),
-            });
-        }
-
-        // Determine provider ID and metadata to notify instructor
-        let targetProviderId = extraData?.providerId;
-        let targetCourseTitle = extraData?.courseTitle || "Course";
-        let targetUserName = extraData?.userName || "A student";
-
-        if (!targetProviderId) {
-            const enSnap = await getDoc(enrollmentRef);
-            if (enSnap.exists()) {
-                const enData = enSnap.data();
-                targetProviderId = enData?.providerId;
-                targetCourseTitle = enData?.courseTitle || targetCourseTitle;
-                targetUserName = enData?.userName || targetUserName;
-                if (!targetProviderId && enData?.courseId) {
-                    const cSnap = await getDoc(doc(db, COURSES_COLLECTION, enData.courseId));
-                    if (cSnap.exists()) {
-                        targetProviderId = cSnap.data()?.providerId;
-                        targetCourseTitle = cSnap.data()?.title || targetCourseTitle;
-                    }
-                }
-            }
-        }
-
-        // Deliver instant in-app notification to the instructor
-        if (targetProviderId) {
-            await addDoc(collection(db, "users", targetProviderId, "notifications"), {
-                title: "⚠️ Exam Grade Disputed",
-                body: `${targetUserName} has disputed their exam grade in "${targetCourseTitle}". Review candidate answers and marking scheme.`,
-                category: "system",
-                type: "exam_dispute_flagged",
-                link: `/bookings/grade-candidate?enrollmentId=${enrollmentId}`,
-                read: false,
-                createdAt: serverTimestamp(),
-            });
-        }
-    } catch (fsErr) {
-        console.error("Direct Firestore dispute notification error:", fsErr);
-    }
-
-    return { success: true, message: "Dispute submitted successfully" };
 };
 
 /**

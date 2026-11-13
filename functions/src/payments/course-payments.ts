@@ -48,6 +48,8 @@ export const initializeCoursePayment = onCall(
       }
 
       if (!courseData) throw new Error("Course not found");
+      // As in wallet checkout: an author buying their own course could grade themselves a certificate.
+      if (courseData.providerId && courseData.providerId === userId) throw new Error("You cannot buy your own course");
 
       const price = Number(courseData.price);
       if (!price || price <= 0) {

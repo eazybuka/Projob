@@ -640,6 +640,10 @@ describe("courses and certificates", () => {
     assert.equal(await update("B", "courseEnrollments/B_c1", {certificateId: "EB-CERT-2026-AAAA"}), DENY);
   });
 
+  it("a student disputes a grade through the server, not by writing the dispute fields", async () => {
+    assert.equal(await update("B", "courseEnrollments/B_c1", {disputeStatus: "open", disputeReason: "unfair"}), DENY);
+  });
+
   it("anyone can verify a certificate by its id, but only admins can list them", async () => {
     assert.equal(await get(null, "certificates/EB-CERT-2026-AAAA"), ALLOW);
     assert.equal(await listAll(null, "certificates"), DENY);
@@ -652,5 +656,19 @@ describe("courses and certificates", () => {
     assert.equal(await update("S", "courses/c1", {title: "Law 101 (2nd edition)"}), ALLOW);
     assert.equal(await update("S", "courses/c1", {enrolledCount: 0}), DENY);
     assert.equal(await update("S", "courses/c1", {price: 1}), DENY);
+  });
+});
+
+describe("notifications", () => {
+  it("only the owner or an admin creates one; nobody drops a notification in someone else's inbox", async () => {
+    assert.equal(await create("B", "users/B/notifications/n_self", {title: "Reminder", read: false}), ALLOW);
+    assert.equal(await create("B", "users/S/notifications/n_spoof", {title: "Payout failed", link: "https://evil.example", read: false}), DENY);
+    assert.equal(await create(null, "users/S/notifications/n_guest", {title: "Hi"}), DENY);
+    assert.equal(await create("A", "users/S/notifications/n_admin", {title: "From support", read: false}), ALLOW);
+  });
+
+  it("are read only by their owner", async () => {
+    assert.equal(await get("S", "users/S/notifications/n_admin"), ALLOW);
+    assert.equal(await get("B", "users/S/notifications/n_admin"), DENY);
   });
 });
