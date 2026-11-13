@@ -92,3 +92,38 @@ describe("who may call what", () => {
     await assert.rejects(invoke("getTreasuryOverview", {data: {}, auth: {uid: "qa_pretender", token: {}}}), /Admin privileges/);
   });
 });
+
+describe("admin access comes only from the admin claim", () => {
+  const ALERT_RECIPIENT = "hrYD5ThwGlR43wNRQtR9hG0Dsv13";
+
+  it("the account that receives alerts is not an admin without the claim", async () => {
+    await assert.rejects(invoke("getLedgerEntries", {data: {ownerId: "x"}, auth: {uid: ALERT_RECIPIENT, token: {}}}), /Admin privileges/);
+  });
+
+  it("any account with the claim is an admin", async () => {
+    await invoke("getLedgerEntries", {data: {ownerId: "x"}, auth: {uid: "qa_granted", token: {admin: true}}});
+  });
+});
+
+describe("paused services refuse new business on the server", () => {
+  const signedIn = (data: object) => ({data, auth: {uid: "qa_member", token: {}}});
+  const PAUSED = /services aren't available yet/;
+
+  it("refuses new requests, acceptances and payments while services are off", async () => {
+    await db.collection("platform_settings").doc("features").delete();
+    await assert.rejects(invoke("createServiceRequest", signedIn({services: []})), PAUSED);
+    await assert.rejects(invoke("acceptServiceBooking", signedIn({requestId: "r1"})), PAUSED);
+    await assert.rejects(invoke("initializePayment", signedIn({requestId: "r1", email: "q@example.com"})), PAUSED);
+    await assert.rejects(invoke("payWithWallet", signedIn({paymentType: "service", targetId: "r1"})), PAUSED);
+  });
+
+  it("lets them through once platform_settings/features.services is switched on", async () => {
+    await db.collection("platform_settings").doc("features").set({services: true});
+    try {
+      // Past the switch, the usual checks apply (here: an empty request is invalid).
+      await assert.rejects(invoke("createServiceRequest", signedIn({services: []})), (err: Error) => !PAUSED.test(err.message));
+    } finally {
+      await db.collection("platform_settings").doc("features").delete();
+    }
+  });
+});

@@ -17,7 +17,6 @@ service firebase.storage {
 
     function isAdmin() {
       return signedIn() && (
-        request.auth.uid == 'hrYD5ThwGlR43wNRQtR9hG0Dsv13' ||
         request.auth.token.admin == true
       );
     }

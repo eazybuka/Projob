@@ -33,16 +33,11 @@ const AuthContextProvider = ({ children }) => {
             // Get the ID token result which contains custom claims
             const idTokenResult = await res.user.getIdTokenResult(true);
 
-            // Check if user has admin claim or is an authorized admin
-            const userEmail = (res.user.email || "").toLowerCase();
-            const isAdmin =
-                idTokenResult.claims.admin === true ||
-                idTokenResult.claims.role === "admin" ||
-                res.user.uid === "hrYD5ThwGlR43wNRQtR9hG0Dsv13" ||
-                res.user.uid === "Jtv6AM6dO1R4ngxUEy0TmbCSWlK2" ||
-                userEmail === "eazybuka@gmail.com" ||
-                userEmail === "oluwatayodavid273@gmail.com" ||
-                userEmail.includes("admin");
+            // Admins are recognised only by the `admin` custom claim, the same check the
+            // Firestore/Storage rules and Cloud Functions make (grant it with
+            // functions/scripts/grant-admin.cjs). Hard-coded accounts and emails used to
+            // let people in here whom the rules then refused (any email containing "admin").
+            const isAdmin = idTokenResult.claims.admin === true;
 
             if (!isAdmin) {
                 // Sign out the user if they're not an admin
