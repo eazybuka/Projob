@@ -852,8 +852,11 @@ service cloud.firestore {
     // discount; placeProductOrder re-reads them server-side.
     // Old collection, still read by placeProductOrder for codes that have no
     // promo_codes document yet (spec 0007). Retire it once migrated.
+    // Old coupons (fallback for codes not yet in promo_codes). Only the backend (Admin SDK)
+    // and admins (the catch-all) read them: a public read let anyone list every code,
+    // including ones meant for a few customers. Checkout asks validatePromoCode instead.
     match /marketplace_coupons/{couponId} {
-      allow read: if true;
+      allow read: if false;
     }
 
     // Promo codes (spec 0007), keyed by the upper-case code. Only admins (the
