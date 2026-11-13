@@ -10,7 +10,12 @@ const db = () => admin.firestore();
 
 // The admin account that receives dispute alerts. Mirrors the isAdmin() uid in
 // firestore.rules; keep the two in sync.
-export const ADMIN_UID = "hrYD5ThwGlR43wNRQtR9hG0Dsv13";
+/**
+ * The account that receives admin alerts (in-app notices, and its email for alert emails).
+ * It grants NO access: admins are recognised only by the `admin` custom claim (set with
+ * functions/scripts/grant-admin.cjs) or an admins/{uid} document.
+ */
+export const ALERT_RECIPIENT_UID = "hrYD5ThwGlR43wNRQtR9hG0Dsv13";
 
 /**
  * Check if the caller has admin rights.
@@ -20,7 +25,7 @@ export const ADMIN_UID = "hrYD5ThwGlR43wNRQtR9hG0Dsv13";
 export async function verifyAdminAuth(request: any): Promise<boolean> {
   if (!request.auth) return false;
   const uid = request.auth.uid;
-  if (uid === ADMIN_UID || request.auth.token?.admin === true) return true;
+  if (request.auth.token?.admin === true) return true;
   try {
     const adminDoc = await db().collection("admins").doc(uid).get();
     return adminDoc.exists;

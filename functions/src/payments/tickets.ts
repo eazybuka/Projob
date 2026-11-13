@@ -9,7 +9,7 @@ import {PLATFORM_ACCOUNTS, postJournal} from "./ledger/index.js";
 import {PaymentFlaggedError, PurposeHandler, chargeLedgerEntries, fulfillPayment, purposeOf, registerPurposeHandler} from "./fulfillment.js";
 import {newPaymentReference} from "./paystack/client.js";
 import {resolveCallbackUrl} from "./callback-url.js";
-import {guardMoneyCall, ADMIN_UID} from "./guards.js";
+import {guardMoneyCall, verifyAdminAuth} from "./guards.js";
 
 // Firestore, resolved when called: index.ts initialises the app after these imports load.
 const db = () => admin.firestore();
@@ -626,7 +626,7 @@ export const validateAndCheckInTicket = onCall(
       const eventDoc = await db().collection("events").doc(eventId).get();
       if (!eventDoc.exists) throw new Error("Event not found");
       const eventData = eventDoc.data()!;
-      const isAuthorized = eventData.providerId === providerUid || eventData.userId === providerUid || providerUid === ADMIN_UID;
+      const isAuthorized = eventData.providerId === providerUid || eventData.userId === providerUid || (await verifyAdminAuth(request));
       if (!isAuthorized) throw new Error("You are not authorized to check in guests for this event");
 
       // Attempt to parse if JSON or match by ticketCode / ticketId
