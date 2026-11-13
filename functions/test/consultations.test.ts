@@ -276,6 +276,163 @@ describe("abandoned physical consultations", () => {
   });
 });
 
+describe("consultation wallet payments", () => {
+  // A future slot, so the settlement sweeps leave these bookings alone.
+  const FUTURE = {preferredDate: "2027-03-01", preferredTime: "10:00"};
+
+  /**
+   * An accepted request from `client` to `expert`, and `client`'s wallet holding `balance`.
+   * @param {string} id The request id suffix.
+   * @param {string} client The client.
+   * @param {string} expert The expert who accepted.
+   * @param {number} balance The client's wallet balance, in naira.
+   * @param {"online" | "physical"} sessionType The session type.
+   * @return {Promise<string>} The request id.
+   */
+  async function acceptedRequest(id: string, client: string, expert: string, balance: number, sessionType = "online") {
+    const requestId = `req_wallet_${id}`;
+    await db.collection("users").doc(client).set({firstName: "Wale", email: `${client}@example.com`, role: "client"});
+    await db.collection("users").doc(expert).set({firstName: "Eze", role: "provider"});
+    await db.collection("field-experts").doc(expert).set({userName: "Eze Expert", verified: true});
+    await db.collection("wallets").doc(client).set({userId: client, balance, totalSpending: 0});
+    await db.collection("consultationRequests").doc(requestId).set({
+      userId: client, status: "accepted", acceptedBy: expert, expertiseType: "Law",
+      preferences: {hours: 1, sessionType}, ratePerHour: 5000, ...QUOTE,
+    });
+    return requestId;
+  }
+
+  /**
+   * @param {string} client The payer.
+   * @param {string} requestId The request.
+   * @param {object} slot The booking page's date, time and session type.
+   * @return {Promise<unknown>} The callable's result.
+   */
+  function payByWallet(client: string, requestId: string, slot: object = {...FUTURE, sessionType: "online"}) {
+    return fft.wrap(fns.payWithWallet as never)({
+      data: {paymentType: "consultation", targetId: requestId, metadata: slot}, auth: {uid: client, token: {}},
+    } as never) as Promise<unknown>;
+  }
+
+  it("books once from the wallet and holds the money in escrow; a second tap is refused", async () => {
+    const requestId = await acceptedRequest("once", "wal_client_once", "wal_expert_once", 20000);
+    await payByWallet("wal_client_once", requestId);
+    await assert.rejects(payByWallet("wal_client_once", requestId), /already been paid|status 'confirmed'/);
+    assert.equal((await ordersFor(requestId)).length, 1);
+    assert.equal(await getAccountBalanceKobo(db, userWalletAccount("wal_client_once")), 1450000);
+    const order = (await ordersFor(requestId))[0].data();
+    assert.equal(order.paymentMethod, "wallet");
+    assert.equal(order.transportFee, 0);
+  });
+
+  it("refuses a wallet that can't cover the quote, and books nothing", async () => {
+    const requestId = await acceptedRequest("poor", "wal_client_poor", "wal_expert_poor", 1000);
+    await assert.rejects(payByWallet("wal_client_poor", requestId));
+    assert.equal((await ordersFor(requestId)).length, 0);
+    assert.equal((await db.collection("consultationRequests").doc(requestId).get()).data()?.status, "accepted");
+  });
+
+  it("won't book an expert twice for overlapping times", async () => {
+    const first = await acceptedRequest("slot1", "wal_client_a", "wal_expert_busy", 20000);
+    const second = await acceptedRequest("slot2", "wal_client_b", "wal_expert_busy", 20000);
+    await payByWallet("wal_client_a", first, {preferredDate: "2027-03-02", preferredTime: "10:00", sessionType: "online"});
+    await assert.rejects(
+      payByWallet("wal_client_b", second, {preferredDate: "2027-03-02", preferredTime: "10:30", sessionType: "online"}),
+      /overlaps/
+    );
+    assert.equal((await ordersFor(second)).length, 0);
+    // Nothing moved: the wallet never entered the ledger, so read its balance directly.
+    assert.equal((await db.collection("wallets").doc("wal_client_b").get()).data()?.balance, 20000);
+  });
+
+  it("refuses a physical session that starts after the 10 PM curfew", async () => {
+    const requestId = await acceptedRequest("late", "wal_client_late", "wal_expert_late", 20000, "physical");
+    await assert.rejects(
+      payByWallet("wal_client_late", requestId, {preferredDate: "2027-03-03", preferredTime: "22:30", sessionType: "physical"}),
+      /10/
+    );
+    assert.equal((await ordersFor(requestId)).length, 0);
+  });
+});
+
+describe("no-show claims", () => {
+  /**
+   * @param {string} caller Who claims.
+   * @param {string} orderId The consultation order.
+   * @param {object} extra Anything else the client sends.
+   * @return {Promise<unknown>} The callable's result.
+   */
+  function claimNoShow(caller: string, orderId: string, extra: object = {}) {
+    return fft.wrap(fns.resolveConsultationNoShow as never)({
+      data: {orderId, ...extra}, auth: {uid: caller, token: {}},
+    } as never) as Promise<unknown>;
+  }
+
+  /**
+   * A paid consultation, optionally moved to a future slot.
+   * @param {string} id The ids' suffix.
+   * @param {"online" | "physical"} sessionType The session type.
+   * @param {boolean} future Whether the session is still to come.
+   * @return {Promise<{orderId: string, client: string, expert: string}>} The order and its two sides.
+   */
+  async function paidConsultation(id: string, sessionType: "online" | "physical" = "online", future = false) {
+    const {requestId, reference, client, expert} = await acceptedAndPending(id, sessionType);
+    await fulfillPayment(db, reference, "webhook", paystackPaid(5500));
+    const orderId = (await ordersFor(requestId))[0].id;
+    if (future) {
+      await db.collection("orders").doc(orderId).update({preferredDate: "2027-06-01", preferredTime: "10:00", date: "2027-06-01", time: "10:00"});
+    }
+    return {orderId, client, expert};
+  }
+
+  const minutesAgo = (m: number) => Timestamp.fromMillis(Date.now() - m * 60 * 1000);
+
+  it("refunds the client in full and strikes the expert when the expert never joined", async () => {
+    const {orderId, client, expert} = await paidConsultation("ns_ok_client");
+    const before = await balances(client, expert);
+    await claimNoShow(client, orderId);
+    assert.equal(diff(before, await balances(client, expert)).clientWallet, 550000);
+    assert.equal((await db.collection("orders").doc(orderId).get()).data()?.subStatus, "provider_no_show");
+  });
+
+  it("pays the expert who waited in the room when the client never joined", async () => {
+    const {orderId, client, expert} = await paidConsultation("ns_ok_expert");
+    await db.collection("consultationSessions").doc(orderId).set({providerJoinedAt: minutesAgo(15)});
+    const before = await balances(client, expert);
+    await claimNoShow(expert, orderId);
+    assert.equal(diff(before, await balances(client, expert)).expertPending, 475000);
+  });
+
+  it("won't let a client claim the expert didn't show before the session has started", async () => {
+    const {orderId, client, expert} = await paidConsultation("ns_early_client", "online", true);
+    await assert.rejects(claimNoShow(client, orderId, {elapsedWaitSeconds: 600}), /wait at least 10 minutes/);
+    const order = (await db.collection("orders").doc(orderId).get()).data();
+    assert.equal(order?.escrowRefunded ?? false, false);
+    assert.equal((await db.collection("users").doc(expert).get()).data()?.noShowCount, undefined);
+  });
+
+  it("won't let an expert who joined the room early claim the client didn't show before it started", async () => {
+    const {orderId, expert} = await paidConsultation("ns_early_expert", "online", true);
+    await db.collection("consultationSessions").doc(orderId).set({providerJoinedAt: minutesAgo(15)});
+    await assert.rejects(claimNoShow(expert, orderId, {elapsedWaitSeconds: 600}), /wait at least 10 minutes/);
+    assert.equal((await db.collection("orders").doc(orderId).get()).data()?.escrowSettled ?? false, false);
+  });
+
+  it("can't be used on an in-person consultation, which has its own on-site check", async () => {
+    const {orderId, client, expert} = await paidConsultation("ns_physical", "physical");
+    await assert.rejects(claimNoShow(client, orderId), /in-person/);
+    assert.equal((await db.collection("orders").doc(orderId).get()).data()?.escrowRefunded ?? false, false);
+    assert.equal((await db.collection("users").doc(expert).get()).data()?.noShowCount, undefined);
+  });
+
+  it("refuses someone outside the consultation, and a second claim once it's settled", async () => {
+    const {orderId, client} = await paidConsultation("ns_twice");
+    await assert.rejects(claimNoShow("stranger", orderId), /only consultation participants/);
+    await claimNoShow(client, orderId);
+    await assert.rejects(claimNoShow(client, orderId), /already been settled/);
+  });
+});
+
 describe("consultation books", () => {
   it("the trial balance still balances", async () => {
     const tb = await computeTrialBalance(db);

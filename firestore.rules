@@ -682,7 +682,8 @@ service cloud.firestore {
         isAdmin() ||
         (
           resource.data.providerId == request.auth.uid &&
-          !request.resource.data.diff(resource.data).affectedKeys().hasAny(['status', 'providerId']) &&
+          // enrolledCount is kept by the payment functions and locks price/examConfig below.
+          !request.resource.data.diff(resource.data).affectedKeys().hasAny(['status', 'providerId', 'enrolledCount']) &&
           (
             resource.data.get('enrolledCount', 0) == 0 ||
             !request.resource.data.diff(resource.data).affectedKeys().hasAny(['price', 'examConfig'])
@@ -716,16 +717,11 @@ service cloud.firestore {
         resource.data.get('instructorId', '') == request.auth.uid ||
         isAdmin()
       );
-      // HARDENED: Client creation is restricted to 'unpaid' enrollments. Paid
-      // enrollments are granted exclusively through the verifyCoursePayment Cloud
-      // Function (Admin SDK) or by an admin, preventing client-side payment bypass.
-      allow create: if isSignedIn() && (
-        isAdmin() ||
-        (
-          request.resource.data.userId == request.auth.uid &&
-          request.resource.data.get('paymentStatus', 'unpaid') == 'unpaid'
-        )
-      );
+      // Enrollments are created only by the course payment functions (Admin SDK) or
+      // an admin. No app creates them; an 'unpaid' doc made by the student used to be
+      // allowed, and payment merges into it, so planted fields (a certificateId,
+      // grades) survived into the paid enrollment.
+      allow create: if isAdmin();
       allow update: if isSignedIn() && (
         isAdmin() ||
         (
@@ -751,7 +747,10 @@ service cloud.firestore {
     // Functions (Admin SDK, bypasses rules) or admin, so a user can never
     // self-issue a certificate directly.
     match /certificates/{certificateId} {
-      allow read: if true;
+      // Anyone verifies a certificate by its id (/verify-certificate/:id); only admins
+      // list them, so nobody can harvest every student's name, course and grade.
+      allow get: if true;
+      allow list: if isAdmin();
       allow create, update: if isAdmin();
     }
 

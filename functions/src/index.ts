@@ -3338,12 +3338,19 @@ export const submitCourseExam = onCall(
           createdAt: admin.firestore.FieldValue.serverTimestamp(),
         });
       } else if (passed && certificateId && objectiveScorePercentage > (enrollmentData.finalGradePercentage || 0)) {
-        // If student retook and achieved a higher score, update their verified certificate
+        // If student retook and achieved a higher score, update their verified certificate,
+        // and only theirs: the id comes from the enrollment, so check who it was issued to.
         try {
-          await firestore.collection("certificates").doc(certificateId).update({
-            finalGrade: objectiveScorePercentage,
-            updatedAt: admin.firestore.FieldValue.serverTimestamp(),
-          });
+          const certRef = firestore.collection("certificates").doc(certificateId);
+          const certSnap = await certRef.get();
+          if (certSnap.exists && certSnap.data()?.userId === userId && certSnap.data()?.courseId === courseId) {
+            await certRef.update({
+              finalGrade: objectiveScorePercentage,
+              updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+            });
+          } else {
+            logger.warn(`⚠️ Enrollment ${enrollmentId} points at certificate ${certificateId}, which isn't this student's; not updating it`);
+          }
         } catch (certErr) {
           logger.error("Failed to update certificate grade:", certErr);
         }
@@ -6408,39 +6415,25 @@ export const resolveConsultationNoShow = onCall(
         throw new HttpsError("permission-denied", "Unauthorized: only consultation participants or an admin can resolve a no-show");
       }
 
+      // Online sessions only. An in-person session never uses the call room, so "the expert
+      // never joined" would always look true here, even after the visit took place.
+      if (order.sessionType !== "online" && !isAdminCaller) {
+        throw new HttpsError("failed-precondition", "This is an in-person consultation. Report a no-show from the on-site screen instead.");
+      }
+
       const sessionSnap = await firestore.collection("consultationSessions").doc(orderId).get();
       const session = sessionSnap.data() || {};
 
-      let waitSatisfied = false;
+      // The caller must have waited 10 minutes, counted from the later of the scheduled start
+      // and their own (server-recorded) join. Joining early earns no credit, so nobody can
+      // claim before the session has even begun. Nothing the client sends counts as waiting.
+      const NO_SHOW_WAIT_MS = 10 * 60 * 1000;
+      const toMs = (ts: any): number | null => ts?.toMillis ? ts.toMillis() : (ts?.seconds ? ts.seconds * 1000 : null);
       const startInstant = toWatInstant(order.preferredDate || order.date || "", order.preferredTime || order.time || "");
-      if (startInstant) {
-        const earliestClaimMs = startInstant.getTime() + 10 * 60 * 1000;
-        if (Date.now() >= earliestClaimMs) {
-          waitSatisfied = true;
-        }
-      }
-
-      if (!waitSatisfied) {
-        if (isClient && session.clientJoinedAt) {
-          const clientJoinedMs = session.clientJoinedAt.toMillis ? session.clientJoinedAt.toMillis() : (session.clientJoinedAt.seconds ? session.clientJoinedAt.seconds * 1000 : null);
-          if (clientJoinedMs && Date.now() - clientJoinedMs >= 10 * 60 * 1000) {
-            waitSatisfied = true;
-          }
-        } else if (isProvider && session.providerJoinedAt) {
-          const providerJoinedMs = session.providerJoinedAt.toMillis ? session.providerJoinedAt.toMillis() : (session.providerJoinedAt.seconds ? session.providerJoinedAt.seconds * 1000 : null);
-          if (providerJoinedMs && Date.now() - providerJoinedMs >= 10 * 60 * 1000) {
-            waitSatisfied = true;
-          }
-        }
-      }
-
-      if (!waitSatisfied && Number(request.data?.elapsedWaitSeconds) >= 600) {
-        waitSatisfied = true;
-      }
-
-      if (isAdminCaller) {
-        waitSatisfied = true;
-      }
+      const startMs = startInstant ? startInstant.getTime() : null;
+      const joinedMs = toMs(isClient ? session.clientJoinedAt : session.providerJoinedAt);
+      const waitFromMs = startMs !== null ? Math.max(startMs, joinedMs ?? startMs) : joinedMs;
+      const waitSatisfied = isAdminCaller || (waitFromMs !== null && Date.now() - waitFromMs >= NO_SHOW_WAIT_MS);
 
       if (!waitSatisfied) {
         throw new HttpsError("failed-precondition", "You must wait at least 10 minutes past the scheduled start time or 10 minutes in the call room before claiming a no-show.");

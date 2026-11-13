@@ -19,6 +19,7 @@ import {newPaymentReference} from "./paystack/client.js";
 import {resolveCallbackUrl} from "./callback-url.js";
 import {guardMoneyCall} from "./guards.js";
 import {SERVICE_MAINTENANCE_FEE, computeServicePricing, COURSE_PROVIDER_SHARE} from "../shared/pricing.js";
+import {assertConsultationSlotBookable} from "./consultation-payments.js";
 import {START_OTP_TTL_MS, generateStartOtp, parseServiceDateTime, toWatInstant} from "../shared/scheduling.js";
 import {sendInAppNotificationAndPush} from "../shared/notifications.js";
 import {expertPrivateRef} from "../shared/expert-private.js";
@@ -526,6 +527,12 @@ export const payWithWallet = onCall(
       const meta = request.data?.metadata || {};
       const expertId = requestData.acceptedBy;
       if (!expertId) throw new HttpsError("failed-precondition", "Consultation has no accepted expert");
+      // Same curfew and double-booking checks as card checkout, before any money moves.
+      try {
+        await assertConsultationSlotBookable(requestData, meta, db());
+      } catch (err: any) {
+        throw new HttpsError("failed-precondition", err.message);
+      }
 
       const expertDoc = await db().collection("users").doc(expertId).get();
       const expertData = expertDoc.data() || {};
