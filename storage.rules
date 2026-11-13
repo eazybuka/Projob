@@ -25,13 +25,19 @@ service firebase.storage {
       return request.resource.size <= mb * 1024 * 1024;
     }
 
+    function isPhoto() {
+      return request.resource.contentType.matches('image/(jpeg|jpg|png|webp|gif|heic|heif|avif)');
+    }
+
     function isImage(mb) {
-      return request.resource.contentType.matches('image/.*') && maxMB(mb);
+      // Photo formats only: an SVG is a document that can carry script, and several of these
+      // folders are public.
+      return isPhoto() && maxMB(mb);
     }
 
     // ID, certificate and bill uploads: an image or a PDF.
     function isDocument(mb) {
-      return (request.resource.contentType.matches('image/.*') ||
+      return (isPhoto() ||
         request.resource.contentType == 'application/pdf') && maxMB(mb);
     }
 

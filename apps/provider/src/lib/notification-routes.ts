@@ -9,8 +9,25 @@ export interface NotificationRoutingInput {
     data?: Record<string, any>;
 }
 
+/**
+ * A notification link reduced to a path inside this app, or undefined. Links come from
+ * notification payloads, and the result is assigned to window.location.href / opened in
+ * a window, so a "javascript:" link would run in the app and an outside URL would send
+ * the person to another site from an EazyBuka notification.
+ */
+export function toInternalPath(link: unknown, origin = typeof window !== "undefined" ? window.location.origin : "https://app.invalid"): string | undefined {
+    if (typeof link !== "string" || !link.trim()) return undefined;
+    try {
+        const url = new URL(link.trim(), origin);
+        if (url.origin !== origin || !/^https?:$/.test(url.protocol)) return undefined;
+        return `${url.pathname}${url.search}${url.hash}`;
+    } catch {
+        return undefined;
+    }
+}
+
 export function resolveProviderNotificationRoute(notif: NotificationRoutingInput): string {
-    const link = notif.link?.trim();
+    const link = toInternalPath(notif.link);
     const data = notif.data || {};
     const category = notif.category?.toLowerCase();
     const type = (notif.type || data.type || '').toLowerCase();

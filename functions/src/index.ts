@@ -7537,117 +7537,8 @@ export const sendPasswordResetLink = onCall<SendPasswordResetLinkData>(
   }
 );
 
-interface CheckContactAvailabilityData {
-    phoneNumber?: string;
-    email?: string;
-    fingerprintId?: string;
-}
-
-const CONTACT_AVAILABILITY_COOLDOWN_MS = 3 * 1000;
-const CONTACT_AVAILABILITY_DAILY_CAP = 30;
-
-// checkContactAvailability takes an arbitrary phone/email on every call, so —
-// unlike checkPhoneOtpRateLimit or checkEmailRateLimit — there's no stable
-/**
- * Rate-limit checkContactAvailability, which can't rate-limit by the
- * per-value key it checks (email/phone) — an attacker enumerating accounts
- * sends a different value each time. The only stable identity available
- * before auth is the caller itself, so this keys on device fingerprint and,
- * as a fallback that also catches fingerprint-stripped requests, the
- * request IP.
- * @param {string | undefined} fingerprintId The caller's device fingerprint, if available.
- * @param {string} ip The caller's request IP, used as a fallback key.
- * @return {Promise<void>} Resolves if under the limit; throws otherwise.
- */
-async function enforceContactAvailabilityRateLimit(fingerprintId: string | undefined, ip: string): Promise<void> {
-  const now = Date.now();
-
-  const checkAndBump = async (docId: string) => {
-    const ref = firestore.collection("contactAvailabilityRateLimits").doc(docId);
-    await firestore.runTransaction(async (tx) => {
-      const snap = await tx.get(ref);
-      const data = snap.data();
-
-      if (data?.lastCheckedAt && now - data.lastCheckedAt < CONTACT_AVAILABILITY_COOLDOWN_MS) {
-        throw new HttpsError("resource-exhausted", "Please slow down and try again in a moment.");
-      }
-
-      const windowStillOpen = !!data?.windowStart && now - data.windowStart < DAY_MS;
-      const count = windowStillOpen ? data!.count : 0;
-      if (count >= CONTACT_AVAILABILITY_DAILY_CAP) {
-        throw new HttpsError("resource-exhausted", "Too many requests. Please try again later.");
-      }
-
-      tx.set(ref, {
-        lastCheckedAt: now,
-        windowStart: windowStillOpen ? data!.windowStart : now,
-        count: count + 1,
-      });
-    });
-  };
-
-  await checkAndBump(`ip_${ip}`);
-  if (fingerprintId) {
-    await checkAndBump(`fp_${fingerprintId}`);
-  }
-}
-
-// Pre-signup check: does this phone number and/or email already belong to an
-// account? Called before the client requests a phone OTP so a repeat signup
-// on an existing number/email is rejected up front instead of silently
-// re-authenticating into the existing account (Firebase's signInWithPhoneNumber
-// behavior for an already-registered number) or only surfacing the collision
-// after OTP verification (Firebase's behavior for an already-registered email).
-// Intentionally unauthenticated — it must run before the user has any session.
-export const checkContactAvailability = onCall<CheckContactAvailabilityData>(
-  {
-    region: "us-central1",
-  },
-  async (request) => {
-    const {phoneNumber, email, fingerprintId} = request.data;
-
-    if (!phoneNumber && !email) {
-      throw new HttpsError(
-        "invalid-argument",
-        "A phone number or email is required"
-      );
-    }
-
-    const ip = request.rawRequest?.ip || "unknown";
-    await enforceContactAvailabilityRateLimit(fingerprintId, ip);
-
-    const result = {
-      phoneTaken: false,
-      emailTaken: false,
-    };
-
-    if (phoneNumber) {
-      try {
-        await admin.auth().getUserByPhoneNumber(phoneNumber);
-        result.phoneTaken = true;
-      } catch (error: any) {
-        if (error.code !== "auth/user-not-found") {
-          logger.error("checkContactAvailability phone lookup error:", error);
-          throw new HttpsError("internal", "Could not verify phone number availability");
-        }
-      }
-    }
-
-    if (email) {
-      try {
-        await admin.auth().getUserByEmail(email);
-        result.emailTaken = true;
-      } catch (error: any) {
-        if (error.code !== "auth/user-not-found") {
-          logger.error("checkContactAvailability email lookup error:", error);
-          throw new HttpsError("internal", "Could not verify email availability");
-        }
-      }
-    }
-
-    return result;
-  }
-);
+// checkContactAvailability was removed (QA BUG-004): no app used it, and it told anyone
+// whether an email or phone number had an account.
 
 const PHONE_OTP_COOLDOWN_SCHEDULE_SEC = [30, 60, 120, 240, 600]; // stays at 600s once exhausted
 // The escalating cooldown above is the real defense (by the 5th attempt you're
@@ -7744,7 +7635,7 @@ interface CheckPhoneOtpRateLimitData {
 
 // Client-invoked gate: called right before signInWithPhoneNumber on both the
 // initial send and every resend, in sign-up.tsx and sign-in.tsx. Unauthenticated
-// (runs before the user has any session), same as checkContactAvailability.
+// (runs before the user has any session).
 export const checkPhoneOtpRateLimit = onCall<CheckPhoneOtpRateLimitData>(
   {region: "us-central1"},
   async (request) => {
@@ -8567,6 +8458,8 @@ export const extractTextFromImage = onCall<ExtractTextData>(
         "User must be authenticated to use OCR"
       );
     }
+    // Paid Google Vision call: limited per account (rate_limits, document_ocr).
+    await guardMoneyCall(request, "document_ocr");
 
     const {imageBase64} = request.data;
 
@@ -8639,6 +8532,8 @@ export const extractDateFromDocument = onCall<ExtractTextData>(
         "User must be authenticated"
       );
     }
+    // Paid Google Vision call: limited per account (rate_limits, document_ocr).
+    await guardMoneyCall(request, "document_ocr");
 
     const {imageBase64} = request.data;
 

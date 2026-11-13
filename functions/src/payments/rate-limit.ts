@@ -34,6 +34,8 @@ export const RATE_RULES = {
   admin_money: [{windowSeconds: 60, max: 30}, {windowSeconds: 86400, max: 500}],
   admin_reconcile: [{windowSeconds: 600, max: 3}],
   event_cancel: [{windowSeconds: 3600, max: 5}],
+  // Google Vision OCR on uploaded documents (KYC): a paid API, so a script can't run up the bill.
+  document_ocr: [{windowSeconds: 60, max: 10}, {windowSeconds: 86400, max: 40}],
 } satisfies Record<string, RateRule[]>;
 
 export type RateAction = keyof typeof RATE_RULES;
