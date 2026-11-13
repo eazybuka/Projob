@@ -21,7 +21,11 @@ interface CancellationTerms {
     tier?: "grace" | "free" | "late" | "en_route" | "by_expert";
     clientRefund: number;
     expertPayout: number;
+    /** Paid by card, so the refund can go back to the card instead of the wallet. */
+    cardRefundAvailable?: boolean;
 }
+
+type RefundTo = "wallet" | "card";
 
 const naira = (n: number) => `₦${Math.round(n).toLocaleString("en-NG")}`;
 
@@ -36,10 +40,12 @@ export function CancelConsultationButton({ orderId, totalAmount }: { orderId: st
     const [loading, setLoading] = useState(false);
     const [cancelling, setCancelling] = useState(false);
     const [reason, setReason] = useState("");
+    const [refundTo, setRefundTo] = useState<RefundTo>("wallet");
 
     const openDialog = async () => {
         setOpen(true);
         setTerms(null);
+        setRefundTo("wallet");
         setLoading(true);
         try {
             const fn = httpsCallable<{ orderId: string; preview: boolean }, CancellationTerms>(functions, "cancelPaidConsultation");
@@ -57,9 +63,11 @@ export function CancelConsultationButton({ orderId, totalAmount }: { orderId: st
     const confirm = async () => {
         try {
             setCancelling(true);
-            const fn = httpsCallable<{ orderId: string; reason: string }, CancellationTerms>(functions, "cancelPaidConsultation");
-            const res = await fn({ orderId, reason: reason.trim().slice(0, 300) });
-            toast.success(`Booking cancelled. ${naira(res.data.clientRefund)} has been refunded to your wallet.`);
+            const fn = httpsCallable<{ orderId: string; reason: string; refundTo: RefundTo }, CancellationTerms>(functions, "cancelPaidConsultation");
+            const res = await fn({ orderId, reason: reason.trim().slice(0, 300), refundTo });
+            toast.success(refundTo === "card"
+                ? `Booking cancelled. ${naira(res.data.clientRefund)} is on its way back to your card (usually 5–10 working days).`
+                : `Booking cancelled. ${naira(res.data.clientRefund)} has been refunded to your wallet.`);
             setOpen(false);
         } catch (err) {
             console.error("Cancellation failed:", err);
@@ -104,11 +112,38 @@ export function CancelConsultationButton({ orderId, totalAmount }: { orderId: st
                                     </div>
                                 )}
                                 <div className="flex justify-between text-emerald-700 font-black text-sm pt-1 border-t border-slate-200">
-                                    <span>Refunded to your wallet</span>
+                                    <span>{refundTo === "card" ? "Refunded to your card" : "Refunded to your wallet"}</span>
                                     <span>{naira(terms.clientRefund)}</span>
                                 </div>
                             </div>
                             <p className="text-xs text-slate-600">{terms.message}</p>
+                            {terms.cardRefundAvailable && (
+                                <fieldset className="mt-3 space-y-2">
+                                    <legend className="text-[11px] font-bold text-slate-700 uppercase tracking-wider mb-1">Where should the refund go?</legend>
+                                    {([
+                                        ["wallet", "EazyBuka wallet", "Instant. Use it for your next booking."],
+                                        ["card", "The card you paid with", "Usually 5–10 working days, depending on your bank."],
+                                    ] as const).map(([value, label, hint]) => (
+                                        <label
+                                            key={value}
+                                            className={`flex items-start gap-3 p-3 rounded-xl border cursor-pointer text-xs ${refundTo === value ? "border-emerald-500 bg-emerald-50" : "border-slate-200"}`}
+                                        >
+                                            <input
+                                                type="radio"
+                                                name="refundTo"
+                                                value={value}
+                                                checked={refundTo === value}
+                                                onChange={() => setRefundTo(value)}
+                                                className="mt-0.5 accent-emerald-600"
+                                            />
+                                            <span>
+                                                <span className="block font-bold text-slate-900">{label}</span>
+                                                <span className="block text-slate-500">{hint}</span>
+                                            </span>
+                                        </label>
+                                    ))}
+                                </fieldset>
+                            )}
                             <Textarea
                                 placeholder="Reason (optional)"
                                 value={reason}
@@ -126,7 +161,7 @@ export function CancelConsultationButton({ orderId, totalAmount }: { orderId: st
                         </Button>
                         {terms?.allowed && (
                             <Button onClick={confirm} disabled={cancelling} className="flex-1 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold">
-                                {cancelling ? "Cancelling…" : `Cancel and refund ${naira(terms.clientRefund)}`}
+                                {cancelling ? "Cancelling…" : `Cancel and refund ${naira(terms.clientRefund)}${refundTo === "card" ? " to card" : ""}`}
                             </Button>
                         )}
                     </DialogFooter>

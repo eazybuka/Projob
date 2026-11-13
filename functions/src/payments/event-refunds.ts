@@ -85,6 +85,15 @@ export function setPaystackRefundApi(api: PaystackRefundApi): void {
   refundApi = api;
 }
 
+/**
+ * The Paystack refund client in use, shared with consultation card refunds so a test's
+ * replacement (setPaystackRefundApi) covers both.
+ * @return {PaystackRefundApi} The client.
+ */
+export function paystackRefunds(): PaystackRefundApi {
+  return refundApi;
+}
+
 export type RefundNotifier = (uid: string, kind: "cancelled" | "refunded", order: FirebaseFirestore.DocumentData) => Promise<void>;
 let notifier: RefundNotifier = async () => undefined;
 

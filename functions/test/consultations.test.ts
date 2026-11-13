@@ -7,6 +7,8 @@ import {getFirestore, Firestore, Timestamp} from "firebase-admin/firestore";
 import functionsTest from "firebase-functions-test";
 import * as fns from "../src/index.js";
 import {fulfillPayment} from "../src/payments/fulfillment.js";
+import {setPaystackRefundApi} from "../src/payments/event-refunds.js";
+import {processConsultationCardRefunds, settleConsultationRefundByReference} from "../src/payments/consultation-refunds.js";
 import {TransactionFetcher, toPaystackTransaction} from "../src/payments/paystack/client.js";
 import {
   PLATFORM_ACCOUNTS,
@@ -112,6 +114,23 @@ async function balances(client: string, expert: string) {
 function diff(a: Record<string, number>, b: Record<string, number>) {
   return Object.fromEntries(Object.keys(a).map((k) => [k, b[k] - a[k]]));
 }
+
+// A fake Paystack refund API for the whole file: records each refund and reports whatever
+// status a test sets, so no test ever reaches the real Paystack.
+const created: {reference: string; amountKobo: number}[] = [];
+const statusOf = new Map<string, string>();
+let refuse = false;
+setPaystackRefundApi({
+  async createRefund({reference, amountKobo}) {
+    if (refuse) throw new Error("Transaction has been fully reversed");
+    created.push({reference, amountKobo});
+    statusOf.set(`rf_${reference}`, "pending");
+    return {id: `rf_${reference}`, status: "pending"};
+  },
+  async fetchRefund(id) {
+    return {id, status: statusOf.get(id) || "pending"};
+  },
+});
 
 before(async () => {
   if (!process.env.FIRESTORE_EMULATOR_HOST) throw new Error("FIRESTORE_EMULATOR_HOST is not set — refusing to run against a real project");
@@ -589,11 +608,12 @@ describe("cancelling a paid consultation", () => {
     assert.equal(diff(before, await balances(client, expert)).clientWallet, 550000);
   });
 
-  it("refunds the client in full and strikes the expert when the expert cancels", async () => {
+  it("refunds the client in full (to the card they paid with) and strikes the expert when the expert cancels", async () => {
     const {orderId, client, expert} = await paidFor("cx_expert", 2);
     const before = await balances(client, expert);
     assert.equal((await cancel(expert, orderId)).tier, "by_expert");
-    assert.equal(diff(before, await balances(client, expert)).clientWallet, 550000);
+    assert.equal(diff(before, await balances(client, expert)).escrow, -550000);
+    assert.equal((await db.collection("orders").doc(orderId).get()).data()?.cardRefund?.amountKobo, 550000);
     await new Promise((r) => setTimeout(r, 300));
     assert.equal((await db.collection("users").doc(expert).get()).data()?.noShowCount, 1);
   });
@@ -604,6 +624,85 @@ describe("cancelling a paid consultation", () => {
     const started = await paidFor("cx_started", -0.5);
     await assert.rejects(cancel(started.client, started.orderId), /start time has passed/);
     assert.equal((await order(started.orderId)).escrowRefunded ?? false, false);
+  });
+});
+
+describe("consultation card refunds", () => {
+  /**
+   * A card-paid consultation starting `hours` from now.
+   * @param {string} id The ids' suffix.
+   * @param {number} hours Hours until the start.
+   * @return {Promise<{orderId: string, reference: string, client: string, expert: string}>} The ids.
+   */
+  async function cardBooking(id: string, hours: number) {
+    const {requestId, reference, client, expert} = await acceptedAndPending(id);
+    await fulfillPayment(db, reference, "webhook", paystackPaid(5500));
+    const orderId = (await ordersFor(requestId))[0].id;
+    const wat = new Date(Date.now() + hours * 3600 * 1000 + 3600 * 1000).toISOString();
+    await db.collection("orders").doc(orderId).update({
+      preferredDate: wat.slice(0, 10), preferredTime: wat.slice(11, 16), createdAt: Timestamp.fromMillis(Date.now() - 2 * 3600 * 1000),
+    });
+    return {orderId, reference, client, expert};
+  }
+  const cancel = (uid: string, orderId: string, extra: object = {}) =>
+    fft.wrap(fns.cancelPaidConsultation as never)({data: {orderId, ...extra}, auth: {uid, token: {}}} as never) as
+      Promise<{cardRefundAvailable?: boolean; refundTo?: string; clientRefund: number}>;
+  const inTransit = () => getAccountBalanceKobo(db, PLATFORM_ACCOUNTS.refundsInTransit.accountId);
+  const cardRefund = async (orderId: string) => (await db.collection("orders").doc(orderId).get()).data()?.cardRefund;
+
+  it("offers the card for a card booking and refunds it there once Paystack confirms", async () => {
+    const {orderId, reference, client, expert} = await cardBooking("cr_card", 48);
+    assert.equal((await cancel(client, orderId, {preview: true})).cardRefundAvailable, true);
+    const before = await balances(client, expert);
+    const transitBefore = await inTransit();
+    assert.equal((await cancel(client, orderId, {refundTo: "card"})).refundTo, "card");
+    assert.equal(diff(before, await balances(client, expert)).clientWallet, 0);
+    assert.equal(await inTransit() - transitBefore, 550000);
+    assert.deepEqual(created.at(-1), {reference, amountKobo: 550000});
+    assert.equal((await cardRefund(orderId))?.status, "processing");
+
+    statusOf.set(`rf_${reference}`, "processed");
+    assert.equal(await settleConsultationRefundByReference(db, reference), "refunded");
+    assert.equal(await inTransit() - transitBefore, 0);
+    assert.equal((await cardRefund(orderId))?.status, "refunded");
+  });
+
+  it("refunds 75% to the card on a late cancellation", async () => {
+    const {orderId, reference, client} = await cardBooking("cr_late", 5);
+    await cancel(client, orderId, {refundTo: "card"});
+    assert.deepEqual(created.at(-1), {reference, amountKobo: 412500});
+  });
+
+  it("sends the refund back to the card when the expert cancels a card booking", async () => {
+    const {orderId, reference, expert} = await cardBooking("cr_expert", 30);
+    assert.equal((await cancel(expert, orderId, {reason: "Unwell"})).refundTo, "card");
+    assert.deepEqual(created.at(-1), {reference, amountKobo: 550000});
+  });
+
+  it("keeps a wallet-paid booking's refund in the wallet", async () => {
+    const {orderId, client} = await cardBooking("cr_walletpaid", 48);
+    await db.collection("orders").doc(orderId).update({paymentMethod: "wallet", paymentReference: null});
+    assert.equal((await cancel(client, orderId, {preview: true})).cardRefundAvailable, false);
+    await assert.rejects(cancel(client, orderId, {refundTo: "card"}), /back to your wallet/);
+  });
+
+  it("credits the wallet instead after Paystack refuses five times", async () => {
+    const {orderId, client, expert} = await cardBooking("cr_refused", 48);
+    refuse = true;
+    try {
+      const before = await balances(client, expert);
+      const transitBefore = await inTransit();
+      await cancel(client, orderId, {refundTo: "card"});
+      assert.equal((await cardRefund(orderId))?.status, "refund_error");
+      for (let i = 0; i < 4; i++) await processConsultationCardRefunds(db);
+      assert.equal((await cardRefund(orderId))?.status, "credited_to_wallet");
+      assert.equal(diff(before, await balances(client, expert)).clientWallet, 550000);
+      assert.equal(await inTransit() - transitBefore, 0);
+      await processConsultationCardRefunds(db);
+      assert.equal(diff(before, await balances(client, expert)).clientWallet, 550000);
+    } finally {
+      refuse = false;
+    }
   });
 });
 

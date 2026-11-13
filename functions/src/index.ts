@@ -27,6 +27,7 @@ import {distanceKm, expertiseQueryKeys, geohashRanges} from "./shared/indexing.j
 import {PHONE_CODE_CHANNELS, PhoneCodeChannel, TERMII_SECRETS, sendPhoneCode} from "./shared/termii.js";
 import {persistInAppNotification, sendPushNotification, sendInAppNotificationAndPush} from "./shared/notifications.js";
 import {consultationCancellationTerms} from "./shared/cancellation.js";
+import {canRefundToCard, setCardRefundNotifier, startConsultationCardRefund} from "./payments/consultation-refunds.js";
 import {expertPrivateRef} from "./shared/expert-private.js";
 import {DEFAULT_APP_URL, PRODUCTION_ORIGINS} from "./payments/callback-url.js";
 import {ADMIN_UID, verifyAdminAuth, guardMoneyCall, requireAdmin, treasuryError} from "./payments/guards.js";
@@ -76,6 +77,8 @@ export {getNigerianBanks, resolveBankAccount, requestWithdrawal, approveWithdraw
 export {reconcileLedgerDaily} from "./payments/reconciliation.js";
 // Refunds every paid ticket order of a cancelled event to the buyer's card.
 export {processEventRefundsJob} from "./payments/event-refunds.js";
+// Consultation card refunds: start, retry and re-check (consultation-refunds.ts).
+export {processConsultationCardRefundsJob} from "./payments/consultation-refunds.js";
 
 // Runtime options (CPU, instance caps) are set in ./options.js, imported first above.
 
@@ -2317,8 +2320,11 @@ async function processConsultationAutoResolution(
     reason: string;
     note: string;
     strikeProvider?: boolean;
+    /** Where the client's refund goes: their wallet (default) or back to the card they paid with. */
+    refundTo?: "wallet" | "card";
   }
 ): Promise<void> {
+  const toCard = options.refundTo === "card" && options.clientRefund > 0;
   const orderId = orderRef.id;
   const nowTs = admin.firestore.FieldValue.serverTimestamp();
 
@@ -2348,11 +2354,12 @@ async function processConsultationAutoResolution(
       .debit(escrowAccountFor(freshOrder), totalKobo)
       .credit(PLATFORM_ACCOUNTS.vatPayable.accountId, vatKobo)
       .credit(PLATFORM_ACCOUNTS.commissionRevenue.accountId, remainderKobo - vatKobo);
-    if (refundKobo > 0) builder.credit(userWalletAccount(userId), refundKobo);
+    // A card refund waits in "refunds in transit" until Paystack confirms (consultation-refunds.ts).
+    if (refundKobo > 0) builder.credit(toCard ? PLATFORM_ACCOUNTS.refundsInTransit.accountId : userWalletAccount(userId), refundKobo);
     if (payoutKobo > 0) builder.credit(providerPendingAccount(providerId), payoutKobo);
 
     const wallets: WalletLeg[] = [];
-    if (refundKobo > 0) {
+    if (refundKobo > 0 && !toCard) {
       wallets.push({
         uid: userId,
         balanceDelta: options.clientRefund,
@@ -2421,8 +2428,9 @@ async function processConsultationAutoResolution(
       [`statusHistory.${options.orderStatus}`]: nowTs,
     };
     if (options.clientRefund > 0) {
-      orderUpdates.refundMethod = "wallet_credit";
+      orderUpdates.refundMethod = toCard ? "card" : "wallet_credit";
       orderUpdates.escrowRefundedAt = nowTs;
+      if (toCard) orderUpdates.cardRefund = {status: "queued", amountKobo: refundKobo, attempts: 0};
     }
     if (options.providerPayout > 0) {
       orderUpdates.escrowSettledAt = nowTs;
@@ -2464,13 +2472,17 @@ async function processConsultationAutoResolution(
       await sendPushNotificationFieldExpert(
         firestore, userId, userToken,
         "💰 Refund Credited",
-        `₦${options.clientRefund.toLocaleString("en-NG")} has been refunded to your wallet: ${options.note}`,
+        toCard ?
+          `₦${options.clientRefund.toLocaleString("en-NG")} is being refunded to your card (usually 5-10 working days): ${options.note}` :
+          `₦${options.clientRefund.toLocaleString("en-NG")} has been refunded to your wallet: ${options.note}`,
         {orderId, type: "consultation_refund", click_action: "OPEN_WALLET"}
       ).catch(() => {});
     }
     await firestore.collection("users").doc(userId).collection("notifications").add({
       title: "💰 Consultation Refund",
-      message: `₦${options.clientRefund.toLocaleString("en-NG")} was refunded to your wallet: ${options.note}`,
+      message: toCard ?
+        `₦${options.clientRefund.toLocaleString("en-NG")} is being refunded to your card (usually 5-10 working days): ${options.note}` :
+        `₦${options.clientRefund.toLocaleString("en-NG")} was refunded to your wallet: ${options.note}`,
       read: false,
       createdAt: nowTs,
       type: "wallet",
@@ -6927,7 +6939,7 @@ export const cancelPaidConsultation = onCall(
     try {
       if (!request.auth) throw new HttpsError("unauthenticated", "User must be authenticated");
       const callerId = request.auth.uid;
-      const {orderId, preview, reason} = request.data || {};
+      const {orderId, preview, reason, refundTo} = request.data || {};
       if (!orderId) throw new HttpsError("invalid-argument", "orderId is required");
 
       const orderRef = firestore.collection("orders").doc(String(orderId));
@@ -6942,8 +6954,14 @@ export const cancelPaidConsultation = onCall(
 
       const startInstant = toWatInstant(order.preferredDate || order.date || "", order.preferredTime || order.time || "");
       const terms = consultationCancellationTerms(order, by, Date.now(), startInstant ? startInstant.getTime() : null);
-      if (preview) return terms;
+      const cardRefundAvailable = canRefundToCard(order) && terms.clientRefund > 0;
+      if (preview) return {...terms, cardRefundAvailable};
       if (!terms.allowed || !terms.tier) throw new HttpsError("failed-precondition", terms.message);
+      if (refundTo === "card" && !cardRefundAvailable) {
+        throw new HttpsError("failed-precondition", "This booking was paid from your wallet, so the refund goes back to your wallet.");
+      }
+      // The client chooses; when the expert cancels, a card payment goes back to the card.
+      const destination: "wallet" | "card" = cardRefundAvailable && (by === "expert" || refundTo === "card") ? "card" : "wallet";
 
       const totalAmount = Number(order.totalAmount) || 0;
       const why = String(reason || "").slice(0, 300);
@@ -6959,6 +6977,7 @@ export const cancelPaidConsultation = onCall(
           (terms.expertPayout > 0 ? `, ₦${terms.expertPayout.toLocaleString("en-NG")} to the expert` : "") +
           (why ? `. Reason: ${why}` : "."),
         strikeProvider: by === "expert",
+        refundTo: destination,
       });
 
       // processConsultationAutoResolution returns quietly if the order was settled meanwhile.
@@ -6967,6 +6986,10 @@ export const cancelPaidConsultation = onCall(
         throw new HttpsError("failed-precondition", "This consultation was settled a moment ago, so nothing was cancelled.");
       }
       await orderRef.update({cancelledBy: by, cancelledAt: admin.firestore.FieldValue.serverTimestamp(), cancelReason: why || null});
+      if (destination === "card") {
+        // Start now; if Paystack is slow or refuses, processConsultationCardRefundsJob retries.
+        await startConsultationCardRefund(firestore, orderRef.id).catch((e) => logger.warn("Card refund will be retried by the sweep:", e));
+      }
 
       // Free the expert's slot: the double-booking check skips entries marked cancelled.
       if (expertId) {
@@ -7005,7 +7028,9 @@ export const cancelPaidConsultation = onCall(
         } : {
           title: "Your expert cancelled",
           body: `Your ${title} on ${order.preferredDate} at ${order.preferredTime} was cancelled by the expert. ` +
-            `₦${terms.clientRefund.toLocaleString("en-NG")} has been refunded to your wallet.`,
+            (destination === "card" ?
+              `₦${terms.clientRefund.toLocaleString("en-NG")} is being refunded to your card (usually 5-10 working days).` :
+              `₦${terms.clientRefund.toLocaleString("en-NG")} has been refunded to your wallet.`),
           category: "order",
           type: "consultation_cancelled",
           link: `/order/consultation/${orderRef.id}`,
@@ -7014,7 +7039,7 @@ export const cancelPaidConsultation = onCall(
       }
 
       logger.log(`✅ Consultation ${orderRef.id} cancelled by ${by} (${terms.tier}): ₦${terms.clientRefund} to client, ₦${terms.expertPayout} to expert.`);
-      return {success: true, ...terms};
+      return {success: true, ...terms, refundTo: destination};
     } catch (error: any) {
       logger.error("❌ cancelPaidConsultation error:", error);
       if (error instanceof HttpsError) throw error;
@@ -8757,6 +8782,28 @@ export const emailAdminAlert = onDocumentCreated(
     }
   }
 );
+
+// =============================================================================
+// CONSULTATION CARD REFUNDS (payments/consultation-refunds.ts)
+// =============================================================================
+
+setCardRefundNotifier(async (uid, kind, order) => {
+  const naira = `₦${((Number(order.cardRefund?.amountKobo) || 0) / 100).toLocaleString("en-NG")}`;
+  const title = String(order.consultationName || "consultation");
+  await sendInAppNotificationAndPush(uid, kind === "refunded" ? {
+    title: "Refund sent to your card",
+    body: `${naira} for your cancelled ${title} is on its way back to your card. Banks usually take 3–10 working days to show it.`,
+    category: "wallet",
+    type: "consultation_card_refunded",
+    data: {orderId: String(order.id || "")},
+  } : {
+    title: "Refund added to your wallet",
+    body: `We couldn't refund ${naira} to your card for your cancelled ${title}, so it has been added to your EazyBuka wallet.`,
+    category: "wallet",
+    type: "consultation_refund_to_wallet",
+    data: {orderId: String(order.id || "")},
+  });
+});
 
 // =============================================================================
 // EVENT CANCELLATION (payments/event-refunds.ts)
