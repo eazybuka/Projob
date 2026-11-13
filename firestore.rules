@@ -173,19 +173,20 @@ service cloud.firestore {
     // escalation trap). Reads stay open so the client can check admin status;
     // writes are admin-only.
     match /admins/{adminId} {
-      allow read: if isSignedIn();
+      // Each user may check their own entry (is this account an admin?); listing who the
+      // admins are is admin-only.
+      allow read: if isSignedIn() && (request.auth.uid == adminId || isAdmin());
       allow write: if isAdmin();
     }
 
-    // Users collection.
-    // Cross-user reads are intentionally allowed because provider matching needs
-    // to read other users' profiles. WARNING: Firestore read rules are
-    // all-or-nothing per document, so this exposes EVERY field (including the
-    // precise `location` GeoPoint and email) to any signed-in user. Recommended
-    // follow-up: move publicly-needed fields into a separate `provider-profiles`
-    // collection and restrict `/users` reads to the owner.
+    // Users collection: private to the owner (and admins). Firestore reads are
+    // all-or-nothing per document, and these hold email, phone, the precise `location`
+    // GeoPoint and KYC state, so any signed-in user used to be able to read (and list)
+    // everyone's. Matching runs in Cloud Functions (Admin SDK); what other people may see
+    // of a provider is in publicProfiles (syncPublicProfile), field-experts and the
+    // display fields copied onto orders and conversations.
     match /users/{userId} {
-      allow read: if isSignedIn();
+      allow read: if isSignedIn() && (isOwner(userId) || isAdmin());
       allow create: if isSignedIn() && isOwner(userId) && roleLockedOnCreate() && createsWithoutTrust() && publicProfileFieldsValid()
         && !request.resource.data.keys().hasAny(['kycStatus', 'kycApprovedAt', 'kycRejectionNotes', 'kycApplicationId']);
       allow update: if isSignedIn() && isOwner(userId) && roleLockedOnUpdate() && publicProfileFieldsValid()
@@ -199,18 +200,16 @@ service cloud.firestore {
           && request.resource.data.diff(resource.data).affectedKeys().hasAny(['phoneNumber']));
       allow delete: if isSignedIn() && isOwner(userId);
 
-      // A provider's inbound booking queue. The provider (owner) manages it;
-      // other signed-in users may only create a new request in it.
-      // TODO: validate request.resource.data shape and stamp the sender's uid.
+      // A provider's inbound booking and consultation queues. Cloud Functions create the
+      // entries (matching); the provider reads them and accepts or declines by updating
+      // them. Nobody creates entries from a client: anyone could fill a provider's queue
+      // with fake requests, and a provider could plant one for a request never offered
+      // to them and accept it (notifyUserOnExpertAcceptance claims the request).
       match /incomingBookings/{bookingId} {
-        allow read, write: if isSignedIn() && isOwner(userId);
-        allow create: if isSignedIn();
+        allow read, update, delete: if isSignedIn() && isOwner(userId);
       }
-
-      // A provider's inbound consultation queue (same pattern as above).
       match /incomingConsultations/{requestId} {
-        allow read, write: if isSignedIn() && isOwner(userId);
-        allow create: if isSignedIn();
+        allow read, update, delete: if isSignedIn() && isOwner(userId);
       }
 
       // In-app notifications for users and providers.
@@ -224,15 +223,9 @@ service cloud.firestore {
       }
     }
 
-    // Collection-group access for incomingConsultations.
-    // HARDENED: previously `allow write: if isSignedIn()` let any signed-in user
-    // overwrite/delete ANY provider's consultation docs across the whole DB.
-    // This rule now only enables cross-parent collectionGroup READS; all writes
-    // are authorized by the per-parent subcollection rules above (owner manages,
-    // others create).
-    match /{path=**}/incomingConsultations/{requestId} {
-      allow read: if isSignedIn();
-    }
+    // (No collection-group rule for incomingConsultations: it let any signed-in user
+    // read every provider's queue, client details included. Only Cloud Functions query
+    // across providers, and they use the Admin SDK.)
 
     // Services collection - anyone signed in can read, only owner can modify
     match /services/{serviceId} {
@@ -420,7 +413,12 @@ service cloud.firestore {
     // below. Client create is intentionally omitted so it can't be bypassed.
     match /serviceRequests/{requestId} {
       allow read: if isSignedIn() && (resource == null || isDocOwner() || isAdmin());
-      allow update, delete: if isSignedIn() && isDocOwner();
+      // The client may only cancel their own request. Any other field (services and their
+      // prices, status, acceptedBy) is set by Cloud Functions, and payment prices read
+      // the request, so a free edit could rewrite what the client is charged.
+      allow update: if isSignedIn() && isDocOwner()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'cancelledReason', 'cancelledAt', 'updatedAt'])
+        && request.resource.data.status == 'cancelled';
     }
 
     // Consultation requests - read-only for the owner.
