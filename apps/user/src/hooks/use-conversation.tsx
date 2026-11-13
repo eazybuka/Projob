@@ -12,7 +12,8 @@ import {
     setDoc,
     Timestamp,
 } from "firebase/firestore";
-import { auth, db } from "@/config/firebase";
+import { httpsCallable } from "firebase/functions";
+import { auth, db, functions } from "@/config/firebase";
 
 export interface ConversationSeed {
     requestId: string;
@@ -112,47 +113,19 @@ export function useConversation(
 
         (async () => {
             try {
-                const snap = await getDoc(convRef);
-
-                if (!snap.exists()) {
-                    if (seed && !cancelled) {
-                        const validParticipants = Array.from(
-                            new Set([seed.userId, seed.expertId, myId].filter(Boolean))
-                        );
-                        const initialDoc = {
-                            requestId: seed.requestId || conversationId,
-                            orderId: seed.orderId ?? null,
-                            participants: validParticipants,
-                            userId: seed.userId || myId,
-                            userName: seed.userName || auth.currentUser?.displayName || "Client",
-                            userProfileImage: seed.userProfileImage ?? auth.currentUser?.photoURL ?? "",
-                            expertId: seed.expertId || "",
-                            expertName: seed.expertName || "Field Expert",
-                            expertProfileImage: seed.expertProfileImage ?? "",
-                            title: seed.title ?? "Consultation",
-                            lastMessage: "",
-                            lastMessageAt: null,
-                            lastSenderId: "",
-                            createdAt: serverTimestamp(),
-                            updatedAt: serverTimestamp(),
-                        };
-                        await setDoc(convRef, initialDoc, { merge: true });
-                        if (!cancelled) setConversation(initialDoc as unknown as ConversationDoc);
-                    }
-                } else {
-                    const data = snap.data() as ConversationDoc;
-                    if (!cancelled) setConversation(data);
-
-                    // Self-healing: if current user is missing from participants array, add them
-                    const parts: string[] = Array.isArray(data.participants) ? data.participants : [];
-                    if (!parts.includes(myId) && !cancelled) {
-                        const healedParticipants = Array.from(new Set([...parts, myId].filter(Boolean)));
-                        await setDoc(
-                            convRef,
-                            { participants: healedParticipants, updatedAt: serverTimestamp() },
-                            { merge: true }
-                        ).catch(() => undefined);
-                    }
+                // Threads are created and joined only on the server (openConversation):
+                // it works out who the two parties are and refuses anyone else.
+                const snap = await getDoc(convRef).catch(() => null);
+                const data = snap?.exists() ? (snap.data() as ConversationDoc) : null;
+                if (data && !cancelled) setConversation(data);
+                const parts: string[] = Array.isArray(data?.participants) ? data.participants : [];
+                if ((!data || !parts.includes(myId)) && !cancelled) {
+                    const other = [seed?.userId, seed?.expertId].find((uid) => uid && uid !== myId) || "";
+                    await httpsCallable(functions, "openConversation")({
+                        conversationId,
+                        recipientId: other,
+                        title: seed?.title || "",
+                    });
                 }
             } catch (err) {
                 console.warn("Conversation bootstrap note:", err);

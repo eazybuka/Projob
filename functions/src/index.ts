@@ -27,10 +27,11 @@ import {distanceKm, expertiseQueryKeys, geohashRanges} from "./shared/indexing.j
 import {PHONE_CODE_CHANNELS, PhoneCodeChannel, TERMII_SECRETS, sendPhoneCode} from "./shared/termii.js";
 import {persistInAppNotification, sendPushNotification, sendInAppNotificationAndPush} from "./shared/notifications.js";
 import {consultationCancellationTerms} from "./shared/cancellation.js";
+import {requireFeature} from "./shared/features.js";
 import {canRefundToCard, setCardRefundNotifier, startConsultationCardRefund} from "./payments/consultation-refunds.js";
 import {expertPrivateRef} from "./shared/expert-private.js";
 import {DEFAULT_APP_URL, PRODUCTION_ORIGINS} from "./payments/callback-url.js";
-import {ADMIN_UID, verifyAdminAuth, guardMoneyCall, requireAdmin, treasuryError} from "./payments/guards.js";
+import {ALERT_RECIPIENT_UID, verifyAdminAuth, guardMoneyCall, requireAdmin, treasuryError} from "./payments/guards.js";
 import {cancelEvent as cancelEventAndQueueRefunds, setRefundNotifier, startOrderRefund} from "./payments/event-refunds.js";
 
 // Paystack webhook, its event processor and the pending-payment reconciler.
@@ -65,6 +66,8 @@ export {onPromoAttributionWritten} from "./promoters/notifications.js";
 export {processMailQueue} from "./mail-queue.js";
 // Landing page contact form.
 export {submitContactMessage} from "./contact.js";
+// Chat threads are created and joined only through openConversation (conversations.ts).
+export {openConversation} from "./conversations.js";
 // Marketplace "Verified" badge follows users/{uid}.verified.
 export {syncSellerVerification} from "./seller-verification.js";
 // publicProfiles/{uid}: the whitelisted public side of a provider's users doc.
@@ -921,6 +924,8 @@ export const acceptServiceBooking = onCall(
       if (!request.auth) throw new Error("You must be authenticated to accept a booking");
       const providerId = request.auth.uid;
       const {requestId} = request.data || {};
+      // Paused for launch: refuse new service business even when called directly (AC-07).
+      await requireFeature("services", "On-demand services aren't available yet.");
       if (!requestId) throw new Error("requestId is required");
 
       const requestRef = firestore.collection("serviceRequests").doc(requestId);
@@ -1493,6 +1498,8 @@ export const createServiceRequest = onCall(
   async (request: any) => {
     try {
       if (!request.auth) throw new Error("You must be signed in to book a service.");
+      // Paused for launch: refuse new service business even when called directly (AC-07).
+      await requireFeature("services", "On-demand services aren't available yet.");
 
       const userId = request.auth.uid;
       const {
@@ -2283,7 +2290,7 @@ export const updateOrderStatus = onCall(
       }
 
       if (newStatus === "disputed") {
-        await sendInAppNotificationAndPush(ADMIN_UID, {
+        await sendInAppNotificationAndPush(ALERT_RECIPIENT_UID, {
           title: "⚠️ Order Disputed",
           body: `Order ${orderId} was disputed by ${orderData.userName}.`,
           category: "order",
@@ -2862,7 +2869,7 @@ export const resolveOrderDispute = onCall(
     try {
       if (!request.auth) throw new Error("Authentication required");
       const callerId = request.auth.uid;
-      const isAdmin = callerId === ADMIN_UID || request.auth.token?.admin === true;
+      const isAdmin = await verifyAdminAuth(request);
       if (!isAdmin) {
         const adminSnap = await firestore.collection("admins").doc(callerId).get();
         if (!adminSnap.exists) {
@@ -3081,7 +3088,7 @@ export const submitDisputeRebuttal = onCall(
         },
       });
 
-      await sendInAppNotificationAndPush(ADMIN_UID, {
+      await sendInAppNotificationAndPush(ALERT_RECIPIENT_UID, {
         title: "📝 Provider Responded to Dispute",
         body: `${orderData.providerName || "The provider"} submitted a response for order ${orderId}.`,
         category: "order",
@@ -8754,7 +8761,7 @@ setPayoutNotifier(async (uid, outcome, amount, withdrawalId) => {
 async function alertRecipients(): Promise<string[]> {
   const configured = (await firestore.collection("config").doc("alerts").get()).data()?.emails;
   if (Array.isArray(configured) && configured.length) return configured.map(String).filter((e) => e.includes("@"));
-  const adminEmail = (await admin.auth().getUser(ADMIN_UID).catch(() => null))?.email;
+  const adminEmail = (await admin.auth().getUser(ALERT_RECIPIENT_UID).catch(() => null))?.email;
   return adminEmail ? [adminEmail] : [];
 }
 

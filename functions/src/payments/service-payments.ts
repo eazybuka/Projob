@@ -1,4 +1,5 @@
 import * as admin from "firebase-admin";
+import {requireFeature} from "../shared/features.js";
 import * as logger from "firebase-functions/logger";
 import axios from "axios";
 import {onCall} from "firebase-functions/https";
@@ -21,6 +22,8 @@ export const initializePayment = onCall(
     await guardMoneyCall(request, "payment_init");
     try {
       if (!request.auth) throw new Error("User must be authenticated");
+      // Paused for launch: refuse new service business even when called directly (AC-07).
+      await requireFeature("services", "On-demand services aren't available yet.");
 
       const userId = request.auth.uid;
       const {requestId, cartIds, email, metadata, origin} = request.data;

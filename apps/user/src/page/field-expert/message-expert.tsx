@@ -207,20 +207,14 @@ function MessageExpertPage() {
                 // 5. Fall back to marketplace seller/provider direct chat
                 const providerIdParam = params.get("providerId") || params.get("sellerId") || params.get("recipientId");
                 if (providerIdParam) {
-                    let pSnap = await getDoc(doc(db, "users", providerIdParam));
-                    if (!pSnap.exists()) {
-                        pSnap = await getDoc(doc(db, "providers", providerIdParam));
-                    }
-                    const pData = pSnap.exists() ? pSnap.data() : null;
+                    // The seller's public profile (publicProfiles, kept by syncPublicProfile): other
+                    // people's users docs are private, so their name and photo come from here.
+                    const pSnap = await getDoc(doc(db, "publicProfiles", providerIdParam)).catch(() => null);
+                    const pData = pSnap?.exists() ? pSnap.data() : null;
                     const storeNameParam = params.get("storeName") || params.get("name");
                     const productTitleParam = params.get("productTitle");
-                    const effName =
-                        pData?.businessName ||
-                        pData?.fullName ||
-                        pData?.name ||
-                        storeNameParam ||
-                        "Merchant Seller";
-                    const effPhoto = pData?.profileImage || pData?.photoURL || "";
+                    const effName = pData?.displayName || storeNameParam || "Merchant Seller";
+                    const effPhoto = pData?.photoURL || "";
                     const effTitle = productTitleParam
                         ? `Inquiry: ${productTitleParam}`
                         : `Marketplace: ${effName}`;
