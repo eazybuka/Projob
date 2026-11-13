@@ -25,7 +25,6 @@ import {
     Clock,
     Award,
     Sparkles,
-    ShieldCheck,
     FileQuestion,
     ChevronDown,
     ChevronUp,
@@ -36,6 +35,7 @@ import { BrandLoader } from "@/components/auth/BrandLoader";
 import { MiniSpinner } from "@/components/ui/mini-spinner";
 import { plural } from "@/lib/utils";
 import { useRequireAuth } from "@/hooks/use-require-auth";
+import { ProviderByline } from "@/components/provider/provider-byline";
 
 function CourseDetailsPage() {
     const { id } = useParams<{ id: string }>();
@@ -458,22 +458,19 @@ function CourseDetailsPage() {
                                 </ul>
                             </div>
 
-                            {/* Provider Info */}
-                            <div className="pt-5 border-t border-gray-100 flex items-center gap-3">
-                                <div className="w-10 h-10 rounded-full bg-slate-100 overflow-hidden flex items-center justify-center font-bold text-gray-700 text-sm">
-                                    {course.providerAvatar ? (
-                                        <img src={course.providerAvatar} alt={course.providerName} className="w-full h-full object-cover" />
-                                    ) : (
-                                        course.providerName?.slice(0, 2).toUpperCase() || "EX"
-                                    )}
+                            {/* Instructor: links to their public profile */}
+                            {course.providerId && (
+                                <div className="pt-5 border-t border-gray-100">
+                                    <ProviderByline
+                                        providerId={course.providerId}
+                                        name={course.providerName || "Verified Expert"}
+                                        avatar={course.providerAvatar}
+                                        caption="Instructor · view profile and more courses"
+                                        cta="Profile"
+                                        tab="courses"
+                                    />
                                 </div>
-                                <div className="text-xs">
-                                    <p className="font-bold text-gray-900">{course.providerName || "Verified Expert"}</p>
-                                    <p className="text-gray-500 flex items-center gap-1">
-                                        <ShieldCheck className="w-3.5 h-3.5 text-blue-500" /> Certified EazyBuka Instructor
-                                    </p>
-                                </div>
-                            </div>
+                            )}
                         </CardContent>
                     </Card>
                 </div>

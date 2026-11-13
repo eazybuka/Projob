@@ -86,6 +86,13 @@ service firebase.storage {
       allow create, update: if isUser(userId) && isImage(5);
     }
 
+    // Provider cover photo, shown on their public profile
+    match /users/{userId}/profile-cover {
+      allow read: if true;
+      allow delete: if isUser(userId);
+      allow create, update: if isUser(userId) && isImage(5);
+    }
+
     // Dispute rebuttal evidence: the assigned provider uploads photos here when
     // responding to a dispute (see submitDisputeRebuttal in functions/src/index.ts).
     match /disputeEvidence/{orderId}/{providerId}/{allPaths=**} {
