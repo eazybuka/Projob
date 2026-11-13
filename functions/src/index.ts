@@ -26,6 +26,8 @@ import {buildBaseEmail, escapeHtml, sendMailWithRetry, sendUserEmail} from "./sh
 import {distanceKm, expertiseQueryKeys, geohashRanges} from "./shared/indexing.js";
 import {PHONE_CODE_CHANNELS, PhoneCodeChannel, TERMII_SECRETS, sendPhoneCode} from "./shared/termii.js";
 import {persistInAppNotification, sendPushNotification, sendInAppNotificationAndPush} from "./shared/notifications.js";
+import {consultationCancellationTerms} from "./shared/cancellation.js";
+import {expertPrivateRef} from "./shared/expert-private.js";
 import {DEFAULT_APP_URL, PRODUCTION_ORIGINS} from "./payments/callback-url.js";
 import {ADMIN_UID, verifyAdminAuth, guardMoneyCall, requireAdmin, treasuryError} from "./payments/guards.js";
 import {cancelEvent as cancelEventAndQueueRefunds, setRefundNotifier, startOrderRefund} from "./payments/event-refunds.js";
@@ -6910,6 +6912,115 @@ export const cancelPhysicalConsultationEnRoute = onCall(
       logger.error("❌ cancelPhysicalConsultationEnRoute error:", error);
       if (error instanceof HttpsError) throw error;
       throw new HttpsError("internal", error?.message || "Failed to cancel consultation en route");
+    }
+  }
+);
+
+/**
+ * Cancel a paid consultation before it starts, by the client or the expert. With
+ * `preview: true` it only returns the terms (consultationCancellationTerms) so the app can
+ * show the refund before the person confirms. Otherwise it settles the escrow through
+ * processConsultationAutoResolution (wallet refund, expert share held 48h, VAT on what the
+ * platform keeps), marks the request cancelled, frees the expert's slot and tells the other side.
+ */
+export const cancelPaidConsultation = onCall(
+  {region: "us-central1"},
+  async (request: any) => {
+    try {
+      if (!request.auth) throw new HttpsError("unauthenticated", "User must be authenticated");
+      const callerId = request.auth.uid;
+      const {orderId, preview, reason} = request.data || {};
+      if (!orderId) throw new HttpsError("invalid-argument", "orderId is required");
+
+      const orderRef = firestore.collection("orders").doc(String(orderId));
+      const orderSnap = await orderRef.get();
+      if (!orderSnap.exists) throw new HttpsError("not-found", "Order not found");
+      const order = orderSnap.data()!;
+      if (order.orderType !== "consultation") throw new HttpsError("failed-precondition", "This order is not a consultation");
+
+      const expertId = String(order.expertId || order.providerId || "");
+      const by: "client" | "expert" | null = callerId === order.userId ? "client" : callerId === expertId ? "expert" : null;
+      if (!by) throw new HttpsError("permission-denied", "Only the client or the expert can cancel this consultation");
+
+      const startInstant = toWatInstant(order.preferredDate || order.date || "", order.preferredTime || order.time || "");
+      const terms = consultationCancellationTerms(order, by, Date.now(), startInstant ? startInstant.getTime() : null);
+      if (preview) return terms;
+      if (!terms.allowed || !terms.tier) throw new HttpsError("failed-precondition", terms.message);
+
+      const totalAmount = Number(order.totalAmount) || 0;
+      const why = String(reason || "").slice(0, 300);
+      await processConsultationAutoResolution(orderRef, order, {
+        orderStatus: "refunded",
+        subStatus: `cancelled_${terms.tier}`,
+        clientRefund: terms.clientRefund,
+        providerPayout: terms.expertPayout,
+        platformFee: Math.max(0, totalAmount - terms.clientRefund - terms.expertPayout),
+        reason: `cancelled_${terms.tier}`,
+        note: `${by === "expert" ? "Cancelled by the expert" : "Cancelled by the client"} (${terms.tier.replace("_", " ")}). ` +
+          `₦${terms.clientRefund.toLocaleString("en-NG")} refunded to the client` +
+          (terms.expertPayout > 0 ? `, ₦${terms.expertPayout.toLocaleString("en-NG")} to the expert` : "") +
+          (why ? `. Reason: ${why}` : "."),
+        strikeProvider: by === "expert",
+      });
+
+      // processConsultationAutoResolution returns quietly if the order was settled meanwhile.
+      const after = (await orderRef.get()).data() || {};
+      if (after.subStatus !== `cancelled_${terms.tier}`) {
+        throw new HttpsError("failed-precondition", "This consultation was settled a moment ago, so nothing was cancelled.");
+      }
+      await orderRef.update({cancelledBy: by, cancelledAt: admin.firestore.FieldValue.serverTimestamp(), cancelReason: why || null});
+
+      // Free the expert's slot: the double-booking check skips entries marked cancelled.
+      if (expertId) {
+        const privRef = expertPrivateRef(expertId, firestore);
+        await firestore.runTransaction(async (t) => {
+          const priv = await t.get(privRef);
+          const list: any[] = priv.data()?.upcomingConsultations || [];
+          if (!list.some((c) => c?.bookingId === orderRef.id)) return;
+          t.update(privRef, {
+            upcomingConsultations: list.map((c) => c?.bookingId === orderRef.id ? {...c, status: "cancelled"} : c),
+            updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+          });
+        }).catch((e) => logger.warn("Freeing the expert's slot failed:", e));
+      }
+      if (order.requestId) {
+        await firestore.collection("consultationRequests").doc(String(order.requestId)).update({
+          status: "cancelled",
+          cancelledBy: by,
+          cancelledReason: why || (by === "expert" ? "Cancelled by the expert" : "Cancelled by the client"),
+          cancelledAt: admin.firestore.FieldValue.serverTimestamp(),
+          updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+        }).catch((e) => logger.warn("Marking the request cancelled failed:", e));
+      }
+
+      const otherId = by === "client" ? expertId : String(order.userId || "");
+      const title = order.consultationName || "consultation";
+      if (otherId) {
+        await sendInAppNotificationAndPush(otherId, by === "client" ? {
+          title: "Consultation cancelled",
+          body: `The client cancelled the ${title} on ${order.preferredDate} at ${order.preferredTime}.` +
+            (terms.expertPayout > 0 ? ` ₦${terms.expertPayout.toLocaleString("en-NG")} is on its way to your wallet.` : ""),
+          category: "order",
+          type: "consultation_cancelled",
+          link: `/field-experts/consultation-details/${orderRef.id}`,
+          data: {type: "consultation_cancelled", orderId: orderRef.id},
+        } : {
+          title: "Your expert cancelled",
+          body: `Your ${title} on ${order.preferredDate} at ${order.preferredTime} was cancelled by the expert. ` +
+            `₦${terms.clientRefund.toLocaleString("en-NG")} has been refunded to your wallet.`,
+          category: "order",
+          type: "consultation_cancelled",
+          link: `/order/consultation/${orderRef.id}`,
+          data: {type: "consultation_cancelled", orderId: orderRef.id},
+        }).catch((e) => logger.warn("Cancellation notification error:", e));
+      }
+
+      logger.log(`✅ Consultation ${orderRef.id} cancelled by ${by} (${terms.tier}): ₦${terms.clientRefund} to client, ₦${terms.expertPayout} to expert.`);
+      return {success: true, ...terms};
+    } catch (error: any) {
+      logger.error("❌ cancelPaidConsultation error:", error);
+      if (error instanceof HttpsError) throw error;
+      throw new HttpsError("internal", error?.message || "Failed to cancel the consultation");
     }
   }
 );

@@ -29,6 +29,7 @@ import {
     XCircle,
 } from "lucide-react";
 import { toast } from "sonner";
+import { CancelConsultationButton } from "@/components/consultation/cancel-consultation-button";
 import { freeText } from "@/lib/validation";
 
 const disputeReasonSchema = freeText(15, 2000, "Please explain what went wrong (at least 15 characters).");
@@ -834,6 +835,14 @@ export default function ConsultationDetailsPage() {
                             You elected to keep the scheduled session end time. An automatic 25% refund (₦{formatNaira(Math.round(order.totalAmount * 0.25))}) will be released to your wallet once the session completes.
                         </p>
                     </div>
+                </div>
+            )}
+
+            {/* Cancel a paid booking before it starts (terms come from the server) */}
+            {id && currentStatus === "confirmed" &&
+                startInstant && Date.now() < startInstant.getTime() && (
+                <div className="mb-6 flex justify-end">
+                    <CancelConsultationButton orderId={id} totalAmount={Number(order.totalAmount) || 0} />
                 </div>
             )}
 

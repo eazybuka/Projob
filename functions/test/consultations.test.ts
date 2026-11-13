@@ -527,6 +527,86 @@ describe("cancelling an unpaid request", () => {
   });
 });
 
+describe("cancelling a paid consultation", () => {
+  /**
+   * A paid consultation starting `hours` from now, paid `paidMinutesAgo` ago.
+   * @param {string} id The ids' suffix.
+   * @param {number} hours Hours until the start.
+   * @param {number} paidMinutesAgo When it was paid.
+   * @return {Promise<{orderId: string, requestId: string, client: string, expert: string}>} The ids.
+   */
+  async function paidFor(id: string, hours: number, paidMinutesAgo = 120) {
+    const {requestId, reference, client, expert} = await acceptedAndPending(id);
+    await fulfillPayment(db, reference, "webhook", paystackPaid(5500));
+    const orderId = (await ordersFor(requestId))[0].id;
+    const wat = new Date(Date.now() + hours * 3600 * 1000 + 3600 * 1000).toISOString();
+    const startMs = Date.parse(`${wat.slice(0, 16)}:00+01:00`);
+    await db.collection("orders").doc(orderId).update({
+      preferredDate: wat.slice(0, 10), preferredTime: wat.slice(11, 16), date: wat.slice(0, 10), time: wat.slice(11, 16),
+      sessionEndsAt: Timestamp.fromMillis(startMs + 3600 * 1000),
+      createdAt: Timestamp.fromMillis(Date.now() - paidMinutesAgo * 60 * 1000),
+    });
+    return {orderId, requestId, client, expert};
+  }
+  const cancel = (uid: string, orderId: string, preview = false) =>
+    fft.wrap(fns.cancelPaidConsultation as never)({data: {orderId, preview, reason: "Plans changed"}, auth: {uid, token: {}}} as never) as
+      Promise<{allowed: boolean; tier: string; clientRefund: number; expertPayout: number}>;
+  const order = async (orderId: string) => (await db.collection("orders").doc(orderId).get()).data() || {};
+
+  it("previews without moving money, then refunds in full 24+ hours ahead and frees the expert's slot", async () => {
+    const {orderId, requestId, client, expert} = await paidFor("cx_free", 48);
+    const before = await balances(client, expert);
+    const preview = await cancel(client, orderId, true);
+    assert.deepEqual([preview.tier, preview.clientRefund], ["free", 5500]);
+    assert.deepEqual(diff(before, await balances(client, expert)), {escrow: 0, vat: 0, commission: 0, clientWallet: 0, expertPending: 0});
+    await cancel(client, orderId);
+    const moved = diff(before, await balances(client, expert));
+    assert.equal(moved.clientWallet, 550000);
+    assert.equal(moved.expertPending, 0);
+    assert.equal((await order(orderId)).subStatus, "cancelled_free");
+    assert.equal((await db.collection("consultationRequests").doc(requestId).get()).data()?.status, "cancelled");
+    const slots = ((await db.doc(`field-experts/${expert}/private/profile`).get()).data()?.upcomingConsultations || []) as
+      {bookingId: string; status: string}[];
+    assert.equal(slots.find((c) => c.bookingId === orderId)?.status, "cancelled");
+    await assert.rejects(cancel(client, orderId), /can't be cancelled/);
+  });
+
+  it("charges 25% of the session price under 24 hours, most of it to the expert, with the VAT recorded", async () => {
+    const {orderId, client, expert} = await paidFor("cx_late", 5);
+    const before = await balances(client, expert);
+    const res = await cancel(client, orderId);
+    assert.equal(res.tier, "late");
+    const moved = diff(before, await balances(client, expert));
+    assert.equal(moved.clientWallet, 412500);
+    assert.equal(moved.expertPending, 118800);
+    assert.equal(moved.vat, 9375); // 7.5% VAT on the ₦1,375 kept
+  });
+
+  it("refunds in full within 30 minutes of paying when the session is 3+ hours away", async () => {
+    const {orderId, client, expert} = await paidFor("cx_grace", 5, 10);
+    const before = await balances(client, expert);
+    assert.equal((await cancel(client, orderId)).tier, "grace");
+    assert.equal(diff(before, await balances(client, expert)).clientWallet, 550000);
+  });
+
+  it("refunds the client in full and strikes the expert when the expert cancels", async () => {
+    const {orderId, client, expert} = await paidFor("cx_expert", 2);
+    const before = await balances(client, expert);
+    assert.equal((await cancel(expert, orderId)).tier, "by_expert");
+    assert.equal(diff(before, await balances(client, expert)).clientWallet, 550000);
+    await new Promise((r) => setTimeout(r, 300));
+    assert.equal((await db.collection("users").doc(expert).get()).data()?.noShowCount, 1);
+  });
+
+  it("refuses strangers and sessions that have already started", async () => {
+    const future = await paidFor("cx_stranger", 30);
+    await assert.rejects(cancel("stranger", future.orderId), /Only the client or the expert/);
+    const started = await paidFor("cx_started", -0.5);
+    await assert.rejects(cancel(started.client, started.orderId), /start time has passed/);
+    assert.equal((await order(started.orderId)).escrowRefunded ?? false, false);
+  });
+});
+
 describe("consultation books", () => {
   it("the trial balance still balances", async () => {
     const tb = await computeTrialBalance(db);
