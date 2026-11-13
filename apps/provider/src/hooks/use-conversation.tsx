@@ -12,7 +12,8 @@ import {
     serverTimestamp,
     Timestamp,
 } from "firebase/firestore";
-import { db, auth } from "@/config/firebase";
+import { httpsCallable } from "firebase/functions";
+import { db, auth, functions } from "@/config/firebase";
 import { toast } from "sonner";
 
 export interface ChatMessage {
@@ -106,46 +107,19 @@ export const useConversation = (
             const convoRef = doc(db, "conversations", requestId);
 
             try {
-                const existing = await getDoc(convoRef);
-                if (existing.exists()) {
-                    const data = existing.data() as ConversationDoc;
-                    if (!cancelled) setConversation(data);
-
-                    // Self-healing: if current user is missing from participants array, add them
-                    const parts: string[] = Array.isArray(data.participants) ? data.participants : [];
-                    if (!parts.includes(myId) && !cancelled) {
-                        const healedParticipants = Array.from(new Set([...parts, myId].filter(Boolean)));
-                        await setDoc(
-                            convoRef,
-                            { participants: healedParticipants, updatedAt: serverTimestamp() },
-                            { merge: true }
-                        ).catch(() => undefined);
-                    }
-                } else if (seed && !cancelled) {
-                    const validParticipants = Array.from(
-                        new Set([seed.userId, seed.expertId, myId].filter(Boolean))
-                    );
-                    const payload: ConversationDoc = {
-                        requestId: seed.requestId || requestId,
-                        orderId: seed.orderId ?? null,
-                        participants: validParticipants,
-                        userId: seed.userId || "",
-                        userName: seed.userName || "Client",
-                        userProfileImage: seed.userProfileImage ?? "",
-                        expertId: seed.expertId || myId,
-                        expertName: seed.expertName || auth.currentUser?.displayName || "Field Expert",
-                        expertProfileImage: seed.expertProfileImage ?? auth.currentUser?.photoURL ?? "",
-                        title: seed.title || "Consultation",
-                        lastMessage: "",
-                        lastMessageAt: null,
-                        lastSenderId: "",
-                    };
-                    await setDoc(convoRef, {
-                        ...payload,
-                        createdAt: serverTimestamp(),
-                        updatedAt: serverTimestamp(),
+                // Threads are created and joined only on the server (openConversation):
+                // it works out who the two parties are and refuses anyone else.
+                const existing = await getDoc(convoRef).catch(() => null);
+                const data = existing?.exists() ? (existing.data() as ConversationDoc) : null;
+                if (data && !cancelled) setConversation(data);
+                const parts: string[] = Array.isArray(data?.participants) ? data.participants : [];
+                if ((!data || !parts.includes(myId)) && !cancelled) {
+                    const other = [seed?.userId, seed?.expertId].find((uid) => uid && uid !== myId) || "";
+                    await httpsCallable(functions, "openConversation")({
+                        conversationId: requestId,
+                        recipientId: other,
+                        title: seed?.title || "",
                     });
-                    if (!cancelled) setConversation(payload);
                 }
             } catch (e) {
                 console.warn("⚠️ useConversation bootstrap note:", e);

@@ -39,7 +39,8 @@ type CallResult = Record<string, any>;
  * @return {Promise<CallResult>} The callable's result.
  */
 function call(fn: unknown, uid: string, data: object): Promise<CallResult> {
-  return fft.wrap(fn as never)({data, auth: {uid, token: {}}} as never) as Promise<CallResult>;
+  // Admins are recognised by the custom claim only (not by a hard-coded uid).
+  return fft.wrap(fn as never)({data, auth: {uid, token: uid === ADMIN_UID ? {admin: true} : {}}} as never) as Promise<CallResult>;
 }
 
 /**

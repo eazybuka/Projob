@@ -4,6 +4,7 @@
 // Moved from index.ts as is; money moves through wallets.ts (moveMoney).
 // =============================================================================
 
+import {requireFeature} from "../shared/features.js";
 import * as admin from "firebase-admin";
 import * as logger from "firebase-functions/logger";
 import {tellCourseEnrolled} from "./course-payments.js";
@@ -175,6 +176,8 @@ export const payWithWallet = onCall(
     }
 
     if (paymentType === "service") {
+      // Paused for launch (AC-07).
+      await requireFeature("services", "On-demand services aren't available yet.");
       const requestId = targetId;
       const requestRef = db().collection("serviceRequests").doc(requestId);
       const requestDoc = await requestRef.get();

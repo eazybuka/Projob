@@ -811,3 +811,37 @@ describe("access control between users", () => {
     }
   });
 });
+
+describe("chat threads (BUG-026/027)", () => {
+  before(async () => {
+    await seed("conversations/ct1", {participants: ["C", "O"], userId: "C", expertId: "O", lastMessage: ""});
+    await seed("conversations/ct1/messages/m1", {senderId: "C", text: "private"});
+    await seed("conversations/ct1/typing/O", {isTyping: true});
+  });
+
+  it("nobody adds themselves to someone else's thread, so its messages stay private", async () => {
+    assert.equal(await update("B", "conversations/ct1", {participants: ["C", "O", "B"]}), DENY);
+    assert.equal(await update("B", "conversations/ct1", {userId: "B"}), DENY);
+    assert.equal(await get("B", "conversations/ct1/messages/m1"), DENY);
+  });
+
+  it("threads are created only on the server, never naming whoever the client likes", async () => {
+    assert.equal(await create("B", "conversations/ct2", {participants: ["B", "C"], userId: "B", expertId: "C"}), DENY);
+    assert.equal(await create("C", "conversations/market_C_O", {participants: ["C", "O"], userId: "C", expertId: "O"}), DENY);
+  });
+
+  it("participants update only the preview and read markers", async () => {
+    assert.equal(await update("C", "conversations/ct1", {lastMessage: "hi", lastSenderId: "C", readBy: ["C"]}), ALLOW);
+    assert.equal(await update("C", "conversations/ct1", {participants: ["C", "O", "B"]}), DENY);
+    assert.equal(await update("O", "conversations/ct1", {orderId: "someone-elses-order"}), DENY);
+    assert.equal(await update("O", "conversations/ct1", {expertName: "Impostor"}), DENY);
+  });
+
+  it("only participants post messages, and typing status is private to them", async () => {
+    assert.equal(await create("B", "conversations/ct1/messages/x1", {senderId: "B", text: "spam"}), DENY);
+    assert.equal(await create("O", "conversations/ct1/messages/x2", {senderId: "O", text: "Hello"}), ALLOW);
+    assert.equal(await get("B", "conversations/ct1/typing/O"), DENY);
+    assert.equal(await get("C", "conversations/ct1/typing/O"), ALLOW);
+    assert.equal(await create("B", "conversations/ct1/typing/B", {isTyping: true}), DENY);
+  });
+});

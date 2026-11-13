@@ -9,7 +9,6 @@ service cloud.firestore {
     // THE ADMIN UID - REPLACE WITH YOUR ACTUAL ADMIN UID
     function isAdmin() {
       return request.auth != null && (
-        request.auth.uid == 'hrYD5ThwGlR43wNRQtR9hG0Dsv13' ||
         request.auth.token.admin == true
       );
     }
@@ -528,36 +527,42 @@ service cloud.firestore {
         resource.data.providerId == request.auth.uid ||
         isAdmin()
       );
-      allow create: if isSignedIn()
-        && (isConversationParticipant(request.resource.data) || isAdmin());
-      // Service-order threads use conversationId == orderId (see OrderChatDrawer),
-      // so once that order is closed (approved/refunded) further edits to the
-      // thread are blocked server-side. Consultation threads key off requestId
-      // instead, so isOrderClosed() finds no matching order and is a no-op there.
-      allow update: if isSignedIn()
-        && (isConversationParticipant(resource.data) || isConversationParticipant(request.resource.data) || isAdmin())
-        && (isAdmin() || !isOrderClosed(conversationId));
+      // Threads are created, and parties added, only by openConversation (Cloud
+      // Functions). A client could create a thread naming anyone, and add itself to
+      // any thread whose id it knew (ids are request/order ids, or market_<uid>_<uid>),
+      // then read every message.
+      allow create: if isAdmin();
+      // Participants only mark messages read and update the preview. Service-order
+      // threads use conversationId == orderId (see OrderChatDrawer), so once that order
+      // is closed (approved/refunded) the thread is read-only.
+      allow update: if isSignedIn() && (isAdmin() || (
+        isConversationParticipant(resource.data)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['lastMessage', 'lastMessageAt', 'lastSenderId', 'readBy', 'updatedAt'])
+        && !isOrderClosed(conversationId)));
       allow delete: if isAdmin();
 
       // Messages are readable by thread participants; sender must stamp their own uid.
       match /messages/{messageId} {
         allow read: if isSignedIn() && (
           resource == null ||
-          !exists(/databases/$(database)/documents/conversations/$(conversationId)) ||
           isConversationParticipant(get(/databases/$(database)/documents/conversations/$(conversationId)).data) ||
           isAdmin()
         );
-        allow create: if isSignedIn()
-          && (request.auth.uid == request.resource.data.senderId || isAdmin())
-          && (isAdmin() || !isOrderClosed(conversationId));
+        // The sender must be in the thread (not just sign as themselves): before, anyone
+        // could post into any thread.
+        allow create: if isSignedIn() && (isAdmin() || (
+          request.auth.uid == request.resource.data.senderId
+          && isConversationParticipant(get(/databases/$(database)/documents/conversations/$(conversationId)).data)
+          && !isOrderClosed(conversationId)));
         allow update, delete: if isAdmin();
       }
 
       // Ephemeral typing presence: one doc per participant (docId == uid).
       match /typing/{uid} {
-        allow read: if isSignedIn();
-        allow write: if isSignedIn()
-          && (request.auth.uid == uid || isAdmin());
+        allow read: if isSignedIn() && (isAdmin()
+          || isConversationParticipant(get(/databases/$(database)/documents/conversations/$(conversationId)).data));
+        allow write: if isSignedIn() && (isAdmin() || (request.auth.uid == uid
+          && isConversationParticipant(get(/databases/$(database)/documents/conversations/$(conversationId)).data)));
       }
     }
 
