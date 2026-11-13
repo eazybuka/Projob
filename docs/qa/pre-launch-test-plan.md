@@ -137,7 +137,7 @@ Run on 2026-11-13 from a clean tree. Results go here; failures get a bug ID in �
 |---|---|---|---|
 | BL-01 | Functions type check + build | `cd functions && npm run build` | PASS |
 | BL-02 | Functions unit tests | `npm run test:unit` | PASS, 102/102 on the profile branch; 96/96 on `main` + `consultation-pricing.test` |
-| BL-03 | Payments/ledger tests (emulator) | `npm run test:ledger` | PASS, 114/114 on `main`; 177/177 on `feat/consultation-card-refunds` |
+| BL-03 | Payments/ledger tests (emulator) | `npm run test:ledger` | PASS, 177/177 on `main` after #70-#74; 180/180 on `test/promoters` |
 | BL-04 | Firestore + Storage rules tests (emulator) | `npm run test:rules` | PASS, 51/51 (Firestore + Storage); 58/58 with the course and notification rules. Storage rule line 21 logs `Property admin is undefined` for non-admins: it fails closed, so harmless, but `token.get('admin', false)` would silence it |
 | BL-05 | User app tests | `cd apps/user && npx vitest run` | PASS, 139/139 in 22 files |
 | BL-06 | Provider app tests | `cd apps/provider && npx vitest run` | PASS, 8/8 in 1 file |
@@ -221,19 +221,19 @@ Every case below runs for **each purpose** in §1.4 unless it says otherwise. Ex
 | PR-02 | Only admin approves; suspend needs a reason; auto-approve setting works | | AUTO | `integration.test` | TODO |
 | PR-03 | Only providers create campaigns, for their own products; discount + commission within limits | | AUTO | `integration.test` | TODO |
 | PR-04 | Join open campaign → code; invite-only via invite; removed promoter's code dies and can't rejoin | | AUTO | `integration.test` | TODO |
-| PR-05 | Paused / ended / expired campaign codes refused; `endExpiredPromoCampaigns` ends them | | AUTO / AUTO+ (scheduler) | partial | TODO |
+| PR-05 | Paused / ended / expired campaign codes refused; `endExpiredPromoCampaigns` ends them | | AUTO / AUTO+ (scheduler) | `integration.test` | PASS 2026-11-13: the job ends a campaign past `endsAt` and its code is refused; the (status, endsAt) index exists |
 | PR-06 | Self-referral: seller's own code on own products; promoter buying with own code | Refused | AUTO | `integration.test` | TODO |
 | PR-07 | Code only discounts its own seller's in-scope items; preview matches the charge | | AUTO | `integration.test` | TODO |
 | PR-08 | Commission on delivery only, held, then paid once; refund before delivery pays nothing | | AUTO | `integration.test` | TODO |
 | PR-09 | Refund after delivery claws commission back from hold or wallet | | AUTO | `integration.test` | TODO |
 | PR-10 | Budget cap: `reject` vs `discount_only` | | AUTO | `integration.test` | TODO |
 | PR-11 | Usage limit and per-buyer limit (across all promoter codes in a campaign) | | AUTO | `integration.test` | TODO |
-| PR-12 | Webhook retry / duplicate verify does not double commission | One attribution per seller order | AUTO+ | | TODO |
-| PR-13 | Promoter withdrawal capped at earned commission, including two simultaneous requests | | AUTO / AUTO+ (concurrency is untested per spec §6) | partial | TODO |
-| PR-14 | `?ref=` share link remembered 7 days (`attributionWindowDays`) and applied at checkout; tampered / unknown ref ignored | | E2E | | TODO |
-| PR-15 | Two promoters' links visited: which one wins | Matches the rule in code; **confirm with you** that last-click is intended | E2E | | TODO |
+| PR-12 | Webhook retry / duplicate verify does not double commission | One attribution per seller order | AUTO+ | `integration.test` | PASS 2026-11-13: a card order confirmed by webhook, redirect and reconcile at once is fulfilled once; attribution, campaign, member and promoter stats count the ₦400 commission once |
+| PR-13 | Promoter withdrawal capped at earned commission, including two simultaneous requests | | AUTO / AUTO+ (concurrency is untested per spec §6) | `integration.test` | PASS 2026-11-13: two ₦2,000 requests at once against ₦3,000 earned (₦5,000 in the wallet): one goes through, the other is told ₦1,000 is left |
+| PR-14 | `?ref=` share link remembered 7 days (`attributionWindowDays`) and applied at checkout; tampered / unknown ref ignored | | E2E | `apps/user/src/lib/promo-ref.test.ts` | Unit PASS 2026-11-13 (8 cases: valid/invalid codes, window, admin's shorter window, counted once, cleared after use, blocked storage). Applying it at checkout still needs a browser check |
+| PR-15 | Two promoters' links visited: which one wins | Matches the rule in code; **confirm with you** that last-click is intended | E2E | `promo-ref.test.ts` | Code: **last link wins** (pinned by a test). Needs your confirmation |
 | PR-16 | Click tracking: counted once per browser, rate limited, lag ≤ 5 min (`rollupPromoClicks`) | | AUTO / E2E | `integration.test` share-link | TODO |
-| PR-17 | Promoter can't read another promoter's profile, codes, earnings, bank details | | AUTO (rules) | spec says covered; confirm | TODO |
+| PR-17 | Promoter can't read another promoter's profile, codes, earnings, bank details | | AUTO (rules) | `rules.test` | PASS (existing cases confirmed: profiles, codes, handles, campaigns, members, invites, attributions) |
 | PR-18 | Provider dashboard and admin Commission report numbers match the ledger | | MANUAL | | TODO |
 | PR-19 | Promoter notifications and emails (commission, invites) | | AUTO | `promo-notifications.test` | TODO |
 
@@ -377,6 +377,7 @@ Severity: **P0** security or money integrity · **P1** core journey broken · **
 | BUG-018 | FE-08 | P2 | Video tokens were user tokens, valid in any call of the `default` type; call ids are predictable (`consult-{requestId}`) | | `generateCallToken` scoped to the booking's call, for consultation and service calls | Token claims PASS 2026-11-13. **Needs a real two-device call on staging (J-08) before launch** |
 | BUG-019 | FE-04 | P2 | An expert could mark themselves en route any time before an in-person session; a client who then cancelled paid the transport allowance. Cancelling an unpaid request wasn't atomic with payment | | En route from 3h before the start (`EN_ROUTE_EARLIEST_HOURS`); cancellation re-checked in a transaction | PASS 2026-11-13 |
 | BUG-020 | FE-04 | P2, **product decision** | After paying, a client can't cancel a consultation themselves until the expert is en route ("contact support"); online sessions have no cancellation at all | | Decided 2026-11-13 and built (`cancelPaidConsultation`, `shared/cancellation.ts`): client gets 100% back 24h+ ahead, or within 30 min of paying if the session is 3h+ away; later, 75% of the session price back (transport in full), the expert gets 95% of the forfeited fee share; en route, the travel allowance; the expert cancelling always refunds in full and records a strike. Refunds go to the wallet, or back to the card when the client chooses it (or the expert cancels a card booking): `payments/consultation-refunds.ts`, via refunds in transit, settled by the `refund.*` webhook or a 15-minute sweep, credited to the wallet after 5 failed attempts. Buttons in both apps preview the refund before confirming | PASS 2026-11-13 (8 unit + 5 emulator tests). Not yet tried in a browser (no staging, ENV-1) |
+| BUG-021 | PR review | P3 | `marketplace_coupons` (old coupon fallback) allowed public reads, so anyone could list every code, including ones meant for a few customers | list `marketplace_coupons` signed out | Read by admins and the backend only; checkout already uses `validatePromoCode` | PASS 2026-11-13 (`rules.test`) |
 | BUG-004 | AC-06 scan | P3 | `checkContactAvailability` (`functions/src/index.ts:7329`) is a signed-out callable that tells anyone whether an email or phone has an account. No app calls it any more. Rate-limited by IP and a client-supplied fingerprint only | call it with a known email | Remove the export | |
 | BUG-001 | BL-10 | P3 | Lint fails in all three apps (734 errors) | `npm run lint` | | |
 
@@ -437,3 +438,4 @@ Each fix: root cause, files changed, test added. Rerun the failing case, then th
 | 2026-11-13 | Phase 2 (field experts, end) | Grading, disputes, revocation (FE-13), cancellations (FE-04), call access (FE-08) | BUG-012 to BUG-019 fixed with tests; BUG-020 needs a policy decision; BUG-017 may already affect production. 167 payments / 58 rules / 96 unit | Promoters (§4.4), then access control (§4.5) |
 | 2026-11-13 | Phase 2 (BUG-020) | Paid-consultation cancellation built: rule, callable, buttons in both apps | 172 payments / 104 unit / 58 rules; both apps build | Browser check on staging; card refunds as a follow-up; then promoters (§4.4) |
 | 2026-11-13 | Phase 2 (BUG-020 follow-up) | Card refunds for cancelled consultations | 177 payments / 104 unit / 58 rules; both apps build. Real Paystack test-mode refund still needed (ENV-2) | Promoters (§4.4) |
+| 2026-11-13 | Phase 3 (promoters) | PR-05, PR-12, PR-13, PR-14/15, PR-17 + code and rules review | No money bugs: commission counted once, withdrawal cap holds under concurrency, expiry works. BUG-021 (P3) fixed. Last-click attribution needs your confirmation. 180 payments / 61 rules / 147 user app | PR-18 (reports vs ledger, manual), then access control (§4.5) |

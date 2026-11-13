@@ -15,6 +15,10 @@ import {
 } from "../src/payments/ledger/index.js";
 import {EARNING_HOLDS, releaseDueHolds} from "../src/payments/holds.js";
 import {rollUpClicks} from "../src/promoters/campaigns.js";
+import axios from "axios";
+import {fulfillPayment} from "../src/payments/fulfillment.js";
+import {toPaystackTransaction} from "../src/payments/paystack/client.js";
+import {setPaystackTransferApi} from "../src/payments/payouts.js";
 
 const ADMIN_UID = "hrYD5ThwGlR43wNRQtR9hG0Dsv13";
 // The project `npm run test:ledger` runs under, where index.ts's default app writes. Not read
@@ -716,3 +720,88 @@ describe("promoter settings, usage limits and refunds after delivery", () => {
   });
 });
 
+describe("promoters: card checkout, simultaneous withdrawals and expiry", () => {
+  const realPost = axios.post;
+  const realGet = axios.get;
+  const doc = async (path: string) => (await db.doc(path).get()).data();
+  let code = "";
+  let campaignId = "";
+
+  before(async () => {
+    await db.collection("products").doc("scarf").set({providerId: "amaka", providerName: "Amaka Stores", title: "Scarf", price: 4000, stock: 20, status: "active"});
+    await db.collection("users").doc("cbuyer").set({firstName: "Chidi", email: "chidi@example.com", role: "client"});
+    campaignId = (await call(fns.upsertPromoCampaign, "amaka", {
+      title: "Scarves", status: "active", joinMode: "open", productScope: {type: "products", productIds: ["scarf"]},
+      commission: {type: "percentage", value: 10}, buyerDiscount: {type: "none", value: 0},
+    })).campaignId;
+    code = (await call(fns.joinPromoCampaign, "seller", {campaignId})).code;
+    // Paystack: checkout gets a payment link; withdrawals resolve the bank account to the user's name.
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    (axios as any).post = async () => ({data: {status: true, data: {authorization_url: "https://checkout.paystack.test/x", access_code: "ac"}}});
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    (axios as any).get = async () => ({data: {status: true, data: {account_name: "PRIYA OKAFOR"}}});
+    setPaystackTransferApi({
+      createRecipient: async () => "RCP_test",
+      initiateTransfer: async () => ({status: "pending", transferCode: "TRF_test", feeKobo: 0}),
+      verifyTransfer: async () => ({status: "pending", transferCode: "TRF_test", feeKobo: 0}),
+    } as never);
+  });
+  after(() => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    (axios as any).post = realPost;
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    (axios as any).get = realGet;
+  });
+  beforeEach(async () => {
+    const counters = await db.collection("rate_limits").get();
+    await Promise.all(counters.docs.map((d) => d.ref.delete()));
+  });
+
+  it("a card payment confirmed by the webhook and the redirect at once counts the commission once", async () => {
+    const promoterBefore = Number((await doc("promoters/seller"))?.stats?.pending) || 0;
+    const res = await call(fns.placeProductOrder, "cbuyer", {
+      items: [{productId: "scarf", variantId: null, quantity: 1}], couponCode: code,
+      deliveryOption: "pickup", shippingAddress: address, paymentMethod: "paystack",
+    });
+    assert.equal((await doc(`promo_attributions/${res.orderId}`))?.status, "awaiting_payment");
+    const reference = String(res.reference);
+    const kobo = Number((await doc(`payments/${reference}`))?.amountKobo);
+    const paid = async (ref: string) => toPaystackTransaction({reference: ref, status: "success", amount: kobo, currency: "NGN", fees: 0});
+    const outcomes = await Promise.all([
+      fulfillPayment(db, reference, "webhook", paid),
+      fulfillPayment(db, reference, "callback", paid),
+      fulfillPayment(db, reference, "reconcile", paid),
+    ]);
+    assert.equal(outcomes.filter((o) => o.status === "fulfilled").length, 1);
+    const a = await doc(`promo_attributions/${res.orderId}`);
+    assert.deepEqual([a?.status, a?.commissionAmount], ["pending", 400]);
+    const stats = (await doc(`promo_campaigns/${campaignId}`))?.stats;
+    assert.deepEqual([stats.orders, stats.commissionPending], [1, 400]);
+    assert.equal((Number((await doc("promoters/seller"))?.stats?.pending) || 0) - promoterBefore, 400);
+  });
+
+  it("a promoter can't withdraw more than they've earned by sending two requests at once", async () => {
+    // A promoter-only account: ₦3,000 earned commission plus ₦2,000 of other wallet money.
+    await db.collection("users").doc("priya").set({firstName: "Priya", lastName: "Okafor", email: "priya@example.com", role: "client"});
+    await db.collection("promoters").doc("priya").set({uid: "priya", handle: "PRIYA", status: "active", stats: {earned: 3000}});
+    await db.collection("wallets").doc("priya").set({userId: "priya", balance: 5000, totalSpending: 0});
+    const bankDetails = {bankName: "Test Bank", bankCode: "058", accountNumber: "0123456789", accountName: "Priya Okafor"};
+    const results = await Promise.allSettled([
+      call(fns.requestWithdrawal, "priya", {amount: 2000, bankDetails}),
+      call(fns.requestWithdrawal, "priya", {amount: 2000, bankDetails}),
+    ]);
+    const refused = results.filter((r) => r.status === "rejected") as PromiseRejectedResult[];
+    assert.equal(results.length - refused.length, 1, "exactly one withdrawal should go through");
+    assert.match(String(refused[0]?.reason?.message), /up to ₦1,000/);
+    const live = (await db.collection("withdrawals").where("userId", "==", "priya").get()).docs
+      .filter((d) => !["rejected", "failed", "reversed"].includes(d.data().status));
+    assert.equal(live.reduce((n, d) => n + Number(d.data().amount), 0), 2000);
+  });
+
+  it("the hourly job ends a campaign past its end date, and its codes stop working", async () => {
+    await db.collection("promo_campaigns").doc(campaignId).update({endsAt: Timestamp.fromMillis(Date.now() - 60 * 1000)});
+    await fft.wrap(fns.endExpiredPromoCampaigns as never)({} as never);
+    assert.equal((await doc(`promo_campaigns/${campaignId}`))?.status, "ended");
+    await assert.rejects(call(fns.validatePromoCode, "cbuyer", {code, items: [{productId: "scarf", quantity: 1}]}));
+  });
+});
