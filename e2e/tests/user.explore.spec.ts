@@ -15,7 +15,7 @@ test("explore", async ({ page }) => {
       console.log('URL after click:', page.url());
     }
     const name = `explore-user${path.replace(/\W+/g, "_")}`;
-    writeFileSync(`e2e/test-results/${name}.yml`, await page.locator("main").ariaSnapshot().catch(() => page.locator("body").ariaSnapshot()));
+    writeFileSync(`e2e/test-results/${name}.yml`, await page.locator("body").ariaSnapshot());
     await page.screenshot({ path: `e2e/test-results/${name}.png`, fullPage: true });
   }
 });
