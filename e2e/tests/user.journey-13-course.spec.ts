@@ -3,8 +3,8 @@ import { signIn } from "./accounts";
 import { db, eventually } from "./db";
 import { need, saveState } from "./state";
 
-// J-05 (customer): buy the QA course by card, finish the lesson and module quiz, pass the
-// exam, and check the certificate is issued and verifiable by anyone.
+// J-05 (customer): buy the QA course by card, finish the lesson and module quiz, and sit the
+// exam. It has a written question, so it waits for the expert to grade it (journey 14).
 test.describe.serial("course", () => {
   const enrollmentRef = () => db().collection("courseEnrollments").doc(`qa-customer_${need("courseId")}`);
 
@@ -36,6 +36,7 @@ test.describe.serial("course", () => {
 
   test("J-05: finish the lesson and the module quiz", async ({ page }) => {
     const courseId = need("courseId");
+    test.skip(!!(await enrollmentRef().get()).data()?.progress?.completedLessonIds?.length, "already done on an earlier run");
     await signIn(page, "qa-customer");
     await page.waitForURL(/dashboard/);
     await page.goto(`/courses/${courseId}/learn`);
@@ -56,8 +57,9 @@ test.describe.serial("course", () => {
     await page.screenshot({ path: "e2e/test-results/journey-13-quiz.png", fullPage: true });
   });
 
-  test("J-05: pass the exam and get a certificate anyone can verify", async ({ page, browser }) => {
+  test("J-05: sit the exam; the written answer waits for the expert", async ({ page }) => {
     const courseId = need("courseId");
+    test.skip(!!(await enrollmentRef().get()).data()?.examAttempts?.length, "already sat on an earlier run");
     await signIn(page, "qa-customer");
     await page.waitForURL(/dashboard/);
     await page.goto(`/courses/${courseId}/learn`);
@@ -65,24 +67,18 @@ test.describe.serial("course", () => {
     await page.getByRole("button", { name: /Take Exam Immediately/ }).click();
     await page.waitForURL(/\/exam$/);
     await page.getByRole("button", { name: /Strict adherence to industry standards/ }).click();
+    await page.getByRole("button", { name: "Next" }).click();
+    await page.getByPlaceholder("Type your response here...").fill("Standards keep people safe. They also make the work repeatable and checkable.");
     await page.getByRole("button", { name: /Finish & Submit Exam|Review & Submit/ }).first().click();
     await page.getByRole("button", { name: "Confirm & Submit" }).click();
     await page.waitForURL(/exam\/result/, { timeout: 60_000 });
 
     const e = await eventually(async () => {
       const d = (await enrollmentRef().get()).data();
-      return d?.passed && d?.certificateId ? d : null;
-    }, "the certificate on the enrollment");
-    expect(e.finalGradePercentage).toBe(100);
-    const cert = (await db().collection("certificates").doc(e.certificateId).get()).data();
-    expect([cert?.userId, cert?.courseId]).toEqual(["qa-customer", courseId]);
-    saveState({ certificateId: e.certificateId });
-
-    // Anyone (signed out) can verify it.
-    const guest = await browser.newPage();
-    await guest.goto(`/verify-certificate/${e.certificateId}`);
-    await expect(guest.getByText(need("courseTitle")).first()).toBeVisible({ timeout: 30_000 });
-    await guest.screenshot({ path: "e2e/test-results/journey-13-certificate.png", fullPage: true });
-    await guest.close();
+      return d?.examSchedule?.status === "submitted" ? d : null;
+    }, "the exam waiting for grading");
+    expect([e.passed, e.certificateId ?? null]).toEqual([false, null]);
+    expect(e.examAttempts.at(-1)).toMatchObject({ status: "needs_review", gradedBy: "pending_instructor" });
+    await page.screenshot({ path: "e2e/test-results/journey-13-awaiting-grade.png", fullPage: true });
   });
 });

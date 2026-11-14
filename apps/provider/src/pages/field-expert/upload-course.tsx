@@ -481,6 +481,19 @@ function UploadCoursePage() {
         ]);
     };
 
+    // A written answer has no options or answer key (left off the object, not set to
+    // undefined, which Firestore rejects); the expert grades it after the exam.
+    const setExamQuestionType = (qIdx: number, type: "multiple_choice" | "open_ended") => {
+        setExamQuestions((prev) => {
+            const next = [...prev];
+            const { options: _options, correctOptionIndex: _correct, ...rest } = next[qIdx];
+            next[qIdx] = type === "open_ended"
+                ? { ...rest, type }
+                : { ...rest, type, options: ["", "", "", ""], correctOptionIndex: 0 };
+            return next;
+        });
+    };
+
     const removeExamQuestion = (qIdx: number) => {
         setExamQuestions((prev) => prev.filter((_, idx) => idx !== qIdx));
     };
@@ -1408,7 +1421,29 @@ function UploadCoursePage() {
                                         className="bg-white font-semibold text-sm"
                                     />
 
-                                    {/* Options with Correct Answer Selector */}
+                                    <div className="flex items-center gap-2">
+                                        <Label className="text-xs text-gray-600">Answer type:</Label>
+                                        <Select
+                                            value={q.type === "open_ended" ? "open_ended" : "multiple_choice"}
+                                            onValueChange={(v) => setExamQuestionType(qIdx, v as "multiple_choice" | "open_ended")}
+                                        >
+                                            <SelectTrigger className="w-56 h-8 text-xs bg-white" aria-label={`Question ${qIdx + 1} answer type`}>
+                                                <SelectValue />
+                                            </SelectTrigger>
+                                            <SelectContent>
+                                                <SelectItem value="multiple_choice">Multiple choice (marked automatically)</SelectItem>
+                                                <SelectItem value="open_ended">Written answer (you grade it)</SelectItem>
+                                            </SelectContent>
+                                        </Select>
+                                    </div>
+
+                                    {q.type === "open_ended" ? (
+                                        <p className="text-xs text-gray-500 bg-amber-50 border border-amber-200 rounded-lg p-3">
+                                            Students type their answer. After they submit, the exam waits for you under
+                                            Grade Candidates; the certificate is issued once you grade it and they pass.
+                                        </p>
+                                    ) : (
+                                    /* Options with Correct Answer Selector */
                                     <div className="space-y-2">
                                         <Label className="text-xs text-gray-600">
                                             Answer Options (Select correct option):
@@ -1437,6 +1472,7 @@ function UploadCoursePage() {
                                             </div>
                                         ))}
                                     </div>
+                                    )}
                                 </div>
                             ))}
                         </div>

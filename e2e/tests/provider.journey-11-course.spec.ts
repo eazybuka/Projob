@@ -3,8 +3,9 @@ import { signIn } from "./accounts";
 import { db, eventually } from "./db";
 import { saveState } from "./state";
 
-// J-05 (expert): the QA expert builds a ₦1,000 course through the 4-step wizard. It goes to
-// admin review, and the exam answers are kept out of the public course document.
+// J-05 (expert): the QA expert builds a ₦1,000 course through the 4-step wizard, with one
+// multiple-choice and one written exam question. It goes to admin review, and the exam
+// answers are kept out of the public course document.
 test("J-05: the expert creates a course and submits it for review", async ({ page }) => {
   test.setTimeout(120_000);
   const title = `QA Course ${`${Date.now()}`.slice(-6)} (test)`;
@@ -27,6 +28,11 @@ test("J-05: the expert creates a course and submits it for review", async ({ pag
   // 3. Exam: any day, so the test doesn't depend on the weekday.
   await page.getByRole("combobox").filter({ hasText: "Specific Days" }).click();
   await page.getByRole("option", { name: /Any Day/ }).click();
+  // A second, written question the expert grades by hand (BUG-038).
+  await page.getByRole("button", { name: "Add Exam Question" }).click();
+  await page.getByRole("combobox", { name: "Question 2 answer type" }).click();
+  await page.getByRole("option", { name: /Written answer/ }).click();
+  await page.getByPlaceholder("Enter the question prompt...").nth(1).fill("In two sentences, explain why industry standards matter.");
   await page.getByRole("button", { name: /Next: Certificate Settings/ }).click();
 
   // 4. Certificate defaults, then publish.
@@ -42,7 +48,9 @@ test("J-05: the expert creates a course and submits it for review", async ({ pag
   // The answers live only in courseAnswerKeys.
   expect(c.examConfig.questions.every((q: { correctOptionIndex?: number }) => q.correctOptionIndex === undefined)).toBe(true);
   expect(c.modules[0].quizQuestions.every((q: { correctOptionIndex?: number }) => q.correctOptionIndex === undefined)).toBe(true);
+  const [mc, written] = c.examConfig.questions;
+  expect([mc.type, written.type, written.options]).toEqual(["multiple_choice", "open_ended", undefined]);
   const key = (await db().collection("courseAnswerKeys").doc(course.id).get()).data();
-  expect(key?.questions?.[0]?.correctOptionIndex).toBe(0);
+  expect(key?.questions).toEqual([{ id: mc.id, correctOptionIndex: 0 }]); // nothing to key for the written one
   saveState({ courseId: course.id, courseTitle: title });
 });
