@@ -542,6 +542,47 @@ describe("call room and session status", () => {
     assert.equal(await status(near.orderId), "provider_en_route");
   });
 
+  // BUG-042: the late-extension answer was taken from any client, at any time, any number of
+  // times: accept then decline gave the client both the extra time and the 25% refund, and each
+  // repeated accept pushed the end (and the expert's payout) back another 15+ minutes.
+  describe("the client's answer to a late expert", () => {
+    const respond = (uid: string, orderId: string, acceptExtension: boolean) =>
+      fft.wrap(fns.respondToProviderLateExtension as never)({data: {orderId, acceptExtension}, auth: {uid, token: {}}} as never) as Promise<unknown>;
+    const join = (uid: string, orderId: string) =>
+      fft.wrap(fns.getStreamVideoToken as never)({data: {orderId}, auth: {uid, token: {}}} as never) as Promise<unknown>;
+    const endsAt = async (orderId: string) => (await db.collection("orders").doc(orderId).get()).data()?.sessionEndsAt?.toMillis();
+    before(() => {
+      process.env.STREAM_API_KEY = "qa_key";
+      process.env.STREAM_API_SECRET = "qa_secret_for_tests_only";
+    });
+
+    it("is refused when the expert wasn't late", async () => {
+      const {orderId, client, expert} = await booked("ext_ontime", "online", watSlot(-2));
+      await join(client, orderId);
+      await join(expert, orderId);
+      const end = await endsAt(orderId);
+      await assert.rejects(respond(client, orderId, true), /wasn't late/);
+      await assert.rejects(respond(client, orderId, false), /wasn't late/);
+      assert.equal(await endsAt(orderId), end);
+    });
+
+    it("is taken once: the extension can't be repeated or swapped for the refund", async () => {
+      const {orderId, client, expert} = await booked("ext_once", "online", watSlot(-20));
+      await join(client, orderId);
+      await join(expert, orderId); // 20 minutes late
+      const end = await endsAt(orderId);
+      await assert.rejects(respond(expert, orderId, true), /Only the client/);
+      await respond(client, orderId, true);
+      const extended = await endsAt(orderId);
+      assert.equal(extended, end + 20 * 60 * 1000);
+      await assert.rejects(respond(client, orderId, true), /already/);
+      await assert.rejects(respond(client, orderId, false), /already/);
+      assert.equal(await endsAt(orderId), extended);
+      const session = (await db.collection("consultationSessions").doc(orderId).get()).data();
+      assert.equal(session?.extensionAccepted, true);
+    });
+  });
+
   it("gives participants a video token for their own call only", async () => {
     process.env.STREAM_API_KEY = "qa_key";
     process.env.STREAM_API_SECRET = "qa_secret_for_tests_only";

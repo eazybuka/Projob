@@ -6496,6 +6496,18 @@ export const respondToProviderLateExtension = onCall(
 
         const sessionSnap = await tx.get(sessionRef);
         const session = sessionSnap.data() || {};
+        // One answer, only to an expert who really joined late, before the money moves (BUG-042).
+        // Before, accept-then-decline gave the client the extra time and the 25% refund, and every
+        // repeated accept pushed the end, and the expert's payout, back again.
+        if (session.providerJoinedLate !== true) {
+          throw new HttpsError("failed-precondition", "Your expert wasn't late, so there's nothing to answer.");
+        }
+        if (session.extensionAccepted === true || session.extensionAccepted === false) {
+          throw new HttpsError("failed-precondition", "You've already answered about the late start.");
+        }
+        if (order.escrowSettled || order.escrowRefunded) {
+          throw new HttpsError("failed-precondition", "This consultation has already been settled.");
+        }
         const lateMinutes = Math.max(Number(session.providerLateMinutes) || 15, 15);
 
         if (acceptExtension) {
