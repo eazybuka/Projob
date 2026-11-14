@@ -19,6 +19,7 @@ test("J-08: the customer books and pays by card", async ({ page }) => {
   if (day.getMonth() !== new Date().getMonth()) await page.getByRole("button", { name: /next/i }).first().click();
   await page.locator("[role=grid] button", { hasText: new RegExp(`^${day.getDate()}$`) }).first().click();
   await page.locator("input[type=time]").fill("15:00");
+  await page.getByPlaceholder("e.g. 08012345678").fill("08012345678"); // required; the QA customer has no saved phone
   await page.getByText("Paystack", { exact: false }).first().click();
   await page.screenshot({ path: "e2e/test-results/journey-20-summary.png", fullPage: true });
   const shown = (await page.getByText("Total Amount").locator("xpath=..").innerText()).replace(/[^0-9]/g, "");
