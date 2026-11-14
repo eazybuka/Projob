@@ -57,7 +57,7 @@ export function enRouteAllowance(order: any): number {
  * Work out a cancellation of a paid consultation.
  *
  * Client: free within 30 minutes of paying if the session is 3+ hours away; free 24+ hours
- * before; later, 75% of the session price back (transport in full) and the expert gets 95%
+ * before; later, 75% of the session price back (transport in full) and the expert gets 85%
  * of the forfeited 25% of their fee; once the expert is en route, the travel allowance.
  * Expert: the client always gets everything back (and the expert gets a no-show strike).
  * Nobody cancels a session that has started or been settled: the no-show rules apply then.
