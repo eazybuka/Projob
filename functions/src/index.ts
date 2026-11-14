@@ -4513,6 +4513,10 @@ export const notifyNearbyFieldExperts = onDocumentCreated(
       const candidates = expertsSnapshot.docs.filter((d) =>
         checkExpertiseMatch(request.expertiseType, d.data().expertise || []) &&
         d.data().isAvailableForConsultations !== false);
+      // Online sessions happen over video, so distance doesn't limit who is offered one
+      // (BUG-039): every expert in the field gets it, nearest first. In-person sessions keep
+      // the 10 km / 15 km radius, and need the expert's location to judge it.
+      const isOnline = request.preferences?.sessionType === "online" || request.sessionType === "online";
       // Their locations, in one read instead of one per expert.
       const hasUserLocation = !!(request.userLocation?.latitude && request.userLocation?.longitude);
       const expertUsers = hasUserLocation && candidates.length ?
@@ -4536,7 +4540,7 @@ export const notifyNearbyFieldExperts = onDocumentCreated(
               expertLoc.longitude
             );
             // Proximity gate: skip experts beyond extended 15km
-            if (distance > EXTENDED_SEARCH_RADIUS_KM) continue;
+            if (!isOnline && distance > EXTENDED_SEARCH_RADIUS_KM) continue;
           }
         }
 
@@ -4550,10 +4554,10 @@ export const notifyNearbyFieldExperts = onDocumentCreated(
       // Sort by proximity when coordinates are available
       matchedExpertsList.sort((a, b) => {
         if (a.distance != null && b.distance != null) return a.distance - b.distance;
-        return 0;
+        return a.distance == null ? (b.distance == null ? 0 : 1) : -1; // unknown distance last
       });
 
-      const hasLocation = Boolean(request.userLocation?.latitude && request.userLocation?.longitude);
+      const hasLocation = !isOnline && Boolean(request.userLocation?.latitude && request.userLocation?.longitude);
       let selectedExperts = matchedExpertsList;
       let activeRadius = INITIAL_SEARCH_RADIUS_KM;
       let isAutoExpanded = false;
