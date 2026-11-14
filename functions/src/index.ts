@@ -20,7 +20,7 @@ import {getAccountLedger, getTreasurySummary} from "./payments/treasury.js";
 import {resolveException, runLedgerReconciliation} from "./payments/reconciliation.js";
 import {approveAdjustment, proposeAdjustment, rejectAdjustment} from "./payments/adjustments.js";
 import {ADMIN_ALERTS} from "./payments/alerts.js";
-import {FLAT_TRANSPORTATION_FEE, CONSULTATION_VAT, CONSULTATION_TRANSPORT_MAINTENANCE_FEE, MIN_HOURS, MAX_HOURS, DEFAULT_CONSULTATION_RATE, consultationExpertPayout} from "./shared/pricing.js";
+import {FLAT_TRANSPORTATION_FEE, CONSULTATION_VAT, CONSULTATION_TRANSPORT_MAINTENANCE_FEE, MIN_HOURS, MAX_HOURS, DEFAULT_CONSULTATION_RATE, consultationExpertPayout, CONSULTATION_LATE_EXPERT_FEE_RATE} from "./shared/pricing.js";
 import {START_OTP_MAX_ATTEMPTS, parseServiceDateTime, CALL_JOIN_EARLY_GRACE_MIN, parseDurationToMinutes, minutesToTimeStr, toWatInstant, curfewViolation} from "./shared/scheduling.js";
 import {buildBaseEmail, escapeHtml, sendMailWithRetry, sendUserEmail} from "./shared/email.js";
 import {distanceKm, expertiseQueryKeys, geohashRanges} from "./shared/indexing.js";
@@ -1648,7 +1648,7 @@ async function settleOrderEscrow(
     if (servicesSubtotal > 0) {
       payoutAmount = Math.round(servicesSubtotal * 0.85) + transportFee;
     } else if (orderData.orderType === "consultation") {
-      // 95% of the consultation fee plus transport; the VAT and platform fee stay with the platform.
+      // 85% of the consultation fee plus transport; the VAT and platform fee stay with the platform.
       payoutAmount = consultationExpertPayout(orderData);
     } else {
       payoutAmount = Math.round(totalAmount * 0.95);
@@ -2615,7 +2615,7 @@ async function autoCompleteEndedOnlineConsultations(): Promise<void> {
       const clientRefund = Math.round(totalAmount * 0.25);
       const commRate = typeof pricing.platformCommissionRate === "number" && pricing.platformCommissionRate > 0
         ? pricing.platformCommissionRate
-        : 0.10;
+        : CONSULTATION_LATE_EXPERT_FEE_RATE;
       // The expert is paid for the 75% of the fee left after the refund, at the late rate, plus
       // transport. Never VAT: the platform keeps the rest and records the VAT on it in full.
       const providerPayout = consultationExpertPayout(data, 0.75, 1 - commRate);
@@ -5493,7 +5493,7 @@ export const updateConsultationSessionStatus = onCall(
               const clientRefund = Math.round(totalAmount * 0.25);
               const commRate = typeof pricing.platformCommissionRate === "number" && pricing.platformCommissionRate > 0
                 ? pricing.platformCommissionRate
-                : 0.10;
+                : CONSULTATION_LATE_EXPERT_FEE_RATE;
               // The expert is paid for the 75% of the fee left after the refund, at the late rate, plus
               // transport. Never VAT: the platform keeps the rest and records the VAT on it in full.
               const providerPayout = consultationExpertPayout(freshOrder, 0.75, 1 - commRate);
@@ -6425,7 +6425,7 @@ export const syncConsultationCallEvent = onCall(
               const clientRefund = Math.round(totalAmount * 0.25);
               const commRate = typeof pricing.platformCommissionRate === "number" && pricing.platformCommissionRate > 0
                 ? pricing.platformCommissionRate
-                : 0.10;
+                : CONSULTATION_LATE_EXPERT_FEE_RATE;
               // The expert is paid for the 75% of the fee left after the refund, at the late rate, plus
               // transport. Never VAT: the platform keeps the rest and records the VAT on it in full.
               const providerPayout = consultationExpertPayout(freshOrder, 0.75, 1 - commRate);

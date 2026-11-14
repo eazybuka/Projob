@@ -236,8 +236,8 @@ describe("settling ended online consultations", () => {
     await runSweep();
     const moved = diff(before, await balances(client, expert));
     assert.equal(moved.clientWallet, 0);
-    // 95% of the ₦5,000 fee; the VAT and the platform fee are not the expert's.
-    assert.equal(moved.expertPending, 475000);
+    // 85% of the ₦5,000 fee; the VAT and the platform fee are not the expert's.
+    assert.equal(moved.expertPending, 425000);
   });
 
   it("records all the VAT the client paid when the expert is paid", async () => {
@@ -249,11 +249,11 @@ describe("settling ended online consultations", () => {
     await runSweep();
     const moved = diff(before, await balances(client, expert));
     assert.equal(moved.vat, 37500);
-    assert.equal(moved.expertPending, 475000);
-    assert.equal(moved.commission, 37500);
+    assert.equal(moved.expertPending, 425000);
+    assert.equal(moved.commission, 87500); // 15% of the fee + the ₦125 platform fee
   });
 
-  it("refunds 25% and pays the expert 90% of the rest of the fee when they joined late", async () => {
+  it("refunds 25% and pays the expert 80% of the rest of the fee when they joined late", async () => {
     const {requestId, reference, client, expert} = await acceptedAndPending("late");
     await fulfillPayment(db, reference, "webhook", paystackPaid(5500));
     const orderId = (await ordersFor(requestId))[0].id;
@@ -265,7 +265,7 @@ describe("settling ended online consultations", () => {
     await runSweep();
     const moved = diff(before, await balances(client, expert));
     assert.equal(moved.clientWallet, 137500); // 25% of ₦5,500
-    assert.equal(moved.expertPending, 337500); // 90% of 75% of the ₦5,000 fee
+    assert.equal(moved.expertPending, 300000); // 80% of 75% of the ₦5,000 fee
     assert.equal(moved.vat, 28125); // VAT on the ₦4,125 the client didn't get back
     assert.equal((await ordersFor(requestId))[0].data().subStatus, "provider_late_25_refund");
   });
@@ -419,7 +419,7 @@ describe("no-show claims", () => {
     await db.collection("consultationSessions").doc(orderId).set({providerJoinedAt: minutesAgo(15)});
     const before = await balances(client, expert);
     await claimNoShow(expert, orderId);
-    assert.equal(diff(before, await balances(client, expert)).expertPending, 475000);
+    assert.equal(diff(before, await balances(client, expert)).expertPending, 425000);
   });
 
   it("won't let a client claim the expert didn't show before the session has started", async () => {
@@ -597,7 +597,7 @@ describe("cancelling a paid consultation", () => {
     assert.equal(res.tier, "late");
     const moved = diff(before, await balances(client, expert));
     assert.equal(moved.clientWallet, 412500);
-    assert.equal(moved.expertPending, 118800);
+    assert.equal(moved.expertPending, 106300);
     assert.equal(moved.vat, 9375); // 7.5% VAT on the ₦1,375 kept
   });
 

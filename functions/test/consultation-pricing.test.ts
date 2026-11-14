@@ -1,4 +1,4 @@
-// What an expert earns from a consultation: 95% of the fee plus transport, never VAT
+// What an expert earns from a consultation: 85% of the fee plus transport, never VAT
 // or the platform fee. Pure functions: run with `npm run test:unit`.
 import {describe, it} from "node:test";
 import assert from "node:assert/strict";
@@ -9,12 +9,12 @@ const online = {subtotal: 5000, vat: 375, maintenanceFee: 125, transportFee: 0, 
 const physical = {subtotal: 5000, vat: 375, maintenanceFee: 125, transportFee: 5000, totalAmount: 10500};
 
 describe("consultationExpertPayout", () => {
-  it("pays 95% of the fee on an online session", () => {
-    assert.equal(consultationExpertPayout(online), 4750);
+  it("pays 85% of the fee on an online session", () => {
+    assert.equal(consultationExpertPayout(online), 4250);
   });
 
   it("adds the transport fee in full on a physical session", () => {
-    assert.equal(consultationExpertPayout(physical), 9750);
+    assert.equal(consultationExpertPayout(physical), 9250);
   });
 
   it("leaves the platform enough to record the VAT in full", () => {
@@ -23,9 +23,9 @@ describe("consultationExpertPayout", () => {
     }
   });
 
-  it("pays 90% of the 75% of the fee left when the expert was late", () => {
-    assert.equal(consultationExpertPayout(online, 0.75, 0.9), 3375);
-    assert.equal(consultationExpertPayout(physical, 0.75, 0.9), 8375);
+  it("pays 80% of the 75% of the fee left when the expert was late", () => {
+    assert.equal(consultationExpertPayout(online, 0.75, 0.8), 3000);
+    assert.equal(consultationExpertPayout(physical, 0.75, 0.8), 8000);
   });
 
   it("reads the fee and transport back from orders booked before they were stored", () => {
@@ -33,7 +33,7 @@ describe("consultationExpertPayout", () => {
     const oldPhysical = {subtotal: 10000, vat: 750, totalAmount: 16000}; // 10,000 + 750 + 250 + 5,000
     assert.deepEqual(consultationCharges(oldOnline), {fee: 5000, vat: 375, transport: 0, total: 5500});
     assert.equal(consultationCharges(oldPhysical).transport, 5000);
-    assert.equal(consultationExpertPayout(oldPhysical), 14500);
+    assert.equal(consultationExpertPayout(oldPhysical), 13500);
   });
 
   it("never pays more than the order took, or less than nothing", () => {

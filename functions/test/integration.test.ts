@@ -126,11 +126,11 @@ describe("marketplace on the ledger", () => {
 });
 
 describe("wallet course purchase on the ledger", () => {
-  it("splits 95/5, holding the provider's share", async () => {
+  it("splits 85/15, holding the provider's share", async () => {
     await call(fns.payWithWallet, "buyer", {paymentType: "course", targetId: "c1"});
     assert.equal((await wallet("buyer")).balance, 29500);
-    assert.equal((await wallet("seller")).heldEarnings, 10100 + 9500);
-    assert.equal(await getAccountBalanceKobo(db, PLATFORM_ACCOUNTS.commissionRevenue.accountId), 40_000 + 50_000); // marketplace fee + the course's 5%
+    assert.equal((await wallet("seller")).heldEarnings, 10100 + 8500);
+    assert.equal(await getAccountBalanceKobo(db, PLATFORM_ACCOUNTS.commissionRevenue.accountId), 40_000 + 150_000); // marketplace fee + the course's 15%
 
     // Buying it twice is refused and charges nothing.
     await assert.rejects(call(fns.payWithWallet, "buyer", {paymentType: "course", targetId: "c1"}));
@@ -290,9 +290,9 @@ describe("holds and the books", () => {
     await Promise.all(holds.docs.map((d) => d.ref.update({releaseAt: Timestamp.fromMillis(Date.now() - 1000)})));
     assert.equal(await releaseDueHolds(db), 2);
     const sellerWallet = await wallet("seller");
-    assert.equal(sellerWallet.balance, 10100 + 9500);
+    assert.equal(sellerWallet.balance, 10100 + 8500);
     assert.equal(sellerWallet.heldEarnings, 0);
-    assert.equal(await getAccountBalanceKobo(db, userWalletAccount("seller")), 1_960_000);
+    assert.equal(await getAccountBalanceKobo(db, userWalletAccount("seller")), 1_860_000);
   });
 
   it("the trial balance still balances", async () => {

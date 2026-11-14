@@ -16,8 +16,12 @@ export const MAX_HOURS = 8;
 // Placeholder until per-field rates are set in admin/expert tooling (migration
 // phase 3); a field left unset silently bills this default.
 export const DEFAULT_CONSULTATION_RATE = 5000;
-// The expert's share of the consultation fee (hours × rate). VAT and the 2.5% fee are never theirs.
-export const CONSULTATION_EXPERT_SHARE = 0.95;
+// The expert's share of the consultation fee (hours × rate): EazyBuka keeps 15%, as on courses.
+// VAT and the 2.5% fee are never the expert's.
+export const CONSULTATION_EXPERT_SHARE = 0.85;
+// When the expert joins late and the client gets 25% back, EazyBuka's rate on the rest is 5 points
+// above the normal 15% (it was 10% against 5% before the rates changed), so lateness never pays better.
+export const CONSULTATION_LATE_EXPERT_FEE_RATE = 0.20;
 
 /**
  * The fee, VAT and transport a consultation order was charged, in naira. Orders booked
@@ -98,13 +102,12 @@ export function computeServicePricing(requestData: any): {
   };
 }
 
-// Course sales: the provider keeps 95%, the platform 5% (as before), with the
-// provider's share held 48 hours like every other payout.
-export const COURSE_PROVIDER_SHARE = 0.95;
+// Course sales: the provider keeps 85%, EazyBuka 15%.
+export const COURSE_PROVIDER_SHARE = 0.85;
 
 /**
- * EazyBuka's fee on a marketplace sale: the same 5% it keeps on courses (95/5) and on
- * field-expert consultations. It comes out of the seller's payout, never the buyer's
+ * EazyBuka's fee on a marketplace sale: 5% (courses and field-expert consultations are 15%).
+ * It comes out of the seller's payout, never the buyer's
  * price, and is charged on the goods the seller sells (after a discount the seller
  * funds themselves), not on shipping, which pays for the delivery.
  */

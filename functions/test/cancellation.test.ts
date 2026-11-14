@@ -18,14 +18,14 @@ describe("consultationCancellationTerms", () => {
     assert.deepEqual([t.tier, t.clientRefund, t.expertPayout], ["free", 5500, 0]);
   });
 
-  it("charges 25% of the session price under 24 hours, 95% of the fee's share to the expert", () => {
+  it("charges 25% of the session price under 24 hours, 85% of the fee's share to the expert", () => {
     const t = terms(online, "client", 23.9);
-    assert.deepEqual([t.tier, t.clientRefund, t.expertPayout], ["late", 4125, 1188]);
+    assert.deepEqual([t.tier, t.clientRefund, t.expertPayout], ["late", 4125, 1063]);
   });
 
   it("always refunds transport in full on a late in-person cancellation", () => {
     const t = terms(physical, "client", 5);
-    assert.deepEqual([t.tier, t.clientRefund, t.expertPayout], ["late", 9125, 1188]);
+    assert.deepEqual([t.tier, t.clientRefund, t.expertPayout], ["late", 9125, 1063]);
   });
 
   it("refunds everything within 30 minutes of paying, if the session is 3+ hours away", () => {

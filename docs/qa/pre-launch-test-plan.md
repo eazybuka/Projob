@@ -65,7 +65,7 @@ All three apps are hardcoded to the **production** Firebase project `eazybuka-v2
 | Wallet (top-up, pay with wallet, history) | Implemented | double-entry ledger |
 | Withdrawals and automatic payouts (Paystack transfers) | Implemented | policy: small routine payouts auto, the rest to an admin |
 | Treasury, daily reconciliation, two-admin ledger adjustments | Implemented | admin Treasury page |
-| Courses (buy, learn, quizzes, exam, grading, disputes, certificates) | Implemented | 95/5 split |
+| Courses (buy, learn, quizzes, exam, grading, disputes, certificates) | Implemented | 85/15 split (EazyBuka 15%) |
 | Events and tickets (paid, free, check-in, cancel + refunds, organiser payouts) | Implemented | |
 | Field-expert consultations (video via Stream, physical, no-shows, late extensions, reviews) | Implemented | |
 | Messaging with access control | Implemented | `checkMessagePermission` |
@@ -189,7 +189,7 @@ Every case below runs for **each purpose** in §1.4 unless it says otherwise. Ex
 | LED-03 | Marketplace escrow → buyer confirms → 48h hold → seller wallet, once | Released once only | AUTO | `integration.test` | TODO |
 | LED-04 | Delivery PIN wrong / reused / from another order | Refused | AUTO+ | | TODO |
 | LED-05 | Admin refund before and after delivery | Buyer refunded, seller and promoter shares reversed | AUTO | `integration.test` | TODO |
-| LED-06 | Course purchase 95/5 split, can't buy own course | | AUTO | `integration.test` | TODO |
+| LED-06 | Course purchase 85/15 split, can't buy own course | | AUTO | `integration.test` | TODO |
 | LED-07 | Event cancelled → full card refunds, organiser never paid; can't cancel twice | | AUTO | `event-refunds.test` | TODO |
 | LED-08 | Organiser payout after settlement, once | | AUTO | `payouts.test` | TODO |
 | LED-09 | Daily reconciliation flags each mismatch once; Paystack unreachable is recorded | | AUTO | `treasury.test` | TODO |
@@ -239,7 +239,7 @@ Every case below runs for **each purpose** in §1.4 unless it says otherwise. Ex
 
 ### 4.4b Field experts: consultations and courses
 
-Existing coverage (2026-11-13): expert verification, private fields, expertise index, directory stats and rules are tested; a wallet course purchase (95/5 split, can't buy own course) is tested. **Consultations have no tests**, and course exams, grading, disputes and certificates have none.
+Existing coverage (2026-11-13): expert verification, private fields, expertise index, directory stats and rules are tested; a wallet course purchase (85/15 split, can't buy own course) is tested. **Consultations have no tests**, and course exams, grading, disputes and certificates have none.
 
 | ID | Scenario | Expected | How | Existing coverage | Status |
 |---|---|---|---|---|---|
@@ -462,3 +462,5 @@ Each fix: root cause, files changed, test added. Rerun the failing case, then th
 | 2026-11-13 | Phase 5 (journeys) | J-12, J-13, J-03 end to end on production with a Paystack test card | All PASS after fixing BUG-033 (P0, cart) and BUG-035 (checkout form); BUG-034/036 logged. No platform fee on marketplace orders: business question | J-04 wallet, J-05 courses, J-06 events, J-08 consultations, J-14 withdrawals, J-17 admin |
 | 2026-11-13 | Marketplace platform fee | Decision: same 5% as courses and consultations, out of the seller's payout, on the goods after a seller-funded discount, not on shipping | `marketplacePlatformFee`; release and refunds already handled `platformFee`. 199 payments / 119 unit pass; seller form shows the fee | Deploy placeProductOrder (+ release functions for the new wallet wording) and the provider app |
 | 2026-11-13 | Phase 5 (journeys) | J-04 wallet, J-06 events (create, approve, buy, check in) on production | All PASS, no new bugs | J-05 courses, J-08/J-09 consultations, J-14 withdrawals, J-17 admin, J-07 event cancel |
+
+**Fee rates, changed 2026-11-13 (your decision):** EazyBuka keeps **5% on marketplace sales** and **15% on field-expert consultations and courses** (experts and course providers get 85%). Everything set earlier at 95% now uses 85%: completion, no-show paths, late cancellation (the expert gets 85% of the forfeited 25%), and course sales. When an expert joins late, EazyBuka's rate on the 75% left is now **20%** (`CONSULTATION_LATE_EXPERT_FEE_RATE`, 5 points above normal, as the old 10% was against 5%), unless `platformCommissionRate` is set in the order's pricing. Orders already paid settle at the new rate too, because the payout is worked out when the money is released. Tests: 119/119 unit, 199/199 payments.
