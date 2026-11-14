@@ -610,6 +610,13 @@ export default function ProviderEditProductPage() {
                         <h3 className="font-extrabold text-sm text-gray-950 border-b border-slate-100 pb-2">
                             2. Pricing & Stock
                         </h3>
+                        <p className="text-[11px] text-gray-500 -mt-1 mb-2">
+                            EazyBuka keeps 5% of each sale (after any discount you fund). You receive the rest,
+                            plus the shipping fee, 48 hours after the buyer confirms delivery.
+                            {Number(price) > 0 && (
+                                <> At this price you receive <strong>₦{(Number(price) - Math.round(Number(price) * 0.05)).toLocaleString("en-NG")}</strong> per item, before any promoter commission.</>
+                            )}
+                        </p>
 
                         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                             <div className="space-y-1">

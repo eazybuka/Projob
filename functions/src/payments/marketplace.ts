@@ -1,4 +1,5 @@
 import * as crypto from "crypto";
+import {marketplacePlatformFee} from "../shared/pricing.js";
 import * as admin from "firebase-admin";
 import * as logger from "firebase-functions/logger";
 import axios from "axios";
@@ -105,9 +106,10 @@ async function stageProductEscrowRelease(
         record: {
           type: "marketplace_payout",
           title: `Marketplace Sale #${orderLabel}`,
-          description: commissionKobo > 0 ?
-            `Escrow released for completed marketplace order, after ₦${commissionAmount.toLocaleString("en-NG")} promoter commission; held for 48 hours` :
-            "Escrow released for completed marketplace order; held for 48 hours",
+          description: "Escrow released for completed marketplace order" +
+            (feeKobo > 0 ? `, after the ₦${(feeKobo / 100).toLocaleString("en-NG")} EazyBuka fee (5%)` : "") +
+            (commissionKobo > 0 ? `${feeKobo > 0 ? " and" : ", after"} ₦${commissionAmount.toLocaleString("en-NG")} promoter commission` : "") +
+            "; held for 48 hours",
           orderId: orderRef.id,
           amount: payoutAmount,
           direction: "credit",
@@ -508,7 +510,8 @@ export const placeProductOrder = onCall(
           promoEligibleSubtotal: o.promoEligibleSubtotal,
           shippingFee: o.shippingFee,
           shippingQuote: o.shippingQuote,
-          platformFee: 0,
+          // 5%, out of the seller's payout (see marketplacePlatformFee); taken on release.
+          platformFee: marketplacePlatformFee(o.subtotal, o.discountAmount > 0 && coupon?.kind !== "platform" ? o.discountAmount : 0),
           totalAmount: o.totalAmount,
           shippingAddress: destination ? {...address, stateCode: destination.stateCode, cityId: destination.cityId} : address,
           deliveryOption: isDelivery ? "standard_delivery" : String(deliveryOption || "pickup"),

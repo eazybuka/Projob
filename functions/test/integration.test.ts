@@ -96,18 +96,19 @@ describe("marketplace on the ledger", () => {
 
   it("buyer confirmation releases escrow into the seller's 48-hour hold", async () => {
     const res = await call(fns.confirmProductOrderReceived, "buyer", {orderId});
-    assert.equal(res.payoutAmount, 10500);
+    assert.equal(res.payoutAmount, 10100); // 10,500 less EazyBuka's 5% of the 8,000 of goods (400); shipping isn't charged
     const sellerWallet = await wallet("seller");
     assert.equal(sellerWallet.balance, 0);
-    assert.equal(sellerWallet.heldEarnings, 10500);
-    assert.equal(await getAccountBalanceKobo(db, providerPendingAccount("seller")), 1_050_000);
+    assert.equal(sellerWallet.heldEarnings, 10100);
+    assert.equal(await getAccountBalanceKobo(db, providerPendingAccount("seller")), 1_010_000);
+    assert.equal(await getAccountBalanceKobo(db, PLATFORM_ACCOUNTS.commissionRevenue.accountId), 40_000); // the 400 fee
     assert.equal(await getAccountBalanceKobo(db, PLATFORM_ACCOUNTS.escrow.accountId), 0);
     const holds = await db.collection(EARNING_HOLDS).where("providerId", "==", "seller").get();
     assert.equal(holds.size, 1);
 
     // Confirming again moves nothing.
     await assert.rejects(call(fns.confirmProductOrderReceived, "buyer", {orderId}));
-    assert.equal((await wallet("seller")).heldEarnings, 10500);
+    assert.equal((await wallet("seller")).heldEarnings, 10100);
   });
 
   it("an admin refund returns escrow to the buyer's wallet", async () => {
@@ -128,8 +129,8 @@ describe("wallet course purchase on the ledger", () => {
   it("splits 95/5, holding the provider's share", async () => {
     await call(fns.payWithWallet, "buyer", {paymentType: "course", targetId: "c1"});
     assert.equal((await wallet("buyer")).balance, 29500);
-    assert.equal((await wallet("seller")).heldEarnings, 10500 + 9500);
-    assert.equal(await getAccountBalanceKobo(db, PLATFORM_ACCOUNTS.commissionRevenue.accountId), 50_000);
+    assert.equal((await wallet("seller")).heldEarnings, 10100 + 9500);
+    assert.equal(await getAccountBalanceKobo(db, PLATFORM_ACCOUNTS.commissionRevenue.accountId), 40_000 + 50_000); // marketplace fee + the course's 5%
 
     // Buying it twice is refused and charges nothing.
     await assert.rejects(call(fns.payWithWallet, "buyer", {paymentType: "course", targetId: "c1"}));
@@ -289,9 +290,9 @@ describe("holds and the books", () => {
     await Promise.all(holds.docs.map((d) => d.ref.update({releaseAt: Timestamp.fromMillis(Date.now() - 1000)})));
     assert.equal(await releaseDueHolds(db), 2);
     const sellerWallet = await wallet("seller");
-    assert.equal(sellerWallet.balance, 20000);
+    assert.equal(sellerWallet.balance, 10100 + 9500);
     assert.equal(sellerWallet.heldEarnings, 0);
-    assert.equal(await getAccountBalanceKobo(db, userWalletAccount("seller")), 2_000_000);
+    assert.equal(await getAccountBalanceKobo(db, userWalletAccount("seller")), 1_960_000);
   });
 
   it("the trial balance still balances", async () => {
@@ -478,9 +479,10 @@ describe("promoter commission at checkout and delivery", () => {
   it("on delivery the commission is split off and held 48 hours", async () => {
     const before = await getAccountBalanceKobo(db, providerPendingAccount("amaka"));
     await call(fns.confirmProductOrderReceived, "pbuyer", {orderId});
-    assert.equal(await getAccountBalanceKobo(db, providerPendingAccount("amaka")) - before, 855_000); // 9,500 less 950
+    assert.equal(await getAccountBalanceKobo(db, providerPendingAccount("amaka")) - before, 807_500); // 9,500 less the 475 fee (5%) and 950 commission
     assert.equal(await getAccountBalanceKobo(db, promoterPendingAccount("seller")), 95_000);
-    assert.equal((await doc(`product_orders/${orderId}`))?.payoutAmount, 8550);
+    assert.equal((await doc(`product_orders/${orderId}`))?.platformFee, 475);
+    assert.equal((await doc(`product_orders/${orderId}`))?.payoutAmount, 8075);
     assert.equal((await doc(`promo_attributions/${orderId}`))?.status, "held");
     const hold = await doc(`${EARNING_HOLDS}/product_order:${orderId}:release:promoter`);
     assert.deepEqual([hold?.holderType, hold?.providerId, hold?.amount, hold?.status], ["promoter", "seller", 950, "held"]);
@@ -534,7 +536,7 @@ describe("promoter commission at checkout and delivery", () => {
     assert.equal((await doc(`product_orders/${res.orderId}`))?.discountFundedBy, "platform");
     const before = await getAccountBalanceKobo(db, providerPendingAccount("amaka"));
     await call(fns.confirmProductOrderReceived, "pbuyer", {orderId: res.orderId});
-    assert.equal(await getAccountBalanceKobo(db, providerPendingAccount("amaka")) - before, 1_000_000); // the full 10,000
+    assert.equal(await getAccountBalanceKobo(db, providerPendingAccount("amaka")) - before, 950_000); // the full 10,000 (EazyBuka funds the discount) less the 5% fee
     assert.equal(await getAccountBalanceKobo(db, PLATFORM_ACCOUNTS.marketingExpense.accountId), 100_000);
   });
 
@@ -653,13 +655,13 @@ describe("promoter settings, usage limits and refunds after delivery", () => {
 
   it("a refund after delivery takes the shares back from the holds", async () => {
     const {orderId} = await order("pbuyer", codeS);
-    await deliver(orderId); // 4,750 paid: 4,275 to the seller, 475 to the promoter
+    await deliver(orderId); // 4,750 paid: 238 fee (5%, rounded), 475 to the promoter, 4,037 to the seller
     const buyerBefore = await balance(userWalletAccount("pbuyer"));
     const sellerBefore = await balance(providerPendingAccount("amaka"));
     const promoterBefore = await balance(promoterPendingAccount("seller"));
     await refund(orderId);
     assert.equal(await balance(userWalletAccount("pbuyer")) - buyerBefore, 475_000);
-    assert.equal(sellerBefore - await balance(providerPendingAccount("amaka")), 427_500);
+    assert.equal(sellerBefore - await balance(providerPendingAccount("amaka")), 403_700);
     assert.equal(promoterBefore - await balance(promoterPendingAccount("seller")), 47_500);
     assert.equal((await doc(`${EARNING_HOLDS}/product_order:${orderId}:release`))?.status, "reversed");
     assert.equal((await doc(`${EARNING_HOLDS}/product_order:${orderId}:release:promoter`))?.status, "reversed");
@@ -675,7 +677,7 @@ describe("promoter settings, usage limits and refunds after delivery", () => {
     const sellerWallet = await balance(userWalletAccount("amaka"));
     const promoterWallet = await balance(userWalletAccount("seller"));
     await refund(paidOut.orderId);
-    assert.equal(sellerWallet - await balance(userWalletAccount("amaka")), 427_500);
+    assert.equal(sellerWallet - await balance(userWalletAccount("amaka")), 403_700);
     assert.equal(promoterWallet - await balance(userWalletAccount("seller")), 47_500);
     assert.equal((await doc(`promo_campaigns/${campaignId}`))?.stats.commissionPaid, 0); // paid out, then taken back
 
