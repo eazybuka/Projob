@@ -35,23 +35,35 @@ export const MIN_FIELD_EXPERTS = 3;
  */
 export const CLIENT_MATCH_TIMEOUT_MS = 2.5 * 60 * 1000;
 
+/** EazyBuka's 2.5% platform fee on the session fee. Mirror of CONSULTATION_TRANSPORT_MAINTENANCE_FEE. */
+export const CONSULTATION_PLATFORM_FEE = 0.025;
+
+/** Flat transport fee added to in-person sessions. Mirror of FLAT_TRANSPORTATION_FEE. */
+export const CONSULTATION_TRANSPORT_FEE = 5000;
+
 export interface ConsultationQuote {
     subtotal: number;
     vat: number;
-    /** Rounded to the nearest whole naira; authoritative amount for display. */
+    /** The 2.5% platform fee. */
+    platformFee: number;
+    /** Transport, in-person sessions only. */
+    transportFee: number;
+    /** What the client pays, in whole naira. */
     amount: number;
 }
 
 /**
- * hours × ratePerHour × (1 + VAT). `amount` is rounded to the nearest whole
- * naira exactly once here, mirroring the server so the preview matches the
- * charge. The server value is the one actually charged.
+ * The same quote the server stores and charges (computeConsultationQuote in
+ * functions/src/index.ts): the fee, VAT and the 2.5% platform fee each rounded
+ * to whole naira, plus transport for in-person sessions. BUG-040: the preview
+ * used to leave out the platform fee, so it showed less than the charge.
  */
-export function computeConsultationQuote(hours: number, ratePerHour: number): ConsultationQuote {
+export function computeConsultationQuote(hours: number, ratePerHour: number, isPhysical = false): ConsultationQuote {
     const subtotal = hours * ratePerHour;
-    const vat = subtotal * VAT_PERCENTAGE;
-    const amount = Math.round(subtotal + vat);
-    return { subtotal, vat, amount };
+    const vat = Math.round(subtotal * VAT_PERCENTAGE);
+    const platformFee = Math.round(subtotal * CONSULTATION_PLATFORM_FEE);
+    const transportFee = isPhysical ? CONSULTATION_TRANSPORT_FEE : 0;
+    return { subtotal, vat, platformFee, transportFee, amount: subtotal + vat + platformFee + transportFee };
 }
 
 /** "₦12,345" formatting, matches the field-expert screens. */

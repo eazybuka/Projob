@@ -31,6 +31,7 @@ import {
     MIN_FIELD_EXPERTS,
     DEFAULT_CONSULTATION_RATE,
     computeConsultationQuote,
+    CONSULTATION_TRANSPORT_FEE,
     formatNaira,
 } from "@/lib/consultation-pricing.ts";
 import {
@@ -340,10 +341,17 @@ function MatchModal({
                                 <span>VAT (7.5%)</span>
                                 <span className="font-semibold text-slate-800">{formatNaira(quote.vat)}</span>
                             </div>
+                            <div className="flex justify-between text-slate-600">
+                                <span>Service fee (2.5%)</span>
+                                <span className="font-semibold text-slate-800">{formatNaira(quote.platformFee)}</span>
+                            </div>
                             <div className="flex justify-between pt-2 border-t border-amber-200 font-black text-sm text-slate-950">
                                 <span>Estimated Total</span>
                                 <span className="text-amber-800 font-black">{formatNaira(quote.amount)}</span>
                             </div>
+                            <p className="text-[11px] text-slate-500">
+                                In-person sessions add {formatNaira(CONSULTATION_TRANSPORT_FEE)} transport.
+                            </p>
                         </div>
                     </div>
                 )}
