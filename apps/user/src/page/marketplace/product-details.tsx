@@ -200,9 +200,9 @@ export default function ProductDetailsPage() {
 
     const inCart = product ? isItemInCart({ productId: product.id }) : false;
 
-    const handleAddToCart = async () => {
-        if (!product) return;
-        await addToCart({
+    const handleAddToCart = async (): Promise<string | null> => {
+        if (!product) return null;
+        return addToCart({
             type: "product",
             productId: product.id,
             productTitle: product.title,
@@ -220,10 +220,11 @@ export default function ProductDetailsPage() {
 
     const handleBuyNow = async () => {
         if (!product) return;
-        await handleAddToCart();
+        const added = await handleAddToCart();
         // A guest is asked to sign in by addToCart and comes back here with
-        // the item in their cart; only a signed-in buyer goes on to the cart.
-        if (user) navigate("/cart");
+        // the item in their cart; only a signed-in buyer goes on to the cart,
+        // and only once the item is in it (otherwise the error toast stays in view).
+        if (user && added) navigate("/cart");
     };
 
     const handleChatSeller = async () => {
