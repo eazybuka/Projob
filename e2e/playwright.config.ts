@@ -15,6 +15,8 @@ const dev = (workspace: string, port: number) => ({
 
 export default defineConfig({
   testDir: "./tests",
+  // *.explore.spec.ts only record page outlines while writing tests: run them with EXPLORE=<paths>.
+  testIgnore: process.env.EXPLORE ? [] : [/\.explore\.spec\.ts$/],
   outputDir: "./test-results",
   timeout: 60_000,
   expect: { timeout: 15_000 },
