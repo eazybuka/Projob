@@ -1978,17 +1978,6 @@ export const updateOrderStatus = onCall(
 
       if (!orderId || !newStatus) throw new HttpsError("invalid-argument", "orderId and newStatus are required");
 
-      // Photo evidence validation: 'completed' (provider), 'approved' (user), and 'disputed' (user) require photos
-      if (newStatus === "completed" && (!providerCompletionPhotos || !Array.isArray(providerCompletionPhotos) || providerCompletionPhotos.length === 0)) {
-        throw new HttpsError("invalid-argument", "Photos required for this operation.");
-      }
-      if (newStatus === "approved" && (!userApprovalPhotos || !Array.isArray(userApprovalPhotos) || userApprovalPhotos.length === 0)) {
-        throw new HttpsError("invalid-argument", "Photos required for this operation.");
-      }
-      if (newStatus === "disputed" && (!disputePhotos || !Array.isArray(disputePhotos) || disputePhotos.length === 0)) {
-        throw new HttpsError("invalid-argument", "Photos required when reporting a service problem.");
-      }
-
       const PROVIDER_STATUSES = [
         "provider_en_route",
         "provider_arrived",
@@ -2013,6 +2002,26 @@ export const updateOrderStatus = onCall(
 
       const orderData = orderDoc.data()!;
       const currentStatus = orderData.orderStatus;
+
+      // Photo evidence: 'completed' (provider), 'approved' and 'disputed' (user) on service jobs.
+      // A consultation has nothing to photograph and its page sends no photos, so this blocked every
+      // client approval and dispute (BUG-043); a consultation dispute must say what went wrong instead.
+      const hasPhotos = (p: unknown) => Array.isArray(p) && p.length > 0;
+      if (orderData.orderType === "consultation") {
+        if (newStatus === "disputed" && !(typeof disputeReason === "string" && disputeReason.trim().length >= 5)) {
+          throw new HttpsError("invalid-argument", "Please tell us what went wrong with the consultation.");
+        }
+      } else {
+        if (newStatus === "completed" && !hasPhotos(providerCompletionPhotos)) {
+          throw new HttpsError("invalid-argument", "Photos required for this operation.");
+        }
+        if (newStatus === "approved" && !hasPhotos(userApprovalPhotos)) {
+          throw new HttpsError("invalid-argument", "Photos required for this operation.");
+        }
+        if (newStatus === "disputed" && !hasPhotos(disputePhotos)) {
+          throw new HttpsError("invalid-argument", "Photos required when reporting a service problem.");
+        }
+      }
 
       // Authorization by acting party
       if (PROVIDER_STATUSES.includes(newStatus) && orderData.providerId !== callerId) {
@@ -6496,6 +6505,18 @@ export const respondToProviderLateExtension = onCall(
 
         const sessionSnap = await tx.get(sessionRef);
         const session = sessionSnap.data() || {};
+        // One answer, only to an expert who really joined late, before the money moves (BUG-042).
+        // Before, accept-then-decline gave the client the extra time and the 25% refund, and every
+        // repeated accept pushed the end, and the expert's payout, back again.
+        if (session.providerJoinedLate !== true) {
+          throw new HttpsError("failed-precondition", "Your expert wasn't late, so there's nothing to answer.");
+        }
+        if (session.extensionAccepted === true || session.extensionAccepted === false) {
+          throw new HttpsError("failed-precondition", "You've already answered about the late start.");
+        }
+        if (order.escrowSettled || order.escrowRefunded) {
+          throw new HttpsError("failed-precondition", "This consultation has already been settled.");
+        }
         const lateMinutes = Math.max(Number(session.providerLateMinutes) || 15, 15);
 
         if (acceptExtension) {

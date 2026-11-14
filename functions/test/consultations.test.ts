@@ -364,6 +364,30 @@ describe("consultation wallet payments", () => {
     assert.equal((await db.collection("wallets").doc("wal_client_b").get()).data()?.balance, 20000);
   });
 
+  // BUG-041: an online slot in the past made the expert "late" (25% to the client) the moment
+  // they joined, or a no-show (full refund, expert strike) if the whole window had passed.
+  it("refuses an online session whose start time has already passed", async () => {
+    const requestId = await acceptedRequest("past", "wal_client_past", "wal_expert_past", 20000);
+    const wat = new Date(Date.now() - 20 * 60 * 1000 + 3600 * 1000).toISOString(); // 20 minutes ago, WAT
+    await assert.rejects(
+      payByWallet("wal_client_past", requestId, {preferredDate: wat.slice(0, 10), preferredTime: wat.slice(11, 16), sessionType: "online"}),
+      /already passed/
+    );
+    await assert.rejects(
+      payByWallet("wal_client_past", requestId, {preferredDate: "2026-01-10", preferredTime: "10:00", sessionType: "online"}),
+      /already passed/
+    );
+    assert.equal((await ordersFor(requestId)).length, 0);
+    assert.equal((await db.collection("wallets").doc("wal_client_past").get()).data()?.balance, 20000);
+  });
+
+  it("refuses a booking with no date or time", async () => {
+    const requestId = await acceptedRequest("nodate", "wal_client_nodate", "wal_expert_nodate", 20000);
+    await assert.rejects(payByWallet("wal_client_nodate", requestId, {sessionType: "online"}), /date and time/);
+    await assert.rejects(payByWallet("wal_client_nodate", requestId, {preferredDate: "2027-03-04", preferredTime: "soon", sessionType: "online"}), /date and time/);
+    assert.equal((await ordersFor(requestId)).length, 0);
+  });
+
   it("refuses a physical session that starts after the 10 PM curfew", async () => {
     const requestId = await acceptedRequest("late", "wal_client_late", "wal_expert_late", 20000, "physical");
     await assert.rejects(
@@ -516,6 +540,75 @@ describe("call room and session status", () => {
     const near = await booked("enroute_near", "physical", watSlot(60));
     await setStatus(near.expert, near.orderId, "provider_en_route");
     assert.equal(await status(near.orderId), "provider_en_route");
+  });
+
+  // BUG-043: approving and disputing went through the service-order photo rule, and the
+  // consultation page sends no photos (a video call has nothing to photograph), so a client
+  // could do neither.
+  it("lets the client approve or dispute a completed consultation without photos", async () => {
+    const orderStatus = (uid: string, orderId: string, data: object) =>
+      fft.wrap(fns.updateOrderStatus as never)({data: {orderId, ...data}, auth: {uid, token: {}}} as never) as Promise<unknown>;
+    const done = async (id: string) => {
+      const b = await booked(id, "online", watSlot(-5));
+      await callEvent(b.client, b.orderId, "joined");
+      await callEvent(b.expert, b.orderId, "joined");
+      await callEvent(b.expert, b.orderId, "completed");
+      return b;
+    };
+    const a = await done("approve_nophoto");
+    await assert.rejects(orderStatus(a.expert, a.orderId, {newStatus: "approved"}), /only the client/);
+    await orderStatus(a.client, a.orderId, {newStatus: "approved"});
+    const approved = (await db.collection("orders").doc(a.orderId).get()).data();
+    assert.equal(approved?.orderStatus, "approved");
+    assert.equal(approved?.escrowSettled, true);
+
+    const d = await done("dispute_nophoto");
+    await assert.rejects(orderStatus(d.client, d.orderId, {newStatus: "disputed"}), /what went wrong/);
+    await orderStatus(d.client, d.orderId, {newStatus: "disputed", disputeReason: "The expert left after ten minutes."});
+    assert.equal(await status(d.orderId), "disputed");
+  });
+
+  // BUG-042: the late-extension answer was taken from any client, at any time, any number of
+  // times: accept then decline gave the client both the extra time and the 25% refund, and each
+  // repeated accept pushed the end (and the expert's payout) back another 15+ minutes.
+  describe("the client's answer to a late expert", () => {
+    const respond = (uid: string, orderId: string, acceptExtension: boolean) =>
+      fft.wrap(fns.respondToProviderLateExtension as never)({data: {orderId, acceptExtension}, auth: {uid, token: {}}} as never) as Promise<unknown>;
+    const join = (uid: string, orderId: string) =>
+      fft.wrap(fns.getStreamVideoToken as never)({data: {orderId}, auth: {uid, token: {}}} as never) as Promise<unknown>;
+    const endsAt = async (orderId: string) => (await db.collection("orders").doc(orderId).get()).data()?.sessionEndsAt?.toMillis();
+    before(() => {
+      process.env.STREAM_API_KEY = "qa_key";
+      process.env.STREAM_API_SECRET = "qa_secret_for_tests_only";
+    });
+
+    it("is refused when the expert wasn't late", async () => {
+      const {orderId, client, expert} = await booked("ext_ontime", "online", watSlot(-2));
+      await join(client, orderId);
+      await join(expert, orderId);
+      const end = await endsAt(orderId);
+      await assert.rejects(respond(client, orderId, true), /wasn't late/);
+      await assert.rejects(respond(client, orderId, false), /wasn't late/);
+      assert.equal(await endsAt(orderId), end);
+    });
+
+    it("is taken once: the extension can't be repeated or swapped for the refund", async () => {
+      const {orderId, client, expert} = await booked("ext_once", "online", watSlot(-20));
+      await join(client, orderId);
+      await join(expert, orderId); // 20 minutes late (21 when the slot's dropped seconds round up)
+      const end = await endsAt(orderId);
+      const lateMin = (await db.collection("consultationSessions").doc(orderId).get()).data()?.providerLateMinutes;
+      assert.ok(lateMin >= 20 && lateMin <= 21);
+      await assert.rejects(respond(expert, orderId, true), /Only the client/);
+      await respond(client, orderId, true);
+      const extended = await endsAt(orderId);
+      assert.equal(extended, end + lateMin * 60 * 1000);
+      await assert.rejects(respond(client, orderId, true), /already/);
+      await assert.rejects(respond(client, orderId, false), /already/);
+      assert.equal(await endsAt(orderId), extended);
+      const session = (await db.collection("consultationSessions").doc(orderId).get()).data();
+      assert.equal(session?.extensionAccepted, true);
+    });
   });
 
   it("gives participants a video token for their own call only", async () => {

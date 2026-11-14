@@ -32,7 +32,14 @@ export async function assertConsultationSlotBookable(requestData: any, metadata:
   }
 
   const newStart = toWatInstant(metadata?.preferredDate || "", metadata?.preferredTime || "");
-  if (!newStart) return;
+  // Every booking needs a real start, and one that hasn't passed (BUG-041). The curfew check above
+  // already refused past times, but only for in-person sessions: an online slot in the past made
+  // the expert "late" (25% back to the client) the moment they joined, or a no-show (full refund,
+  // expert strike) once the window was over. Same 5-minute allowance as curfewViolation.
+  if (!newStart) throw new Error("Please pick a valid date and time for the session.");
+  if (newStart.getTime() < Date.now() - 5 * 60 * 1000) {
+    throw new Error("That time has already passed. Pick a later time.");
+  }
   const newHours = Number(requestData.preferences?.hours) || 1;
   const newEnd = newStart.getTime() + newHours * 3600 * 1000;
   // Bookings live on the expert's private doc (they hold client details).
