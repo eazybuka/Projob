@@ -62,7 +62,7 @@ const consultationBookingSchema = z
             ctx.addIssue({ code: "custom", path: ["address"], message: "Please enter your address for the physical meetup." });
         }
     });
-import { minutesToTimeStr, earliestStartMinutes, validateBookingTime } from "@/lib/curfew";
+import { minutesToTimeStr, earliestStartMinutes, validateBookingTime, nowMinutesIfSameDay, timeStrToMinutes } from "@/lib/curfew";
 import { formatNaira } from "@/lib/consultation-pricing.ts";
 import { getAccuratePosition } from "@/lib/geolocation.ts";
 import { reverseGeocode } from "@/lib/utils.ts";
@@ -127,6 +127,15 @@ export default function BookConsultationPage() {
         if (!parsed.success) {
             setErrors(fieldErrors(parsed.error));
             setError(parsed.error.issues[0]?.message || "Please check the booking details.");
+            return false;
+        }
+        // A start time that has passed, for any session type (BUG-041). The curfew check covers it
+        // for in-person sessions; an online one in the past would count the expert as late.
+        const now = date ? nowMinutesIfSameDay(toDateStr(date)) : null;
+        if (now !== null && timeStrToMinutes(time) < now) {
+            const message = "That time has already passed. Pick a later time.";
+            setErrors({ time: message });
+            setError(message);
             return false;
         }
         setErrors({});

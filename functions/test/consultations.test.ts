@@ -364,6 +364,30 @@ describe("consultation wallet payments", () => {
     assert.equal((await db.collection("wallets").doc("wal_client_b").get()).data()?.balance, 20000);
   });
 
+  // BUG-041: an online slot in the past made the expert "late" (25% to the client) the moment
+  // they joined, or a no-show (full refund, expert strike) if the whole window had passed.
+  it("refuses an online session whose start time has already passed", async () => {
+    const requestId = await acceptedRequest("past", "wal_client_past", "wal_expert_past", 20000);
+    const wat = new Date(Date.now() - 20 * 60 * 1000 + 3600 * 1000).toISOString(); // 20 minutes ago, WAT
+    await assert.rejects(
+      payByWallet("wal_client_past", requestId, {preferredDate: wat.slice(0, 10), preferredTime: wat.slice(11, 16), sessionType: "online"}),
+      /already passed/
+    );
+    await assert.rejects(
+      payByWallet("wal_client_past", requestId, {preferredDate: "2026-01-10", preferredTime: "10:00", sessionType: "online"}),
+      /already passed/
+    );
+    assert.equal((await ordersFor(requestId)).length, 0);
+    assert.equal((await db.collection("wallets").doc("wal_client_past").get()).data()?.balance, 20000);
+  });
+
+  it("refuses a booking with no date or time", async () => {
+    const requestId = await acceptedRequest("nodate", "wal_client_nodate", "wal_expert_nodate", 20000);
+    await assert.rejects(payByWallet("wal_client_nodate", requestId, {sessionType: "online"}), /date and time/);
+    await assert.rejects(payByWallet("wal_client_nodate", requestId, {preferredDate: "2027-03-04", preferredTime: "soon", sessionType: "online"}), /date and time/);
+    assert.equal((await ordersFor(requestId)).length, 0);
+  });
+
   it("refuses a physical session that starts after the 10 PM curfew", async () => {
     const requestId = await acceptedRequest("late", "wal_client_late", "wal_expert_late", 20000, "physical");
     await assert.rejects(
