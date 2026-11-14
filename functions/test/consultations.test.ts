@@ -542,6 +542,32 @@ describe("call room and session status", () => {
     assert.equal(await status(near.orderId), "provider_en_route");
   });
 
+  // BUG-043: approving and disputing went through the service-order photo rule, and the
+  // consultation page sends no photos (a video call has nothing to photograph), so a client
+  // could do neither.
+  it("lets the client approve or dispute a completed consultation without photos", async () => {
+    const orderStatus = (uid: string, orderId: string, data: object) =>
+      fft.wrap(fns.updateOrderStatus as never)({data: {orderId, ...data}, auth: {uid, token: {}}} as never) as Promise<unknown>;
+    const done = async (id: string) => {
+      const b = await booked(id, "online", watSlot(-5));
+      await callEvent(b.client, b.orderId, "joined");
+      await callEvent(b.expert, b.orderId, "joined");
+      await callEvent(b.expert, b.orderId, "completed");
+      return b;
+    };
+    const a = await done("approve_nophoto");
+    await assert.rejects(orderStatus(a.expert, a.orderId, {newStatus: "approved"}), /only the client/);
+    await orderStatus(a.client, a.orderId, {newStatus: "approved"});
+    const approved = (await db.collection("orders").doc(a.orderId).get()).data();
+    assert.equal(approved?.orderStatus, "approved");
+    assert.equal(approved?.escrowSettled, true);
+
+    const d = await done("dispute_nophoto");
+    await assert.rejects(orderStatus(d.client, d.orderId, {newStatus: "disputed"}), /what went wrong/);
+    await orderStatus(d.client, d.orderId, {newStatus: "disputed", disputeReason: "The expert left after ten minutes."});
+    assert.equal(await status(d.orderId), "disputed");
+  });
+
   // BUG-042: the late-extension answer was taken from any client, at any time, any number of
   // times: accept then decline gave the client both the extra time and the 25% refund, and each
   // repeated accept pushed the end (and the expert's payout) back another 15+ minutes.
@@ -569,12 +595,14 @@ describe("call room and session status", () => {
     it("is taken once: the extension can't be repeated or swapped for the refund", async () => {
       const {orderId, client, expert} = await booked("ext_once", "online", watSlot(-20));
       await join(client, orderId);
-      await join(expert, orderId); // 20 minutes late
+      await join(expert, orderId); // 20 minutes late (21 when the slot's dropped seconds round up)
       const end = await endsAt(orderId);
+      const lateMin = (await db.collection("consultationSessions").doc(orderId).get()).data()?.providerLateMinutes;
+      assert.ok(lateMin >= 20 && lateMin <= 21);
       await assert.rejects(respond(expert, orderId, true), /Only the client/);
       await respond(client, orderId, true);
       const extended = await endsAt(orderId);
-      assert.equal(extended, end + 20 * 60 * 1000);
+      assert.equal(extended, end + lateMin * 60 * 1000);
       await assert.rejects(respond(client, orderId, true), /already/);
       await assert.rejects(respond(client, orderId, false), /already/);
       assert.equal(await endsAt(orderId), extended);
