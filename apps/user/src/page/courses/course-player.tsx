@@ -948,7 +948,7 @@ function CoursePlayerPage() {
                         ref={playerContainerRef}
                         onClick={handleVideoContainerClick}
                         onMouseMove={triggerShowControls}
-                        className={`sticky lg:static top-0 z-20 w-full ${
+                        className={`sticky lg:relative top-0 z-20 w-full ${
                             isFullscreen
                                 ? "fixed inset-0 z-50 w-screen h-dvh bg-black"
                                 : isTheaterMode
