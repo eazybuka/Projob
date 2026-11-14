@@ -141,9 +141,12 @@ export default function MarketplaceCheckoutPage() {
                 const userDoc = await getDoc(doc(db, "users", user.uid));
                 if (userDoc.exists()) {
                     const data = userDoc.data();
-                    setFullName(data.fullName || data.displayName || "");
-                    setPhone(data.phoneNumber || data.phone || "");
-                    if (data.address) setStreet(data.address);
+                    // Pre-fill only what the buyer hasn't typed yet: this read can land after
+                    // they start filling the form (QA BUG-035). Profiles keep first/last name.
+                    const savedName = (data.fullName || data.displayName || `${data.firstName || ""} ${data.lastName || ""}`).trim();
+                    setFullName((typed) => typed || savedName);
+                    setPhone((typed) => typed || data.phoneNumber || data.phone || "");
+                    if (data.address) setStreet((typed) => typed || data.address);
                     if (data.state || data.city || data.stateCode) {
                         setSavedAddress({ state: data.state || "", city: data.city || "", stateCode: data.stateCode || "", cityId: data.cityId || "" });
                     } else if (data.location?.latitude && data.location?.longitude) {

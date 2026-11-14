@@ -416,14 +416,19 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
                 }
             }
 
-            const docData = {
-                userId: user.uid,
-                madePayment: false,
-                type: item.type || "service",
-                quantity: item.quantity || 1,
-                createdAt: serverTimestamp(),
-                ...item,
-            };
+            // Firestore refuses `undefined` field values (the client SDK doesn't ignore them),
+            // and a product without variants has no variantId/variantTitle: drop them, or
+            // every such product fails to reach the cart (QA BUG-033).
+            const docData = Object.fromEntries(
+                Object.entries({
+                    userId: user.uid,
+                    madePayment: false,
+                    type: item.type || "service",
+                    quantity: item.quantity || 1,
+                    createdAt: serverTimestamp(),
+                    ...item,
+                }).filter(([, value]) => value !== undefined)
+            );
 
             const docRef = await addDoc(collection(db, "cart"), docData);
             const successMsg =
