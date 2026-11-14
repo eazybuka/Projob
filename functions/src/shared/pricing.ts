@@ -101,3 +101,22 @@ export function computeServicePricing(requestData: any): {
 // Course sales: the provider keeps 95%, the platform 5% (as before), with the
 // provider's share held 48 hours like every other payout.
 export const COURSE_PROVIDER_SHARE = 0.95;
+
+/**
+ * EazyBuka's fee on a marketplace sale: the same 5% it keeps on courses (95/5) and on
+ * field-expert consultations. It comes out of the seller's payout, never the buyer's
+ * price, and is charged on the goods the seller sells (after a discount the seller
+ * funds themselves), not on shipping, which pays for the delivery.
+ */
+export const MARKETPLACE_PLATFORM_FEE_RATE = 0.05;
+
+/**
+ * The platform fee on one seller order, in naira.
+ * @param {number} subtotal The order's items at full price.
+ * @param {number} sellerFundedDiscount A discount the seller pays for (their own promoter campaign); 0 for an EazyBuka-funded code.
+ * @return {number} The fee, rounded to the naira.
+ */
+export function marketplacePlatformFee(subtotal: number, sellerFundedDiscount: number): number {
+  const goods = Math.max(0, (Number(subtotal) || 0) - Math.max(0, Number(sellerFundedDiscount) || 0));
+  return Math.round(goods * MARKETPLACE_PLATFORM_FEE_RATE);
+}

@@ -4,7 +4,7 @@ import { db, eventually } from "./db";
 import { need } from "./state";
 
 // J-03 (end) / LED-03 / PR-08: the buyer confirms delivery; escrow is released into the
-// seller's 48-hour hold, less the promoter's commission, which goes into its own hold.
+// seller's 48-hour hold, less EazyBuka's 5% fee and the promoter's commission (its own hold).
 test("J-03: the buyer confirms delivery and the money moves to the holds", async ({ page }) => {
   const orderId = need("orderId");
   const orderRef = db().collection("product_orders").doc(orderId);
@@ -21,8 +21,10 @@ test("J-03: the buyer confirms delivery and the money moves to the holds", async
     const o = (await orderRef.get()).data();
     return o && ["released", "escrow_released", "settled", "completed"].some((s) => [o.paymentStatus, o.deliveryStatus, o.escrowStatus].includes(s)) ? o : null;
   }, "escrow released", 60_000);
-  // 4,750 less the 475 commission: marketplace orders carry no platform fee (a business question for launch).
-  expect(order.payoutAmount).toBe(4275);
+  // Payout = paid − EazyBuka's 5% fee − the promoter's commission. Orders placed after the
+  // fee was introduced carry platformFee 238 (5% of 4,750); older ones 0.
+  expect([0, 238]).toContain(order.platformFee ?? 0);
+  expect(order.payoutAmount).toBe(4750 - (order.platformFee ?? 0) - 475);
 
   const holds = await eventually(async () => {
     const snap = await db().collection("earning_holds").where("orderId", "==", orderId).get();

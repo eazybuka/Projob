@@ -41,3 +41,23 @@ describe("consultationExpertPayout", () => {
     assert.equal(consultationExpertPayout({}), 0);
   });
 });
+
+describe("marketplacePlatformFee", () => {
+  it("is 5% of the goods, the same rate as courses and consultations", async () => {
+    const {marketplacePlatformFee, MARKETPLACE_PLATFORM_FEE_RATE} = await import("../src/shared/pricing.js");
+    assert.equal(MARKETPLACE_PLATFORM_FEE_RATE, 0.05);
+    assert.equal(marketplacePlatformFee(10000, 0), 500);
+  });
+
+  it("is charged on what the seller sells for: after their own discount, before an EazyBuka-funded one", async () => {
+    const {marketplacePlatformFee} = await import("../src/shared/pricing.js");
+    assert.equal(marketplacePlatformFee(5000, 250), 238); // 4,750 × 5% = 237.5, rounded
+    assert.equal(marketplacePlatformFee(10000, 0), 500); // a platform code passes 0: the seller is topped up to 10,000
+  });
+
+  it("never goes negative and ignores junk input", async () => {
+    const {marketplacePlatformFee} = await import("../src/shared/pricing.js");
+    assert.equal(marketplacePlatformFee(1000, 5000), 0);
+    assert.equal(marketplacePlatformFee(NaN as unknown as number, 0), 0);
+  });
+});
