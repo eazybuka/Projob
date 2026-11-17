@@ -7,7 +7,9 @@ import { defineConfig, devices } from "@playwright/test";
 const mode = process.env.E2E_MODE === "staging" ? "staging" : "production";
 const dev = (workspace: string, port: number) => ({
   command: `npm run ${mode === "staging" ? "dev:staging" : "dev"} --workspace=${workspace} -- --port ${port} --strictPort`,
-  url: `http://localhost:${port}`,
+  // `port`, not `url`: a dev server may listen on 127.0.0.1 or ::1 only, and a `localhost` URL check
+  // can miss it, so Playwright started a second server that answered half the requests (2026-11-17).
+  port,
   reuseExistingServer: true,
   timeout: 120_000,
   cwd: "..",
