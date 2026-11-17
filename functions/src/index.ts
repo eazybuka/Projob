@@ -20,7 +20,7 @@ import {getAccountLedger, getTreasurySummary} from "./payments/treasury.js";
 import {resolveException, runLedgerReconciliation} from "./payments/reconciliation.js";
 import {approveAdjustment, proposeAdjustment, rejectAdjustment} from "./payments/adjustments.js";
 import {ADMIN_ALERTS} from "./payments/alerts.js";
-import {FLAT_TRANSPORTATION_FEE, CONSULTATION_VAT, CONSULTATION_TRANSPORT_MAINTENANCE_FEE, MIN_HOURS, MAX_HOURS, DEFAULT_CONSULTATION_RATE, consultationExpertPayout, CONSULTATION_LATE_EXPERT_FEE_RATE} from "./shared/pricing.js";
+import {FLAT_TRANSPORTATION_FEE, CONSULTATION_VAT, CONSULTATION_TRANSPORT_MAINTENANCE_FEE, MIN_HOURS, MAX_HOURS, DEFAULT_CONSULTATION_RATE, consultationExpertPayout, consultationCharges, CONSULTATION_LATE_EXPERT_FEE_RATE} from "./shared/pricing.js";
 import {START_OTP_MAX_ATTEMPTS, parseServiceDateTime, CALL_JOIN_EARLY_GRACE_MIN, parseDurationToMinutes, minutesToTimeStr, toWatInstant, curfewViolation} from "./shared/scheduling.js";
 import {buildBaseEmail, escapeHtml, sendMailWithRetry, sendUserEmail} from "./shared/email.js";
 import {distanceKm, expertiseQueryKeys, geohashRanges} from "./shared/indexing.js";
@@ -2323,6 +2323,27 @@ export const updateOrderStatus = onCall(
 
 
 /**
+ * Mark a consultation's entry on the expert's calendar cancelled, so the double-booking check
+ * (which skips cancelled entries) lets that hour be booked again. Safe to call more than once.
+ * Before BUG-055 only cancelPaidConsultation did this: en-route cancellations and no-show refunds
+ * kept the hour blocked.
+ * @param {string} expertId The expert.
+ * @param {string} orderId The consultation order.
+ */
+async function freeExpertSlot(expertId: string, orderId: string): Promise<void> {
+  const privRef = expertPrivateRef(expertId, firestore);
+  await firestore.runTransaction(async (t) => {
+    const priv = await t.get(privRef);
+    const list: any[] = priv.data()?.upcomingConsultations || [];
+    if (!list.some((c) => c?.bookingId === orderId && c?.status !== "cancelled")) return;
+    t.update(privRef, {
+      upcomingConsultations: list.map((c) => c?.bookingId === orderId ? {...c, status: "cancelled"} : c),
+      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+    });
+  }).catch((e) => logger.warn("Freeing the expert's slot failed:", e));
+}
+
+/**
  * Automatically resolves a consultation order's escrow settlement, refund, or penalty
  * based on forensic attendance facts recorded in consultationSessions/{orderId}.
  */
@@ -2473,6 +2494,9 @@ async function processConsultationAutoResolution(
     );
   });
 
+
+  // A session that ended refunded didn't happen: give the expert the hour back (BUG-055).
+  if (options.orderStatus === "refunded" && providerId) await freeExpertSlot(providerId, orderId);
 
   // 5. Strike provider if needed
   if (options.strikeProvider && providerId) {
@@ -6825,6 +6849,9 @@ export const respondToPhysicalLateExtension = onCall(
       await firestore.runTransaction(async (tx) => {
         const orderSnap = await tx.get(orderRef);
         if (!orderSnap.exists) throw new HttpsError("not-found", "Order not found");
+        // Read the order here: this used to use the `order` declared after the transaction, so every
+        // call threw "Cannot access 'order' before initialization" (BUG-053).
+        const order = orderSnap.data()!;
         const isClient =
           callerId === order.userId ||
           callerId === order.clientId ||
@@ -6832,6 +6859,16 @@ export const respondToPhysicalLateExtension = onCall(
           (await verifyAdminAuth(request));
         if (!isClient) {
           throw new HttpsError("permission-denied", "Only the client can respond to session extensions");
+        }
+        // One answer, only to an expert who really started late, before the money moves (as BUG-042).
+        if (order.providerArrivedLate !== true) {
+          throw new HttpsError("failed-precondition", "Your expert wasn't late, so there's nothing to answer.");
+        }
+        if (order.extensionAccepted === true || order.extensionAccepted === false) {
+          throw new HttpsError("failed-precondition", "You've already answered about the late start.");
+        }
+        if (order.escrowSettled || order.escrowRefunded) {
+          throw new HttpsError("failed-precondition", "This consultation has already been settled.");
         }
 
         const lateMinutes = Math.max(Number(order.lateMinutes) || 15, 15);
@@ -6936,7 +6973,10 @@ export const cancelPhysicalConsultationEnRoute = onCall(
 
       const totalAmount = Number(order.totalAmount) || 0;
       const pricing = order.pricing || {};
-      const transportCompensation = Number(pricing.transportFee) || Number(pricing.providerTransportEarnings) || Math.min(2000, Math.round(totalAmount * 0.20));
+      // The transport the client paid, from the order itself (consultation orders keep it as
+      // transportFee, not under pricing): the old code missed it and paid 20% of the total, capped
+      // at ₦2,000, so the expert was underpaid for the trip and the client over-refunded (BUG-054).
+      const transportCompensation = Number(pricing.transportFee) || Number(pricing.providerTransportEarnings) || consultationCharges(order).transport;
       const providerPayout = Math.min(transportCompensation, totalAmount);
       const clientRefund = Math.max(0, totalAmount - providerPayout);
 
@@ -7027,18 +7067,7 @@ export const cancelPaidConsultation = onCall(
       }
 
       // Free the expert's slot: the double-booking check skips entries marked cancelled.
-      if (expertId) {
-        const privRef = expertPrivateRef(expertId, firestore);
-        await firestore.runTransaction(async (t) => {
-          const priv = await t.get(privRef);
-          const list: any[] = priv.data()?.upcomingConsultations || [];
-          if (!list.some((c) => c?.bookingId === orderRef.id)) return;
-          t.update(privRef, {
-            upcomingConsultations: list.map((c) => c?.bookingId === orderRef.id ? {...c, status: "cancelled"} : c),
-            updatedAt: admin.firestore.FieldValue.serverTimestamp(),
-          });
-        }).catch((e) => logger.warn("Freeing the expert's slot failed:", e));
-      }
+      if (expertId) await freeExpertSlot(expertId, orderRef.id);
       if (order.requestId) {
         await firestore.collection("consultationRequests").doc(String(order.requestId)).update({
           status: "cancelled",
