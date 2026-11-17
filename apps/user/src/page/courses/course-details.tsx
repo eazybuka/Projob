@@ -193,13 +193,13 @@ function CourseDetailsPage() {
                         ) : (
                             <div className="relative aspect-video w-full bg-slate-900 flex items-center justify-center">
                                 <img
-                                    src={course.thumbnailUrl || "https://images.unsplash.com/photo-1516321318423-f06f85e504b3?w=1200"}
+                                    src={course.thumbnailUrl || "https://images.unsplash.com/photo-1516321318423-f06f85e504b3?auto=format&fit=crop&w=1000&q=60"}
                                     alt={course.title}
                                     className="w-full h-full object-cover opacity-60"
                                     onError={(e) => {
                                         const img = e.currentTarget;
                                         img.onerror = null;
-                                        img.src = "https://images.unsplash.com/photo-1516321318423-f06f85e504b3?w=1200";
+                                        img.src = "https://images.unsplash.com/photo-1516321318423-f06f85e504b3?auto=format&fit=crop&w=1000&q=60";
                                     }}
                                 />
                                 <div className="absolute inset-0 flex flex-col items-center justify-center text-white text-center p-6 bg-black/40">

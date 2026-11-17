@@ -5,7 +5,7 @@ import type { EventDocument } from "@easybuka/shared";
 import { getPublishedEvents, hasEventEnded } from "@/services/eventService";
 import { ScrollGrid, ScrollGridItem, SectionHeader } from "./dashboard-section";
 
-const FALLBACK_BANNER = "https://images.unsplash.com/photo-1501281668745-f7f57925c3b4?auto=format&fit=crop&w=800&q=80";
+const FALLBACK_BANNER = "https://images.unsplash.com/photo-1501281668745-f7f57925c3b4?auto=format&fit=crop&w=600&q=60";
 
 const minTicketPrice = (ev: EventDocument): number | null => {
     const prices = (ev.ticketTiers || []).map((t) => Number(t.price) || 0);

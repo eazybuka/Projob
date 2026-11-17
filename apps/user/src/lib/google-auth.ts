@@ -1,4 +1,5 @@
 import {
+    browserPopupRedirectResolver,
     GoogleAuthProvider,
     browserLocalPersistence,
     browserSessionPersistence,
@@ -47,7 +48,7 @@ export async function signInWithGoogle(returnTo?: string, keepSignedIn = true): 
         // The popup must open before any await: Safari only allows popups
         // opened directly from the click, and blocks them after an await.
         // Persistence is applied after, which moves the signed-in user over.
-        const popup = signInWithPopup(auth, provider);
+        const popup = signInWithPopup(auth, provider, browserPopupRedirectResolver);
         try {
             const { user } = await popup;
             await setPersistence(auth, persistence);
@@ -66,14 +67,14 @@ export async function signInWithGoogle(returnTo?: string, keepSignedIn = true): 
     } catch {
         // Storage blocked: they land on the default page instead.
     }
-    await signInWithRedirect(auth, provider);
+    await signInWithRedirect(auth, provider, browserPopupRedirectResolver);
     return null;
 }
 
 /** The user back from a Google redirect, or null if this load isn't one. */
 export async function takeGoogleRedirectResult(): Promise<User | null> {
     try {
-        return (await getRedirectResult(auth))?.user ?? null;
+        return (await getRedirectResult(auth, browserPopupRedirectResolver))?.user ?? null;
     } finally {
         try {
             sessionStorage.removeItem(RETURN_TO_KEY);

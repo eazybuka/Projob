@@ -185,7 +185,7 @@ function OrderPage() {
                 const item = d.data();
                 return {
                     id: d.id,
-                    image: item.eventBannerUrl || "https://images.unsplash.com/photo-1501281668745-f7f57925c3b4?auto=format&fit=crop&w=1200&q=80",
+                    image: item.eventBannerUrl || "https://images.unsplash.com/photo-1501281668745-f7f57925c3b4?auto=format&fit=crop&w=600&q=60",
                     eventName: item.eventTitle || "Event",
                     ticketId: d.id,
                     Address: item.venueDisplay || "Venue TBA",

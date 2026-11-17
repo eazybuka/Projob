@@ -112,7 +112,7 @@ export default function FieldExpertPage() {
 
                 servicesData.push({
                     id: doc.id,
-                    image: data.image || "https://images.unsplash.com/photo-1521791136064-7986c2920216?auto=format&fit=crop&w=800&q=80",
+                    image: data.image || "https://images.unsplash.com/photo-1521791136064-7986c2920216?auto=format&fit=crop&w=600&q=60",
                     serviceName: data.serviceName || "",
                     description: data.description || "Professional consultations, troubleshooting, and advisory sessions.",
                     category: String(data.category || "").trim(),
@@ -298,7 +298,7 @@ export default function FieldExpertPage() {
                                         className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
                                         onError={(e) => {
                                             (e.currentTarget as HTMLImageElement).src =
-                                                "https://images.unsplash.com/photo-1521791136064-7986c2920216?auto=format&fit=crop&w=800&q=80";
+                                                "https://images.unsplash.com/photo-1521791136064-7986c2920216?auto=format&fit=crop&w=600&q=60";
                                         }}
                                     />
                                     <div className="absolute inset-0 bg-gradient-to-t from-slate-950/60 via-slate-950/20 to-transparent" />

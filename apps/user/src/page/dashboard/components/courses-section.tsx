@@ -5,7 +5,7 @@ import type { CourseDocument } from "@easybuka/shared";
 import { getAllCourses } from "@/services/courseService";
 import { ScrollGrid, ScrollGridItem, SectionHeader } from "./dashboard-section";
 
-const FALLBACK_THUMB = "https://images.unsplash.com/photo-1516321318423-f06f85e504b3?auto=format&fit=crop&w=600&q=80";
+const FALLBACK_THUMB = "https://images.unsplash.com/photo-1516321318423-f06f85e504b3?auto=format&fit=crop&w=600&q=60";
 
 export function CoursesSection() {
     const [courses, setCourses] = useState<CourseDocument[]>([]);
