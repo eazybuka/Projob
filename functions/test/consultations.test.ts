@@ -41,9 +41,10 @@ function paystackPaid(naira: number): TransactionFetcher {
  * createConsultationRequest, acceptance and initializeConsultationPayment leave them.
  * @param {string} id Used for the request, payment reference, client and expert.
  * @param {"online" | "physical"} sessionType The session type.
+ * @param {object} [quote] The accepted quote (default: no transport).
  * @return {Promise<{requestId: string, reference: string, client: string, expert: string}>} The ids.
  */
-async function acceptedAndPending(id: string, sessionType: "online" | "physical" = "online") {
+async function acceptedAndPending(id: string, sessionType: "online" | "physical" = "online", quote: typeof QUOTE = QUOTE) {
   const requestId = `req_${id}`;
   const reference = `consultation_${id}`;
   const client = `client_${id}`;
@@ -53,9 +54,9 @@ async function acceptedAndPending(id: string, sessionType: "online" | "physical"
   await db.collection("field-experts").doc(expert).set({userName: "Eze Expert", verified: true});
   await db.collection("consultationRequests").doc(requestId).set({
     userId: client, status: "accepted", acceptedBy: expert, expertiseType: "Law",
-    preferences: {hours: 1, sessionType}, ratePerHour: 5000, ...QUOTE,
+    preferences: {hours: 1, sessionType}, ratePerHour: 5000, ...quote,
   });
-  await pendingPayment(reference, {requestId, client, expert}, sessionType);
+  await pendingPayment(reference, {requestId, client, expert}, sessionType, quote);
   return {requestId, reference, client, expert};
 }
 
@@ -64,11 +65,12 @@ async function acceptedAndPending(id: string, sessionType: "online" | "physical"
  * @param {string} reference The payment reference.
  * @param {{requestId: string, client: string, expert: string}} ids The request, payer and expert.
  * @param {"online" | "physical"} sessionType The session type.
+ * @param {object} [quote] The accepted quote (default: no transport).
  */
-async function pendingPayment(reference: string, ids: {requestId: string; client: string; expert: string}, sessionType = "online") {
+async function pendingPayment(reference: string, ids: {requestId: string; client: string; expert: string}, sessionType = "online", quote: typeof QUOTE = QUOTE) {
   const {requestId, client, expert} = ids;
   await db.collection("payments").doc(reference).set({
-    userId: client, requestId, expertId: expert, amount: QUOTE.quotedAmount, amountKobo: QUOTE.quotedAmount * 100,
+    userId: client, requestId, expertId: expert, amount: quote.quotedAmount, amountKobo: quote.quotedAmount * 100,
     reference, status: "pending", paymentType: "consultation", purpose: "consultation",
     booking: {sessionType, ...PAST, address: "", contactNumber: "", userName: "Chi Client", email: `${client}@example.com`},
   });
@@ -509,11 +511,12 @@ describe("call room and session status", () => {
    * @param {string} id The ids' suffix.
    * @param {"online" | "physical"} sessionType The session type.
    * @param {object} slot preferredDate/preferredTime.
+   * @param {object} [quote] The accepted quote (default: no transport).
    * @return {Promise<{orderId: string, requestId: string, client: string, expert: string}>} The ids.
    */
-  async function booked(id: string, sessionType: "online" | "physical", slot: {preferredDate: string; preferredTime: string}) {
-    const {requestId, reference, client, expert} = await acceptedAndPending(id, sessionType);
-    await fulfillPayment(db, reference, "webhook", paystackPaid(5500));
+  async function booked(id: string, sessionType: "online" | "physical", slot: {preferredDate: string; preferredTime: string}, quote: typeof QUOTE = QUOTE) {
+    const {requestId, reference, client, expert} = await acceptedAndPending(id, sessionType, quote);
+    await fulfillPayment(db, reference, "webhook", paystackPaid(quote.quotedAmount));
     const orderId = (await ordersFor(requestId))[0].id;
     const startMs = Date.parse(`${slot.preferredDate}T${slot.preferredTime}:00+01:00`);
     await db.collection("orders").doc(orderId).update({
@@ -616,6 +619,26 @@ describe("call room and session status", () => {
       assert.deepEqual([o.extensionAccepted, o.extensionChoicePending, o.latePenaltyPercent], [false, false, 25]);
       await assert.rejects(respondPhysical(client, orderId, true), /already/);
       assert.equal((await order(orderId)).extensionAccepted, false);
+    });
+
+    // BUG-054: the en-route cancellation read the transport only from `pricing`, which
+    // consultation orders don't have, and fell back to 20% of the total capped at ₦2,000
+    // (₦1,440 on a ₦7,200 booking with ₦5,000 transport): the expert was underpaid for the
+    // trip and the client over-refunded.
+    it("pays the expert the transport the client paid when the client cancels en route", async () => {
+      // As production priced it: ₦5,000 fee, VAT, 2.5% fee and ₦5,000 transport.
+      const inPerson = {quotedSubtotal: 5000, quotedVat: 375, maintenanceFee: 125, transportFee: 5000, quotedAmount: 10500};
+      const {orderId, client, expert} = await booked("phys_enroute", "physical", watSlot(60), inPerson);
+      const before = await order(orderId);
+      assert.ok(Number(before.transportFee) > 0, "the in-person booking has a transport fee");
+      await setStatus(expert, orderId, "provider_en_route");
+      await fft.wrap(fns.cancelPhysicalConsultationEnRoute as never)({
+        data: {orderId, reason: "plans changed"}, auth: {uid: client, token: {}},
+      } as never);
+      const after = await order(orderId);
+      assert.equal(after.subStatus, "cancelled_en_route_transport_paid");
+      assert.equal(after.payoutAmount, before.transportFee);
+      assert.equal(after.refundAmount, before.totalAmount - before.transportFee);
     });
 
     it("refuses an answer when the expert was on time", async () => {

@@ -20,7 +20,7 @@ import {getAccountLedger, getTreasurySummary} from "./payments/treasury.js";
 import {resolveException, runLedgerReconciliation} from "./payments/reconciliation.js";
 import {approveAdjustment, proposeAdjustment, rejectAdjustment} from "./payments/adjustments.js";
 import {ADMIN_ALERTS} from "./payments/alerts.js";
-import {FLAT_TRANSPORTATION_FEE, CONSULTATION_VAT, CONSULTATION_TRANSPORT_MAINTENANCE_FEE, MIN_HOURS, MAX_HOURS, DEFAULT_CONSULTATION_RATE, consultationExpertPayout, CONSULTATION_LATE_EXPERT_FEE_RATE} from "./shared/pricing.js";
+import {FLAT_TRANSPORTATION_FEE, CONSULTATION_VAT, CONSULTATION_TRANSPORT_MAINTENANCE_FEE, MIN_HOURS, MAX_HOURS, DEFAULT_CONSULTATION_RATE, consultationExpertPayout, consultationCharges, CONSULTATION_LATE_EXPERT_FEE_RATE} from "./shared/pricing.js";
 import {START_OTP_MAX_ATTEMPTS, parseServiceDateTime, CALL_JOIN_EARLY_GRACE_MIN, parseDurationToMinutes, minutesToTimeStr, toWatInstant, curfewViolation} from "./shared/scheduling.js";
 import {buildBaseEmail, escapeHtml, sendMailWithRetry, sendUserEmail} from "./shared/email.js";
 import {distanceKm, expertiseQueryKeys, geohashRanges} from "./shared/indexing.js";
@@ -6949,7 +6949,10 @@ export const cancelPhysicalConsultationEnRoute = onCall(
 
       const totalAmount = Number(order.totalAmount) || 0;
       const pricing = order.pricing || {};
-      const transportCompensation = Number(pricing.transportFee) || Number(pricing.providerTransportEarnings) || Math.min(2000, Math.round(totalAmount * 0.20));
+      // The transport the client paid, from the order itself (consultation orders keep it as
+      // transportFee, not under pricing): the old code missed it and paid 20% of the total, capped
+      // at ₦2,000, so the expert was underpaid for the trip and the client over-refunded (BUG-054).
+      const transportCompensation = Number(pricing.transportFee) || Number(pricing.providerTransportEarnings) || consultationCharges(order).transport;
       const providerPayout = Math.min(transportCompensation, totalAmount);
       const clientRefund = Math.max(0, totalAmount - providerPayout);
 
