@@ -20,7 +20,7 @@ import {getAccountLedger, getTreasurySummary} from "./payments/treasury.js";
 import {resolveException, runLedgerReconciliation} from "./payments/reconciliation.js";
 import {approveAdjustment, proposeAdjustment, rejectAdjustment} from "./payments/adjustments.js";
 import {ADMIN_ALERTS} from "./payments/alerts.js";
-import {FLAT_TRANSPORTATION_FEE, CONSULTATION_VAT, CONSULTATION_TRANSPORT_MAINTENANCE_FEE, MIN_HOURS, MAX_HOURS, DEFAULT_CONSULTATION_RATE, consultationExpertPayout, consultationCharges, CONSULTATION_LATE_EXPERT_FEE_RATE} from "./shared/pricing.js";
+import {FLAT_TRANSPORTATION_FEE, CONSULTATION_VAT, CONSULTATION_TRANSPORT_MAINTENANCE_FEE, MIN_HOURS, MAX_HOURS, DEFAULT_CONSULTATION_RATE, consultationExpertPayout, consultationCharges, consultationLateRefund, CONSULTATION_LATE_EXPERT_FEE_RATE} from "./shared/pricing.js";
 import {START_OTP_MAX_ATTEMPTS, parseServiceDateTime, CALL_JOIN_EARLY_GRACE_MIN, parseDurationToMinutes, minutesToTimeStr, toWatInstant, curfewViolation} from "./shared/scheduling.js";
 import {buildBaseEmail, escapeHtml, sendMailWithRetry, sendUserEmail} from "./shared/email.js";
 import {distanceKm, expertiseQueryKeys, geohashRanges} from "./shared/indexing.js";
@@ -2645,7 +2645,7 @@ async function autoCompleteEndedOnlineConsultations(): Promise<void> {
     // If provider was late (>= 15m) and extension was not accepted -> 25% refund to client, platform retains percentage fee, remaining 100% to provider
     if (session.providerJoinedLate && session.extensionAccepted === false) {
       const lateMin = Math.max(Number(session.providerLateMinutes) || 15, 15);
-      const clientRefund = Math.round(totalAmount * 0.25);
+      const clientRefund = consultationLateRefund(data); // 25% of the session, not transport (BUG-056)
       const commRate = typeof pricing.platformCommissionRate === "number" && pricing.platformCommissionRate > 0
         ? pricing.platformCommissionRate
         : CONSULTATION_LATE_EXPERT_FEE_RATE;
@@ -5527,7 +5527,7 @@ export const updateConsultationSessionStatus = onCall(
               const totalAmount = Number(freshOrder.totalAmount) || 0;
               const pricing = freshOrder.pricing || {};
               const lateMin = Math.max(Number(freshOrder.lateMinutes || freshSession.providerLateMinutes) || 15, 15);
-              const clientRefund = Math.round(totalAmount * 0.25);
+              const clientRefund = consultationLateRefund(freshOrder); // 25% of the session, not transport (BUG-056)
               const commRate = typeof pricing.platformCommissionRate === "number" && pricing.platformCommissionRate > 0
                 ? pricing.platformCommissionRate
                 : CONSULTATION_LATE_EXPERT_FEE_RATE;
@@ -6459,7 +6459,7 @@ export const syncConsultationCallEvent = onCall(
               const totalAmount = Number(freshOrder.totalAmount) || 0;
               const pricing = freshOrder.pricing || {};
               const lateMin = Math.max(Number(freshSession.providerLateMinutes) || 15, 15);
-              const clientRefund = Math.round(totalAmount * 0.25);
+              const clientRefund = consultationLateRefund(freshOrder); // 25% of the session, not transport (BUG-056)
               const commRate = typeof pricing.platformCommissionRate === "number" && pricing.platformCommissionRate > 0
                 ? pricing.platformCommissionRate
                 : CONSULTATION_LATE_EXPERT_FEE_RATE;

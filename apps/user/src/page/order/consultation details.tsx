@@ -69,7 +69,7 @@ import { BrandLoader } from "@/components/auth/BrandLoader";
 import { LiveTrackingMap } from "@/components/map/live-tracking-map.tsx";
 import { OrderChatDrawer } from "@/components/order/order-chat-drawer.tsx";
 import type { CallPeer } from "@/components/call/service-call-screen";
-import { formatNaira } from "@/lib/consultation-pricing.ts";
+import { formatNaira, lateStartRefund, orderTransport } from "@/lib/consultation-pricing.ts";
 import { watInstant } from "@easybuka/shared";
 
 interface ConsultationOrder {
@@ -97,6 +97,8 @@ interface ConsultationOrder {
     subtotal: number;
     vat: number;
     totalAmount: number;
+    transportFee?: number;
+    refundAmount?: number;
     preferredDate: string;
     preferredTime: string;
     address: string;
@@ -762,7 +764,7 @@ export default function ConsultationDetailsPage() {
                     <div>
                         <h4 className="font-bold text-emerald-950 text-sm">25% Refund Credited to Your Wallet</h4>
                         <p className="text-xs text-emerald-800 mt-0.5 leading-relaxed">
-                            Your specialist joined over 15 minutes late and the session concluded on schedule. An automatic 25% refund of ₦{Number((order as any)?.clientRefund || (order.totalAmount * 0.25)).toLocaleString("en-NG")} has been credited to your wallet balance.
+                            Your specialist joined over 15 minutes late and the session concluded on schedule. An automatic 25% refund of ₦{Number(order.refundAmount ?? lateStartRefund(order)).toLocaleString("en-NG")} has been credited to your wallet balance.
                         </p>
                     </div>
                 </div>
@@ -788,7 +790,7 @@ export default function ConsultationDetailsPage() {
                                 Your Specialist Arrived {order.lateMinutes || 15} Minutes Past Scheduled Time
                             </h3>
                             <p className="text-xs sm:text-sm text-slate-700 leading-relaxed">
-                                Because your specialist arrived 15+ minutes late, you have the option to extend the session to ensure you receive your full booked time, or keep your original scheduled end time and receive an automatic 25% refund (₦{formatNaira(Math.round(order.totalAmount * 0.25))}) credited to your wallet upon completion.
+                                Because your specialist arrived 15+ minutes late, you have the option to extend the session to ensure you receive your full booked time, or keep your original scheduled end time and receive an automatic 25% refund of the session price (₦{formatNaira(lateStartRefund(order))}, transport excluded) credited to your wallet upon completion.
                             </p>
                             <div className="pt-2 flex flex-col sm:flex-row gap-3">
                                 <Button
@@ -832,7 +834,7 @@ export default function ConsultationDetailsPage() {
                     <div>
                         <h4 className="font-bold text-amber-950 text-sm">25% Refund Pending Upon Session Completion</h4>
                         <p className="text-xs text-amber-800 mt-0.5 leading-relaxed">
-                            You elected to keep the scheduled session end time. An automatic 25% refund (₦{formatNaira(Math.round(order.totalAmount * 0.25))}) will be released to your wallet once the session completes.
+                            You elected to keep the scheduled session end time. An automatic 25% refund of the session price (₦{formatNaira(lateStartRefund(order))}) will be released to your wallet once the session completes.
                         </p>
                     </div>
                 </div>
@@ -962,12 +964,12 @@ export default function ConsultationDetailsPage() {
                         </div>
                         <div className="flex justify-between text-amber-800 font-medium">
                             <span>Guaranteed Travel Allowance to Expert</span>
-                            <span className="font-bold">- {formatNaira(order.pricing?.transportFee || order.pricing?.providerTransportEarnings || Math.min(2000, Math.round(order.totalAmount * 0.2)))}</span>
+                            <span className="font-bold">- {formatNaira(orderTransport(order))}</span>
                         </div>
                         <Separator />
                         <div className="flex justify-between text-emerald-700 font-black text-sm">
                             <span>Refund Credited to Your Wallet</span>
-                            <span>{formatNaira(Math.max(0, order.totalAmount - (order.pricing?.transportFee || order.pricing?.providerTransportEarnings || Math.min(2000, Math.round(order.totalAmount * 0.2)))))}</span>
+                            <span>{formatNaira(Math.max(0, order.totalAmount - orderTransport(order)))}</span>
                         </div>
                     </div>
 
@@ -1038,8 +1040,8 @@ export default function ConsultationDetailsPage() {
                             </h2>
                             <p className="text-xs sm:text-sm text-slate-300 max-w-xl leading-relaxed">
                                 {(order as any)?.subStatus === "cancelled_en_route_transport_paid"
-                                    ? `₦${Number((order as any)?.clientRefund || (order.totalAmount - (order.pricing?.transportFee || 1500))).toLocaleString("en-NG")} was refunded to your wallet (transport allowance paid to expert).`
-                                    : `₦${Number((order as any)?.clientRefund || order.totalAmount || (order as any)?.refundAmount || 0).toLocaleString("en-NG")} was refunded to your wallet. You can book another specialist immediately or withdraw the funds.`}
+                                    ? `₦${Number(order.refundAmount ?? (order.totalAmount - orderTransport(order))).toLocaleString("en-NG")} was refunded to your wallet (transport allowance paid to expert).`
+                                    : `₦${Number(order.refundAmount ?? order.totalAmount ?? 0).toLocaleString("en-NG")} was refunded to your wallet. You can book another specialist immediately or withdraw the funds.`}
                             </p>
                         </div>
                         <Button
@@ -1632,7 +1634,7 @@ export default function ConsultationDetailsPage() {
                                             <span className="block text-[10px] text-slate-400 mt-0.5">Physical consultation</span>
                                         </div>
                                         <span className="font-bold text-slate-900">
-                                            {formatNaira(order.pricing?.transportFee || 5000)}
+                                            {formatNaira(orderTransport(order))}
                                         </span>
                                     </div>
                                 )}

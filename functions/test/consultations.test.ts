@@ -645,6 +645,23 @@ describe("call room and session status", () => {
       assert.equal(entry?.status, "cancelled");
     });
 
+    // The late in-person settlement: client kept the end time, expert finishes. With transport
+    // (₦5,000 on ₦10,500) the 25% refund of the whole charge plus the expert's 75% at the late rate
+    // plus full transport must still fit in what was paid, and the books must balance.
+    it("settles a late in-person session the client kept to its end time, within what was paid", async () => {
+      const inPerson = {quotedSubtotal: 5000, quotedVat: 375, maintenanceFee: 125, transportFee: 5000, quotedAmount: 10500};
+      const {orderId, client, expert} = await booked("phys_late_settle", "physical", watSlot(-20), inPerson);
+      await startAtDoor(expert, orderId);
+      await respondPhysical(client, orderId, false);
+      await setStatus(expert, orderId, "completed");
+      const o = await order(orderId);
+      assert.equal(o.subStatus, "provider_late_25_refund", `settled as late (got ${o.subStatus}, ${o.orderStatus})`);
+      // BUG-056 (your decision): 25% of the ₦5,500 session back, not of the transport: ₦1,375.
+      // The expert: 75% of the ₦5,000 fee at the late 80% (₦3,000) plus the full ₦5,000 transport.
+      assert.deepEqual([o.refundAmount, o.payoutAmount], [1375, 8000]);
+      assert.ok(o.refundAmount + o.payoutAmount <= o.totalAmount, "fits in what was paid");
+    });
+
     it("refuses an answer when the expert was on time", async () => {
       const {orderId, client, expert} = await booked("phys_ontime", "physical", watSlot(-2));
       await startAtDoor(expert, orderId);
