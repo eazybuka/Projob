@@ -639,6 +639,10 @@ describe("call room and session status", () => {
       assert.equal(after.subStatus, "cancelled_en_route_transport_paid");
       assert.equal(after.payoutAmount, before.transportFee);
       assert.equal(after.refundAmount, before.totalAmount - before.transportFee);
+      // BUG-055: the cancelled booking leaves the expert's calendar, so the hour can be booked again.
+      const calendar = (await db.collection("field-experts").doc(expert).collection("private").doc("profile").get()).data()?.upcomingConsultations || [];
+      const entry = calendar.find((c: {bookingId?: string}) => c.bookingId === orderId);
+      assert.equal(entry?.status, "cancelled");
     });
 
     it("refuses an answer when the expert was on time", async () => {

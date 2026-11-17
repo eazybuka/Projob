@@ -2323,6 +2323,27 @@ export const updateOrderStatus = onCall(
 
 
 /**
+ * Mark a consultation's entry on the expert's calendar cancelled, so the double-booking check
+ * (which skips cancelled entries) lets that hour be booked again. Safe to call more than once.
+ * Before BUG-055 only cancelPaidConsultation did this: en-route cancellations and no-show refunds
+ * kept the hour blocked.
+ * @param {string} expertId The expert.
+ * @param {string} orderId The consultation order.
+ */
+async function freeExpertSlot(expertId: string, orderId: string): Promise<void> {
+  const privRef = expertPrivateRef(expertId, firestore);
+  await firestore.runTransaction(async (t) => {
+    const priv = await t.get(privRef);
+    const list: any[] = priv.data()?.upcomingConsultations || [];
+    if (!list.some((c) => c?.bookingId === orderId && c?.status !== "cancelled")) return;
+    t.update(privRef, {
+      upcomingConsultations: list.map((c) => c?.bookingId === orderId ? {...c, status: "cancelled"} : c),
+      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+    });
+  }).catch((e) => logger.warn("Freeing the expert's slot failed:", e));
+}
+
+/**
  * Automatically resolves a consultation order's escrow settlement, refund, or penalty
  * based on forensic attendance facts recorded in consultationSessions/{orderId}.
  */
@@ -2473,6 +2494,9 @@ async function processConsultationAutoResolution(
     );
   });
 
+
+  // A session that ended refunded didn't happen: give the expert the hour back (BUG-055).
+  if (options.orderStatus === "refunded" && providerId) await freeExpertSlot(providerId, orderId);
 
   // 5. Strike provider if needed
   if (options.strikeProvider && providerId) {
@@ -7043,18 +7067,7 @@ export const cancelPaidConsultation = onCall(
       }
 
       // Free the expert's slot: the double-booking check skips entries marked cancelled.
-      if (expertId) {
-        const privRef = expertPrivateRef(expertId, firestore);
-        await firestore.runTransaction(async (t) => {
-          const priv = await t.get(privRef);
-          const list: any[] = priv.data()?.upcomingConsultations || [];
-          if (!list.some((c) => c?.bookingId === orderRef.id)) return;
-          t.update(privRef, {
-            upcomingConsultations: list.map((c) => c?.bookingId === orderRef.id ? {...c, status: "cancelled"} : c),
-            updatedAt: admin.firestore.FieldValue.serverTimestamp(),
-          });
-        }).catch((e) => logger.warn("Freeing the expert's slot failed:", e));
-      }
+      if (expertId) await freeExpertSlot(expertId, orderRef.id);
       if (order.requestId) {
         await firestore.collection("consultationRequests").doc(String(order.requestId)).update({
           status: "cancelled",
