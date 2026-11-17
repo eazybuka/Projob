@@ -364,6 +364,23 @@ describe("consultation wallet payments", () => {
     assert.equal((await db.collection("wallets").doc("wal_client_b").get()).data()?.balance, 20000);
   });
 
+  // BUG-047: the card path threw plain Errors, which reach the app as "INTERNAL", so the
+  // customer saw "INTERNAL [500]" instead of "this expert already has a booking…".
+  it("tells a card payer why a slot is refused, not just INTERNAL", async () => {
+    const first = await acceptedRequest("card_busy1", "wal_client_c1", "wal_expert_card_busy", 20000);
+    const second = await acceptedRequest("card_busy2", "wal_client_c2", "wal_expert_card_busy", 20000);
+    await payByWallet("wal_client_c1", first, {preferredDate: "2027-03-05", preferredTime: "10:00", sessionType: "online"});
+    const initCard = fft.wrap(fns.initializeConsultationPayment as never)({
+      data: {requestId: second, email: "wal_client_c2@example.com", metadata: {preferredDate: "2027-03-05", preferredTime: "10:30", sessionType: "online"}},
+      auth: {uid: "wal_client_c2", token: {}},
+    } as never) as Promise<unknown>;
+    await assert.rejects(initCard, (err: {code?: string; message?: string}) => {
+      assert.equal(err.code, "failed-precondition");
+      assert.match(String(err.message), /overlaps/);
+      return true;
+    });
+  });
+
   // BUG-041: an online slot in the past made the expert "late" (25% to the client) the moment
   // they joined, or a no-show (full refund, expert strike) if the whole window had passed.
   it("refuses an online session whose start time has already passed", async () => {

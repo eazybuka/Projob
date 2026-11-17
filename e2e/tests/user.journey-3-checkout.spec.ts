@@ -60,11 +60,13 @@ test("J-03: buy through a share link and pay by card", async ({ page }) => {
   const reference = String(o.paymentReference);
   const payment = (await db().collection("payments").doc(reference).get()).data();
   expect(payment?.amountKobo ?? Math.round(Number(payment?.amount) * 100)).toBe(475_000);
-  // The webhook reaches production and is processed (not just the browser redirect).
+  // The webhook reaches production and is processed (not just the browser redirect). It is
+  // stored as "received" and processed a few seconds later, so wait for a final status.
   const event = await eventually(async () => {
     const snap = await db().collection("paystack_events").where("reference", "==", reference).get();
-    return snap.empty ? null : snap.docs[0].data();
-  }, "the Paystack webhook event", 90_000);
+    const e = snap.empty ? null : snap.docs[0].data();
+    return e && e.status !== "received" ? e : null;
+  }, "the Paystack webhook event processed", 90_000);
   expect(["processed", "duplicate", "ignored"]).toContain(event.status);
   // What the buyer sees: the order page, escrow held, with their delivery PIN.
   await expect(page).toHaveURL(new RegExp(order.id), { timeout: 60_000 });

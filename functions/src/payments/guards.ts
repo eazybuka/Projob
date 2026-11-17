@@ -87,7 +87,8 @@ export async function requireAdmin(request: any): Promise<string> {
 }
 
 /**
- * Turn a module error into a callable error the admin app can show.
+ * Turn a module error into a callable error the apps can show. A plain Error thrown from an
+ * onCall reaches the client as "INTERNAL", hiding messages like "this expert is already booked".
  * @param {string} name The callable, for the log.
  * @param {unknown} err The error.
  * @return {HttpsError} The error to throw.
