@@ -562,6 +562,27 @@ describe("call room and session status", () => {
     assert.equal(await status(near.orderId), "provider_en_route");
   });
 
+  // FE-09: a consultation is reviewed by its client only, once, after the session.
+  it("takes one review from the client, only after the session", async () => {
+    const review = (uid: string, orderId: string, rating: number) =>
+      fft.wrap(fns.submitConsultationReview as never)({data: {orderId, rating, comment: "Clear advice"}, auth: {uid, token: {}}} as never) as Promise<unknown>;
+    // Not yet: the session hasn't happened.
+    const early = await booked("review_early", "online", watSlot(30));
+    await assert.rejects(review(early.client, early.orderId, 5), /after the session has ended/);
+    // Completed: only the client, a rating of 1 to 5, once.
+    const {orderId, client, expert} = await booked("review_done", "online", watSlot(-5));
+    await callEvent(client, orderId, "joined");
+    await callEvent(expert, orderId, "joined");
+    await callEvent(expert, orderId, "completed");
+    await assert.rejects(review(expert, orderId, 5), /only the order's client/);
+    await assert.rejects(review("stranger", orderId, 5), /only the order's client/);
+    await assert.rejects(review(client, orderId, 6), /between 1 and 5/);
+    await review(client, orderId, 4);
+    assert.equal((await db.collection("orders").doc(orderId).get()).data()?.rating, 4);
+    await assert.rejects(review(client, orderId, 1), /already been reviewed/);
+    assert.equal((await db.collection("orders").doc(orderId).get()).data()?.rating, 4);
+  });
+
   // BUG-043: approving and disputing went through the service-order photo rule, and the
   // consultation page sends no photos (a video call has nothing to photograph), so a client
   // could do neither.
