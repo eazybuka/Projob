@@ -39,6 +39,10 @@ import {
 import { toast } from "sonner";
 import { z } from "zod";
 import { imageFile, videoFile } from "@/lib/validation";
+
+/** A unique id for a new module, lesson or question (`les_<time>_<random>`). `${Date.now()}` alone
+ *  repeated within the same millisecond, and lesson progress is keyed by these ids (BUG-051). */
+const newItemId = (prefix: string) => `${prefix}_${Date.now()}_${crypto.randomUUID().slice(0, 8)}`;
 import { plural } from "@/lib/utils";
 
 // The whole course is checked before publishing; the first problem is shown
@@ -297,7 +301,7 @@ function UploadCoursePage() {
         setModules((prev) => [
             ...prev,
             {
-                id: `mod_${Date.now()}`,
+                id: newItemId("mod"),
                 title: `Module ${newModNum}: New Section`,
                 order: newModNum,
                 lessons: []
@@ -309,61 +313,57 @@ function UploadCoursePage() {
         setModules((prev) => prev.filter((_, idx) => idx !== mIdx));
     };
 
+    // Every update below copies what it changes. They used to assign into the module and lesson
+    // objects shared with the previous state, so when React ran an updater twice (it always does
+    // in development's StrictMode) the second run saw the first run's change: one click added two
+    // lessons with the same `les_${Date.now()}` id, as in the live course "Dyeing" (BUG-051).
+    const mapModule = (mIdx: number, change: (m: CourseModule) => CourseModule) =>
+        setModules((prev) => prev.map((m, idx) => (idx === mIdx ? change(m) : m)));
+    const mapLesson = (mIdx: number, lIdx: number, change: (l: CourseLesson) => CourseLesson) =>
+        mapModule(mIdx, (m) => ({ ...m, lessons: (m.lessons || []).map((l, idx) => (idx === lIdx ? change(l) : l)) }));
+
     const updateModuleTitle = (mIdx: number, title: string) => {
-        setModules((prev) => {
-            const next = [...prev];
-            next[mIdx].title = title;
-            return next;
-        });
+        mapModule(mIdx, (m) => ({ ...m, title }));
     };
 
     // Lesson Management
     const addLesson = (mIdx: number) => {
-        setModules((prev) => {
-            const next = [...prev];
-            const currentLessons = next[mIdx].lessons || [];
-            next[mIdx].lessons = [
-                ...currentLessons,
-                {
-                    id: `les_${Date.now()}`,
-                    title: `Lesson ${currentLessons.length + 1}: Overview`,
-                    durationMinutes: 15,
-                    videoUrl: trailerVideoUrl || "",
-                    inVideoQuestions: []
-                }
-            ];
-            return next;
+        const id = newItemId("les");
+        mapModule(mIdx, (m) => {
+            const currentLessons = m.lessons || [];
+            return {
+                ...m,
+                lessons: [
+                    ...currentLessons,
+                    {
+                        id,
+                        title: `Lesson ${currentLessons.length + 1}: Overview`,
+                        durationMinutes: 15,
+                        videoUrl: trailerVideoUrl || "",
+                        inVideoQuestions: []
+                    }
+                ]
+            };
         });
     };
 
     const removeLesson = (mIdx: number, lIdx: number) => {
-        setModules((prev) => {
-            const next = [...prev];
-            next[mIdx].lessons = next[mIdx].lessons.filter((_, idx) => idx !== lIdx);
-            return next;
-        });
+        mapModule(mIdx, (m) => ({ ...m, lessons: (m.lessons || []).filter((_, idx) => idx !== lIdx) }));
     };
 
     const updateLesson = (mIdx: number, lIdx: number, field: keyof CourseLesson, value: any) => {
-        setModules((prev) => {
-            const next = [...prev];
-            next[mIdx].lessons[lIdx] = {
-                ...next[mIdx].lessons[lIdx],
-                [field]: value
-            };
-            return next;
-        });
+        mapLesson(mIdx, lIdx, (l) => ({ ...l, [field]: value }));
     };
 
     // End-of-Module Quiz Questions Management
     const addModuleQuizQuestion = (mIdx: number) => {
-        setModules((prev) => {
-            const next = [...prev];
-            const currentQs = next[mIdx].quizQuestions || [];
-            next[mIdx].quizQuestions = [
-                ...currentQs,
+        const id = newItemId("mq");
+        mapModule(mIdx, (m) => ({
+            ...m,
+            quizQuestions: [
+                ...(m.quizQuestions || []),
                 {
-                    id: `mq_${Date.now()}_${currentQs.length + 1}`,
+                    id,
                     timestampSeconds: 0,
                     question: "Module assessment: What is the primary takeaway?",
                     options: [
@@ -375,19 +375,12 @@ function UploadCoursePage() {
                     correctOptionIndex: 0,
                     explanation: "This explains why Option A is the correct response."
                 }
-            ];
-            return next;
-        });
+            ]
+        }));
     };
 
     const removeModuleQuizQuestion = (mIdx: number, qIdx: number) => {
-        setModules((prev) => {
-            const next = [...prev];
-            next[mIdx].quizQuestions = (next[mIdx].quizQuestions || []).filter(
-                (_, idx) => idx !== qIdx
-            );
-            return next;
-        });
+        mapModule(mIdx, (m) => ({ ...m, quizQuestions: (m.quizQuestions || []).filter((_, idx) => idx !== qIdx) }));
     };
 
     const updateModuleQuizQuestion = (
@@ -396,27 +389,21 @@ function UploadCoursePage() {
         field: keyof CourseInVideoQuestion,
         value: any
     ) => {
-        setModules((prev) => {
-            const next = [...prev];
-            const qs = [...(next[mIdx].quizQuestions || [])];
-            qs[qIdx] = {
-                ...qs[qIdx],
-                [field]: value
-            };
-            next[mIdx].quizQuestions = qs;
-            return next;
-        });
+        mapModule(mIdx, (m) => ({
+            ...m,
+            quizQuestions: (m.quizQuestions || []).map((q, idx) => (idx === qIdx ? { ...q, [field]: value } : q))
+        }));
     };
 
     // Mid-Video Question Management
     const addInVideoQuestion = (mIdx: number, lIdx: number) => {
-        setModules((prev) => {
-            const next = [...prev];
-            const currentQs = next[mIdx].lessons[lIdx].inVideoQuestions || [];
-            next[mIdx].lessons[lIdx].inVideoQuestions = [
-                ...currentQs,
+        const id = newItemId("q");
+        mapLesson(mIdx, lIdx, (l) => ({
+            ...l,
+            inVideoQuestions: [
+                ...(l.inVideoQuestions || []),
                 {
-                    id: `q_${Date.now()}`,
+                    id,
                     timestampSeconds: 120, // default 2 minutes
                     question: "Check your understanding: What is the main objective?",
                     options: [
@@ -428,19 +415,12 @@ function UploadCoursePage() {
                     correctOptionIndex: 0,
                     explanation: "This explains why Option A is the correct response."
                 }
-            ];
-            return next;
-        });
+            ]
+        }));
     };
 
     const removeInVideoQuestion = (mIdx: number, lIdx: number, qIdx: number) => {
-        setModules((prev) => {
-            const next = [...prev];
-            next[mIdx].lessons[lIdx].inVideoQuestions = next[mIdx].lessons[lIdx].inVideoQuestions.filter(
-                (_, idx) => idx !== qIdx
-            );
-            return next;
-        });
+        mapLesson(mIdx, lIdx, (l) => ({ ...l, inVideoQuestions: (l.inVideoQuestions || []).filter((_, idx) => idx !== qIdx) }));
     };
 
     const updateInVideoQuestion = (
@@ -450,14 +430,10 @@ function UploadCoursePage() {
         field: keyof CourseInVideoQuestion,
         value: any
     ) => {
-        setModules((prev) => {
-            const next = [...prev];
-            next[mIdx].lessons[lIdx].inVideoQuestions[qIdx] = {
-                ...next[mIdx].lessons[lIdx].inVideoQuestions[qIdx],
-                [field]: value
-            };
-            return next;
-        });
+        mapLesson(mIdx, lIdx, (l) => ({
+            ...l,
+            inVideoQuestions: (l.inVideoQuestions || []).map((q, idx) => (idx === qIdx ? { ...q, [field]: value } : q))
+        }));
     };
 
     // Exam Questions Management
@@ -465,7 +441,7 @@ function UploadCoursePage() {
         setExamQuestions((prev) => [
             ...prev,
             {
-                id: `ex_${Date.now()}`,
+                id: newItemId("ex"),
                 question: "New Exam Question prompt",
                 type: "multiple_choice",
                 options: [

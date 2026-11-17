@@ -23,22 +23,36 @@ export function formatPrice(amount) {
     }).format(amount);
 }
 
+/**
+ * A JS Date from what pages pass in: a Date, millis, an ISO string, or a Firestore Timestamp
+ * (client `toDate()`, or the `{seconds}` / `{_seconds}` shape from callables). Timestamps used to
+ * fail `new Date(ts)`, so their dates showed blank and logged "Invalid date" (BUG-050).
+ */
+const toJsDate = (date) => {
+    if (date && typeof date.toDate === "function") return date.toDate();
+    const seconds = date?.seconds ?? date?._seconds;
+    if (typeof seconds === "number") return new Date(seconds * 1000);
+    return new Date(date);
+};
+
 export const formatDate = (date) => {
     if (!date) return null; // or return a default value, e.g., 'Unknown'
 
-    if (!isValid(new Date(date))) {
+    const d = toJsDate(date);
+    if (!isValid(d)) {
         console.error('Invalid date:', date);
         return null; // or return a default value, e.g., 'Invalid date'
     }
 
-    return format(date, 'MMM do, yyyy');
+    return format(d, 'MMM do, yyyy');
 };
 
 
 export const formatTime = (date) => {
     if (!date) return null; // or return a default value, e.g., 'Unknown'
 
-    return format(date, 'HH:mm');
+    const d = toJsDate(date);
+    return isValid(d) ? format(d, 'HH:mm') : null; // format() throws on an invalid date
 };
 
 export const convertTimestamp = (firestoreTimestamp) => {
