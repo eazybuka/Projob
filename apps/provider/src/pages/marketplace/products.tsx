@@ -344,8 +344,9 @@ export default function ProviderProductsPage() {
 
     return (
         <div className="w-full max-w-7xl mx-auto px-3 sm:px-6 py-6 pb-24 space-y-6">
-            {/* Header */}
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            {/* Header: title and actions side by side only from laptop width; below that the
+                buttons wrap, so "Add New Product" never runs off a phone screen (BUG-052). */}
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
                 <div>
                     <h1 className="text-2xl sm:text-3xl font-black text-gray-950 tracking-tight flex items-center gap-2.5">
                         <Store className="w-7 h-7 text-amber-600" />
@@ -356,7 +357,7 @@ export default function ProviderProductsPage() {
                     </p>
                 </div>
 
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                     <Button
                         onClick={() => navigate("/marketplace/orders")}
                         variant="outline"
