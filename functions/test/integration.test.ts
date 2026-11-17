@@ -119,6 +119,7 @@ describe("marketplace on the ledger", () => {
     assert.equal((await wallet("buyer")).balance, 35500);
     await call(fns.adminSettleProductOrder, ADMIN_UID, {orderId: res.orderId, resolution: "refund", notes: "Item damaged"});
     assert.equal((await wallet("buyer")).balance, 39500);
+    assert.equal((await wallet("buyer")).totalRefunded, 4000); // BUG-061: counted against Total Spending
     assert.equal(await getAccountBalanceKobo(db, PLATFORM_ACCOUNTS.escrow.accountId), 0);
     const order = (await db.collection("product_orders").doc(res.orderId).get()).data();
     assert.equal(order?.paymentStatus, "refunded");

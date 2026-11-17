@@ -921,6 +921,9 @@ describe("consultation card refunds", () => {
     assert.equal(await settleConsultationRefundByReference(db, reference), "refunded");
     assert.equal(await inTransit() - transitBefore, 0);
     assert.equal((await cardRefund(orderId))?.status, "refunded");
+    // BUG-061: recorded on the charge, for "Total Spending"; a repeat settle changes nothing.
+    await settleConsultationRefundByReference(db, reference);
+    assert.equal((await db.collection("payments").doc(reference).get()).data()?.refundedAmountKobo, 550000);
   });
 
   it("refunds 75% to the card on a late cancellation", async () => {

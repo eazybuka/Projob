@@ -905,6 +905,7 @@ export const adminSettleProductOrder = onCall(
           wallets: [{
             uid: order.buyerId,
             balanceDelta: amount,
+            counters: {totalRefunded: amount},
             record: {
               type: "marketplace_refund",
               title: `Refund: Marketplace Order #${order.orderNumber || orderRef.id.slice(-6).toUpperCase()}`,
@@ -1042,6 +1043,7 @@ export const adminRefundDeliveredProductOrder = onCall(
       const wallets: WalletLeg[] = [{
         uid: order.buyerId,
         balanceDelta: totalKobo / 100,
+        counters: {totalRefunded: totalKobo / 100},
         record: {type: "marketplace_refund", title: `Refund: Marketplace Order #${label}`, description: reason, orderId},
       }];
       if (payoutKobo > 0) wallets.push(takeBack(order.providerId, payoutKobo, sellerHeld, `Refund taken back: Order #${label}`));

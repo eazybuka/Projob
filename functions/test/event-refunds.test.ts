@@ -122,6 +122,10 @@ describe("cancelling an event", () => {
     assert.equal(done?.refundStatus, "refunded");
     assert.equal(done?.paymentStatus, "refunded");
     assert.equal(await getAccountBalanceKobo(db, refundsInTransit.accountId), 0);
+    // BUG-061: the charge records what went back, so "Total Spending" leaves it out; settling again adds nothing.
+    assert.equal((await db.collection("payments").doc("tkt_ev1").get()).data()?.refundedAmountKobo, 1_000_000);
+    assert.equal(await settleRefundByReference(db, "tkt_ev1"), "refunded");
+    assert.equal((await db.collection("payments").doc("tkt_ev1").get()).data()?.refundedAmountKobo, 1_000_000);
     assert.equal(await getAccountBalanceKobo(db, paystackClearing.accountId), clearingBefore - 1_000_000);
     assert.ok(notices.includes(`refunded:buyer1:${orderId}`));
     assert.equal((await computeTrialBalance(db)).balanced, true);
