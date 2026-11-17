@@ -55,6 +55,7 @@ import { useGeoRegions, useSavedDestination, useShippingQuote } from "@/lib/ship
 import { useRequireAuth } from "@/hooks/use-require-auth";
 import { openProviderChat } from "@/lib/provider-chat";
 import { providerProfilePath } from "@/lib/provider-profile";
+import { SELLABLE } from "@/lib/search/product-search";
 
 export default function ProductDetailsPage() {
     const { id } = useParams<{ id: string }>();
@@ -94,11 +95,12 @@ export default function ProductDetailsPage() {
                         setSelectedVariant(data.variants[0]);
                     }
 
-                    // Fetch related products in same category
+                    // Fetch related products in same category (only ones for sale: BUG-044)
                     if (data.categoryId) {
                         const relQ = query(
                             collection(db, "products"),
                             where("categoryId", "==", data.categoryId),
+                            where("status", "in", SELLABLE),
                             limit(5)
                         );
                         const relSnap = await getDocs(relQ);
@@ -295,6 +297,9 @@ export default function ProductDetailsPage() {
             </div>
         );
     }
+
+    // Unpublished (draft), suspended or archived: the link still opens, but it can't be bought (BUG-044).
+    const forSale = SELLABLE.includes(product.status);
 
     return (
         <div className="w-full max-w-7xl mx-auto px-3 sm:px-6 py-6 pb-24 space-y-8">
@@ -534,7 +539,11 @@ export default function ProductDetailsPage() {
                         </div>
 
                         <div className="pt-5">
-                            {product.stock > 0 ? (
+                            {!forSale ? (
+                                <span className="text-xs font-bold text-rose-600">
+                                    This product isn't available right now
+                                </span>
+                            ) : product.stock > 0 ? (
                                 <span className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-700">
                                     <CheckCircle2 className="w-4 h-4 text-emerald-600" />
                                     <span>{product.stock} units available in stock</span>
@@ -551,7 +560,7 @@ export default function ProductDetailsPage() {
                     <div className="flex flex-col sm:flex-row gap-3 pt-2">
                         <Button
                             onClick={handleAddToCart}
-                            disabled={product.stock === 0}
+                            disabled={!forSale || product.stock === 0}
                             className={`flex-1 font-bold text-sm h-12 rounded-2xl shadow-xs cursor-pointer ${
                                 inCart
                                     ? "bg-emerald-600 hover:bg-emerald-700 text-white"
@@ -564,7 +573,7 @@ export default function ProductDetailsPage() {
 
                         <Button
                             onClick={handleBuyNow}
-                            disabled={product.stock === 0}
+                            disabled={!forSale || product.stock === 0}
                             className="flex-1 bg-gray-950 hover:bg-gray-800 text-white font-bold text-sm h-12 rounded-2xl shadow-md cursor-pointer"
                         >
                             Buy Now
