@@ -1,8 +1,9 @@
 import React, { useEffect, useState, useMemo } from "react";
-import { useParams, useNavigate, Link } from "react-router-dom";
+import { useParams, useNavigate, useLocation, Link } from "react-router-dom";
 import {
     doc,
     getDoc,
+    getDocFromCache,
     collection,
     query,
     where,
@@ -59,6 +60,7 @@ import { SELLABLE } from "@/lib/search/product-search";
 
 export default function ProductDetailsPage() {
     const { id } = useParams<{ id: string }>();
+    const location = useLocation();
     const navigate = useNavigate();
     const { user } = useAuth();
     const requireAuth = useRequireAuth();
@@ -79,26 +81,48 @@ export default function ProductDetailsPage() {
     // Fetch product details
     useEffect(() => {
         if (!id) return;
-        setLoading(true);
+        let cancelled = false;
+        // Show the first copy we have, then keep it fresh (PERF-01). The page used to show nothing
+        // until a server read finished, which on a slow phone connection took seconds:
+        //   1. a product card hands over the product it was showing (navigation state);
+        //   2. a returning visitor's device cache (Firestore persistent cache);
+        //   3. the server copy, which replaces either without resetting the photo or option picked.
+        let shown = false;
+        const show = (data: Product) => {
+            if (cancelled) return;
+            setProduct(data);
+            if (!shown) {
+                shown = true;
+                setSelectedImage(data.thumbnailUrl || (data.images && data.images[0]) || "");
+                if (data.hasVariants && data.variants && data.variants.length > 0) {
+                    setSelectedVariant(data.variants[0]);
+                }
+            }
+            setLoading(false);
+        };
+        const passed = (location.state as { product?: Product } | null)?.product;
+        if (passed && passed.id === id) show(passed);
+        else setLoading(true);
 
         const fetchProduct = async () => {
+            const docRef = doc(db, "products", id);
+            if (!shown) {
+                try {
+                    const cached = await getDocFromCache(docRef);
+                    if (cached.exists()) show({ id: cached.id, ...(cached.data() as Omit<Product, "id">) });
+                } catch {
+                    // Not in this device's cache: wait for the server.
+                }
+            }
             try {
-                const docRef = doc(db, "products", id);
                 const docSnap = await getDoc(docRef);
 
                 if (docSnap.exists()) {
                     const data = { id: docSnap.id, ...(docSnap.data() as Omit<Product, "id">) };
-                    setProduct(data);
-                    setSelectedImage(data.thumbnailUrl || (data.images && data.images[0]) || "");
+                    show(data);
 
-                    if (data.hasVariants && data.variants && data.variants.length > 0) {
-                        setSelectedVariant(data.variants[0]);
-                    }
-                    // Show the product now; "You Might Also Like" loads behind it (PERF-01: the
-                    // page used to wait for the related products before showing anything).
-                    setLoading(false);
-
-                    // Fetch related products in same category (only ones for sale: BUG-044)
+                    // Fetch related products in same category (only ones for sale: BUG-044); the
+                    // product is already on screen while these load.
                     if (data.categoryId) {
                         const relQ = query(
                             collection(db, "products"),
@@ -108,6 +132,7 @@ export default function ProductDetailsPage() {
                         );
                         getDocs(relQ)
                             .then((relSnap) => {
+                                if (cancelled) return;
                                 const relList: Product[] = relSnap.docs
                                     .map((d) => ({ id: d.id, ...(d.data() as Omit<Product, "id">) }))
                                     .filter((p) => p.id !== id);
@@ -115,14 +140,15 @@ export default function ProductDetailsPage() {
                             })
                             .catch((err) => console.error("Error fetching related products:", err));
                     }
-                } else {
+                } else if (!cancelled) {
+                    setProduct(null);
                     toast.error("Product not found");
                 }
             } catch (error) {
                 console.error("Error fetching product:", error);
-                toast.error("Failed to load product details");
+                if (!shown) toast.error("Failed to load product details");
             } finally {
-                setLoading(false);
+                if (!cancelled) setLoading(false);
             }
         };
 
@@ -150,8 +176,11 @@ export default function ProductDetailsPage() {
         );
 
         return () => {
+            cancelled = true;
             unsubReviews();
         };
+        // Reload only when the product changes; location.state is just the first copy to show.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [id]);
 
     // Star Rating Distribution Calculation (5★ to 1★ percentages)
@@ -277,11 +306,13 @@ export default function ProductDetailsPage() {
 
     if (loading) {
         return (
-            <div className="w-full max-w-7xl mx-auto px-4 py-8 space-y-6">
-                <div className="h-6 w-48 bg-slate-100 rounded animate-pulse" />
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
-                    <div className="h-96 bg-slate-100 rounded-3xl animate-pulse" />
-                    <div className="space-y-4">
+            // Same container, spacing and grid as the loaded page, so content lands where the
+            // placeholders were instead of moving the page (layout shift ~0.1 on phones, PERF-01).
+            <div key="product-skeleton" className="w-full max-w-7xl mx-auto px-3 sm:px-6 py-6 pb-24 space-y-8">
+                <div className="h-8 w-full max-w-md bg-slate-100 rounded animate-pulse" />
+                <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
+                    <div className="lg:col-span-6 aspect-4/3 sm:aspect-square w-full bg-slate-100 rounded-3xl animate-pulse" />
+                    <div className="lg:col-span-6 space-y-4">
                         <div className="h-10 bg-slate-100 rounded animate-pulse" />
                         <div className="h-6 bg-slate-100 rounded w-1/2 animate-pulse" />
                         <div className="h-32 bg-slate-100 rounded-2xl animate-pulse" />
@@ -308,27 +339,31 @@ export default function ProductDetailsPage() {
     const forSale = SELLABLE.includes(product.status);
 
     return (
-        <div className="w-full max-w-7xl mx-auto px-3 sm:px-6 py-6 pb-24 space-y-8">
+        // A different key from the skeleton: React replaces it rather than moving its boxes into
+        // the page's places, which browsers count as the page shifting.
+        <div key="product" className="w-full max-w-7xl mx-auto px-3 sm:px-6 py-6 pb-24 space-y-8">
             {/* Breadcrumb Navigation */}
+            {/* One line at every width: the trail used to wrap to two lines on phones once the
+                title arrived, pushing the whole page down (layout shift, PERF-01). */}
             <div className="flex items-center justify-between gap-4">
-                <Breadcrumb>
-                    <BreadcrumbList>
-                        <BreadcrumbItem>
+                <Breadcrumb className="min-w-0 flex-1">
+                    <BreadcrumbList className="flex-nowrap overflow-hidden">
+                        <BreadcrumbItem className="hidden sm:inline-flex">
                             <BreadcrumbLink href="/dashboard">Home</BreadcrumbLink>
                         </BreadcrumbItem>
-                        <BreadcrumbSeparator />
+                        <BreadcrumbSeparator className="hidden sm:block" />
                         <BreadcrumbItem>
                             <BreadcrumbLink href="/marketplace">Marketplace</BreadcrumbLink>
                         </BreadcrumbItem>
                         <BreadcrumbSeparator />
-                        <BreadcrumbItem>
-                            <BreadcrumbLink href={`/marketplace/search?category=${product.categoryId}`}>
+                        <BreadcrumbItem className="shrink-0">
+                            <BreadcrumbLink href={`/marketplace/search?category=${product.categoryId}`} className="whitespace-nowrap">
                                 {product.categoryName}
                             </BreadcrumbLink>
                         </BreadcrumbItem>
                         <BreadcrumbSeparator />
-                        <BreadcrumbItem>
-                            <BreadcrumbPage className="truncate max-w-[200px] sm:max-w-xs">
+                        <BreadcrumbItem className="min-w-0">
+                            <BreadcrumbPage className="block truncate max-w-[200px] sm:max-w-xs">
                                 {product.title}
                             </BreadcrumbPage>
                         </BreadcrumbItem>

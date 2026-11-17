@@ -61,7 +61,8 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product }) => {
 
     return (
         <div
-            onClick={() => navigate(`/marketplace/product/${product.id}`)}
+            // Hand the product over so its page shows at once, then refreshes (PERF-01).
+            onClick={() => navigate(`/marketplace/product/${product.id}`, { state: { product } })}
             className="group relative flex flex-col rounded-3xl bg-white border border-slate-200/80 shadow-xs hover:shadow-xl hover:border-amber-300 transition-all duration-300 overflow-hidden cursor-pointer h-full"
         >
             {/* Top Badges */}
