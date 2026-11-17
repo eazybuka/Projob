@@ -8,7 +8,7 @@ import { saveState } from "./state";
 // paid the transport allowance and the rest goes back to the customer's wallet.
 // Physical requests only reach experts near the customer, so both browsers share a GPS position
 // (Abuja, also the app's fallback); the provider app saves the expert's on sign-in.
-// Times are Lagos time. The session is booked about an hour ahead (experts may set off from 3 h
+// Times are Lagos time. The session is booked about two hours ahead (experts may set off from 3 h
 // before), so it doesn't collide with the QA expert's online bookings.
 const FIELD_ID = "7inDo5RbNFjQoDtgDqiy"; // hairstyle
 const ABUJA = { latitude: 9.0765, longitude: 7.3986 };
@@ -54,9 +54,10 @@ test("J-09: in person, the customer cancels while the expert is on the way", asy
   await card.getByRole("button", { name: "Accept Request" }).click();
   await eventually(async () => (await db().collection("consultationRequests").doc(requestId).get()).data()?.acceptedBy === "qa-expert" || null, "the request accepted");
 
-  // The customer books about an hour ahead and pays by card.
+  // The customer books and pays by card.
   const step = 5 * 60_000;
-  const startMs = Math.ceil((Date.now() + 60 * 60_000) / step) * step;
+  // ~1h50 ahead: inside the 3 h set-off window, and clear of the hour after an earlier run.
+  const startMs = Math.ceil((Date.now() + 110 * 60_000) / step) * step;
   const wat = new Date(startMs + 3_600_000).toISOString();
   const [date, time] = [wat.slice(0, 10), wat.slice(11, 16)];
   await customer.goto(`/field-experts/match-result/${requestId}`);
