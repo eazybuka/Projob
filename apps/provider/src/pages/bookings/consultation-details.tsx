@@ -27,7 +27,9 @@ import { toast } from "sonner";
 import { CancelConsultationButton } from "@/components/consultation/cancel-consultation-button";
 import { otpCode } from "@/lib/validation";
 
-const doorstepCode = otpCode(4, "Please enter a valid 4-digit Doorstep Code.");
+// The server issues a 6-digit code (generateStartOtp); this box took 4, so no in-person
+// consultation could be started (BUG-057).
+const doorstepCode = otpCode(6, "Please enter the 6-digit Doorstep Code.");
 import { watInstant } from "@easybuka/shared";
 import {
     Breadcrumb,
@@ -1081,15 +1083,15 @@ export default function ConsultationDetailsPage() {
                             Enter Doorstep Verification Code
                         </DialogTitle>
                         <DialogDescription className="text-xs text-slate-500">
-                            Ask <strong>{clientName}</strong> for the 4-digit security code shown on their EazyBuka consultation screen.
+                            Ask <strong>{clientName}</strong> for the 6-digit security code shown on their EazyBuka consultation screen.
                         </DialogDescription>
                     </DialogHeader>
 
                     <div className="py-4 space-y-3">
                         <Input
                             type="text"
-                            maxLength={4}
-                            placeholder="••••"
+                            maxLength={6}
+                            placeholder="••••••"
                             value={enteredOtp}
                             onChange={(e) => setEnteredOtp(e.target.value.replace(/\D/g, ""))}
                             className="h-14 text-center font-mono text-2xl tracking-widest rounded-2xl border-slate-200"
@@ -1106,7 +1108,7 @@ export default function ConsultationDetailsPage() {
                         </Button>
                         <Button
                             onClick={handleVerifyOtp}
-                            disabled={verifyingOtp || enteredOtp.length !== 4}
+                            disabled={verifyingOtp || enteredOtp.length !== 6}
                             className="rounded-xl bg-amber-400 hover:bg-amber-500 text-slate-950 font-bold text-xs"
                         >
                             {verifyingOtp ? "Verifying..." : "Verify & Begin Consultation"}

@@ -70,3 +70,24 @@ export function computeConsultationQuote(hours: number, ratePerHour: number, isP
 export function formatNaira(amount: number): string {
     return `₦${Math.round(amount).toLocaleString("en-NG")}`;
 }
+
+/** The fields of a consultation order these helpers read. */
+interface OrderMoney {
+    totalAmount: number;
+    transportFee?: number;
+    pricing?: { transportFee?: number };
+}
+
+/** The transport the customer paid: consultation orders keep it as `transportFee` (BUG-054). */
+export function orderTransport(order: OrderMoney): number {
+    return Number(order.transportFee ?? order.pricing?.transportFee ?? 0) || 0;
+}
+
+/**
+ * The customer's refund when the expert started 15+ minutes late and they kept the booked end:
+ * 25% of the session price, never of the transport (BUG-056). Mirrors the server's
+ * consultationLateRefund.
+ */
+export function lateStartRefund(order: OrderMoney): number {
+    return Math.round(Math.max(0, order.totalAmount - orderTransport(order)) * 0.25);
+}
