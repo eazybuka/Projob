@@ -5,6 +5,7 @@ import {
     getDocs,
     query,
     where,
+    limit,
     updateDoc,
     serverTimestamp,
 } from "firebase/firestore";
@@ -177,9 +178,17 @@ export const getUserCourseEnrollment = async (
     courseId: string
 ): Promise<CourseEnrollment | null> => {
     try {
-        const enrollmentId = `${userId}_${courseId}`;
-        const enrollDoc = await getDoc(doc(db, ENROLLMENTS_COLLECTION, enrollmentId));
-        if (enrollDoc.exists()) {
+        // A query on the student's own id, not a get of `${userId}_${courseId}`: for a course
+        // they haven't bought that doc doesn't exist, and the rule (which checks its userId)
+        // answers a missing doc with "permission denied", logged on every course page (BUG-049).
+        const snap = await getDocs(query(
+            collection(db, ENROLLMENTS_COLLECTION),
+            where("userId", "==", userId),
+            where("courseId", "==", courseId),
+            limit(1),
+        ));
+        const enrollDoc = snap.docs[0];
+        if (enrollDoc) {
             return {
                 id: enrollDoc.id,
                 ...enrollDoc.data()
