@@ -2,7 +2,7 @@
 // or the platform fee. Pure functions: run with `npm run test:unit`.
 import {describe, it} from "node:test";
 import assert from "node:assert/strict";
-import {consultationCharges, consultationExpertPayout} from "../src/shared/pricing.js";
+import {consultationCharges, consultationExpertPayout, consultationLateRefund} from "../src/shared/pricing.js";
 
 // Orders as fulfilment writes them, priced by computeConsultationQuote at ₦5,000/hr.
 const online = {subtotal: 5000, vat: 375, maintenanceFee: 125, transportFee: 0, totalAmount: 5500};
@@ -59,5 +59,15 @@ describe("marketplacePlatformFee", () => {
     const {marketplacePlatformFee} = await import("../src/shared/pricing.js");
     assert.equal(marketplacePlatformFee(1000, 5000), 0);
     assert.equal(marketplacePlatformFee(NaN as unknown as number, 0), 0);
+  });
+});
+
+describe("consultationLateRefund (BUG-056)", () => {
+  it("is 25% of the session price, never of the transport", () => {
+    // ₦7,200 in person: ₦2,000 fee + ₦150 VAT + ₦50 fee + ₦5,000 transport.
+    assert.equal(consultationLateRefund({totalAmount: 7200, subtotal: 2000, vat: 150, transportFee: 5000}), 550);
+  });
+  it("is 25% of everything online, where there is no transport", () => {
+    assert.equal(consultationLateRefund({totalAmount: 2200, subtotal: 2000, vat: 150, transportFee: 0}), 550);
   });
 });

@@ -42,6 +42,19 @@ export function consultationCharges(order: any): {fee: number; vat: number; tran
 }
 
 /**
+ * The client's refund when the expert started 15+ minutes late and the client kept the booked end
+ * time: 25% of the session price (fee, its VAT and the 2.5% fee), never of the transport, which the
+ * expert keeps because they did travel (as on a late cancellation). It used to be 25% of the whole
+ * charge, so with transport the refund plus the expert's payout came to more than was paid (BUG-056).
+ * @param {any} order The consultation order.
+ * @return {number} The refund in naira.
+ */
+export function consultationLateRefund(order: any): number {
+  const {transport, total} = consultationCharges(order);
+  return Math.round(Math.max(0, total - transport) * 0.25);
+}
+
+/**
  * What the expert earns from a consultation: a share of the consultation fee plus the
  * full transport fee (it pays for their trip, as on service bookings). Never any VAT
  * or platform fee, so the platform always keeps enough to record the VAT in full.
