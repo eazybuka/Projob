@@ -1,6 +1,6 @@
 import { initializeApp } from 'firebase/app';
 import { initializeAppCheck, ReCaptchaV3Provider } from 'firebase/app-check';
-import { getAuth } from 'firebase/auth';
+import { browserLocalPersistence, browserSessionPersistence, getAuth, indexedDBLocalPersistence, initializeAuth, type Auth } from 'firebase/auth';
 import { initializeFirestore, getFirestore, persistentLocalCache, persistentMultipleTabManager } from 'firebase/firestore';
 import { getStorage } from 'firebase/storage';
 import { getFunctions } from 'firebase/functions';
@@ -43,7 +43,18 @@ if (typeof window !== 'undefined' && recaptchaSiteKey) {
 }
 
 // Initialize services
-export const auth = getAuth(app);
+// Auth without the popup/redirect helper. getAuth() includes it, and on mobile browsers Firebase
+// loads it (apis.google.com plus an iframe) before it reports who's signed in, so every page
+// waited ~1.3 s on slow 4G for something only "Continue with Google" uses. lib/google-auth passes
+// browserPopupRedirectResolver to those calls instead (PERF-01). Same persistence as getAuth().
+function createAuth(): Auth {
+    try {
+        return initializeAuth(app, { persistence: [indexedDBLocalPersistence, browserLocalPersistence, browserSessionPersistence] });
+    } catch {
+        return getAuth(app); // already initialised (dev hot reload)
+    }
+}
+export const auth = createAuth();
 
 // Enable persistent local cache for offline support
 // persistentLocalCache caches all Firestore reads and queues writes automatically
