@@ -65,7 +65,7 @@ before(async () => {
     providerId: "seller", providerName: "Seyi Store", title: "Drill", price: 4000, stock: 5,
     status: "active", shipping: {shippingFee: 1000},
   });
-  await db.collection("courses").doc("c1").set({title: "Tiling 101", price: 10000, providerId: "seller"});
+  await db.collection("courses").doc("c1").set({title: "Tiling 101", price: 10000, providerId: "seller", status: "published"});
 });
 
 after(async () => {
@@ -135,6 +135,18 @@ describe("wallet course purchase on the ledger", () => {
     // Buying it twice is refused and charges nothing.
     await assert.rejects(call(fns.payWithWallet, "buyer", {paymentType: "course", targetId: "c1"}));
     assert.equal((await wallet("buyer")).balance, 29500);
+  });
+
+  // BUG-060: only a published course can be bought; one in review, rejected or taken down by an
+  // admin used to be buyable by its id, by wallet and by card.
+  it("refuses a course that isn't published, by wallet and by card", async () => {
+    for (const [id, status] of [["c_review", "pendingReview"], ["c_down", "unpublished"], ["c_rejected", "rejected"]]) {
+      await db.collection("courses").doc(id).set({title: `Course ${id}`, price: 5000, providerId: "seller", status});
+      const before = (await wallet("buyer")).balance;
+      await assert.rejects(call(fns.payWithWallet, "buyer", {paymentType: "course", targetId: id}), /isn't available/);
+      await assert.rejects(call(fns.initializeCoursePayment, "buyer", {courseId: id, email: "ada@example.com"}), /isn't available/);
+      assert.equal((await wallet("buyer")).balance, before);
+    }
   });
 
   it("refuses a provider buying their own course", async () => {

@@ -562,6 +562,27 @@ describe("call room and session status", () => {
     assert.equal(await status(near.orderId), "provider_en_route");
   });
 
+  // FE-09: a consultation is reviewed by its client only, once, after the session.
+  it("takes one review from the client, only after the session", async () => {
+    const review = (uid: string, orderId: string, rating: number) =>
+      fft.wrap(fns.submitConsultationReview as never)({data: {orderId, rating, comment: "Clear advice"}, auth: {uid, token: {}}} as never) as Promise<unknown>;
+    // Not yet: the session hasn't happened.
+    const early = await booked("review_early", "online", watSlot(30));
+    await assert.rejects(review(early.client, early.orderId, 5), /after the session has ended/);
+    // Completed: only the client, a rating of 1 to 5, once.
+    const {orderId, client, expert} = await booked("review_done", "online", watSlot(-5));
+    await callEvent(client, orderId, "joined");
+    await callEvent(expert, orderId, "joined");
+    await callEvent(expert, orderId, "completed");
+    await assert.rejects(review(expert, orderId, 5), /only the order's client/);
+    await assert.rejects(review("stranger", orderId, 5), /only the order's client/);
+    await assert.rejects(review(client, orderId, 6), /between 1 and 5/);
+    await review(client, orderId, 4);
+    assert.equal((await db.collection("orders").doc(orderId).get()).data()?.rating, 4);
+    await assert.rejects(review(client, orderId, 1), /already been reviewed/);
+    assert.equal((await db.collection("orders").doc(orderId).get()).data()?.rating, 4);
+  });
+
   // BUG-043: approving and disputing went through the service-order photo rule, and the
   // consultation page sends no photos (a video call has nothing to photograph), so a client
   // could do neither.
@@ -723,6 +744,47 @@ describe("call room and session status", () => {
       fft.wrap(fns.getStreamVideoToken as never)({data: {orderId}, auth: {uid: "stranger", token: {}}} as never) as Promise<unknown>,
       /not a participant/
     );
+  });
+});
+
+// PAY-16 / FE-03: an accepted request that isn't paid within 30 minutes is cancelled and the
+// expert is freed; a payment after that is flagged, not booked ("flags a payment for a request
+// that was cancelled while the client paid", above), and a new checkout is refused.
+describe("consultation payment timeout", () => {
+  /**
+   * An accepted, unpaid request whose expert accepted `minutesAgo` minutes ago.
+   * @param {string} id The ids' suffix.
+   * @param {number} minutesAgo When the expert accepted.
+   * @return {Promise<{requestId: string, client: string, expert: string}>} The ids.
+   */
+  async function acceptedUnpaid(id: string, minutesAgo: number) {
+    const [requestId, client, expert] = [`req_to_${id}`, `client_to_${id}`, `expert_to_${id}`];
+    await db.collection("users").doc(client).set({firstName: "Tola", email: `${client}@example.com`, role: "client"});
+    await db.collection("users").doc(expert).set({firstName: "Eze", role: "provider"});
+    await db.collection("consultationRequests").doc(requestId).set({
+      userId: client, status: "accepted", paymentStatus: "unpaid", acceptedBy: expert, expertiseType: "Law",
+      acceptedAt: Timestamp.fromMillis(Date.now() - minutesAgo * 60 * 1000), preferences: {hours: 1, sessionType: "online"}, ...QUOTE,
+    });
+    await db.collection("users").doc(expert).collection("incomingConsultations").doc(requestId).set({status: "accepted", userId: client});
+    return {requestId, client, expert};
+  }
+  const runTimeout = () => fft.wrap(fns.enforceConsultationPaymentTimeout as never)({} as never);
+  const request = async (id: string) => (await db.collection("consultationRequests").doc(id).get()).data() || {};
+
+  it("cancels a request still unpaid 30 minutes after the expert accepted, and frees the expert", async () => {
+    const late = await acceptedUnpaid("late", 31);
+    const recent = await acceptedUnpaid("recent", 10);
+    await runTimeout();
+    assert.equal((await request(late.requestId)).status, "cancelled");
+    const offer = (await db.collection("users").doc(late.expert).collection("incomingConsultations").doc(late.requestId).get()).data();
+    assert.equal(offer?.status, "cancelled");
+    assert.equal((await request(recent.requestId)).status, "accepted"); // still within its 30 minutes
+    // Paying for the cancelled request is refused before any Paystack call.
+    await assert.rejects(
+      fft.wrap(fns.payWithWallet as never)({data: {paymentType: "consultation", targetId: late.requestId, metadata: {preferredDate: "2027-04-01", preferredTime: "10:00", sessionType: "online"}}, auth: {uid: late.client, token: {}}} as never) as Promise<unknown>,
+      /status 'cancelled'/
+    );
+    assert.equal((await ordersFor(late.requestId)).length, 0);
   });
 });
 
