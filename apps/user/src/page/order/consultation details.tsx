@@ -1263,7 +1263,7 @@ export default function ConsultationDetailsPage() {
                                             </Badge>
                                         </div>
                                         <p className="text-xs text-slate-600 mt-1 max-w-md leading-relaxed">
-                                            Share this 4-digit code with <strong className="text-slate-900">{order.expertName || "your specialist"}</strong> only after they arrive at your location. They must enter this code in their app to start the consultation.
+                                            Share this 6-digit code with <strong className="text-slate-900">{order.expertName || "your specialist"}</strong> only after they arrive at your location. They must enter this code in their app to start the consultation.
                                         </p>
                                     </div>
                                 </div>

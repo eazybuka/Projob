@@ -5455,14 +5455,14 @@ export const updateConsultationSessionStatus = onCall(
             const cleanProvided = String(startOtp || "").trim();
             if (!cleanProvided || cleanProvided !== String(secretData.startOtp).trim()) {
               await secretRef.update({startOtpAttempts: admin.firestore.FieldValue.increment(1)});
-              throw new HttpsError("invalid-argument", "Invalid Doorstep Code: Please ask the client for the 4-digit code displayed on their screen.");
+              throw new HttpsError("invalid-argument", "Invalid Doorstep Code: Please ask the client for the 6-digit code displayed on their screen.");
             }
             await secretRef.delete();
             startOtpWasVerified = true;
           } else if (order.startOtp) {
             const cleanProvided = String(startOtp || "").trim();
             if (!cleanProvided || cleanProvided !== String(order.startOtp).trim()) {
-              throw new HttpsError("invalid-argument", "Invalid Doorstep Code: Please ask the client for the 4-digit code displayed on their screen.");
+              throw new HttpsError("invalid-argument", "Invalid Doorstep Code: Please ask the client for the 6-digit code displayed on their screen.");
             }
             startOtpWasVerified = true;
           }
