@@ -220,7 +220,9 @@ function DashboardHeader() {
                             <RiShoppingBag3Fill className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-gray-950" />
                         </div>
                         <div className="flex items-center gap-1.5 sm:gap-2">
-                            <span className="text-base sm:text-lg font-black tracking-tight text-gray-900 group-hover:text-amber-600 transition-colors">
+                            {/* Wordmark from 380px: on a 360px phone the header row was 9px too wide and
+                                every page scrolled sideways (BUG-052). The logo stays. */}
+                            <span className="hidden min-[380px]:inline text-base sm:text-lg font-black tracking-tight text-gray-900 group-hover:text-amber-600 transition-colors">
                                 EazyBuka
                             </span>
                             <span className="hidden sm:inline-block text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-amber-100/80 text-amber-900 border border-amber-200">
