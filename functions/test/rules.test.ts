@@ -13,7 +13,7 @@ const PROJECT = "demo-easybuka-rules";
 const host = process.env.FIRESTORE_EMULATOR_HOST;
 const base = `http://${host}/v1/projects/${PROJECT}/databases/(default)/documents`;
 
-type Who = "B" | "C" | "O" | "S" | "A" | "P" | "E" | "owner" | null;
+type Who = "B" | "C" | "O" | "S" | "A" | "P" | "E" | "K" | "N" | "M" | "D" | "owner" | null;
 type Value = string | number | boolean | Value[] | {[k: string]: Value};
 
 /**
@@ -472,6 +472,25 @@ describe("verification and trust fields", () => {
     assert.equal(await create("B", "users/B", {role: "client"}), ALLOW);
     assert.equal(await update("A", "users/S", {verified: true}), ALLOW);
     await seed("users/S", {role: "provider", verified: false});
+  });
+
+  // BUG-059: withdrawals match the bank account's name against firstName/lastName, so once the
+  // identity is verified (KYC approved) or the person can withdraw as a promoter, the name can't
+  // be changed from the app; an admin can. Before, anyone who got into the account could rename
+  // it to match their own bank and withdraw.
+  it("lock the name once KYC is approved or the promoter is active", async () => {
+    await seed("users/K", {role: "provider", firstName: "Ada", lastName: "Obi", kycStatus: "approved"});
+    assert.equal(await update("K", "users/K", {firstName: "Victor"}), DENY);
+    assert.equal(await update("K", "users/K", {lastName: "Owokolade"}), DENY);
+    assert.equal(await update("K", "users/K", {storeName: "Ada's Tools"}), ALLOW); // other fields still editable
+    assert.equal(await update("A", "users/K", {firstName: "Adaeze"}), ALLOW); // support can correct it
+    await seed("users/N", {role: "provider", firstName: "Bayo", lastName: "Ade", kycStatus: "pending"});
+    assert.equal(await update("N", "users/N", {firstName: "Bayode"}), ALLOW); // not verified yet: still editable
+    await seed("users/M", {role: "client", firstName: "Chi", lastName: "Eze"});
+    await seed("promoters/M", {status: "active"});
+    assert.equal(await update("M", "users/M", {lastName: "Okafor"}), DENY);
+    await seed("users/D", {role: "client", firstName: "Dayo", lastName: "Ola"});
+    assert.equal(await update("D", "users/D", {firstName: "Dayọ"}), ALLOW); // ordinary customer
   });
 
   it("providers and experts can apply but not approve themselves", async () => {

@@ -68,6 +68,14 @@ service cloud.firestore {
     // Trust fields: verification flags (set by an admin when they approve a
     // provider, expert or seller) and the rating totals submitReview keeps.
     // Owners may never grant these to themselves.
+    function changesLegalName() {
+      return request.resource.data.diff(resource.data).affectedKeys().hasAny(['firstName', 'lastName']);
+    }
+    function legalNameLocked(uid) {
+      return resource.data.get('kycStatus', '') == 'approved'
+        || (exists(/databases/$(database)/documents/promoters/$(uid))
+            && get(/databases/$(database)/documents/promoters/$(uid)).data.get('status', '') == 'active');
+    }
     function trustFieldsUntouched(keys) {
       return !request.resource.data.diff(resource.data).affectedKeys().hasAny(keys);
     }
@@ -188,7 +196,12 @@ service cloud.firestore {
       allow read: if isSignedIn() && (isOwner(userId) || isAdmin());
       allow create: if isSignedIn() && isOwner(userId) && roleLockedOnCreate() && createsWithoutTrust() && publicProfileFieldsValid()
         && !request.resource.data.keys().hasAny(['kycStatus', 'kycApprovedAt', 'kycRejectionNotes', 'kycApplicationId']);
+      // BUG-059: withdrawals match the bank account's name against firstName/lastName, so once the
+      // identity is verified (KYC approved) or the person withdraws as an active promoter, the name
+      // can't be changed from the app (an admin can correct it). Otherwise anyone who got into the
+      // account could rename it to match their own bank account and withdraw the balance.
       allow update: if isSignedIn() && isOwner(userId) && roleLockedOnUpdate() && publicProfileFieldsValid()
+        && !(changesLegalName() && legalNameLocked(userId))
         && trustFieldsUntouched(['verified', 'isVerified', 'isCertified', 'ratingSum', 'ratingCount', 'rating',
           'emailVerified', 'phoneVerified', 'phoneVerifiedAt', 'phoneVerificationChannel',
           'kycApprovedAt', 'kycRejectionNotes', 'kycApplicationId'])
