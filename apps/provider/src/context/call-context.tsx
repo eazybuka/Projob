@@ -1,10 +1,13 @@
-import React, { createContext, useContext, useEffect, useState, useRef, useCallback } from "react";
+import React, { createContext, useContext, useEffect, useState, useRef, useCallback, lazy, Suspense } from "react";
 import { collection, query, where, onSnapshot, doc, updateDoc } from "firebase/firestore";
 import { useNavigate } from "react-router-dom";
 import { db } from "@/config/firebase";
 import { useAuth } from "@/context/auth-context";
 import { ringtoneManager } from "@/lib/audio-ringtone";
-import { ServiceCallScreen, type CallPeer } from "@/components/call/service-call-screen";
+import type { CallPeer } from "@/components/call/service-call-screen";
+// The call screen pulls in the Stream Video SDK: load it when a call starts, not for every
+// visitor (PERF-02).
+const ServiceCallScreen = lazy(() => import("@/components/call/service-call-screen").then((m) => ({ default: m.ServiceCallScreen })));
 import { IncomingConsultationModal, type IncomingConsultationInfo } from "@/components/call/incoming-consultation-modal";
 
 interface ActiveCallData {
@@ -191,6 +194,7 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
             )}
 
             {callActive && activeOrderId && activePeer && (
+                <Suspense fallback={null}>
                 <ServiceCallScreen
                     orderId={activeOrderId}
                     currentUser={currentUserData}
@@ -198,6 +202,7 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
                     isInitiator={isInitiator}
                     onClose={handleCallClose}
                 />
+                </Suspense>
             )}
         </CallContext.Provider>
     );

@@ -11,22 +11,16 @@ import {
     EyeOff
 } from "lucide-react";
 import { useBalanceVisibility } from "@/hooks/use-balance-visibility";
-import {SignInPage} from "@/pages/auth/sign-in.tsx";
-import SignUpPage from "@/pages/auth/sign-up.tsx";
-import ForgotPasswordPage from "@/pages/auth/forgot-password.tsx";
 import './App.css'
 import { Toaster, toast } from "@/components/ui/sonner.tsx";
 import { NetworkStatusBar } from "@/components/network/network-status-bar.tsx";
-import ProviderNotFoundPage from "@/pages/not-found/not-found.tsx";
 import { BrandLoader } from "@/components/auth/BrandLoader.tsx";
 import { SidebarProvider, useSidebar } from "@/components/ui/sidebar.tsx";
 import { AppSidebar } from "@/components/ui/app-sidebar.tsx";
-import { Suspense, useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { doc, onSnapshot } from "firebase/firestore";
 import { db } from "@/config/firebase.ts";
 import { syncProviderLocation } from "@/lib/location-sync.ts";
-import HomePage from "@/pages/dashboard/home.tsx";
-import VerifyPage from "@/pages/dashboard/verify.tsx";
 import {
     RiMenuLine,
     RiCloseLine,
@@ -42,43 +36,7 @@ import {
     DropdownMenuSeparator,
 
 } from "@/components/ui/dropdown-menu.tsx";
-import ServiceProviderPage from "@/pages/service-provider/service-provider.tsx";
-import SelectServices from "@/pages/service-provider/select-services.tsx";
-import UploadWorkProof from "@/pages/service-provider/upload-work-proof.tsx";
-import FieldExpertPage from "@/pages/field-expert/field-expert.tsx";
-import SelectExpertise from "@/pages/field-expert/select-expertise.tsx";
-import AddDetailsPage from "@/pages/field-expert/add-details.tsx";
-import UploadCoursePage from "@/pages/field-expert/upload-course.tsx";
-import EventPage from "@/pages/events/event.tsx";
-import AddEvent from "@/pages/events/add-event.tsx";
-import AddEventPage2 from "@/pages/events/add-event2.tsx";
-import AddEventPage3 from "@/pages/events/add-event3.tsx";
-import EventDetails from "@/pages/events/event-details.tsx";
-import CheckInGuest from "@/pages/events/check-in-guest.tsx";
-import CourseDetailsPage from "@/pages/field-expert/course-details.tsx";
-import ConsultationDetails from "@/pages/bookings/consultation-details.tsx";
-import BookingsPage from "@/pages/bookings/bookings.tsx";
-import BookingDetailsPage from "@/pages/bookings/booking-details.tsx";
-import CourseDetails from "@/pages/bookings/course-details.tsx";
-import GradeCandidatePage from "@/pages/bookings/grade-candidate.tsx";
-import MessageClientPage from "@/pages/bookings/message-client.tsx";
-import ConsultationCallPage from "@/pages/bookings/consultation-call.tsx";
-import AllConsultationsPage from "@/pages/field-expert/consultations.tsx";
-import MessagesInboxPage from "@/pages/messages/inbox.tsx";
-import NotificationsPage from "@/pages/notifications/notifications.tsx";
-import ServicesCourse from "@/pages/field-expert/services-course.tsx";
-import CreateConsultation from "@/pages/field-expert/create-consultation.tsx";
 import { EventCreationProvider } from "@/context/event-creation-context.tsx";
-import WalletPage from "@/pages/wallet/wallet.tsx";
-import WithdrawFundsPage from "@/pages/wallet/withdraw-funds.tsx";
-import TopUpPage from "@/pages/wallet/top-up.tsx";
-import PaymentCallback from "@/pages/payment/payment-callback.tsx";
-import SettingsPage from "@/pages/settings/setings.tsx";
-import ProviderProductsPage from "@/pages/marketplace/products.tsx";
-import ProviderEditProductPage from "@/pages/marketplace/edit-product.tsx";
-import ProviderOrdersPage from "@/pages/marketplace/orders.tsx";
-import ProviderShippingPage from "@/pages/marketplace/shipping.tsx";
-import ProviderPromotersPage from "@/pages/marketplace/promoters.tsx";
 import {useAuth} from "@/context/auth-context.tsx";
 import ProtectedRoute from "@/components/protected-route.tsx";
 import PublicRoute from "@/components/public-route.tsx";
@@ -101,6 +59,50 @@ import { OfflineIndicator } from "@/components/pwa/offline-indicator";
 import { PendingCallablesIndicator } from "@/components/pwa/pending-callables-indicator";
 import { useUserProfile } from "@/hooks/use-user-profile";
 import { useRouteTitle } from "@/hooks/use-route-title";
+
+// Pages load when they're first opened (PERF-02): the first visit downloaded every page.
+const SignUpPage = lazy(() => import("@/pages/auth/sign-up.tsx"));
+const ForgotPasswordPage = lazy(() => import("@/pages/auth/forgot-password.tsx"));
+const ProviderNotFoundPage = lazy(() => import("@/pages/not-found/not-found.tsx"));
+const HomePage = lazy(() => import("@/pages/dashboard/home.tsx"));
+const VerifyPage = lazy(() => import("@/pages/dashboard/verify.tsx"));
+const ServiceProviderPage = lazy(() => import("@/pages/service-provider/service-provider.tsx"));
+const SelectServices = lazy(() => import("@/pages/service-provider/select-services.tsx"));
+const UploadWorkProof = lazy(() => import("@/pages/service-provider/upload-work-proof.tsx"));
+const FieldExpertPage = lazy(() => import("@/pages/field-expert/field-expert.tsx"));
+const SelectExpertise = lazy(() => import("@/pages/field-expert/select-expertise.tsx"));
+const AddDetailsPage = lazy(() => import("@/pages/field-expert/add-details.tsx"));
+const UploadCoursePage = lazy(() => import("@/pages/field-expert/upload-course.tsx"));
+const EventPage = lazy(() => import("@/pages/events/event.tsx"));
+const AddEvent = lazy(() => import("@/pages/events/add-event.tsx"));
+const AddEventPage2 = lazy(() => import("@/pages/events/add-event2.tsx"));
+const AddEventPage3 = lazy(() => import("@/pages/events/add-event3.tsx"));
+const EventDetails = lazy(() => import("@/pages/events/event-details.tsx"));
+const CheckInGuest = lazy(() => import("@/pages/events/check-in-guest.tsx"));
+const CourseDetailsPage = lazy(() => import("@/pages/field-expert/course-details.tsx"));
+const ConsultationDetails = lazy(() => import("@/pages/bookings/consultation-details.tsx"));
+const BookingsPage = lazy(() => import("@/pages/bookings/bookings.tsx"));
+const BookingDetailsPage = lazy(() => import("@/pages/bookings/booking-details.tsx"));
+const CourseDetails = lazy(() => import("@/pages/bookings/course-details.tsx"));
+const GradeCandidatePage = lazy(() => import("@/pages/bookings/grade-candidate.tsx"));
+const MessageClientPage = lazy(() => import("@/pages/bookings/message-client.tsx"));
+const ConsultationCallPage = lazy(() => import("@/pages/bookings/consultation-call.tsx"));
+const AllConsultationsPage = lazy(() => import("@/pages/field-expert/consultations.tsx"));
+const MessagesInboxPage = lazy(() => import("@/pages/messages/inbox.tsx"));
+const NotificationsPage = lazy(() => import("@/pages/notifications/notifications.tsx"));
+const ServicesCourse = lazy(() => import("@/pages/field-expert/services-course.tsx"));
+const CreateConsultation = lazy(() => import("@/pages/field-expert/create-consultation.tsx"));
+const WalletPage = lazy(() => import("@/pages/wallet/wallet.tsx"));
+const WithdrawFundsPage = lazy(() => import("@/pages/wallet/withdraw-funds.tsx"));
+const TopUpPage = lazy(() => import("@/pages/wallet/top-up.tsx"));
+const PaymentCallback = lazy(() => import("@/pages/payment/payment-callback.tsx"));
+const SettingsPage = lazy(() => import("@/pages/settings/setings.tsx"));
+const ProviderProductsPage = lazy(() => import("@/pages/marketplace/products.tsx"));
+const ProviderEditProductPage = lazy(() => import("@/pages/marketplace/edit-product.tsx"));
+const ProviderOrdersPage = lazy(() => import("@/pages/marketplace/orders.tsx"));
+const ProviderShippingPage = lazy(() => import("@/pages/marketplace/shipping.tsx"));
+const ProviderPromotersPage = lazy(() => import("@/pages/marketplace/promoters.tsx"));
+const SignInPage = lazy(() => import("@/pages/auth/sign-in.tsx").then((m) => ({ default: m.SignInPage })));
 
 function DashboardHeader() {
     const { user, signOut } = useAuth();
@@ -368,6 +370,15 @@ function DashboardHeader() {
     );
 }
 
+/** Shown in the content area while a page's code loads; the header and sidebar stay put. */
+function PageLoader() {
+    return (
+        <div className="flex min-h-[50vh] items-center justify-center">
+            <BrandLoader size="sm" />
+        </div>
+    );
+}
+
 function DashboardLayout() {
     return (
         <SidebarProvider defaultOpen={false}>
@@ -383,7 +394,9 @@ function DashboardLayout() {
                 {/* Offset = header height + the top inset the header pads itself with. */}
                 <main className="relative z-10 w-full flex-1 mt-[calc(4.5rem+env(safe-area-inset-top,0px))] sm:mt-[calc(5rem+env(safe-area-inset-top,0px))] pb-12">
                     <div className="w-full">
-                        <Outlet />
+                        <Suspense fallback={<PageLoader />}>
+                            <Outlet />
+                        </Suspense>
                     </div>
                 </main>
             </div>
@@ -394,7 +407,9 @@ function DashboardLayout() {
 function AuthLayout() {
     return (
         <div className="auth-layout">
-            <Outlet />
+            <Suspense fallback={<PageLoader />}>
+                <Outlet />
+            </Suspense>
         </div>
     );
 }
