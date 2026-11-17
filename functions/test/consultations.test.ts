@@ -747,6 +747,47 @@ describe("call room and session status", () => {
   });
 });
 
+// PAY-16 / FE-03: an accepted request that isn't paid within 30 minutes is cancelled and the
+// expert is freed; a payment after that is flagged, not booked ("flags a payment for a request
+// that was cancelled while the client paid", above), and a new checkout is refused.
+describe("consultation payment timeout", () => {
+  /**
+   * An accepted, unpaid request whose expert accepted `minutesAgo` minutes ago.
+   * @param {string} id The ids' suffix.
+   * @param {number} minutesAgo When the expert accepted.
+   * @return {Promise<{requestId: string, client: string, expert: string}>} The ids.
+   */
+  async function acceptedUnpaid(id: string, minutesAgo: number) {
+    const [requestId, client, expert] = [`req_to_${id}`, `client_to_${id}`, `expert_to_${id}`];
+    await db.collection("users").doc(client).set({firstName: "Tola", email: `${client}@example.com`, role: "client"});
+    await db.collection("users").doc(expert).set({firstName: "Eze", role: "provider"});
+    await db.collection("consultationRequests").doc(requestId).set({
+      userId: client, status: "accepted", paymentStatus: "unpaid", acceptedBy: expert, expertiseType: "Law",
+      acceptedAt: Timestamp.fromMillis(Date.now() - minutesAgo * 60 * 1000), preferences: {hours: 1, sessionType: "online"}, ...QUOTE,
+    });
+    await db.collection("users").doc(expert).collection("incomingConsultations").doc(requestId).set({status: "accepted", userId: client});
+    return {requestId, client, expert};
+  }
+  const runTimeout = () => fft.wrap(fns.enforceConsultationPaymentTimeout as never)({} as never);
+  const request = async (id: string) => (await db.collection("consultationRequests").doc(id).get()).data() || {};
+
+  it("cancels a request still unpaid 30 minutes after the expert accepted, and frees the expert", async () => {
+    const late = await acceptedUnpaid("late", 31);
+    const recent = await acceptedUnpaid("recent", 10);
+    await runTimeout();
+    assert.equal((await request(late.requestId)).status, "cancelled");
+    const offer = (await db.collection("users").doc(late.expert).collection("incomingConsultations").doc(late.requestId).get()).data();
+    assert.equal(offer?.status, "cancelled");
+    assert.equal((await request(recent.requestId)).status, "accepted"); // still within its 30 minutes
+    // Paying for the cancelled request is refused before any Paystack call.
+    await assert.rejects(
+      fft.wrap(fns.payWithWallet as never)({data: {paymentType: "consultation", targetId: late.requestId, metadata: {preferredDate: "2027-04-01", preferredTime: "10:00", sessionType: "online"}}, auth: {uid: late.client, token: {}}} as never) as Promise<unknown>,
+      /status 'cancelled'/
+    );
+    assert.equal((await ordersFor(late.requestId)).length, 0);
+  });
+});
+
 describe("cancelling an unpaid request", () => {
   const cancel = (uid: string, requestId: string) =>
     fft.wrap(fns.cancelConsultationRequest as never)({data: {requestId}, auth: {uid, token: {}}} as never) as Promise<unknown>;

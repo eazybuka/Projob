@@ -142,6 +142,24 @@ describe("fulfillPayment (wallet top-up)", () => {
     assert.equal(result.status, "flagged");
   });
 
+  // PAY-10: a charge Paystack still reports as pending (or ongoing) isn't paid: nothing is
+  // granted and the payment stays pending for the reconciler, which credits it once when Paystack
+  // later reports success.
+  it("leaves a pending charge pending, then credits it once when it succeeds", async () => {
+    await pendingTopUp("topup_pending", "waitUser", 2500);
+    for (const status of ["pending", "ongoing"]) {
+      const result = await fulfillPayment(db, "topup_pending", "reconcile", paystackSays({status, amountKobo: 250_000}));
+      assert.equal(result.status, "not_paid");
+      assert.equal((await db.collection("payments").doc("topup_pending").get()).data()?.status, "pending");
+      assert.equal((await db.collection("wallets").doc("waitUser").get()).exists, false);
+    }
+    const paid = await fulfillPayment(db, "topup_pending", "reconcile", paystackSays({amountKobo: 250_000}));
+    assert.equal(paid.status, "fulfilled");
+    const again = await fulfillPayment(db, "topup_pending", "reconcile", paystackSays({amountKobo: 250_000}));
+    assert.equal(again.status, "already_fulfilled");
+    assert.equal((await db.collection("wallets").doc("waitUser").get()).data()?.balance, 2500);
+  });
+
   it("marks abandoned charges and grants nothing", async () => {
     await pendingTopUp("topup_abandoned", "quitUser", 2000);
     const result = await fulfillPayment(db, "topup_abandoned", "reconcile", paystackSays({status: "abandoned"}));

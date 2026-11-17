@@ -141,6 +141,28 @@ describe("pending ticket payments made before the check", () => {
   }
 });
 
+// PAY-15: a tier sold out while this buyer was on Paystack. The charge is flagged for a refund and
+// nothing is oversold.
+describe("a tier that sells out mid-payment", () => {
+  it("flags the payment instead of issuing tickets past the stock", async () => {
+    await db.collection("events").doc(EVENT).update({ticketTiers: (await db.collection("events").doc(EVENT).get()).data()?.ticketTiers.map((t: {id: string}) => (t.id === "vip" ? {...t, remainingStock: 1} : t))});
+    const reference = "tkt_sold_out";
+    await db.collection("payments").doc(reference).set({
+      userId: "t_late", eventId: EVENT, providerId: "organiser", paymentType: "ticket", status: "pending",
+      amount: 5637.5, subtotal: 5000, platformFee: 250, vat: 387.5, totalQuantity: 2, reference,
+      selectedTiers: [{tierId: "vip", tierName: "VIP", unitPrice: 2500, quantity: 2, subtotal: 5000}],
+    });
+    const paid: TransactionFetcher = async (ref) => toPaystackTransaction({reference: ref, status: "success", amount: 563750, currency: "NGN", fees: 0});
+    const outcome = await fulfillPayment(db, reference, "webhook", paid);
+    assert.equal(outcome.status, "flagged");
+    assert.match(outcome.reason || "", /sold out while this buyer was paying/);
+    assert.equal((await db.collection("eventTickets").where("userId", "==", "t_late").get()).size, 0);
+    assert.equal((await stock()).vip, 1);
+    // Back to the stock later tests expect.
+    await db.collection("events").doc(EVENT).update({ticketTiers: (await db.collection("events").doc(EVENT).get()).data()?.ticketTiers.map((t: {id: string}) => (t.id === "vip" ? {...t, remainingStock: 10} : t))});
+  });
+});
+
 describe("free ticket quantities", () => {
   it("issues a normal claim and takes it off the stock", async () => {
     await call(fns.claimFreeTicket, "t_free_ok", {eventId: EVENT, tierId: "free", quantity: 2});

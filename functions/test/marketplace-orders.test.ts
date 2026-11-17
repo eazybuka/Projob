@@ -1,3 +1,4 @@
+// Marketplace orders end to end on the emulator.
 // LED-04: the delivery PIN releases the seller's money, so only the right PIN, from the order's own
 // seller, for an order still in escrow, works, and only once. Wrong guesses are counted and lock
 // the order. Runs last in `test:ledger` with its own accounts; every order it pays is released or
@@ -8,6 +9,8 @@ import {getFirestore, Firestore} from "firebase-admin/firestore";
 import functionsTest from "firebase-functions-test";
 import * as fns from "../src/index.js";
 import {computeTrialBalance} from "../src/payments/ledger/index.js";
+import {fulfillPayment} from "../src/payments/fulfillment.js";
+import {toPaystackTransaction} from "../src/payments/paystack/client.js";
 
 const fft = functionsTest();
 let db: Firestore;
@@ -98,6 +101,26 @@ describe("delivery PIN (LED-04)", () => {
     assert.equal((await status(orderId)).paymentStatus, "escrow_held"); // the buyer can still confirm, or support decides
     // Leave the books clean for later files: the buyer confirms receipt instead.
     await call(fns.confirmProductOrderReceived, "pin_buyer", {orderId});
+  });
+
+  // PAY-15: the last items sold while this buyer was on Paystack. The charge is flagged for a
+  // refund; the order isn't paid, the stock isn't taken below zero and no money is moved.
+  it("flags a card payment for items that sold out while the buyer was paying", async () => {
+    await db.collection("products").doc("pin_p2").set({providerId: "pin_seller", title: "Last Spanner", price: 2000, stock: 1, status: "active"});
+    await db.collection("product_orders").doc("pin_late_order").set({
+      buyerId: "pin_buyer", providerId: "pin_seller", paymentStatus: "awaiting_payment", totalAmount: 4000,
+      items: [{productId: "pin_p2", quantity: 2, price: 2000}],
+    });
+    await db.collection("payments").doc("mkt_pin_late").set({
+      userId: "pin_buyer", orderIds: ["pin_late_order"], amount: 4000, amountKobo: 400_000, status: "pending",
+      purpose: "marketplace", paymentType: "marketplace", reference: "mkt_pin_late",
+    });
+    const paid = async (reference: string) => toPaystackTransaction({reference, status: "success", amount: 400_000, currency: "NGN", fees: 0});
+    const outcome = await fulfillPayment(db, "mkt_pin_late", "webhook", paid);
+    assert.equal(outcome.status, "flagged");
+    assert.match(outcome.reason || "", /sold out while this buyer was paying/);
+    assert.equal((await status("pin_late_order")).paymentStatus, "awaiting_payment");
+    assert.equal((await db.collection("products").doc("pin_p2").get()).data()?.stock, 1);
   });
 
   it("the trial balance still balances", async () => {
