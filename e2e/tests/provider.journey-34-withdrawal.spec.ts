@@ -8,31 +8,32 @@ import { db, eventually } from "./db";
 //   2. a first withdrawal goes to an admin (never paid automatically), money held in transit;
 //   3. the QA admin approves it in Treasury → Provider Payouts; Paystack's test transfer completes
 //      and only then is it marked paid.
-// Uses Paystack's test bank (code 001), which getNigerianBanks offers only with a test key: test
-// mode allows just 3 lookups of real bank accounts a day. Withdrawals must go to an account in the
-// registered name, so the QA seller takes the name the test account resolves to for the run and
-// gets "QA Seller" back afterwards. After BUG-059's fix that rename needs an admin (the name is
-// locked once KYC is approved), so run this before deploying the fix, or rename through the admin.
-const BANK = "Test Bank (Paystack test mode)";
+// Paystack test mode allows just 3 lookups of real bank accounts a day, and its test bank (code
+// 001, which getNigerianBanks offers only with a test key) resolves without limit but can't be a
+// transfer recipient. So: the refusals use the test bank and run any time; the paid path needs a
+// real bank, uses exactly the day's 3 lookups (page check, server check, recipient), and runs only
+// with J14_PAID=1, once a day. Withdrawals must go to an account in the
+// registered name, so the QA seller is given the name the test account resolves to for the run
+// (through admin access, as support would: the app locks a verified name, BUG-059) and gets
+// "QA Seller" back afterwards.
+const TEST_BANK = "Test Bank (Paystack test mode)";
+const REAL_BANK = "Access Bank";
 const ACCOUNT = "0000000000";
 
-async function setName(page: Page, first: string, last: string) {
-  await page.goto("/settings");
-  await page.getByRole("tab", { name: "Profile Information" }).click();
-  await page.getByPlaceholder("Input First Name..").fill(first);
-  await page.getByPlaceholder("Input Last Name..").fill(last);
-  await page.getByRole("button", { name: "Save Changes" }).click();
-  await eventually(async () => {
-    const u = (await db().collection("users").doc("qa-seller").get()).data();
-    return u?.firstName === first && u?.lastName === last ? u : null;
-  }, `the name ${first} ${last} saved`);
+/**
+ * Give the QA seller another legal name, as EazyBuka support would: once KYC is approved the name
+ * is locked in the app (BUG-059), and only an admin can correct it. Test-data setup, so it uses
+ * admin access directly instead of the apps.
+ */
+async function setName(first: string, last: string) {
+  await db().collection("users").doc("qa-seller").update({ firstName: first, lastName: last });
 }
 
 /** Fill the form for `amount`; returns the account name Paystack resolved. */
-async function fillWithdrawal(page: Page, amount: string): Promise<string> {
+async function fillWithdrawal(page: Page, amount: string, bank: string): Promise<string> {
   await page.goto("/wallet/withdraw-funds");
   await page.getByRole("combobox").last().click();
-  await page.getByRole("option", { name: BANK, exact: true }).click();
+  await page.getByRole("option", { name: bank, exact: true }).click();
   await page.getByPlaceholder("0123456789").fill(ACCOUNT);
   await page.getByRole("button", { name: /Verify Name/ }).click();
   const verified = page.locator("[data-sonner-toast]").filter({ hasText: /Account verified/ });
@@ -44,29 +45,36 @@ async function fillWithdrawal(page: Page, amount: string): Promise<string> {
 
 const walletKobo = async () => Number((await db().collection("ledger_accounts").doc("user:qa-seller:wallet").get()).data()?.balanceKobo) || 0;
 
+test("J-14: withdrawals are refused below ₦1,000 and to an account in someone else's name", async ({ page }) => {
+  test.setTimeout(3 * 60_000);
+  await signIn(page, "qa-seller", "/");
+  await page.waitForURL(/dashboard/);
+  const startKobo = await walletKobo();
+  // Below the minimum: the form won't submit it.
+  await fillWithdrawal(page, "500", TEST_BANK);
+  await expect(page.getByRole("button", { name: /Confirm Withdrawal of ₦500/ })).toBeDisabled();
+  // An account in someone else's name: the server refuses it, and nothing moves.
+  await page.getByPlaceholder("e.g. 25000").fill("1000");
+  await page.getByRole("button", { name: /Confirm Withdrawal of ₦1,000/ }).click();
+  await expect(page.locator("[data-sonner-toast]").filter({ hasText: /does not match your registered name/ })).toBeVisible({ timeout: 45_000 });
+  expect(await walletKobo()).toBe(startKobo);
+});
+
 test("J-14: the seller withdraws ₦1,000; the first withdrawal waits for an admin, then Paystack pays it", async ({ page, browser }) => {
+  test.skip(process.env.J14_PAID !== "1", "uses the day's 3 real-bank lookups: run with J14_PAID=1, once a day");
   test.setTimeout(10 * 60_000);
   await signIn(page, "qa-seller", "/");
   await page.waitForURL(/dashboard/);
   const startKobo = await walletKobo();
   expect(startKobo, "the QA seller has at least ₦1,000 to withdraw").toBeGreaterThanOrEqual(100_000);
-
-  // 1. Refusals. Below the minimum: the form won't submit it.
-  const resolvedName = await fillWithdrawal(page, "500");
-  await expect(page.getByRole("button", { name: /Confirm Withdrawal of ₦500/ })).toBeDisabled();
-  // An account in someone else's name: the server refuses it.
-  await page.getByPlaceholder("e.g. 25000").fill("1000");
-  await page.getByRole("button", { name: /Confirm Withdrawal of ₦1,000/ }).click();
-  await expect(page.locator("[data-sonner-toast]").filter({ hasText: /does not match your registered name/ })).toBeVisible({ timeout: 45_000 });
-  expect(await walletKobo()).toBe(startKobo);
-
   const before = new Set((await db().collection("withdrawals").where("userId", "==", "qa-seller").get()).docs.map((d) => d.id));
   try {
-    // 2. Matching name: a first withdrawal goes to an admin, the money moves to "in transit".
+    // A first withdrawal goes to an admin, the money moves to "in transit".
+    const resolvedName = await fillWithdrawal(page, "1000", REAL_BANK);
     const words = resolvedName.split(/\s+/).filter((w) => w.length > 1);
     const [first, last] = [words[0], words[words.length - 1]].map((w) => w[0] + w.slice(1).toLowerCase());
-    await setName(page, first, last);
-    await fillWithdrawal(page, "1000");
+    await setName(first, last);
+    // The page checked the account before the rename; submit as is (the server checks it again).
     await page.getByRole("button", { name: /Confirm Withdrawal of ₦1,000/ }).click();
     await expect(page.locator("[data-sonner-toast]").filter({ hasText: /Withdrawal request submitted/ })).toBeVisible({ timeout: 45_000 });
     const w = await eventually(async () => {
@@ -102,6 +110,6 @@ test("J-14: the seller withdraws ₦1,000; the first withdrawal waits for an adm
     await adminCtx.close();
   } finally {
     // Back to the QA seller's own name (before BUG-059's fix locks it).
-    await setName(page, "QA", "Seller");
+    await setName("QA", "Seller");
   }
 });
