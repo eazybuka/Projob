@@ -6825,6 +6825,9 @@ export const respondToPhysicalLateExtension = onCall(
       await firestore.runTransaction(async (tx) => {
         const orderSnap = await tx.get(orderRef);
         if (!orderSnap.exists) throw new HttpsError("not-found", "Order not found");
+        // Read the order here: this used to use the `order` declared after the transaction, so every
+        // call threw "Cannot access 'order' before initialization" (BUG-053).
+        const order = orderSnap.data()!;
         const isClient =
           callerId === order.userId ||
           callerId === order.clientId ||
@@ -6832,6 +6835,16 @@ export const respondToPhysicalLateExtension = onCall(
           (await verifyAdminAuth(request));
         if (!isClient) {
           throw new HttpsError("permission-denied", "Only the client can respond to session extensions");
+        }
+        // One answer, only to an expert who really started late, before the money moves (as BUG-042).
+        if (order.providerArrivedLate !== true) {
+          throw new HttpsError("failed-precondition", "Your expert wasn't late, so there's nothing to answer.");
+        }
+        if (order.extensionAccepted === true || order.extensionAccepted === false) {
+          throw new HttpsError("failed-precondition", "You've already answered about the late start.");
+        }
+        if (order.escrowSettled || order.escrowRefunded) {
+          throw new HttpsError("failed-precondition", "This consultation has already been settled.");
         }
 
         const lateMinutes = Math.max(Number(order.lateMinutes) || 15, 15);

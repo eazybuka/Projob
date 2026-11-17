@@ -585,6 +585,46 @@ describe("call room and session status", () => {
     assert.equal(await status(d.orderId), "disputed");
   });
 
+  // BUG-053: the in-person late-extension answer read `order` inside its transaction before the
+  // `const order` declared after it, so every call failed ("Cannot access 'order' before
+  // initialization") and an in-person client could never take the extension or the 25% refund.
+  // It now has BUG-042's guards too: only when the expert started late, once, before settlement.
+  describe("the client's answer to a late in-person expert", () => {
+    const respondPhysical = (uid: string, orderId: string, acceptExtension: boolean) =>
+      fft.wrap(fns.respondToPhysicalLateExtension as never)({data: {orderId, acceptExtension}, auth: {uid, token: {}}} as never) as Promise<unknown>;
+    /**
+     * The expert sets off and starts the in-person session with the client's doorstep code.
+     * @param {string} expert The expert.
+     * @param {string} orderId The order.
+     */
+    async function startAtDoor(expert: string, orderId: string) {
+      await setStatus(expert, orderId, "provider_en_route");
+      const startOtp = (await db.collection("orderSecrets").doc(orderId).get()).data()?.startOtp;
+      await fft.wrap(fns.updateConsultationSessionStatus as never)({
+        data: {orderId, newStatus: "service_started", startOtp}, auth: {uid: expert, token: {}},
+      } as never);
+    }
+    const order = async (orderId: string) => (await db.collection("orders").doc(orderId).get()).data() || {};
+
+    it("takes the client's answer once when the expert started late", async () => {
+      const {orderId, client, expert} = await booked("phys_late", "physical", watSlot(-20));
+      await startAtDoor(expert, orderId);
+      assert.equal((await order(orderId)).providerArrivedLate, true);
+      await assert.rejects(respondPhysical(expert, orderId, false), /Only the client/);
+      await respondPhysical(client, orderId, false);
+      const o = await order(orderId);
+      assert.deepEqual([o.extensionAccepted, o.extensionChoicePending, o.latePenaltyPercent], [false, false, 25]);
+      await assert.rejects(respondPhysical(client, orderId, true), /already/);
+      assert.equal((await order(orderId)).extensionAccepted, false);
+    });
+
+    it("refuses an answer when the expert was on time", async () => {
+      const {orderId, client, expert} = await booked("phys_ontime", "physical", watSlot(-2));
+      await startAtDoor(expert, orderId);
+      await assert.rejects(respondPhysical(client, orderId, true), /wasn't late/);
+    });
+  });
+
   // BUG-042: the late-extension answer was taken from any client, at any time, any number of
   // times: accept then decline gave the client both the extra time and the 25% refund, and each
   // repeated accept pushed the end (and the expert's payout) back another 15+ minutes.
