@@ -170,14 +170,14 @@ function CoursesPage() {
                                         <img
                                             src={
                                                 course.thumbnailUrl ||
-                                                "https://images.unsplash.com/photo-1516321318423-f06f85e504b3?w=800&auto=format&fit=crop&q=80"
+                                                "https://images.unsplash.com/photo-1516321318423-f06f85e504b3?auto=format&fit=crop&w=600&q=60"
                                             }
                                             alt={course.title}
                                             className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
                                             onError={(e) => {
                                                 const img = e.currentTarget;
                                                 img.onerror = null;
-                                                img.src = "https://images.unsplash.com/photo-1516321318423-f06f85e504b3?w=800&auto=format&fit=crop&q=80";
+                                                img.src = "https://images.unsplash.com/photo-1516321318423-f06f85e504b3?auto=format&fit=crop&w=600&q=60";
                                             }}
                                         />
                                         <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-black/20 to-transparent" />

@@ -30,7 +30,7 @@ export const AuthVisualShowcase: React.FC<AuthVisualShowcaseProps> = ({
             description:
                 "Buy from verified local sellers. Your payment is held safely until you confirm the item has arrived.",
             badge: "Escrow-Protected Checkout",
-            image: "https://images.unsplash.com/photo-1523275335684-37898b6baf30?auto=format&fit=crop&w=1400&q=80",
+            image: "https://images.unsplash.com/photo-1523275335684-37898b6baf30?auto=format&fit=crop&w=1000&q=60",
             icon: <ShieldCheck className="w-4 h-4 text-emerald-400" />,
         },
         {
@@ -39,7 +39,7 @@ export const AuthVisualShowcase: React.FC<AuthVisualShowcaseProps> = ({
             description:
                 "Get matched with a specialist in your field, pay securely, and meet over HD video. Money is released only after your session.",
             badge: "Verified Specialists",
-            image: "https://images.unsplash.com/photo-1521791136064-7986c2920216?auto=format&fit=crop&w=1400&q=80",
+            image: "https://images.unsplash.com/photo-1521791136064-7986c2920216?auto=format&fit=crop&w=1000&q=60",
             icon: <Video className="w-4 h-4 text-amber-400" />,
         },
         {
@@ -48,7 +48,7 @@ export const AuthVisualShowcase: React.FC<AuthVisualShowcaseProps> = ({
             description:
                 "Video lessons, quizzes and an exam from working professionals, with a certificate anyone can check online.",
             badge: "Verifiable Certificates",
-            image: "https://images.unsplash.com/photo-1516321318423-f06f85e504b3?auto=format&fit=crop&w=1400&q=80",
+            image: "https://images.unsplash.com/photo-1516321318423-f06f85e504b3?auto=format&fit=crop&w=1000&q=60",
             icon: <GraduationCap className="w-4 h-4 text-amber-400" />,
         },
         {
@@ -57,7 +57,7 @@ export const AuthVisualShowcase: React.FC<AuthVisualShowcaseProps> = ({
             description:
                 "Pay by card or from your wallet and keep your ticket on your phone, ready to scan at the door.",
             badge: "Instant Digital Tickets",
-            image: "https://images.unsplash.com/photo-1501281668745-f7f57925c3b4?auto=format&fit=crop&w=1400&q=80",
+            image: "https://images.unsplash.com/photo-1501281668745-f7f57925c3b4?auto=format&fit=crop&w=1000&q=60",
             icon: <Ticket className="w-4 h-4 text-yellow-400" />,
         },
     ];
@@ -69,7 +69,7 @@ export const AuthVisualShowcase: React.FC<AuthVisualShowcaseProps> = ({
             description:
                 "From sharp fades and beard sculpting to professional hair styling and beauty treatments — get served on your schedule.",
             badge: "Vetted & Skilled Specialists",
-            image: "https://images.unsplash.com/photo-1503951914875-452162b0f3f1?auto=format&fit=crop&w=1400&q=80",
+            image: "https://images.unsplash.com/photo-1503951914875-452162b0f3f1?auto=format&fit=crop&w=1000&q=60",
             icon: <Sparkles className="w-4 h-4 text-amber-400" />,
         },
         {
@@ -78,7 +78,7 @@ export const AuthVisualShowcase: React.FC<AuthVisualShowcaseProps> = ({
             description:
                 "Delight your guests with bespoke event catering, private meal preparation, and culinary perfection crafted by verified food masters.",
             badge: "Custom Menus & Event Catering",
-            image: "https://images.unsplash.com/photo-1555244162-803834f70033?auto=format&fit=crop&w=1400&q=80",
+            image: "https://images.unsplash.com/photo-1555244162-803834f70033?auto=format&fit=crop&w=1000&q=60",
             icon: <CheckCircle2 className="w-4 h-4 text-amber-400" />,
         },
         {
@@ -87,7 +87,7 @@ export const AuthVisualShowcase: React.FC<AuthVisualShowcaseProps> = ({
             description:
                 "Reliable specialists for appliance fixes, wiring, and general repairs. Track their exact arrival live on the map.",
             badge: "Real-Time GPS Arrival",
-            image: "https://images.unsplash.com/photo-1621905251189-08b45d6a269e?auto=format&fit=crop&w=1400&q=80",
+            image: "https://images.unsplash.com/photo-1621905251189-08b45d6a269e?auto=format&fit=crop&w=1000&q=60",
             icon: <Zap className="w-4 h-4 text-yellow-400" />,
         },
     ];
@@ -101,7 +101,7 @@ export const AuthVisualShowcase: React.FC<AuthVisualShowcaseProps> = ({
             description:
                 "Showcase your service portfolio, accept booking requests in your area, and build a thriving client list.",
             badge: "Direct Local Requests",
-            image: "https://images.unsplash.com/photo-1503951914875-452162b0f3f1?auto=format&fit=crop&w=1400&q=80",
+            image: "https://images.unsplash.com/photo-1503951914875-452162b0f3f1?auto=format&fit=crop&w=1000&q=60",
             icon: <Sparkles className="w-4 h-4 text-amber-400" />,
         },
         {
@@ -110,7 +110,7 @@ export const AuthVisualShowcase: React.FC<AuthVisualShowcaseProps> = ({
             description:
                 "Zero chasing clients for unpaid invoices. Escrow funds unlock automatically upon job confirmation straight into your wallet.",
             badge: "Protected Bank Settlement",
-            image: "https://images.unsplash.com/photo-1555244162-803834f70033?auto=format&fit=crop&w=1400&q=80",
+            image: "https://images.unsplash.com/photo-1555244162-803834f70033?auto=format&fit=crop&w=1000&q=60",
             icon: <Lock className="w-4 h-4 text-emerald-400" />,
         },
         {
@@ -119,7 +119,7 @@ export const AuthVisualShowcase: React.FC<AuthVisualShowcaseProps> = ({
             description:
                 "All-in-one provider suite with integrated video calls, live order chats, scheduled appointments, and verified customer reviews.",
             badge: "Built-In Consultation Tools",
-            image: "https://images.unsplash.com/photo-1621905251189-08b45d6a269e?auto=format&fit=crop&w=1400&q=80",
+            image: "https://images.unsplash.com/photo-1621905251189-08b45d6a269e?auto=format&fit=crop&w=1000&q=60",
             icon: <Zap className="w-4 h-4 text-yellow-400" />,
         },
     ];
@@ -147,6 +147,8 @@ export const AuthVisualShowcase: React.FC<AuthVisualShowcaseProps> = ({
                     key={activeSlide.image}
                     src={activeSlide.image}
                     alt={activeSlide.title}
+                    // The panel is hidden below laptop width; lazy keeps phones from downloading it.
+                    loading="lazy"
                     className="w-full h-full object-cover animate-in fade-in zoom-in-105 duration-1000 ease-out"
                 />
 

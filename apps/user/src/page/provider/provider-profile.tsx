@@ -55,7 +55,7 @@ const TAB_LABELS: Record<ProviderTab, string> = {
 };
 
 const COURSE_PLACEHOLDER =
-    "https://images.unsplash.com/photo-1516321318423-f06f85e504b3?w=800&auto=format&fit=crop&q=80";
+    "https://images.unsplash.com/photo-1516321318423-f06f85e504b3?auto=format&fit=crop&w=600&q=60";
 
 const isTab = (value: string | null): value is ProviderTab =>
     !!value && (PROVIDER_TABS as readonly string[]).includes(value);
