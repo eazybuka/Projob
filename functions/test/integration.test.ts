@@ -546,6 +546,29 @@ describe("promoter commission at checkout and delivery", () => {
   });
 });
 
+// Your decision 2026-11-17: a provider withdraws to a bank only once their identity is verified.
+// Before, only the role was checked, so an unverified provider could cash out (see BUG-059).
+describe("provider withdrawals need approved KYC", () => {
+  const bankDetails = {bankName: "Test Bank", bankCode: "999", accountNumber: "0123456789", accountName: "Kunle Pro"};
+  before(async () => {
+    await db.collection("users").doc("kunle").set({firstName: "Kunle", lastName: "Pro", email: "kunle@example.com", role: "provider", kycStatus: "pending"});
+    await db.collection("users").doc("kemi").set({firstName: "Kemi", lastName: "Pro", email: "kemi@example.com", role: "provider", kycStatus: "approved"});
+  });
+  beforeEach(async () => {
+    const counters = await db.collection("rate_limits").get();
+    await Promise.all(counters.docs.map((d) => d.ref.delete()));
+  });
+
+  it("refuses a provider whose KYC isn't approved, before anything else", async () => {
+    await assert.rejects(call(fns.requestWithdrawal, "kunle", {amount: 2000, bankDetails}), /verify your identity/i);
+  });
+
+  it("lets a verified provider on to the bank checks", async () => {
+    // Past the KYC check; the test bank account then can't be verified with Paystack.
+    await assert.rejects(call(fns.requestWithdrawal, "kemi", {amount: 2000, bankDetails}), /Could not verify this bank account/);
+  });
+});
+
 describe("promoter withdrawals", () => {
   const bankDetails = {bankName: "Test Bank", bankCode: "999", accountNumber: "0123456789", accountName: "Ola Promo"};
   const withdraw = (uid: string, amount: number) => call(fns.requestWithdrawal, uid, {amount, bankDetails});

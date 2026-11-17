@@ -142,6 +142,18 @@ const POPULAR_NIGERIAN_BANKS: BankOption[] = [
 export default function SettingsPage() {
     const { user, signOut } = useAuth();
     const navigate = useNavigate();
+
+    // An active promoter withdraws commission to a bank account in their name, so the name is
+    // locked (BUG-059; the rules refuse a change). Read the promoter status to say so.
+    const [nameLocked, setNameLocked] = useState(false);
+    useEffect(() => {
+        if (!user?.uid) return;
+        return onSnapshot(
+            doc(db, "promoters", user.uid),
+            (snap) => setNameLocked(snap.exists() && snap.data()?.status === "active"),
+            () => setNameLocked(false),
+        );
+    }, [user?.uid]);
     const [searchParams, setSearchParams] = useSearchParams();
 
     // Sync tab with URL query parameter
@@ -825,6 +837,7 @@ export default function SettingsPage() {
                                         <Input
                                             id="firstName"
                                             value={firstName}
+                                            disabled={nameLocked}
                                             onChange={(e) => setFirstName(e.target.value)}
                                             placeholder="e.g. Samuel"
                                             required
@@ -836,6 +849,7 @@ export default function SettingsPage() {
                                         <Input
                                             id="lastName"
                                             value={lastName}
+                                            disabled={nameLocked}
                                             onChange={(e) => setLastName(e.target.value)}
                                             placeholder="e.g. Adebayo"
                                             required
@@ -843,6 +857,11 @@ export default function SettingsPage() {
                                         {errors.lastName && <p className="text-[11px] font-semibold text-red-600 mt-1">{errors.lastName}</p>}
                                     </div>
                                 </div>
+                                {nameLocked && (
+                                    <p className="text-[11px] text-slate-500 -mt-2">
+                                        Your name is locked while you're an active promoter: commission is paid only to a bank account in this name. To correct it, contact EazyBuka support.
+                                    </p>
+                                )}
 
                                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                                     <div className="space-y-2">

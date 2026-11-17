@@ -107,6 +107,21 @@ function bankAccountNameMatches(registeredName: string, accountName: string): bo
   return required.length > 0 && required.every((t) => available.has(t));
 }
 
+/** Paystack's test bank: test mode resolves it without the 3-a-day limit on real banks. */
+export const PAYSTACK_TEST_BANK = {name: "Test Bank (Paystack test mode)", code: "001", slug: "test-bank", id: 0};
+
+/**
+ * The bank list to show, with Paystack's test bank first while the key is a test key, so
+ * withdrawals can be tested end to end (J-14). With a live key it never appears.
+ * @param {Array<{name: string, code: string}>} banks The banks.
+ * @param {string} secretKey The Paystack secret key in use.
+ * @return {Array<{name: string, code: string}>} The list to show.
+ */
+export function banksForMode<T extends {code: string}>(banks: T[], secretKey: string): (T | typeof PAYSTACK_TEST_BANK)[] {
+  if (!secretKey.startsWith("sk_test_")) return banks;
+  return [PAYSTACK_TEST_BANK, ...banks.filter((b) => b.code !== PAYSTACK_TEST_BANK.code)];
+}
+
 /**
  * Fetch official list of Nigerian Banks from Paystack with in-memory caching.
  */
@@ -115,11 +130,11 @@ export const getNigerianBanks = onCall(
   async () => {
     try {
       const now = Date.now();
+      const paystackSecret = process.env.PAYSTACK_SECRET_KEY || "";
       if (cachedBanks && now - lastBanksFetchTime < 24 * 60 * 60 * 1000) {
-        return {success: true, banks: cachedBanks};
+        return {success: true, banks: banksForMode(cachedBanks, paystackSecret)};
       }
 
-      const paystackSecret = process.env.PAYSTACK_SECRET_KEY || "";
       if (!paystackSecret) {
         return {success: true, banks: DEFAULT_NIGERIAN_BANKS};
       }
@@ -130,20 +145,21 @@ export const getNigerianBanks = onCall(
       });
 
       if (response.data?.status && Array.isArray(response.data?.data)) {
-        cachedBanks = response.data.data.map((b: any) => ({
+        const fetched = response.data.data.map((b: any) => ({
           name: b.name,
           code: b.code,
           slug: b.slug,
           id: b.id,
         }));
+        cachedBanks = fetched;
         lastBanksFetchTime = now;
-        return {success: true, banks: cachedBanks};
+        return {success: true, banks: banksForMode(fetched, paystackSecret)};
       }
 
-      return {success: true, banks: DEFAULT_NIGERIAN_BANKS};
+      return {success: true, banks: banksForMode(DEFAULT_NIGERIAN_BANKS, paystackSecret)};
     } catch (error) {
       logger.warn("⚠️ getNigerianBanks API call failed, using default list:", error);
-      return {success: true, banks: DEFAULT_NIGERIAN_BANKS};
+      return {success: true, banks: banksForMode(DEFAULT_NIGERIAN_BANKS, process.env.PAYSTACK_SECRET_KEY || "")};
     }
   }
 );
@@ -265,6 +281,12 @@ export const requestWithdrawal = onCall(
     // (spec 0007) can too, but only the commission they've earned, so a card
     // top-up can never be cashed out through the wallet.
     const promoterOnly = userRole !== "provider";
+    // A provider withdraws to a bank only once their identity is verified (decision 2026-11-17):
+    // the payout goes to an account in their verified name, which is locked after KYC (BUG-059).
+    if (!promoterOnly && userData.kycStatus !== "approved") {
+      throw new HttpsError("failed-precondition",
+        "Please verify your identity (KYC) before withdrawing. Go to Settings → Verification to finish it.");
+    }
     if (promoterOnly) {
       const promoter = (await db().collection("promoters").doc(userId).get()).data();
       if (promoter?.status !== "active") {

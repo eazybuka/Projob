@@ -109,6 +109,7 @@ interface BankAccount {
 }
 
 interface ProviderUserDoc {
+    kycStatus?: string;
     firstName?: string;
     lastName?: string;
     businessName?: string;
@@ -393,6 +394,9 @@ function ProfileTab({ userDoc, loading }: { userDoc: ProviderUserDoc | null; loa
         }
     };
 
+    // Locked after KYC approval (BUG-059): the rules refuse a change, so don't offer one.
+    const nameLocked = userDoc?.kycStatus === "approved";
+
     if (loading) {
         return <div className="flex justify-center py-12"><MiniSpinner size="sm" /></div>;
     }
@@ -500,14 +504,21 @@ function ProfileTab({ userDoc, loading }: { userDoc: ProviderUserDoc | null; loa
 
             <div>
                 <Label htmlFor="firstName" className={'py-3 mt-3'}>First Name</Label>
-                <Input id="firstName" value={firstName} onChange={(e) => setFirstName(e.target.value)} placeholder={'Input First Name..'} />
+                <Input id="firstName" value={firstName} onChange={(e) => setFirstName(e.target.value)} placeholder={'Input First Name..'}
+                    disabled={nameLocked} className={nameLocked ? "bg-gray-50 text-gray-500" : undefined} />
                 {errors.firstName && <p className="text-[11px] font-semibold text-red-600 mt-1">{errors.firstName}</p>}
             </div>
 
             <div>
                 <Label htmlFor="lastName" className={'py-3 mt-3'}>Last Name</Label>
-                <Input id="lastName" value={lastName} onChange={(e) => setLastName(e.target.value)} placeholder={'Input Last Name..'} />
+                <Input id="lastName" value={lastName} onChange={(e) => setLastName(e.target.value)} placeholder={'Input Last Name..'}
+                    disabled={nameLocked} className={nameLocked ? "bg-gray-50 text-gray-500" : undefined} />
                 {errors.lastName && <p className="text-[11px] font-semibold text-red-600 mt-1">{errors.lastName}</p>}
+                {nameLocked && (
+                    <p className="text-[11px] text-gray-500 mt-1">
+                        Your name is locked now that your identity is verified: withdrawals go only to a bank account in this name. To correct it, contact EazyBuka support.
+                    </p>
+                )}
             </div>
 
             <div>
