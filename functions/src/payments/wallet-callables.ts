@@ -377,6 +377,10 @@ export const payWithWallet = onCall(
       const courseId = targetId;
       const courseDoc = await db().collection("courses").doc(courseId).get();
       if (!courseDoc.exists) throw new HttpsError("not-found", "Course not found");
+      // Only a published course can be bought (BUG-060).
+      if (courseDoc.data()?.status !== "published") {
+        throw new HttpsError("failed-precondition", "This course isn't available to buy right now");
+      }
 
       const courseData = courseDoc.data()!;
       const coursePrice = Number(courseData.price) || 0;

@@ -29,25 +29,14 @@ export const initializeCoursePayment = onCall(
         throw new Error("Missing required fields: courseId, email");
       }
 
-      // Fetch course
+      // Only a published course in `courses` can be bought (BUG-060). One in review, rejected or
+      // taken down used to be buyable by its id, and an old fallback sold courses embedded in
+      // expert profiles, which the apps no longer show and which were never reviewed (it also
+      // read every expert profile on each payment).
       const courseDoc = await db().collection("courses").doc(courseId).get();
-      let courseData: any = null;
-      if (courseDoc.exists) {
-        courseData = {id: courseDoc.id, ...courseDoc.data()};
-      } else {
-        // Check in field-experts courses array as fallback
-        const expertsSnap = await db().collection("field-experts").get();
-        for (const expDoc of expertsSnap.docs) {
-          const data = expDoc.data();
-          const found = (data.courses || []).find((c: any) => c.id === courseId);
-          if (found) {
-            courseData = {...found, providerId: expDoc.id};
-            break;
-          }
-        }
-      }
-
+      const courseData: any = courseDoc.exists ? {id: courseDoc.id, ...courseDoc.data()} : null;
       if (!courseData) throw new Error("Course not found");
+      if (courseData.status !== "published") throw new Error("This course isn't available to buy right now");
       // As in wallet checkout: an author buying their own course could grade themselves a certificate.
       if (courseData.providerId && courseData.providerId === userId) throw new Error("You cannot buy your own course");
 
