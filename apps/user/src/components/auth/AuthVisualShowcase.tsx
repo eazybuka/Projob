@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from "react";
-import { Zap, Lock, Sparkles, CheckCircle2 } from "lucide-react";
+import { Zap, Lock, Sparkles, CheckCircle2, ShieldCheck, Ticket, GraduationCap, Video } from "lucide-react";
 import { RiShoppingBag3Fill } from "react-icons/ri";
+import { SERVICES_ENABLED } from "@/lib/features";
 
 interface Slide {
     tag: string;
@@ -20,7 +21,48 @@ export const AuthVisualShowcase: React.FC<AuthVisualShowcaseProps> = ({
     portalType = "user",
     className = "",
 }) => {
-    const userSlides: Slide[] = [
+    // What customers can do at launch. The on-demand services slides below join them when the
+    // `services` flag is switched on; while it's off they'd promise something nobody can book (BUG-048).
+    const launchSlides: Slide[] = [
+        {
+            tag: "Marketplace",
+            title: "Shop tools, equipment & supplies with escrow protection",
+            description:
+                "Buy from verified local sellers. Your payment is held safely until you confirm the item has arrived.",
+            badge: "Escrow-Protected Checkout",
+            image: "https://images.unsplash.com/photo-1523275335684-37898b6baf30?auto=format&fit=crop&w=1400&q=80",
+            icon: <ShieldCheck className="w-4 h-4 text-emerald-400" />,
+        },
+        {
+            tag: "Field Experts",
+            title: "Book a video consultation with a verified expert",
+            description:
+                "Get matched with a specialist in your field, pay securely, and meet over HD video. Money is released only after your session.",
+            badge: "Verified Specialists",
+            image: "https://images.unsplash.com/photo-1521791136064-7986c2920216?auto=format&fit=crop&w=1400&q=80",
+            icon: <Video className="w-4 h-4 text-amber-400" />,
+        },
+        {
+            tag: "Courses",
+            title: "Learn practical skills and earn a verifiable certificate",
+            description:
+                "Video lessons, quizzes and an exam from working professionals, with a certificate anyone can check online.",
+            badge: "Verifiable Certificates",
+            image: "https://images.unsplash.com/photo-1516321318423-f06f85e504b3?auto=format&fit=crop&w=1400&q=80",
+            icon: <GraduationCap className="w-4 h-4 text-amber-400" />,
+        },
+        {
+            tag: "Events",
+            title: "Discover events near you and get your ticket in seconds",
+            description:
+                "Pay by card or from your wallet and keep your ticket on your phone, ready to scan at the door.",
+            badge: "Instant Digital Tickets",
+            image: "https://images.unsplash.com/photo-1501281668745-f7f57925c3b4?auto=format&fit=crop&w=1400&q=80",
+            icon: <Ticket className="w-4 h-4 text-yellow-400" />,
+        },
+    ];
+
+    const serviceSlides: Slide[] = [
         {
             tag: "Grooming & Personal Care",
             title: "Book certified stylists & barbers straight to your door",
@@ -49,6 +91,8 @@ export const AuthVisualShowcase: React.FC<AuthVisualShowcaseProps> = ({
             icon: <Zap className="w-4 h-4 text-yellow-400" />,
         },
     ];
+
+    const userSlides: Slide[] = SERVICES_ENABLED ? [...launchSlides, ...serviceSlides] : launchSlides;
 
     const providerSlides: Slide[] = [
         {
@@ -176,7 +220,9 @@ export const AuthVisualShowcase: React.FC<AuthVisualShowcaseProps> = ({
                 <div className="text-xs text-gray-300">
                     {portalType === "provider"
                         ? "Empowering skilled independent professionals"
-                        : "On-demand services for your home, style & events"}
+                        : SERVICES_ENABLED
+                            ? "On-demand services for your home, style & events"
+                            : "Shop, learn, book experts and find events in one place"}
                 </div>
             </div>
         </div>

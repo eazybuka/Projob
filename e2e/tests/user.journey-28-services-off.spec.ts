@@ -41,6 +41,23 @@ test("J-19: services are hidden everywhere and old links land on the dashboard",
   const guest = await (await browser.newContext({ baseURL: "http://localhost:5173" })).newPage();
   await guest.goto("/services/book-service");
   await guest.waitForURL(/\/(sign-in|dashboard)/, { timeout: 20_000 });
+  // The sign-in pages' slides show what launches, not services (BUG-048): step through every
+  // slide, check its image loaded, and that nothing advertises services.
+  await guest.goto("/sign-in");
+  const dots = guest.getByRole("button", { name: /^Go to slide \d+$/ });
+  await expect(dots.first()).toBeVisible({ timeout: 20_000 });
+  const titles: string[] = [];
+  for (let i = 0; i < (await dots.count()); i++) {
+    await dots.nth(i).click();
+    await guest.waitForTimeout(1_200);
+    const loaded = await guest.locator("img").evaluateAll((imgs) =>
+      imgs.filter((img) => (img as HTMLImageElement).src.includes("unsplash")).every((img) => (img as HTMLImageElement).naturalWidth > 0));
+    expect(loaded, `slide ${i + 1} image loads`).toBe(true);
+    titles.push((await guest.locator("h1, h2, h3").allInnerTexts()).join(" | "));
+  }
+  const page2 = await guest.locator("body").innerText();
+  expect(titles.join(" ") + page2).not.toMatch(/stylists|barbers|catering|plumbing|technicians|on-demand services/i);
+  await guest.screenshot({ path: "e2e/test-results/journey-28-sign-in-slides.png" });
   await guest.context().close();
 
   // Provider app: no Service Catalog in the account menu; its old links go to the dashboard.
