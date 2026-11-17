@@ -281,6 +281,12 @@ export const requestWithdrawal = onCall(
     // (spec 0007) can too, but only the commission they've earned, so a card
     // top-up can never be cashed out through the wallet.
     const promoterOnly = userRole !== "provider";
+    // A provider withdraws to a bank only once their identity is verified (decision 2026-11-17):
+    // the payout goes to an account in their verified name, which is locked after KYC (BUG-059).
+    if (!promoterOnly && userData.kycStatus !== "approved") {
+      throw new HttpsError("failed-precondition",
+        "Please verify your identity (KYC) before withdrawing. Go to Settings → Verification to finish it.");
+    }
     if (promoterOnly) {
       const promoter = (await db().collection("promoters").doc(userId).get()).data();
       if (promoter?.status !== "active") {
