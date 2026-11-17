@@ -20,7 +20,10 @@ async function crawl(browser: Browser, app: "user" | "provider" | "admin", baseU
   const page = await context.newPage();
   // The admin app signs in at /auth/login and its home is "/".
   await signIn(page, uid, { user: "/sign-in", provider: "/", admin: "/auth/login" }[app]);
-  await expect(page).not.toHaveURL(/login|sign-in/, { timeout: 30_000 });
+  // Wait for the signed-in home before crawling: navigating mid sign-in aborts it. (The provider
+  // app signs in at "/", so "not on a login page" isn't enough there.)
+  if (app === "admin") await expect(page).not.toHaveURL(/login/, { timeout: 30_000 });
+  else await page.waitForURL(/dashboard/, { timeout: 30_000 });
 
   const seen = new Set<string>();
   const cameFrom = new Map<string, string>(); // page → the page whose link led to it
