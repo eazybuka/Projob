@@ -94,6 +94,9 @@ export default function ProductDetailsPage() {
                     if (data.hasVariants && data.variants && data.variants.length > 0) {
                         setSelectedVariant(data.variants[0]);
                     }
+                    // Show the product now; "You Might Also Like" loads behind it (PERF-01: the
+                    // page used to wait for the related products before showing anything).
+                    setLoading(false);
 
                     // Fetch related products in same category (only ones for sale: BUG-044)
                     if (data.categoryId) {
@@ -103,11 +106,14 @@ export default function ProductDetailsPage() {
                             where("status", "in", SELLABLE),
                             limit(5)
                         );
-                        const relSnap = await getDocs(relQ);
-                        const relList: Product[] = relSnap.docs
-                            .map((d) => ({ id: d.id, ...(d.data() as Omit<Product, "id">) }))
-                            .filter((p) => p.id !== id);
-                        setRelatedProducts(relList);
+                        getDocs(relQ)
+                            .then((relSnap) => {
+                                const relList: Product[] = relSnap.docs
+                                    .map((d) => ({ id: d.id, ...(d.data() as Omit<Product, "id">) }))
+                                    .filter((p) => p.id !== id);
+                                setRelatedProducts(relList);
+                            })
+                            .catch((err) => console.error("Error fetching related products:", err));
                     }
                 } else {
                     toast.error("Product not found");
