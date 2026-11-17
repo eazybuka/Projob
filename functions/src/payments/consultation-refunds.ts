@@ -19,7 +19,7 @@ import {onSchedule} from "firebase-functions/v2/scheduler";
 import {raiseAlert} from "./alerts.js";
 import {MAX_REFUND_ATTEMPTS, RefundState, paystackRefunds} from "./event-refunds.js";
 import {PLATFORM_ACCOUNTS, userWalletAccount} from "./ledger/index.js";
-import {EntryBuilder, moveMoney} from "./wallets.js";
+import {EntryBuilder, moveMoney, recordCardRefund} from "./wallets.js";
 
 const ORDERS = "orders";
 
@@ -118,6 +118,7 @@ export async function settleConsultationCardRefund(db: Firestore, orderId: strin
         actor: {type: "system", id: "paystack:refund"},
         refs: {orderId, refundId: String(fresh.cardRefund.refundId), paystackReference: String(fresh.paymentReference || "")},
       });
+      recordCardRefund(db, t, fresh.paymentReference, amountKobo);
       t.update(ref, {"cardRefund.status": "refunded", "cardRefund.paystackStatus": state.status, "cardRefund.refundedAt": FieldValue.serverTimestamp()});
       return true;
     });
@@ -168,6 +169,7 @@ async function failCardRefund(db: Firestore, orderId: string, problem: string, a
       wallets: [{
         uid: userId,
         balanceDelta: amountKobo / 100,
+        counters: {totalRefunded: amountKobo / 100},
         record: {
           type: "consultation_refund",
           title: `Refund: ${fresh.consultationName || "Consultation"}`,

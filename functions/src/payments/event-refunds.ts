@@ -25,7 +25,7 @@ import * as logger from "firebase-functions/logger";
 import {onSchedule} from "firebase-functions/v2/scheduler";
 import {raiseAlert} from "./alerts.js";
 import {PLATFORM_ACCOUNTS} from "./ledger/index.js";
-import {EntryBuilder, escrowAccountFor, moveMoney, toKobo} from "./wallets.js";
+import {EntryBuilder, escrowAccountFor, moveMoney, recordCardRefund, toKobo} from "./wallets.js";
 
 export const EVENT_ORDERS = "eventOrders";
 const EVENTS = "events";
@@ -279,6 +279,7 @@ export async function settleOrderRefund(db: Firestore, orderId: string): Promise
         actor: {type: "system", id: "paystack:refund"},
         refs: {orderId, refundId: String(fresh.refundId), paystackReference: String(fresh.paymentReference || "")},
       });
+      recordCardRefund(db, t, fresh.paymentReference, amountKobo);
       t.update(ref, {refundStatus: "refunded", paymentStatus: "refunded", paystackRefundStatus: state.status, refundedAt: FieldValue.serverTimestamp()});
       return true;
     });

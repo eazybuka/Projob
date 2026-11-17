@@ -1715,6 +1715,7 @@ async function settleOrderEscrow(
         wallets.push({
           uid: clientId,
           balanceDelta: compensation,
+          counters: {totalRefunded: compensation},
           record: {
             type: "provider_lateness_refund",
             title: "Provider Lateness Compensation",
@@ -1865,6 +1866,7 @@ async function resolveServiceOrderCancellation(
       wallets.push({
         uid: orderData.userId,
         balanceDelta: clientRefund,
+        counters: {totalRefunded: clientRefund},
         record: {
           type: "service_refund",
           title: `Refund: ${orderData.service?.subServiceName || orderData.service?.serviceName || "Service"}`,
@@ -2402,6 +2404,7 @@ async function processConsultationAutoResolution(
       wallets.push({
         uid: userId,
         balanceDelta: options.clientRefund,
+        counters: {totalRefunded: options.clientRefund},
         record: {
           type: "consultation_refund",
           title: `Refund: ${orderData.consultationName || "Consultation"}`,
@@ -3005,6 +3008,7 @@ export const resolveOrderDispute = onCall(
               wallets: [{
                 uid: orderData.userId,
                 balanceDelta: refundAmount,
+                counters: {totalRefunded: refundAmount},
                 record: {
                   type: "dispute_refund",
                   title: `Dispute Refund: ${orderData.service?.subServiceName || orderData.service?.serviceName || orderData.consultationName || "Order"}`,
@@ -7876,6 +7880,7 @@ async function createUserProfileDocs(userId: string, input: UserProfileInput): P
     transactions: [],
     totalEarnings: 0,
     totalSpending: 0,
+    totalRefunded: 0,
     createdAt: admin.firestore.FieldValue.serverTimestamp(),
     updatedAt: admin.firestore.FieldValue.serverTimestamp(),
   });

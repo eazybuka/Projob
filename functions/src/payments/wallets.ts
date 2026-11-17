@@ -193,6 +193,7 @@ export async function moveMoney(db: Firestore, t: Transaction, movement: MoneyMo
         heldEarnings: 0,
         totalEarnings: 0,
         totalSpending: 0,
+        totalRefunded: 0,
         totalWithdrawn: 0,
         currency: "NGN",
         createdAt: now,
@@ -253,4 +254,19 @@ export function vatOnRetainedKobo(vatKobo: number, totalKobo: number, refundKobo
   if (totalKobo <= 0 || vatKobo <= 0) return 0;
   const owed = Math.round((vatKobo * (totalKobo - refundKobo)) / totalKobo);
   return Math.max(0, Math.min(owed, platformShareKobo));
+}
+
+/**
+ * Record a confirmed card refund on the charge's payment record, so the customer's "Total Spending"
+ * can leave it out (BUG-061). Refunds credited to a wallet are counted in the wallet's
+ * `totalRefunded` counter instead, so each refund is counted once.
+ * @param {Firestore} db Firestore.
+ * @param {Transaction} t The settling transaction (all its reads done).
+ * @param {unknown} reference The Paystack reference of the original charge.
+ * @param {number} amountKobo The amount refunded to the card.
+ */
+export function recordCardRefund(db: Firestore, t: Transaction, reference: unknown, amountKobo: number): void {
+  const ref = String(reference || "");
+  if (!ref || !(amountKobo > 0)) return;
+  t.set(db.collection("payments").doc(ref), {refundedAmountKobo: FieldValue.increment(amountKobo)}, {merge: true});
 }

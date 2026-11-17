@@ -35,6 +35,7 @@ import { httpsCallable } from "firebase/functions";
 import { toast } from "sonner";
 import { z } from "zod";
 import { TOP_UP_MIN, nairaAmount } from "@/lib/validation";
+import { lifetimeSpending as spendingTotal, paymentPurpose } from "./spending";
 
 const topUpSchema = z.object({ amount: nairaAmount({ min: TOP_UP_MIN }) });
 
@@ -82,7 +83,7 @@ const toMillis = (raw: unknown) => {
 };
 
 function cardPaymentRow(id: string, p: DocumentData): WalletTransaction | null {
-    const purpose = String(p.purpose || p.paymentType || p.type || (p.requestId ? "service" : ""));
+    const purpose = paymentPurpose(p);
     if (purpose === "wallet_topup") return null;
     return {
         id,
@@ -105,7 +106,8 @@ export function WalletPage() {
     const userId = user?.uid;
 
     const [balance, setBalance] = useState<number>(0);
-    const [totalSpending, setTotalSpending] = useState<number>(0);
+    const [walletData, setWalletData] = useState<DocumentData | undefined>(undefined);
+    const [cardPaymentDocs, setCardPaymentDocs] = useState<DocumentData[]>([]);
     const [walletTransactions, setWalletTransactions] = useState<WalletTransaction[]>([]);
     const [cardPayments, setCardPayments] = useState<WalletTransaction[]>([]);
     const [loading, setLoading] = useState<boolean>(true);
@@ -140,10 +142,10 @@ export function WalletPage() {
                 if (snap.exists()) {
                     const data = snap.data();
                     setBalance(Number(data.balance) || 0);
-                    setTotalSpending(Number(data.totalSpending) || 0);
+                    setWalletData(data);
                 } else {
                     setBalance(0);
-                    setTotalSpending(0);
+                    setWalletData(undefined);
                 }
                 setLoading(false);
             },
@@ -179,6 +181,7 @@ export function WalletPage() {
         const unsubCard = onSnapshot(
             cardQuery,
             (snap) => {
+                setCardPaymentDocs(snap.docs.map((d) => d.data()));
                 setCardPayments(
                     snap.docs
                         .map((d) => cardPaymentRow(d.id, d.data()))
@@ -202,12 +205,8 @@ export function WalletPage() {
         [walletTransactions, cardPayments]
     );
 
-    // The wallet's totalSpending counter only moves for wallet-paid purchases,
-    // so add the card payments on top.
-    const lifetimeSpending = useMemo(
-        () => totalSpending + cardPayments.reduce((acc, curr) => acc + (Number(curr.amount) || 0), 0),
-        [totalSpending, cardPayments]
-    );
+    // Wallet and card purchases, less refunds (BUG-061).
+    const lifetimeSpending = useMemo(() => spendingTotal(walletData, cardPaymentDocs), [walletData, cardPaymentDocs]);
 
     // Total top ups
     const totalFunded = useMemo(() => {
