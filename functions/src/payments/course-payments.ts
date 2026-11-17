@@ -8,7 +8,7 @@ import {recordEarningsHold} from "./holds.js";
 import {PaymentFlaggedError, PurposeHandler, fulfillPayment, purposeOf, registerPurposeHandler} from "./fulfillment.js";
 import {newPaymentReference} from "./paystack/client.js";
 import {resolveCallbackUrl} from "./callback-url.js";
-import {guardMoneyCall} from "./guards.js";
+import {guardMoneyCall, treasuryError} from "./guards.js";
 import {COURSE_PROVIDER_SHARE} from "../shared/pricing.js";
 import {sendInAppNotificationAndPush} from "../shared/notifications.js";
 import {naira, sendUserEmail} from "../shared/email.js";
@@ -122,8 +122,8 @@ export const initializeCoursePayment = onCall(
         throw new Error("Failed to initialize course payment with Paystack");
       }
     } catch (error: any) {
-      logger.error("❌ initializeCoursePayment error:", error);
-      throw new Error(error.message || "Failed to initialize course payment");
+      // treasuryError logs it and keeps the message: a plain Error reaches the app as "INTERNAL" (BUG-047).
+      throw treasuryError("initializeCoursePayment", error);
     }
   }
 );
@@ -343,8 +343,8 @@ export const verifyCoursePayment = onCall(
       }
       throw new Error("Payment verification failed - transaction not successful");
     } catch (error: any) {
-      logger.error("❌ verifyCoursePayment error:", error);
-      throw new Error(error.message || "Failed to verify course payment");
+      // treasuryError logs it and keeps the message: a plain Error reaches the app as "INTERNAL" (BUG-047).
+      throw treasuryError("verifyCoursePayment", error);
     }
   }
 );

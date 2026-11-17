@@ -9,7 +9,7 @@ import {PLATFORM_ACCOUNTS, postJournal} from "./ledger/index.js";
 import {PaymentFlaggedError, PurposeHandler, chargeLedgerEntries, fulfillPayment, purposeOf, registerPurposeHandler} from "./fulfillment.js";
 import {newPaymentReference} from "./paystack/client.js";
 import {resolveCallbackUrl} from "./callback-url.js";
-import {guardMoneyCall, verifyAdminAuth} from "./guards.js";
+import {guardMoneyCall, verifyAdminAuth, treasuryError} from "./guards.js";
 
 // Firestore, resolved when called: index.ts initialises the app after these imports load.
 const db = () => admin.firestore();
@@ -181,8 +181,8 @@ export const initializeTicketPayment = onCall(
         throw new Error("Failed to initialize ticket payment with Paystack");
       }
     } catch (error: any) {
-      logger.error("❌ initializeTicketPayment error:", error);
-      throw new Error(error.message || "Failed to initialize ticket payment");
+      // treasuryError logs it and keeps the message: a plain Error reaches the app as "INTERNAL" (BUG-047).
+      throw treasuryError("initializeTicketPayment", error);
     }
   }
 );
@@ -445,8 +445,8 @@ export const verifyTicketPayment = onCall(
       }
       throw new Error("Payment verification failed - transaction not successful");
     } catch (error: any) {
-      logger.error("❌ verifyTicketPayment error:", error);
-      throw new Error(error.message || "Failed to verify ticket payment");
+      // treasuryError logs it and keeps the message: a plain Error reaches the app as "INTERNAL" (BUG-047).
+      throw treasuryError("verifyTicketPayment", error);
     }
   }
 );
@@ -606,8 +606,8 @@ export const claimFreeTicket = onCall(
         eventId,
       };
     } catch (error: any) {
-      logger.error("❌ claimFreeTicket error:", error);
-      throw new Error(error.message || "Failed to claim free ticket");
+      // treasuryError logs it and keeps the message: a plain Error reaches the app as "INTERNAL" (BUG-047).
+      throw treasuryError("claimFreeTicket", error);
     }
   }
 );
@@ -725,8 +725,8 @@ export const validateAndCheckInTicket = onCall(
         },
       };
     } catch (error: any) {
-      logger.error("❌ validateAndCheckInTicket error:", error);
-      throw new Error(error.message || "Failed to validate check-in");
+      // treasuryError logs it and keeps the message: a plain Error reaches the app as "INTERNAL" (BUG-047).
+      throw treasuryError("validateAndCheckInTicket", error);
     }
   }
 );

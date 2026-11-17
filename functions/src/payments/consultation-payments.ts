@@ -6,7 +6,7 @@ import {PLATFORM_ACCOUNTS, postJournal} from "./ledger/index.js";
 import {PaymentFlaggedError, PurposeHandler, chargeLedgerEntries, fulfillPayment, purposeOf, registerPurposeHandler} from "./fulfillment.js";
 import {newPaymentReference} from "./paystack/client.js";
 import {resolveCallbackUrl} from "./callback-url.js";
-import {guardMoneyCall} from "./guards.js";
+import {guardMoneyCall, treasuryError} from "./guards.js";
 import {sendInAppNotificationAndPush} from "../shared/notifications.js";
 import {expertPrivateRef, expertUpcomingConsultations} from "../shared/expert-private.js";
 import {START_OTP_TTL_MS, generateStartOtp, toWatInstant, curfewViolation} from "../shared/scheduling.js";
@@ -194,8 +194,8 @@ export const initializeConsultationPayment = onCall(
         throw new Error("Failed to initialize consultation payment with Paystack");
       }
     } catch (error: any) {
-      logger.error("❌ initializeConsultationPayment error:", error);
-      throw new Error(error.message || "Failed to initialize consultation payment");
+      // treasuryError logs it and keeps the message: a plain Error reaches the app as "INTERNAL" (BUG-047).
+      throw treasuryError("initializeConsultationPayment", error);
     }
   }
 );
@@ -485,8 +485,8 @@ export const verifyConsultationPayment = onCall(
       }
       throw new Error("Payment verification failed — transaction not successful");
     } catch (error: any) {
-      logger.error("❌ verifyConsultationPayment error:", error);
-      throw new Error(error.message || "Failed to verify consultation payment");
+      // treasuryError logs it and keeps the message: a plain Error reaches the app as "INTERNAL" (BUG-047).
+      throw treasuryError("verifyConsultationPayment", error);
     }
   }
 );
