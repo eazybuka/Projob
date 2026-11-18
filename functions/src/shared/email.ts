@@ -194,8 +194,8 @@ export function buildBaseEmail(params: {
 <div style="display:none;max-height:0;overflow:hidden;opacity:0;">${params.preheader}&nbsp;&#8204;&nbsp;&#8204;&nbsp;&#8204;&nbsp;&#8204;&nbsp;&#8204;&nbsp;&#8204;&nbsp;&#8204;&nbsp;&#8204;</div>
 <table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="background:${C.page};">
 <tr><td align="center" style="padding:24px 0;">
-  <table role="presentation" class="eb-card" cellpadding="0" cellspacing="0" width="100%" style="max-width:560px;background:#ffffff;border:1px solid ${C.line};border-radius:12px;">
-    <tr><td class="eb-pad" style="padding:28px 36px 0;">
+  <table role="presentation" class="eb-card" cellpadding="0" cellspacing="0" width="100%" style="max-width:560px;background:#ffffff;border:1px solid ${C.line};border-top:4px solid ${C.brand};border-radius:12px;">
+    <tr><td class="eb-pad" style="padding:24px 36px 20px;border-bottom:1px solid ${C.line};">
       <a href="${appUrl}" style="text-decoration:none;">
         <img src="${appUrl}/icons/pwa-192x192.png" width="36" height="36" alt="" style="display:inline-block;vertical-align:middle;border-radius:8px;border:0;" />
         <span style="display:inline-block;vertical-align:middle;margin-left:10px;font-family:${FONT};font-size:19px;font-weight:800;color:${C.ink};letter-spacing:-0.3px;">EazyBuka</span>
@@ -205,15 +205,13 @@ export function buildBaseEmail(params: {
       <h1 class="eb-h1" style="margin:0 0 20px;font-family:${FONT};font-size:24px;line-height:30px;font-weight:800;color:${C.ink};letter-spacing:-0.3px;">${params.headerTitle}</h1>
       ${params.bodyHtml}
     </td></tr>
-    <tr><td class="eb-pad" style="padding:8px 36px 28px;">
+    <tr><td class="eb-pad" style="padding:0 36px 24px;">
       <p style="margin:0;font-family:${FONT};font-size:14px;line-height:22px;color:${C.text};">The EazyBuka team</p>
     </td></tr>
-  </table>
-  <table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="max-width:560px;">
-    <tr><td class="eb-pad" align="center" style="padding:20px 36px 8px;font-family:${FONT};font-size:12px;line-height:19px;color:${C.faint};">
+    <tr><td class="eb-pad" align="center" style="padding:18px 36px 22px;border-top:1px solid ${C.line};font-family:${FONT};font-size:12px;line-height:19px;color:${C.faint};">
       ${link(`${appUrl}/help`, "Help Center")} &nbsp;&middot;&nbsp; ${link(`${appUrl}/privacy`, "Privacy Policy")} &nbsp;&middot;&nbsp; ${link(appUrl, "Open EazyBuka")}<br/>
       You're receiving this because you have an EazyBuka account.<br/>
-      &copy; ${year} EazyBuka Technologies Ltd &middot; Lagos, Nigeria
+      &copy; ${year} EazyBuka Technologies Inc. &middot; Lagos, Nigeria
     </td></tr>
   </table>
 </td></tr>
