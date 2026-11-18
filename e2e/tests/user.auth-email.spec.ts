@@ -13,6 +13,8 @@ import admin from "firebase-admin";
 
 test.skip(!process.env.J02_EMAIL, "needs someone reading the inbox: run with J02_EMAIL=1");
 test.skip(({ isMobile }) => isMobile, "desktop project only");
+// A step that can't happen fails in 30 s instead of waiting out the whole test.
+test.use({ actionTimeout: 30_000 });
 
 const INBOX = "e2e/test-results/inbox";
 const toast = (page: Page, text: RegExp) => page.locator("[data-sonner-toast]").filter({ hasText: text });
@@ -34,7 +36,7 @@ async function fromInbox(name: string, address: string, what: string): Promise<s
 }
 
 test("email-code sign-up creates the account; sign out and back in with it", async ({ page }) => {
-  test.setTimeout(15 * 60_000);
+  test.setTimeout(20 * 60_000);
   const stamp = Date.now().toString(36);
   const email = `eazybuka+qa-signup-${stamp}@gmail.com`;
   const password = `QaSignup-${stamp}9`;
@@ -54,8 +56,9 @@ test("email-code sign-up creates the account; sign out and back in with it", asy
     await page.getByLabel("Digit 1").fill(code);
     const verify = page.getByRole("button", { name: "Verify" });
     if (await verify.isEnabled().catch(() => false)) await verify.click().catch(() => {});
-    await expect(toast(page, /Welcome to EazyBuka/)).toBeVisible({ timeout: 60_000 });
-    await page.waitForURL((u) => !/sign-up/.test(u.pathname), { timeout: 30_000 });
+    // Signed straight in: the new account's own dashboard.
+    await page.waitForURL(/dashboard/, { timeout: 60_000 });
+    await expect(page.getByRole("button", { name: "User menu" })).toContainText("QA Signup", { timeout: 30_000 });
 
     const user = await admin.auth().getUserByEmail(email);
     uid = user.uid;
@@ -83,7 +86,7 @@ test("email-code sign-up creates the account; sign out and back in with it", asy
 });
 
 test("forgot password: the emailed link sets a new password that signs in", async ({ page }) => {
-  test.setTimeout(15 * 60_000);
+  test.setTimeout(20 * 60_000);
   const a = account("qa-customer-2");
   const newPassword = `QaReset-${Date.now().toString(36)}7`;
   db(); // sets up the admin connection used below
