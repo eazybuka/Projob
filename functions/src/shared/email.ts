@@ -209,7 +209,7 @@ export function buildBaseEmail(params: {
       <p style="margin:0;font-family:${FONT};font-size:14px;line-height:22px;color:${C.text};">The EazyBuka team</p>
     </td></tr>
     <tr><td class="eb-pad" align="center" style="padding:18px 36px 22px;border-top:1px solid ${C.line};font-family:${FONT};font-size:12px;line-height:19px;color:${C.faint};">
-      ${link(`${appUrl}/help`, "Help Center")} &nbsp;&middot;&nbsp; ${link(`${appUrl}/privacy`, "Privacy Policy")} &nbsp;&middot;&nbsp; ${link(appUrl, "Open EazyBuka")}<br/>
+      ${link(`${appUrl}/help`, "Help Center")} &nbsp;&middot;&nbsp; ${link(`${appUrl}/terms`, "Terms")} &nbsp;&middot;&nbsp; ${link(`${appUrl}/privacy`, "Privacy Policy")}<br/>
       You're receiving this because you have an EazyBuka account.<br/>
       &copy; ${year} EazyBuka Technologies Inc. &middot; Lagos, Nigeria
     </td></tr>

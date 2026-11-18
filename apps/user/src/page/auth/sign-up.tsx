@@ -483,6 +483,11 @@ export function SignUpPage() {
                                     <p className="text-center text-[11px] text-gray-400">
                                         We'll email you a 6-digit code to confirm it's you.
                                     </p>
+                                    <p className="text-center text-[11px] text-gray-500">
+                                        By continuing, you agree to EazyBuka's{" "}
+                                        <Link to="/terms" target="_blank" className="font-semibold underline">Terms of Service</Link> and{" "}
+                                        <Link to="/privacy" target="_blank" className="font-semibold underline">Privacy Policy</Link>.
+                                    </p>
                                 </form>
                             </Form>
 

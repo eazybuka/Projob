@@ -57,6 +57,7 @@ const MessageExpert = lazyPage(() => import("@/page/field-expert/message-expert.
 const OrderPage = lazyPage(() => import("@/page/order/order.tsx"));
 const PrivacyPage = lazyPage(() => import("@/page/legal/privacy.tsx"));
 const HelpPage = lazyPage(() => import("@/page/legal/help.tsx"));
+const TermsPage = lazyPage(() => import("@/page/legal/terms.tsx"));
 const OrderDetailsPage = lazyPage(() => import("@/page/order/order-details.tsx"));
 const ConsultationDetails = lazyPage(() => import("@/page/order/consultation details.tsx"));
 const CoursesPage = lazyPage(() => import("@/page/courses/courses.tsx"));
@@ -736,6 +737,7 @@ function App() {
                                 {/* Linked from every email (BUG-066); open to everyone. */}
                                 <Route path={'/privacy'} element={<PrivacyPage />} />
                                 <Route path={'/help'} element={<HelpPage />} />
+                                <Route path={'/terms'} element={<TermsPage />} />
 
                                 {/* Public "Become a promoter" page, signed in or out (spec 0007 §4.1) */}
                                 <Route path={'/promote/join'} element={<PromoterJoinPage />} />

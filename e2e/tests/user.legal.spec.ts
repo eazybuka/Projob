@@ -4,6 +4,7 @@ import { test, expect } from "@playwright/test";
 for (const [path, heading, text] of [
   ["/privacy", "Privacy Policy", /Privacy at a glance/],
   ["/help", "Help Center", /Contact us/],
+  ["/terms", "Terms of Service", /The essentials/],
 ] as const) {
   test(`${path} opens signed out`, async ({ page }) => {
     await page.goto(path);

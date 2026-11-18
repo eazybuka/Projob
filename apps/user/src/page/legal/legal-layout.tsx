@@ -10,6 +10,7 @@ export function LegalLayout({ title, subtitle, children, wide = false }: { title
                     <Link to="/" className="text-lg font-black text-gray-950">EazyBuka</Link>
                     <nav className="flex gap-4 text-sm font-semibold text-gray-600">
                         <Link to="/help" className="hover:text-gray-950">Help</Link>
+                        <Link to="/terms" className="hover:text-gray-950">Terms</Link>
                         <Link to="/privacy" className="hover:text-gray-950">Privacy</Link>
                     </nav>
                 </div>
