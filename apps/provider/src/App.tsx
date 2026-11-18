@@ -51,12 +51,10 @@ import { useInstallPrompt } from "@/hooks/use-install-prompt";
 import { usePwaUpdate } from "@/hooks/use-pwa-update";
 import { useNotificationPermission } from "@/hooks/use-notification-permission";
 import { useForegroundNotifications } from "@/hooks/use-foreground-notifications";
-import { useNetworkStatus } from "@/hooks/use-network-status";
 import { InstallPromptSheet } from "@/components/pwa/install-prompt-sheet";
 import { UpdatePrompt } from "@/components/pwa/update-prompt";
 import { NotificationPermissionCard } from "@/components/pwa/notification-permission-card";
 import { NotificationToast } from "@/components/pwa/notification-toast";
-import { OfflineIndicator } from "@/components/pwa/offline-indicator";
 import { PendingCallablesIndicator } from "@/components/pwa/pending-callables-indicator";
 import { useUserProfile } from "@/hooks/use-user-profile";
 import { useRouteTitle } from "@/hooks/use-route-title";
@@ -426,7 +424,6 @@ function PwaOverlayManager() {
     const pwaUpdate = usePwaUpdate();
     const notificationPermission = useNotificationPermission();
     const foregroundNotifications = useForegroundNotifications();
-    const networkStatus = useNetworkStatus();
 
     // Clear home screen icon badge when app is opened or focused
     useEffect(() => {
@@ -444,7 +441,6 @@ function PwaOverlayManager() {
         <>
             <Toaster />
             <NetworkStatusBar />
-            <OfflineIndicator isOnline={networkStatus.isOnline} />
             <PendingCallablesIndicator />
 
             <InstallPromptSheet

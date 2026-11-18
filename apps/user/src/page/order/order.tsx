@@ -14,6 +14,8 @@ import { Button } from "@/components/ui/button.tsx";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar.tsx";
 import { ArrowRight, Clock, Star, Sparkles, MapPin, ShoppingBag, Truck, ChevronRight } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
+import { useServerSync } from "@/hooks/use-server-sync";
+import { SyncingBadge } from "@/components/ui/syncing-badge";
 import type { ProductOrder } from "@easybuka/shared";
 
 export interface Order {
@@ -112,6 +114,8 @@ function OrderPage() {
     const [realEventOrders, setRealEventOrders] = useState<EventProps[]>([]);
     const [productOrders, setProductOrders] = useState<ProductOrder[]>([]);
     const [loading, setLoading] = useState(true);
+    // Counts start from the device's copy; say "Updating…" until the server confirms each list.
+    const { syncing, mark: markSynced } = useServerSync(["orders", "products", "events"]);
 
     // Products and Pending are card lists, paged like the DataTable tabs.
     const productsTop = useRef<HTMLDivElement>(null);
@@ -134,7 +138,8 @@ function OrderPage() {
             where("userId", "==", userId)
         );
 
-        const unsub = onSnapshot(q, (snap) => {
+        const unsub = onSnapshot(q, { includeMetadataChanges: true }, (snap) => {
+            markSynced("orders", snap);
             const data = snap.docs.map((d) => ({ id: d.id, ...d.data() } as Order));
             setOrders(data);
             setLoading(false);
@@ -152,7 +157,8 @@ function OrderPage() {
             where("buyerId", "==", userId)
         );
 
-        const unsub = onSnapshot(q, (snap) => {
+        const unsub = onSnapshot(q, { includeMetadataChanges: true }, (snap) => {
+            markSynced("products", snap);
             const data = snap.docs.map((d) => ({
                 id: d.id,
                 ...(d.data() as Omit<ProductOrder, "id">),
@@ -180,7 +186,8 @@ function OrderPage() {
             where("userId", "==", userId)
         );
 
-        const unsub = onSnapshot(q, (snap) => {
+        const unsub = onSnapshot(q, { includeMetadataChanges: true }, (snap) => {
+            markSynced("events", snap);
             const data: EventProps[] = snap.docs.map((d) => {
                 const item = d.data();
                 return {
@@ -228,7 +235,7 @@ function OrderPage() {
         <div className="w-full px-2.5 sm:px-4 md:px-6 pb-16 space-y-8">
             {/* Header */}
             <div className="pt-2">
-                <h1 className="text-2xl font-black text-gray-900 tracking-tight">Order Management & Bookings</h1>
+                <h1 className="text-2xl font-black text-gray-900 tracking-tight flex flex-wrap items-center gap-x-3">Order Management & Bookings <SyncingBadge show={syncing} /></h1>
                 <p className="text-xs sm:text-sm text-gray-500 mt-1">
                     {SERVICES_ENABLED
                         ? "Track incoming services, view verified event passes, and manage expert consultations."

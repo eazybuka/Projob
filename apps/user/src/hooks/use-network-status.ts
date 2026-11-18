@@ -1,5 +1,4 @@
-import { useState, useEffect, useCallback, useRef } from "react"
-import { notify } from "@/components/ui/sonner"
+import { useState, useEffect, useCallback } from "react"
 
 export interface NetworkStatus {
     isOnline: boolean
@@ -14,7 +13,6 @@ export function useNetworkStatus(): NetworkStatus {
     })
     const [wasOffline, setWasOffline] = useState<boolean>(false)
     const [isChecking, setIsChecking] = useState<boolean>(false)
-    const hasInitialized = useRef<boolean>(false)
 
     // Ping check with fallback to confirm real connectivity
     const checkConnection = useCallback(async (): Promise<boolean> => {
@@ -47,29 +45,16 @@ export function useNetworkStatus(): NetworkStatus {
     useEffect(() => {
         const handleOnline = () => {
             setIsOnline(true)
-            if (hasInitialized.current) {
-                notify.success(
-                    "Back Online",
-                    "Your internet connection has been restored. Data is now syncing."
-                )
-            }
         }
 
         const handleOffline = () => {
             setIsOnline(false)
             setWasOffline(true)
-            if (hasInitialized.current) {
-                notify.error(
-                    "You are offline",
-                    "Connection lost. Some live updates and actions may be delayed."
-                )
-            }
         }
 
         window.addEventListener("online", handleOnline)
         window.addEventListener("offline", handleOffline)
 
-        hasInitialized.current = true
 
         return () => {
             window.removeEventListener("online", handleOnline)

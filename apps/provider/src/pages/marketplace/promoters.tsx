@@ -359,16 +359,22 @@ function CampaignEditor({ campaign, products, onCancel, onSaved }: {
 }) {
     const [form, setForm] = useState<Form>(campaign ? toForm(campaign) : EMPTY);
     const [saving, setSaving] = useState(false);
-    const set = (patch: Partial<Form>) => setForm({ ...form, ...patch });
+    // Shown under the field it's about (UI-04), and cleared as soon as that field changes.
+    const [errors, setErrors] = useState<{ title?: string; productIds?: string }>({});
+    const set = (patch: Partial<Form>) => {
+        setForm({ ...form, ...patch });
+        if ("title" in patch) setErrors((e) => ({ ...e, title: undefined }));
+        if ("productIds" in patch || "scope" in patch) setErrors((e) => ({ ...e, productIds: undefined }));
+    };
     const onSale = products.filter((p) => !["draft", "suspended", "archived"].includes(String(p.status)));
 
     const save = async (status: CampaignStatus) => {
-        if (form.title.trim().length < 3) {
-            toast.error("Give the campaign a title");
-            return;
-        }
-        if (form.scope === "products" && form.productIds.length === 0) {
-            toast.error("Choose at least one product");
+        const problems: typeof errors = {};
+        if (form.title.trim().length < 3) problems.title = "Give the campaign a title (at least 3 characters).";
+        if (form.scope === "products" && form.productIds.length === 0) problems.productIds = "Choose at least one product.";
+        if (problems.title || problems.productIds) {
+            setErrors(problems);
+            document.getElementById(problems.title ? "campaign-title" : "campaign-products")?.focus();
             return;
         }
         setSaving(true);
@@ -397,7 +403,8 @@ function CampaignEditor({ campaign, products, onCancel, onSaved }: {
 
             <div className="p-5 rounded-3xl bg-white border border-slate-200 shadow-xs space-y-4">
                 <Field label="Title (promoters see this)">
-                    <input value={form.title} onChange={(e) => set({ title: e.target.value })} maxLength={60} placeholder="e.g. Festive sale" className={inputClass} />
+                    <input id="campaign-title" value={form.title} onChange={(e) => set({ title: e.target.value })} maxLength={60} placeholder="e.g. Festive sale" aria-invalid={!!errors.title} aria-describedby={errors.title ? "campaign-title-error" : undefined} className={`${inputClass} ${errors.title ? "border-red-400" : ""}`} />
+                    {errors.title && <p id="campaign-title-error" className="mt-1 text-[11px] font-semibold text-red-600">{errors.title}</p>}
                 </Field>
 
                 <Field label="Who can join">
@@ -413,7 +420,7 @@ function CampaignEditor({ campaign, products, onCancel, onSaved }: {
                         <option value="products">Only the ones I choose</option>
                     </select>
                     {form.scope === "products" && (
-                        <div className="mt-2 max-h-48 overflow-y-auto space-y-1 p-2 rounded-xl border border-slate-200">
+                        <div id="campaign-products" tabIndex={-1} className={`mt-2 max-h-48 overflow-y-auto space-y-1 p-2 rounded-xl border ${errors.productIds ? "border-red-400" : "border-slate-200"}`}>
                             {onSale.length === 0 && <p className="text-xs text-gray-500">You have no products on sale.</p>}
                             {onSale.map((p) => (
                                 <label key={p.id} className="flex items-center gap-2 text-xs cursor-pointer">
@@ -424,6 +431,7 @@ function CampaignEditor({ campaign, products, onCancel, onSaved }: {
                             ))}
                         </div>
                     )}
+                    {errors.productIds && <p className="mt-1 text-[11px] font-semibold text-red-600">{errors.productIds}</p>}
                 </Field>
 
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">

@@ -36,7 +36,7 @@ export function NetworkStatusBar() {
         <div
             role="status"
             aria-live="polite"
-            className="fixed top-3 sm:top-4 left-1/2 -translate-x-1/2 z-[9999] pointer-events-auto transition-all duration-500 animate-in fade-in slide-in-from-top-4 px-3 sm:px-0 max-w-[94vw] sm:max-w-md w-full"
+            className="fixed bottom-4 sm:bottom-6 left-1/2 -translate-x-1/2 z-[9999] pointer-events-auto transition-all duration-500 animate-in fade-in slide-in-from-bottom-4 px-3 sm:px-0 max-w-[94vw] sm:max-w-md w-full"
         >
             {!isOnline ? (
                 // OFFLINE STATE

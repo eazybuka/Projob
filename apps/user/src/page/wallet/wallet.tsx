@@ -36,6 +36,8 @@ import { toast } from "sonner";
 import { z } from "zod";
 import { TOP_UP_MIN, nairaAmount } from "@/lib/validation";
 import { lifetimeSpending as spendingTotal, paymentPurpose } from "./spending";
+import { useServerSync } from "@/hooks/use-server-sync";
+import { SyncingBadge } from "@/components/ui/syncing-badge";
 
 const topUpSchema = z.object({ amount: nairaAmount({ min: TOP_UP_MIN }) });
 
@@ -107,6 +109,8 @@ export function WalletPage() {
 
     const [balance, setBalance] = useState<number>(0);
     const [walletData, setWalletData] = useState<DocumentData | undefined>(undefined);
+    // Figures start from the device's copy; say "Updating…" until the server confirms each list.
+    const { syncing, mark: markSynced } = useServerSync(["wallet", "tx", "card"]);
     const [cardPaymentDocs, setCardPaymentDocs] = useState<DocumentData[]>([]);
     const [walletTransactions, setWalletTransactions] = useState<WalletTransaction[]>([]);
     const [cardPayments, setCardPayments] = useState<WalletTransaction[]>([]);
@@ -138,7 +142,9 @@ export function WalletPage() {
         const walletRef = doc(db, "wallets", userId);
         const unsubWallet = onSnapshot(
             walletRef,
+            { includeMetadataChanges: true },
             (snap) => {
+                markSynced("wallet", snap);
                 if (snap.exists()) {
                     const data = snap.data();
                     setBalance(Number(data.balance) || 0);
@@ -160,7 +166,9 @@ export function WalletPage() {
         const txQuery = query(txRef, orderBy("createdAt", "desc"));
         const unsubTx = onSnapshot(
             txQuery,
+            { includeMetadataChanges: true },
             (snap) => {
+                markSynced("tx", snap);
                 const list: WalletTransaction[] = snap.docs.map((d) => ({
                     id: d.id,
                     ...d.data(),
@@ -180,7 +188,9 @@ export function WalletPage() {
         );
         const unsubCard = onSnapshot(
             cardQuery,
+            { includeMetadataChanges: true },
             (snap) => {
+                markSynced("card", snap);
                 setCardPaymentDocs(snap.docs.map((d) => d.data()));
                 setCardPayments(
                     snap.docs
@@ -406,6 +416,7 @@ export function WalletPage() {
                                 <p className="text-xl font-bold text-gray-900 mt-1">
                                     ₦{lifetimeSpending.toLocaleString("en-NG")}
                                 </p>
+                                <SyncingBadge show={syncing} className="block" />
                                 <span className="text-[11px] text-gray-400">Services & Orders</span>
                             </div>
                             <div className="w-11 h-11 rounded-xl bg-rose-50 border border-rose-100 flex items-center justify-center text-rose-600">
@@ -424,6 +435,7 @@ export function WalletPage() {
                                 <p className="text-xl font-bold text-gray-900 mt-1">
                                     ₦{totalFunded.toLocaleString("en-NG")}
                                 </p>
+                                <SyncingBadge show={syncing} className="block" />
                                 <span className="text-[11px] text-emerald-600">Funded via Paystack</span>
                             </div>
                             <div className="w-11 h-11 rounded-xl bg-emerald-50 border border-emerald-100 flex items-center justify-center text-emerald-600">
@@ -437,7 +449,7 @@ export function WalletPage() {
             {/* Transactions Section */}
             <div>
                 <div>
-                    <h2 className="text-lg font-bold text-gray-900">Transaction History</h2>
+                    <h2 className="text-lg font-bold text-gray-900 flex items-center gap-2">Transaction History <SyncingBadge show={syncing} /></h2>
                     <p className="text-xs text-gray-500">Live ledger of all your top-ups, wallet and card payments, and refunds.</p>
                 </div>
 
