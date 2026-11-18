@@ -1,5 +1,5 @@
 import { functions } from '@/config/firebase';
-import { httpsCallable } from 'firebase/functions';
+import { httpsCallable } from "@/lib/callable";
 
 export class OfflineQueuedError extends Error {
     public readonly isOfflineQueued = true;

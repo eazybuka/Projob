@@ -11,7 +11,7 @@ import {
     serverTimestamp,
 } from "firebase/firestore";
 import { ref, uploadBytes, getDownloadURL } from "firebase/storage";
-import { httpsCallable } from "firebase/functions";
+import { httpsCallable } from "@/lib/callable";
 import { db, storage, functions, auth } from "@/config/firebase";
 import type { EventDocument, TicketTier } from "@easybuka/shared";
 import { compressImage } from "@/lib/compress-image";

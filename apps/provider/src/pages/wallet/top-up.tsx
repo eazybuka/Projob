@@ -14,7 +14,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { auth, db, functions } from "@/config/firebase";
 import { doc, onSnapshot } from "firebase/firestore";
-import { httpsCallable } from "firebase/functions";
+import { httpsCallable } from "@/lib/callable";
 import { toast } from "sonner";
 import { Wallet, CreditCard } from "lucide-react";
 import { MiniSpinner } from "@/components/ui/mini-spinner";

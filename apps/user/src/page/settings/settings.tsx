@@ -71,7 +71,7 @@ import {
     updateDoc,
     serverTimestamp
 } from "firebase/firestore";
-import { httpsCallable } from "firebase/functions";
+import { httpsCallable } from "@/lib/callable";
 import { toast } from "sonner";
 import { z } from "zod";
 import { fieldErrors, imageFile, nubanAccountNumber, optionalNigerianPhone } from "@/lib/validation";

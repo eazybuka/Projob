@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useParams, useNavigate } from "react-router-dom";
 import { getFirestore, doc, onSnapshot, getDoc } from "firebase/firestore";
-import { httpsCallable } from "firebase/functions";
+import { httpsCallable } from "@/lib/callable";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
 import { db, functions, auth } from "@/config/firebase.ts";

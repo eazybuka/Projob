@@ -1,6 +1,6 @@
 import { signOut, type User } from "firebase/auth";
 import { doc, getDoc, updateDoc } from "firebase/firestore";
-import { httpsCallable } from "firebase/functions";
+import { httpsCallable } from "@/lib/callable";
 import { auth, db, functions } from "@/config/firebase";
 
 // What a client account needs once Firebase Auth has signed someone in, shared

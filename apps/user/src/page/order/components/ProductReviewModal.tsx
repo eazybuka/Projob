@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { httpsCallable } from "firebase/functions";
+import { httpsCallable } from "@/lib/callable";
 import { ref, uploadBytes, getDownloadURL } from "firebase/storage";
 import { functions, storage } from "@/config/firebase";
 import { useAuth } from "@/context/auth-context";

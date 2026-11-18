@@ -12,7 +12,7 @@ import {
     setDoc,
     Timestamp,
 } from "firebase/firestore";
-import { httpsCallable } from "firebase/functions";
+import { httpsCallable } from "@/lib/callable";
 import { auth, db, functions } from "@/config/firebase";
 
 export interface ConversationSeed {

@@ -12,7 +12,7 @@ import {
     serverTimestamp,
     Timestamp,
 } from "firebase/firestore";
-import { httpsCallable } from "firebase/functions";
+import { httpsCallable } from "@/lib/callable";
 import { db, auth, functions } from "@/config/firebase";
 import { toast } from "sonner";
 

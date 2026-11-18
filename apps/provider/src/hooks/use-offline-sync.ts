@@ -1,6 +1,6 @@
 import { useEffect, useState, useCallback } from 'react';
 import { useAuth } from '@/context/auth-context';
-import { httpsCallable } from 'firebase/functions';
+import { httpsCallable } from "@/lib/callable";
 import { functions } from '@/config/firebase';
 import { logAnalyticsEvent } from '@/lib/analytics';
 

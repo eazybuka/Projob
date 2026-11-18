@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { collection, getDocs, query, where, type Timestamp } from "firebase/firestore";
-import { httpsCallable } from "firebase/functions";
+import { httpsCallable } from "@/lib/callable";
 import { ArrowLeft, Megaphone, Plus, UserPlus, Users } from "lucide-react";
 import { toast } from "sonner";
 import type { Product } from "@easybuka/shared";

@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { doc, getDoc } from "firebase/firestore";
-import { httpsCallable } from "firebase/functions";
+import { httpsCallable } from "@/lib/callable";
 import { rememberCartPaidByCard } from "@/payment/card-cart";
 import { db, functions } from "@/config/firebase";
 import { useAuth } from "@/context/auth-context";

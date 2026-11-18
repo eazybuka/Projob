@@ -10,7 +10,8 @@ import {
     orderBy,
     limit,
 } from "firebase/firestore";
-import { getFunctions, httpsCallable } from "firebase/functions";
+import { getFunctions } from "firebase/functions";
+import { httpsCallable } from "@/lib/callable";
 import { getAuth } from "firebase/auth";
 import { db } from "@/config/firebase";
 import { Header } from "@/components/ui/header.tsx";

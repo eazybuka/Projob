@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { httpsCallable } from "firebase/functions";
+import { httpsCallable } from "@/lib/callable";
 import { functions } from "@/config/firebase";
 import { type ProductOrder } from "@easybuka/shared";
 import {

@@ -9,7 +9,7 @@ import {
     updateDoc,
     serverTimestamp,
 } from "firebase/firestore";
-import { httpsCallable } from "firebase/functions";
+import { httpsCallable } from "@/lib/callable";
 import { db, functions } from "@/config/firebase";
 import type {
     CourseDocument,

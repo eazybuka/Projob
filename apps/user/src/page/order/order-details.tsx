@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { useParams } from "react-router-dom";
 import { doc, getDoc, onSnapshot, Timestamp } from "firebase/firestore";
 import { db, functions, auth } from "@/config/firebase";
-import { httpsCallable } from "firebase/functions";
+import { httpsCallable } from "@/lib/callable";
 import { LiveTrackingMap } from "@/components/map/live-tracking-map.tsx";
 import { BrandLoader } from "@/components/auth/BrandLoader";
 import { PhotoCaptureModal, type CapturedPhoto } from "@/components/modals/photo-capture-modal";

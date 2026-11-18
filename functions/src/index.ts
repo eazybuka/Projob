@@ -9,7 +9,7 @@ import {onSchedule} from "firebase-functions/v2/scheduler";
 import {onCall} from "firebase-functions/https";
 import {HttpsError} from "firebase-functions/v2/https";
 import {StreamClient} from "@stream-io/node-sdk";
-import {ImageAnnotatorClient} from "@google-cloud/vision";
+import type {ImageAnnotatorClient} from "@google-cloud/vision";
 import {PLATFORM_ACCOUNTS, providerPendingAccount, userWalletAccount} from "./payments/ledger/index.js";
 import {EntryBuilder, WalletLeg, escrowAccountFor, moveMoney, toKobo, vatOnRetainedKobo} from "./payments/wallets.js";
 import {setPayoutNotifier} from "./payments/payouts.js";
@@ -7131,12 +7131,16 @@ export const cancelPaidConsultation = onCall(
 let visionClient: ImageAnnotatorClient | null = null;
 /**
  * Get the lazily-initialised, memoized Google Cloud Vision client used for
- * OCR (document verification, expiry-date extraction).
- * @return {ImageAnnotatorClient} The shared Vision client instance.
+ * OCR (document verification, expiry-date extraction). The library itself is
+ * loaded here, on first use, not at the top of the file: it was about half of
+ * the code every function loads on a cold start, and only the two OCR
+ * functions use it (PERF-04).
+ * @return {Promise<ImageAnnotatorClient>} The shared Vision client instance.
  */
-function getVisionClient(): ImageAnnotatorClient {
+async function getVisionClient(): Promise<ImageAnnotatorClient> {
   if (!visionClient) {
-    visionClient = new ImageAnnotatorClient();
+    const {ImageAnnotatorClient: Client} = await import("@google-cloud/vision");
+    visionClient = new Client();
   }
   return visionClient;
 }
@@ -8533,7 +8537,7 @@ export const extractTextFromImage = onCall<ExtractTextData>(
       logger.log(`Processing OCR for user: ${request.auth.uid}`);
 
       // Get Vision client (lazy initialization)
-      const client = getVisionClient();
+      const client = await getVisionClient();
 
       // Prepare the image for Vision API
       const visionRequest = {
@@ -8607,7 +8611,7 @@ export const extractDateFromDocument = onCall<ExtractTextData>(
       logger.log(`Processing date extraction for user: ${request.auth.uid}`);
 
       // Get Vision client (lazy initialization)
-      const client = getVisionClient();
+      const client = await getVisionClient();
 
       // Call Vision API
       const visionRequest = {

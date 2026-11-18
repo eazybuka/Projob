@@ -7,7 +7,7 @@ import {
     where,
     type DocumentData,
 } from "firebase/firestore";
-import { httpsCallable } from "firebase/functions";
+import { httpsCallable } from "@/lib/callable";
 import { auth, db, functions } from "@/config/firebase";
 import type { EventDocument, EventOrder, EventTicketPass } from "@easybuka/shared";
 
