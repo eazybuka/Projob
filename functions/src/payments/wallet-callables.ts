@@ -23,6 +23,7 @@ import {SERVICE_MAINTENANCE_FEE, computeServicePricing, COURSE_PROVIDER_SHARE} f
 import {assertConsultationSlotBookable} from "./consultation-payments.js";
 import {START_OTP_TTL_MS, generateStartOtp, parseServiceDateTime, toWatInstant} from "../shared/scheduling.js";
 import {sendInAppNotificationAndPush} from "../shared/notifications.js";
+import {emailConsultationBooked} from "../shared/booking-emails.js";
 import {expertPrivateRef} from "../shared/expert-private.js";
 
 // Firestore, resolved when called: index.ts initialises the app after these imports load.
@@ -742,6 +743,10 @@ export const payWithWallet = onCall(
           click_action: "OPEN_CONSULTATION_DETAILS",
         },
       }).catch((e) => logger.warn("Client notification error:", e));
+      await emailConsultationBooked({
+        userId, expertId, requestId, clientName, expertName, hours, sessionType,
+        preferredDate, preferredTime: String(preferredTime || ""), totalAmount, address: String(meta.address || ""),
+      });
 
       logger.log(`✅ Paid consultation ${requestId} with wallet. Created order: ${bookingId}`);
       return {success: true, orderId: bookingId, trackOrderId: bookingId, bookingId};

@@ -306,6 +306,11 @@ describe("holds and the books", () => {
     assert.equal(sellerWallet.balance, 10100 + 8500);
     assert.equal(sellerWallet.heldEarnings, 0);
     assert.equal(await getAccountBalanceKobo(db, userWalletAccount("seller")), 1_860_000);
+    // J-16: and an email says so, once for the run.
+    const mail = (await db.collection("mail_queue").where("userId", "==", "seller").get()).docs.map((d) => d.data().email)
+      .filter((e) => /is now in your wallet/.test(e.subject));
+    assert.equal(mail.length, 1);
+    assert.equal(mail[0].subject, "₦18,600 is now in your wallet");
   });
 
   it("the trial balance still balances", async () => {

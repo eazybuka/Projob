@@ -18,6 +18,7 @@ import {promoterPendingAccount, providerPendingAccount, userWalletAccount} from 
 import {stageAttributionPaidOut} from "../promoters/attribution.js";
 import {EntryBuilder, moveMoney, toKobo} from "./wallets.js";
 import {sendInAppNotificationAndPush} from "../shared/notifications.js";
+import {naira, sendUserEmail} from "../shared/email.js";
 
 export const PROVIDER_EARNINGS_HOLD_MS = 48 * 60 * 60 * 1000;
 export const EARNING_HOLDS = "earning_holds";
@@ -149,6 +150,17 @@ export async function releaseDueHolds(db: Firestore, limit = 300): Promise<numbe
       link: "/wallet",
       data: {type: "earnings_released", amount: String(amount)},
     }).catch((e) => logger.warn(`Earnings notice for ${uid} failed:`, e));
+    await sendUserEmail(uid, {
+      subject: `${naira(amount)} is now in your wallet`,
+      title: "Your earnings are ready to withdraw",
+      emoji: "",
+      paragraphs: [
+        `${naira(amount)} from ${count === 1 ? "an order" : `${count} orders`} has cleared the 48-hour hold and is now in your EazyBuka wallet.`,
+        "You can withdraw it to your bank account any time.",
+      ],
+      details: [["Amount", naira(amount)], ["Orders", String(count)]],
+      cta: {label: "Go to my wallet", path: "/wallet", app: "provider"},
+    });
   }
   return released;
 }
