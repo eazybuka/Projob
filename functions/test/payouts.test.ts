@@ -105,6 +105,13 @@ after(async () => {
 describe("payout policy", () => {
   const base = {amountNaira: 50_000, recipientFirstSeenAt: 0, hasPaidWithdrawal: true, requestedTodayNaira: 0, nowMs: 3 * 86400_000};
 
+  // One person, several accounts (e.g. instantly approved promoters) paying out to one bank.
+  it("sends a bank account or payout name shared with another account to an admin", () => {
+    const d = decidePayoutApproval(DEFAULT_PAYOUT_POLICY, {...base, sharedWithAnotherAccount: true});
+    assert.deepEqual([d.allowed, d.auto], [true, false]);
+    assert.match(d.reason, /also used by another EazyBuka account/);
+  });
+
   it("sends small, routine payouts automatically", () => {
     assert.equal(decidePayoutApproval(DEFAULT_PAYOUT_POLICY, base).auto, true);
   });

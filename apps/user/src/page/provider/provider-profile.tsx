@@ -191,7 +191,8 @@ export default function ProviderProfilePage() {
 
                 <div className="px-4 sm:px-8 pb-6">
                     <div className="relative z-10 flex flex-col sm:flex-row sm:items-end justify-between gap-4 -mt-12 sm:-mt-14">
-                        <div className="flex flex-col sm:flex-row sm:items-end gap-4 min-w-0">
+                        {/* Only the picture overlaps the cover; the name and badges start below its edge. */}
+                        <div className="flex flex-col sm:flex-row sm:items-start gap-4 min-w-0">
                             {loading ? (
                                 <Skeleton className="w-24 h-24 sm:w-28 sm:h-28 rounded-3xl border-4 border-white" />
                             ) : (
@@ -201,7 +202,7 @@ export default function ProviderProfilePage() {
                                     className="w-24 h-24 sm:w-28 sm:h-28 rounded-3xl border-4 border-white bg-slate-100 shadow-lg object-cover shrink-0"
                                 />
                             )}
-                            <div className="space-y-2 min-w-0">
+                            <div className="space-y-2 min-w-0 sm:pt-16">
                                 {loading ? (
                                     <>
                                         <Skeleton className="h-7 w-56" />

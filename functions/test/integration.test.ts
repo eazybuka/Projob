@@ -320,6 +320,11 @@ describe("holds and the books", () => {
 });
 
 describe("promoter profiles", () => {
+  // Promoter sign-ups are limited per connection; every test call comes from the same one.
+  beforeEach(async () => {
+    const counters = await db.collection("rate_limits").get();
+    await Promise.all(counters.docs.map((c) => c.ref.delete()));
+  });
   const promoter = async (uid: string) => (await db.collection("promoters").doc(uid).get()).data();
 
   before(async () => {
@@ -362,7 +367,29 @@ describe("promoter profiles", () => {
   });
 });
 
+describe("promoter sign-up limit", () => {
+  // Instant approval (autoApprovePromoters) makes sign-ups worth limiting: 3 an hour, 5 a day per connection.
+  it("refuses a fourth promoter sign-up from one connection within the hour", async () => {
+    const counters = await db.collection("rate_limits").get();
+    await Promise.all(counters.docs.map((c) => c.ref.delete()));
+    for (const [uid, handle] of [["lim1", "LIMONE"], ["lim2", "LIMTWO"], ["lim3", "LIMTHREE"], ["lim4", "LIMFOUR"]]) {
+      await db.collection("users").doc(uid).set({firstName: "Lim", lastName: uid, email: `${uid}@example.com`, role: "client"});
+      // All from one connection (the same IP address), as real requests carry.
+      const attempt = fft.wrap(fns.registerPromoter as never)({data: {handle}, auth: {uid, token: {}}, rawRequest: {ip: "102.89.0.7"}} as never) as Promise<unknown>;
+      if (uid === "lim4") await assert.rejects(attempt, /Too many promoter sign-ups/);
+      else await attempt;
+    }
+    assert.equal((await db.collection("promoters").doc("lim4").get()).exists, false);
+    await Promise.all((await db.collection("rate_limits").get()).docs.map((c) => c.ref.delete()));
+  });
+});
+
 describe("promo campaigns", () => {
+  // Promoter sign-ups are limited per connection; every test call comes from the same one.
+  beforeEach(async () => {
+    const counters = await db.collection("rate_limits").get();
+    await Promise.all(counters.docs.map((c) => c.ref.delete()));
+  });
   const terms = (over: object = {}) => ({
     title: "Festive sale", status: "active", joinMode: "open", productScope: {type: "all"},
     commission: {type: "percentage", value: 10}, buyerDiscount: {type: "percentage", value: 5}, ...over,
@@ -859,6 +886,16 @@ describe("promoters: card checkout, simultaneous withdrawals and expiry", () => 
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     (axios as any).get = async () => ({data: {status: true, data: {account_name: "CHUKWU EMEKA"}}});
     await assert.rejects(call(fns.requestWithdrawal, "dave", {amount: 1000, bankDetails}), /your payout name, "OLUWATAYO DAVID"/);
+    // A second promoter account paying out to Dave's bank account goes to an admin, whatever else.
+    await db.collection("users").doc("dave2").set({firstName: "D", lastName: "S", email: "dave2@example.com", role: "client"});
+    await db.collection("promoters").doc("dave2").set({uid: "dave2", handle: "DAVE2", status: "active", stats: {earned: 3000}});
+    await db.collection("wallets").doc("dave2").set({userId: "dave2", balance: 3000, totalSpending: 0});
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    (axios as any).get = async () => ({data: {status: true, data: {account_name: "OLUWATAYO DAVID"}}});
+    await call(fns.requestWithdrawal, "dave2", {amount: 1000, bankDetails});
+    const w2 = (await db.collection("withdrawals").where("userId", "==", "dave2").get()).docs[0].data();
+    assert.deepEqual([w2.autoApproved, w2.status], [false, "pending"]);
+    assert.match(w2.approvalReason, /also used by another EazyBuka account/);
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     (axios as any).get = async () => ({data: {status: true, data: {account_name: "PRIYA OKAFOR"}}});
   });

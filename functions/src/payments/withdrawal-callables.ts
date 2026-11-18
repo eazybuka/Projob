@@ -365,11 +365,17 @@ export const requestWithdrawal = onCall(
     const policy = await loadPayoutPolicy(db());
     // Africa/Lagos is UTC+1 all year.
     const lagosDayStartMs = Math.floor((Date.now() + 3600_000) / 86400_000) * 86400_000 - 3600_000;
-    const [todays, paidBefore] = await Promise.all([
+    const [todays, paidBefore, sameAccount, sameName] = await Promise.all([
       db().collection("withdrawals").where("userId", "==", userId)
         .where("createdAt", ">=", admin.firestore.Timestamp.fromMillis(lagosDayStartMs)).get(),
       db().collection("withdrawals").where("userId", "==", userId).where("status", "==", "completed").limit(1).get(),
+      // Duplicate accounts: the same bank account, or the same bank-confirmed payout name, on
+      // another EazyBuka account sends this withdrawal to an admin (never paid automatically).
+      db().collection("withdrawals").where("bankDetails.accountNumber", "==", accountNumber).limit(10).get(),
+      db().collection("users").where("payoutName", "==", resolvedAccountName).limit(3).get(),
     ]);
+    const sharedWithAnotherAccount = sameAccount.docs.some((d) => d.data().userId !== userId) ||
+      sameName.docs.some((d) => d.id !== userId);
     const requestedTodayNaira = todays.docs
       .filter((d) => !["rejected", "failed", "reversed"].includes(d.data().status))
       .reduce((sum, d) => sum + (Number(d.data().amount) || 0), 0);
@@ -379,6 +385,7 @@ export const requestWithdrawal = onCall(
       hasPaidWithdrawal: !paidBefore.empty,
       requestedTodayNaira,
       nowMs: Date.now(),
+      sharedWithAnotherAccount,
     });
     if (!decision.allowed) throw new HttpsError("resource-exhausted", decision.reason);
 
