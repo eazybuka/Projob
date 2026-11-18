@@ -76,6 +76,11 @@ export interface ApprovalContext {
   /** Already requested today, excluding this one (naira). */
   requestedTodayNaira: number;
   nowMs: number;
+  /**
+   * The bank account or payout name is also used by another EazyBuka account: one person
+   * running several (e.g. promoter) accounts, or a hijacked account paying out to someone else.
+   */
+  sharedWithAnotherAccount?: boolean;
 }
 
 /**
@@ -98,6 +103,9 @@ export function decidePayoutApproval(policy: PayoutPolicy, ctx: ApprovalContext)
   if (!policy.autoEnabled) return {allowed: true, auto: false, reason: "Automatic payouts are paused"};
   if (ctx.amountNaira > policy.autoApproveLimitNaira) {
     return {allowed: true, auto: false, reason: `Over the ₦${policy.autoApproveLimitNaira.toLocaleString("en-NG")} automatic limit`};
+  }
+  if (ctx.sharedWithAnotherAccount) {
+    return {allowed: true, auto: false, reason: "This bank account or payout name is also used by another EazyBuka account"};
   }
   if (policy.firstWithdrawalManual && !ctx.hasPaidWithdrawal) {
     return {allowed: true, auto: false, reason: "First withdrawal is checked by an admin"};

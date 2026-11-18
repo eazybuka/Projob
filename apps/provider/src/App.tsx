@@ -9,8 +9,13 @@ import {
     BriefcaseBusiness,
     MessageSquare,
     Eye,
-    EyeOff
+    EyeOff,
+    LifeBuoy,
+    FileText,
 } from "lucide-react";
+
+// The help and legal pages live in the customer app.
+const USER_APP_URL = (import.meta.env.VITE_USER_APP_URL || "https://projob-user.vercel.app").replace(/\/+$/, "");
 import { useBalanceVisibility } from "@/hooks/use-balance-visibility";
 import './App.css'
 import { Toaster, toast } from "@/components/ui/sonner.tsx";
@@ -35,6 +40,7 @@ import {
     DropdownMenuItem,
     DropdownMenuTrigger,
     DropdownMenuSeparator,
+    DropdownMenuLabel,
 
 } from "@/components/ui/dropdown-menu.tsx";
 import { EventCreationProvider } from "@/context/event-creation-context.tsx";
@@ -136,23 +142,17 @@ function DashboardHeader() {
         const unsubUser = onSnapshot(doc(db, "users", user.uid), (snap) => {
             if (snap.exists()) {
                 const data = snap.data();
-                setIsVerified(Boolean(data.isVerified || data.verified));
+                // The badge is about identity (KYC). BUG-076: a services-document listener used to
+                // overwrite this with service-provider approval, so KYC-approved sellers showed
+                // "Pending KYC".
+                setIsVerified(data.kycStatus === "approved" || Boolean(data.isVerified || data.verified));
             }
         });
 
-        // Services document listener to check verified services status (authoritative)
-        const unsubServices = onSnapshot(doc(db, "services", user.uid), (snap) => {
-            if (snap.exists()) {
-                const serviceData = snap.data();
-                const servicesVerified = serviceData?.verified === true;
-                setIsVerified(servicesVerified);
-            }
-        });
 
         return () => {
             unsubWallet();
             unsubUser();
-            unsubServices();
         };
     }, [user?.uid]);
 
@@ -350,6 +350,31 @@ function DashboardHeader() {
                             >
                                 <SettingsIcon className="mr-2.5 h-4 w-4 text-gray-600" />
                                 <span>Account Settings</span>
+                            </DropdownMenuItem>
+
+                            <DropdownMenuSeparator className="my-1.5" />
+                            {/* The help and legal pages live in the customer app. */}
+                            <DropdownMenuLabel className="px-2 pt-1 pb-1 text-[10px] font-semibold uppercase tracking-wider text-gray-400">Help &amp; legal</DropdownMenuLabel>
+                            <DropdownMenuItem
+                                onClick={() => window.open(`${USER_APP_URL}/help`, "_blank", "noopener")}
+                                className="cursor-pointer rounded-xl hover:bg-amber-50/80 py-2 text-xs font-medium text-gray-600"
+                            >
+                                <LifeBuoy className="mr-2.5 h-4 w-4 text-gray-400" />
+                                <span>Help Center</span>
+                            </DropdownMenuItem>
+                            <DropdownMenuItem
+                                onClick={() => window.open(`${USER_APP_URL}/terms`, "_blank", "noopener")}
+                                className="cursor-pointer rounded-xl hover:bg-amber-50/80 py-2 text-xs font-medium text-gray-600"
+                            >
+                                <FileText className="mr-2.5 h-4 w-4 text-gray-400" />
+                                <span>Terms of Service</span>
+                            </DropdownMenuItem>
+                            <DropdownMenuItem
+                                onClick={() => window.open(`${USER_APP_URL}/privacy`, "_blank", "noopener")}
+                                className="cursor-pointer rounded-xl hover:bg-amber-50/80 py-2 text-xs font-medium text-gray-600"
+                            >
+                                <ShieldCheck className="mr-2.5 h-4 w-4 text-gray-400" />
+                                <span>Privacy Policy</span>
                             </DropdownMenuItem>
 
                             <DropdownMenuSeparator className="my-1.5" />

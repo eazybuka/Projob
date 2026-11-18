@@ -36,6 +36,9 @@ export const RATE_RULES = {
   event_cancel: [{windowSeconds: 3600, max: 5}],
   // Google Vision OCR on uploaded documents (KYC): a paid API, so a script can't run up the bill.
   document_ocr: [{windowSeconds: 60, max: 10}, {windowSeconds: 86400, max: 40}],
+  // Becoming a promoter, counted per internet connection (IP), not per account, so one person
+  // can't sign up a batch of promoter accounts.
+  promoter_signup: [{windowSeconds: 3600, max: 3}, {windowSeconds: 86400, max: 5}],
 } satisfies Record<string, RateRule[]>;
 
 export type RateAction = keyof typeof RATE_RULES;

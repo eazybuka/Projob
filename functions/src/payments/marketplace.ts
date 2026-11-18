@@ -204,6 +204,27 @@ async function tellCheckoutPaid(buyerId: string, orderIds: string[], tellSellers
           category: "order", type: "marketplace_order_paid", link: "/marketplace/orders",
           data: {type: "marketplace_order_paid", orderNumber: String(o.orderNumber || "")},
         }).catch((e) => logger.warn("Seller order notification error:", e));
+        // And by email: the seller has to act (pack and dispatch), so it shouldn't wait for them
+        // to open the app.
+        const items = (Array.isArray(o.items) ? o.items : []) as Array<{title?: string; productTitle?: string; quantity?: number}>;
+        const delivery = o.deliveryOption === "pickup" ? "Buyer collects (pickup)" :
+          [o.shippingAddress?.city, o.shippingAddress?.state].filter(Boolean).join(", ") || "Delivery";
+        await sendUserEmail(String(o.providerId), {
+          subject: `New paid order: #${o.orderNumber}`,
+          title: "You have a new paid order",
+          emoji: "",
+          paragraphs: [
+            "A buyer has paid for an order. The money is held in escrow and comes to you once the buyer confirms delivery.",
+            "Pack the items and mark the order as dispatched in your EazyBuka seller app.",
+          ],
+          details: [
+            ["Order", `#${o.orderNumber}`],
+            ...items.slice(0, 5).map((it) => [String(it.title || it.productTitle || "Item"), `× ${Number(it.quantity) || 1}`] as [string, string]),
+            ["Order total", naira(Number(o.totalAmount) || 0)],
+            ["Delivery", delivery],
+          ],
+          cta: {label: "View the order", path: "/marketplace/orders", app: "provider"},
+        });
       }
     }
     await sendInAppNotificationAndPush(buyerId, {

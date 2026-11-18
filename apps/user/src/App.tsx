@@ -30,6 +30,7 @@ import {
     DropdownMenuItem,
     DropdownMenuTrigger,
     DropdownMenuSeparator,
+    DropdownMenuLabel,
 } from "@/components/ui/dropdown-menu.tsx";
 // Lazy — pulls in the heavy Stream Video SDK only when a call actually starts,
 // keeping it out of the main bundle (and the PWA precache).
@@ -57,6 +58,7 @@ const MessageExpert = lazyPage(() => import("@/page/field-expert/message-expert.
 const OrderPage = lazyPage(() => import("@/page/order/order.tsx"));
 const PrivacyPage = lazyPage(() => import("@/page/legal/privacy.tsx"));
 const HelpPage = lazyPage(() => import("@/page/legal/help.tsx"));
+const TermsPage = lazyPage(() => import("@/page/legal/terms.tsx"));
 const OrderDetailsPage = lazyPage(() => import("@/page/order/order-details.tsx"));
 const ConsultationDetails = lazyPage(() => import("@/page/order/consultation details.tsx"));
 const CoursesPage = lazyPage(() => import("@/page/courses/courses.tsx"));
@@ -90,7 +92,7 @@ import { WishlistProvider, useWishlist } from "@/context/wishlist-context.tsx";
 import { CartDrawer } from "@/components/cart/CartDrawer.tsx";
 import { NotificationDrawer } from "@/components/notifications/notification-drawer.tsx";
 import { useUserConversations } from "@/hooks/use-user-conversations";
-import { ShoppingCart, MessageSquare, Heart, Eye, EyeOff } from "lucide-react";
+import { ShoppingCart, MessageSquare, Heart, Eye, EyeOff, LifeBuoy, FileText, ShieldCheck } from "lucide-react";
 import { useBalanceVisibility } from "@/hooks/use-balance-visibility";
 import { GlobalSearch, SearchBar, SearchIconButton } from "@/components/search/global-search";
 import { CallProvider } from "@/context/call-context.tsx";
@@ -438,6 +440,30 @@ function DashboardHeader() {
                                 </DropdownMenuItem>
 
                                 <DropdownMenuSeparator className="my-1.5" />
+                                <DropdownMenuLabel className="px-2 pt-1 pb-1 text-[10px] font-semibold uppercase tracking-wider text-gray-400">Help &amp; legal</DropdownMenuLabel>
+                                <DropdownMenuItem
+                                    onClick={() => navigate("/help")}
+                                    className="cursor-pointer rounded-xl hover:bg-amber-50/80 py-2 text-xs font-medium text-gray-600"
+                                >
+                                    <LifeBuoy className="mr-2.5 h-4 w-4 text-gray-400" />
+                                    <span>Help Center</span>
+                                </DropdownMenuItem>
+                                <DropdownMenuItem
+                                    onClick={() => navigate("/terms")}
+                                    className="cursor-pointer rounded-xl hover:bg-amber-50/80 py-2 text-xs font-medium text-gray-600"
+                                >
+                                    <FileText className="mr-2.5 h-4 w-4 text-gray-400" />
+                                    <span>Terms of Service</span>
+                                </DropdownMenuItem>
+                                <DropdownMenuItem
+                                    onClick={() => navigate("/privacy")}
+                                    className="cursor-pointer rounded-xl hover:bg-amber-50/80 py-2 text-xs font-medium text-gray-600"
+                                >
+                                    <ShieldCheck className="mr-2.5 h-4 w-4 text-gray-400" />
+                                    <span>Privacy Policy</span>
+                                </DropdownMenuItem>
+
+                                <DropdownMenuSeparator className="my-1.5" />
 
                                 <DropdownMenuItem
                                     onClick={handleSignOut}
@@ -736,6 +762,7 @@ function App() {
                                 {/* Linked from every email (BUG-066); open to everyone. */}
                                 <Route path={'/privacy'} element={<PrivacyPage />} />
                                 <Route path={'/help'} element={<HelpPage />} />
+                                <Route path={'/terms'} element={<TermsPage />} />
 
                                 {/* Public "Become a promoter" page, signed in or out (spec 0007 §4.1) */}
                                 <Route path={'/promote/join'} element={<PromoterJoinPage />} />

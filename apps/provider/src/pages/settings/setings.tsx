@@ -416,17 +416,17 @@ function ProfileTab({ userDoc, loading }: { userDoc: ProviderUserDoc | null; loa
             {/* Profile Photo Section */}
             <div className={'space-y-3'}>
                 <div className={'flex items-center gap-3'}>
-                    <div className={'overflow-hidden rounded-xl w-20 h-20 bg-gray-100 border-2 border-amber-200 flex items-center justify-center'}>
+                    <div className={'overflow-hidden rounded-xl w-20 h-20 shrink-0 bg-gray-100 border-2 border-amber-200 flex items-center justify-center'}>
                         {photoURL ? (
                             <img src={photoURL} alt="Profile" className="w-full h-full object-cover"/>
                         ) : (
                             <ImageIcon className="w-8 h-8 text-gray-400" />
                         )}
                     </div>
-                    <div className={'flex flex-col gap-2 flex-1'}>
+                    <div className={'flex flex-col gap-2 flex-1 min-w-0'}>
                         <p className={'text-xs font-semibold text-gray-700'}>Profile Photo</p>
                         <p className={'text-[11px] text-gray-500'}>Users see this when deciding to hire you - builds trust & increases bookings</p>
-                        <div className="flex gap-2">
+                        <div className="flex flex-wrap gap-2">
                             <Button
                                 type="button"
                                 size="sm"

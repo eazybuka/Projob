@@ -735,8 +735,9 @@ export default function SettingsPage() {
                         <CardContent>
                             <form onSubmit={handleSaveProfile} className="space-y-6 max-w-2xl">
                                 {/* Avatar Hero */}
-                                <div className="flex items-center gap-4 p-4 rounded-xl bg-gray-50 border border-gray-100">
-                                    <div className="w-16 h-16 rounded-full bg-primary/20 text-black flex items-center justify-center font-bold text-xl uppercase ring-2 ring-primary/40 overflow-hidden">
+                                {/* On phones the buttons drop to their own row instead of squeezing the name and email. */}
+                                <div className="flex flex-wrap items-center gap-4 p-4 rounded-xl bg-gray-50 border border-gray-100">
+                                    <div className="w-16 h-16 shrink-0 rounded-full bg-primary/20 text-black flex items-center justify-center font-bold text-xl uppercase ring-2 ring-primary/40 overflow-hidden">
                                         {user?.photoURL ? (
                                             <img
                                                 src={user.photoURL}
@@ -747,21 +748,21 @@ export default function SettingsPage() {
                                             userInitials
                                         )}
                                     </div>
-                                    <div className="space-y-1 flex-1">
-                                        <p className="font-semibold text-gray-900">
+                                    <div className="space-y-1 flex-1 min-w-0">
+                                        <p className="font-semibold text-gray-900 truncate">
                                             {firstName || lastName
                                                 ? `${firstName} ${lastName}`
                                                 : user?.displayName || "EazyBuka Member"}
                                         </p>
-                                        <p className="text-xs text-gray-500 flex items-center gap-1.5">
-                                            <Mail className="h-3.5 w-3.5" />
-                                            {user?.email || "No email linked"}
+                                        <p className="text-xs text-gray-500 flex items-center gap-1.5 min-w-0">
+                                            <Mail className="h-3.5 w-3.5 shrink-0" />
+                                            <span className="truncate">{user?.email || "No email linked"}</span>
                                         </p>
                                         <Badge variant="outline" className="text-[10px] bg-white text-green-700 border-green-200">
                                             Active Client
                                         </Badge>
                                     </div>
-                                    <div className="flex gap-2">
+                                    <div className="flex gap-2 w-full sm:w-auto [&>button]:flex-1 sm:[&>button]:flex-none">
                                         <Button
                                             type="button"
                                             variant="outline"
@@ -815,7 +816,7 @@ export default function SettingsPage() {
                                                 <p className="text-xs text-gray-600">
                                                     Providers see this to verify your identity and accept your service request.
                                                 </p>
-                                                <div className="flex gap-2 pt-2">
+                                                <div className="flex flex-wrap gap-2 pt-2">
                                                     <Button
                                                         type="button"
                                                         size="sm"

@@ -678,8 +678,9 @@ export default function ConsultationDetailsPage() {
     return (
         <div className="w-full max-w-7xl mx-auto px-3.5 sm:px-6 lg:px-8 pb-24 pt-2">
             {/* Top Action & Breadcrumb Navigation Bar */}
-            <div className="flex items-center justify-between py-3 mb-4">
-                <div className="flex items-center gap-3">
+            {/* Wraps on phones: the status and Track Consultation move under the breadcrumb. */}
+            <div className="flex flex-wrap items-center justify-between gap-3 py-3 mb-4">
+                <div className="flex items-center gap-3 min-w-0">
                     <button
                         onClick={() => navigate("/order")}
                         aria-label="Go back"
@@ -705,7 +706,7 @@ export default function ConsultationDetailsPage() {
                     </Breadcrumb>
                 </div>
 
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                     <Badge variant="outline" className={`text-xs font-bold px-2.5 py-1 ${STATUS_COLOR[currentStatus] || "bg-slate-100 text-slate-800"}`}>
                         {currentStatus === "provider_en_route" && (
                             <span className="w-2 h-2 rounded-full bg-blue-600 animate-ping mr-1.5" />
@@ -1663,23 +1664,6 @@ export default function ConsultationDetailsPage() {
                                     <p className="text-[11px] text-emerald-700">Released to specialist upon your approval.</p>
                                 </div>
                             </div>
-                        </CardContent>
-                    </Card>
-
-                    {/* Need Assistance Card */}
-                    <Card className="rounded-3xl border-slate-200/90 shadow-2xs bg-white overflow-hidden">
-                        <CardContent className="p-5 text-xs text-slate-600 space-y-2">
-                            <h4 className="font-bold text-slate-900">Need Assistance?</h4>
-                            <p className="text-[11px] text-slate-500 leading-relaxed">
-                                Our support team is available 24/7 to resolve any scheduling, call quality, or expert arrival concerns.
-                            </p>
-                            <Button
-                                variant="outline"
-                                className="w-full h-9 rounded-xl border-slate-200 text-xs font-bold mt-2"
-                                onClick={() => navigate("/settings?tab=support")}
-                            >
-                                Contact Support
-                            </Button>
                         </CardContent>
                     </Card>
                 </div>

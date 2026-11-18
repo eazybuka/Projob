@@ -56,7 +56,7 @@ test("J-14: withdrawals are refused below ₦1,000 and to an account in someone 
   // An account in someone else's name: the server refuses it, and nothing moves.
   await page.getByPlaceholder("e.g. 25000").fill("1000");
   await page.getByRole("button", { name: /Confirm Withdrawal of ₦1,000/ }).click();
-  await expect(page.locator("[data-sonner-toast]").filter({ hasText: /does not match your registered name/ })).toBeVisible({ timeout: 45_000 });
+  await expect(page.locator("[data-sonner-toast]").filter({ hasText: /can only go to accounts in your payout name/ })).toBeVisible({ timeout: 45_000 });
   expect(await walletKobo()).toBe(startKobo);
 });
 

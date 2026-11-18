@@ -209,7 +209,7 @@ export function buildBaseEmail(params: {
       <p style="margin:0;font-family:${FONT};font-size:14px;line-height:22px;color:${C.text};">The EazyBuka team</p>
     </td></tr>
     <tr><td class="eb-pad" align="center" style="padding:18px 36px 22px;border-top:1px solid ${C.line};font-family:${FONT};font-size:12px;line-height:19px;color:${C.faint};">
-      ${link(`${appUrl}/help`, "Help Center")} &nbsp;&middot;&nbsp; ${link(`${appUrl}/privacy`, "Privacy Policy")} &nbsp;&middot;&nbsp; ${link(appUrl, "Open EazyBuka")}<br/>
+      ${link(`${appUrl}/help`, "Help Center")} &nbsp;&middot;&nbsp; ${link(`${appUrl}/terms`, "Terms")} &nbsp;&middot;&nbsp; ${link(`${appUrl}/privacy`, "Privacy Policy")}<br/>
       You're receiving this because you have an EazyBuka account.<br/>
       &copy; ${year} EazyBuka Technologies Inc. &middot; Lagos, Nigeria
     </td></tr>
@@ -248,6 +248,17 @@ export interface UserEmail {
 }
 
 export const MAIL_QUEUE = "mail_queue";
+
+/**
+ * Detail rows as [label, value], from either shape: pairs (as callers write them, and as older
+ * queued mail stored them) or {label, value} (as the queue stores them now).
+ * @param {Array<unknown>} rows The stored rows.
+ * @return {Array<Array<string>>} Label and value pairs.
+ */
+export function detailRows(rows: unknown[]): Array<[string, string]> {
+  return rows.map((r) => Array.isArray(r) ? [String(r[0] ?? ""), String(r[1] ?? "")] :
+    [String((r as {label?: unknown})?.label ?? ""), String((r as {value?: unknown})?.value ?? "")]);
+}
 /** Queued emails are deleted after this long, if a Firestore TTL policy is set on `expireAt`. */
 const MAIL_KEEP_MS = 30 * 24 * 60 * 60 * 1000;
 
@@ -267,7 +278,9 @@ export async function sendUserEmail(userId: string, email: UserEmail): Promise<v
   try {
     await admin.firestore().collection(MAIL_QUEUE).add({
       userId,
-      email,
+      // Firestore doesn't allow a list inside a list (the emulator refuses it), so the rows are
+      // stored as {label, value}; renderUserEmail reads both shapes.
+      email: {...email, details: email.details?.map(([label, value]) => ({label, value}))},
       status: "pending",
       attempts: 0,
       createdAt: admin.firestore.FieldValue.serverTimestamp(),
@@ -295,7 +308,7 @@ export function renderUserEmail(
     headerTitle: escapeHtml(email.title),
     bodyHtml: emailP(`Hi ${escapeHtml(name)},`) +
       email.paragraphs.map((p) => emailP(escapeHtml(p))).join("") +
-      (email.details?.length ? emailDetails(email.details.map(([k, v]) => [escapeHtml(k), escapeHtml(v)])) : "") +
+      (email.details?.length ? emailDetails(detailRows(email.details).map(([k, v]) => [escapeHtml(k), escapeHtml(v)])) : "") +
       (email.cta ? emailButton(escapeHtml(email.cta.label), `${appOrigin(email.cta.app)}${email.cta.path}`) : ""),
   });
   return {to, subject: email.subject, html};

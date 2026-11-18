@@ -5,6 +5,8 @@ import { FaEnvelope, FaRegUser } from "react-icons/fa6";
 import { Eye, EyeOff, Lock, Sparkles, ArrowRight } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Link, useLocation, useNavigate } from "react-router-dom";
+
+const USER_APP = (import.meta.env.VITE_USER_APP_URL || "https://projob-user.vercel.app").replace(/\/+$/, "");
 import {
     Form,
     FormControl,
@@ -481,6 +483,12 @@ export function SignUpPage() {
 
                                     <p className="text-center text-[11px] text-gray-400">
                                         We'll email you a 6-digit code to confirm it's you.
+                                    </p>
+                                    {/* The legal pages live in the customer app. */}
+                                    <p className="text-center text-[11px] text-gray-500">
+                                        By continuing, you agree to EazyBuka's{" "}
+                                        <a href={`${USER_APP}/terms`} target="_blank" rel="noreferrer" className="font-semibold underline">Terms of Service</a> and{" "}
+                                        <a href={`${USER_APP}/privacy`} target="_blank" rel="noreferrer" className="font-semibold underline">Privacy Policy</a>.
                                     </p>
                                 </form>
                             </Form>

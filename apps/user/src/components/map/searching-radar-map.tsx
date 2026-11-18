@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, useMemo } from "react";
+import { STREET_TILES } from "@/lib/map-tiles";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
 import { Compass, Radio, Clock, MapPin, AlertCircle } from "lucide-react";
@@ -527,15 +528,12 @@ export function SearchingRadarMap({
             });
 
             // Clean Carto Voyager basemap
-            const cartoKey = (import.meta.env.VITE_CARTO_API_KEY as string | undefined)?.trim();
             L.tileLayer(
-                cartoKey
-                    ? `https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png?key=${cartoKey}`
-                    : "https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png",
+                STREET_TILES.url,
                 {
                     subdomains: "abcd",
                     maxZoom: 19,
-                    attribution: '&copy; <a href="https://carto.com/attributions">CARTO</a>',
+                    attribution: STREET_TILES.attribution,
                 }
             ).addTo(map);
 

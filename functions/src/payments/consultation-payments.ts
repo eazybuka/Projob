@@ -8,6 +8,7 @@ import {newPaymentReference} from "./paystack/client.js";
 import {resolveCallbackUrl} from "./callback-url.js";
 import {guardMoneyCall, treasuryError} from "./guards.js";
 import {sendInAppNotificationAndPush} from "../shared/notifications.js";
+import {emailConsultationBooked} from "../shared/booking-emails.js";
 import {expertPrivateRef, expertUpcomingConsultations} from "../shared/expert-private.js";
 import {START_OTP_TTL_MS, generateStartOtp, toWatInstant, curfewViolation} from "../shared/scheduling.js";
 
@@ -446,6 +447,10 @@ const fulfillConsultationPayment: PurposeHandler = async (t, {db, reference, pay
       link: `/order/consultation/${requestId}`,
       data: {bookingId, requestId, expertId, type: "consultation_confirmed", click_action: "OPEN_CONSULTATION_DETAILS"},
     }).catch((e) => logger.warn("Client notification error:", e));
+    await emailConsultationBooked({
+      userId, expertId, requestId, clientName, expertName, hours, sessionType,
+      preferredDate, preferredTime: String(preferredTime || ""), totalAmount, address: String(meta.address || ""),
+    });
   };
 
   return {result: {requestId, bookingId, orderId: bookingId}, paymentFields: {bookingId}, afterCommit};

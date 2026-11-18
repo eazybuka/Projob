@@ -1052,23 +1052,6 @@ export default function ConsultationDetailsPage() {
                             </div>
                         </CardContent>
                     </Card>
-
-                    {/* Support Card */}
-                    <Card className="rounded-2xl border-slate-200/90 shadow-2xs bg-white overflow-hidden">
-                        <CardContent className="p-5 text-xs text-slate-600 space-y-2">
-                            <h4 className="font-bold text-slate-900">Need Assistance?</h4>
-                            <p className="text-[11px] text-slate-500 leading-relaxed">
-                                If you experience any disputes or client unreachable scenarios, reach our support team immediately.
-                            </p>
-                            <Button
-                                variant="outline"
-                                className="w-full h-9 rounded-xl border-slate-200 text-xs font-bold mt-2"
-                                onClick={() => navigate("/messages")}
-                            >
-                                Contact Support
-                            </Button>
-                        </CardContent>
-                    </Card>
                 </div>
             </div>
 

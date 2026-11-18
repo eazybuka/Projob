@@ -6,6 +6,7 @@ import {verifyAdminAuth} from "../payments/guards.js";
 import {sendInAppNotificationAndPush} from "../shared/notifications.js";
 import {sendUserEmail} from "../shared/email.js";
 import {cached} from "../shared/cache.js";
+import {RateLimitError, enforceRateLimit} from "../payments/rate-limit.js";
 
 // =============================================================================
 // PROMOTER PROFILES (spec 0007 §4.1, build step 3)
@@ -90,6 +91,16 @@ export const registerPromoter = onCall(
   async (request) => {
     if (!request.auth) throw new HttpsError("unauthenticated", "Please sign in first");
     const uid = request.auth.uid;
+    // Promoters may be approved instantly (autoApprovePromoters), so sign-ups are limited per
+    // internet connection; payouts are protected separately (first withdrawal reviewed, payout
+    // name, duplicate bank accounts sent to an admin).
+    const ip = String(request.rawRequest?.ip || "").replace(/[^0-9a-fA-F.:]/g, "");
+    try {
+      await enforceRateLimit(db(), "promoter_signup", ip ? `ip_${ip}` : `uid_${uid}`);
+    } catch (err) {
+      if (err instanceof RateLimitError) throw new HttpsError("resource-exhausted", "Too many promoter sign-ups from this connection today. Please try again tomorrow.");
+      logger.error("❌ Promoter sign-up rate limiter failed; allowing:", err);
+    }
     const handle = String(request.data?.handle || "").trim().toUpperCase();
     if (!HANDLE_PATTERN.test(handle)) {
       throw new HttpsError("invalid-argument", "Handles are 3–15 letters or numbers, e.g. TOLU");
