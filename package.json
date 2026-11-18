@@ -25,6 +25,7 @@
   "devDependencies": {
     "@grpc/grpc-js": "^1.14.7",
     "@playwright/test": "^1.56.1",
+    "firebase-admin": "^13.10.0",
     "turbo": "^2.3.0"
   },
   "overrides": {

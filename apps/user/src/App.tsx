@@ -1,4 +1,5 @@
 import './App.css'
+import { lazyPage } from "@/lib/lazy-page";
 import { useEffect, useState } from "react";
 import { doc, onSnapshot } from "firebase/firestore";
 import { db } from "@/config/firebase";
@@ -14,7 +15,7 @@ import { NetworkStatusBar } from "@/components/network/network-status-bar.tsx";
 import { BrandLoader } from "@/components/auth/BrandLoader.tsx";
 import { SidebarProvider, useSidebar } from "@/components/ui/sidebar.tsx";
 import { AppSidebar } from "@/components/ui/app-sidebar.tsx";
-import { lazy, Suspense } from "react";
+import { Suspense } from "react";
 import { FaUserCircle, FaWallet, FaUniversity, FaCog, FaGift, FaBullhorn, FaSignOutAlt } from "react-icons/fa";
 import {
     RiMenuLine,
@@ -31,52 +32,52 @@ import {
 } from "@/components/ui/dropdown-menu.tsx";
 // Lazy — pulls in the heavy Stream Video SDK only when a call actually starts,
 // keeping it out of the main bundle (and the PWA precache).
-const ConsultationCall = lazy(() => import("@/page/field-expert/consultation-call.tsx"));
+const ConsultationCall = lazyPage(() => import("@/page/field-expert/consultation-call.tsx"));
 
 // Pages load when they're first opened (PERF-02): the first visit downloaded every page.
-const SignIn = lazy(() => import("@/page/auth/sign-in.tsx"));
-const SignUp = lazy(() => import("@/page/auth/sign-up.tsx"));
-const ForgotPassword = lazy(() => import("@/page/auth/forgot-password.tsx"));
-const NotFoundPage = lazy(() => import("@/page/not-found/not-found.tsx"));
-const HomePage = lazy(() => import("@/page/dashboard/home.tsx"));
-const Services = lazy(() => import("@/page/services/services.tsx"));
-const ServiceDetails = lazy(() => import("@/page/services/service-details.tsx"));
-const BookServicePage = lazy(() => import("@/page/services/book-service.tsx"));
-const PaymentSummary = lazy(() => import("@/page/services/payment-summary.tsx"));
-const ServiceMatchResult = lazy(() => import("@/page/services/service-match-result.tsx"));
-const EventPage = lazy(() => import("@/page/event/event.tsx"));
-const EventDetailsPage = lazy(() => import("@/page/event/event-details.tsx"));
-const EventCheckoutPage = lazy(() => import("@/page/event/event-checkout.tsx"));
-const EventDetailPage = lazy(() => import("@/page/order/event-details.tsx"));
-const FieldExpertPage = lazy(() => import("@/page/field-expert/field-expert.tsx"));
-const FieldExpertDetails = lazy(() => import("@/page/field-expert/field-expert-details.tsx"));
-const BookConsultationPage = lazy(() => import("@/page/field-expert/book-consultation.tsx"));
-const MessageExpert = lazy(() => import("@/page/field-expert/message-expert.tsx"));
-const OrderPage = lazy(() => import("@/page/order/order.tsx"));
-const OrderDetailsPage = lazy(() => import("@/page/order/order-details.tsx"));
-const ConsultationDetails = lazy(() => import("@/page/order/consultation details.tsx"));
-const CoursesPage = lazy(() => import("@/page/courses/courses.tsx"));
-const CourseDetailsPage = lazy(() => import("@/page/courses/course-details.tsx"));
-const CoursePlayerPage = lazy(() => import("@/page/courses/course-player.tsx"));
-const CourseExamPage = lazy(() => import("@/page/courses/course-exam.tsx"));
-const ExamResultPage = lazy(() => import("@/page/courses/exam-result.tsx"));
-const CertificateViewPage = lazy(() => import("@/page/courses/certificate-view.tsx"));
-const MarketplaceHomePage = lazy(() => import("@/page/marketplace/marketplace-home.tsx"));
-const ProductDetailsPage = lazy(() => import("@/page/marketplace/product-details.tsx"));
-const MarketplaceSearchPage = lazy(() => import("@/page/marketplace/marketplace-search.tsx"));
-const MarketplaceCheckoutPage = lazy(() => import("@/page/marketplace/marketplace-checkout.tsx"));
-const ProviderProfilePage = lazy(() => import("@/page/provider/provider-profile.tsx"));
-const WishlistPage = lazy(() => import("@/page/marketplace/wishlist-page.tsx"));
-const ProductOrderDetailsPage = lazy(() => import("@/page/order/product-order-details.tsx"));
-const PaymentCallback = lazy(() => import("@/payment/payment.tsx"));
-const ConsultationMatchResult = lazy(() => import("@/page/field-expert/consultation-match-result.tsx"));
-const WalletPage = lazy(() => import("@/page/wallet/wallet.tsx"));
-const SettingsPage = lazy(() => import("@/page/settings/settings.tsx"));
-const PromotePage = lazy(() => import("@/page/promote/promote.tsx"));
-const PromoterJoinPage = lazy(() => import("@/page/promote/promoter-join.tsx"));
-const CartPage = lazy(() => import("@/page/cart/cart-page.tsx"));
-const NotificationsPage = lazy(() => import("@/page/notifications/notifications.tsx"));
-const MessagesInboxPage = lazy(() => import("@/page/messages/inbox.tsx"));
+const SignIn = lazyPage(() => import("@/page/auth/sign-in.tsx"));
+const SignUp = lazyPage(() => import("@/page/auth/sign-up.tsx"));
+const ForgotPassword = lazyPage(() => import("@/page/auth/forgot-password.tsx"));
+const NotFoundPage = lazyPage(() => import("@/page/not-found/not-found.tsx"));
+const HomePage = lazyPage(() => import("@/page/dashboard/home.tsx"));
+const Services = lazyPage(() => import("@/page/services/services.tsx"));
+const ServiceDetails = lazyPage(() => import("@/page/services/service-details.tsx"));
+const BookServicePage = lazyPage(() => import("@/page/services/book-service.tsx"));
+const PaymentSummary = lazyPage(() => import("@/page/services/payment-summary.tsx"));
+const ServiceMatchResult = lazyPage(() => import("@/page/services/service-match-result.tsx"));
+const EventPage = lazyPage(() => import("@/page/event/event.tsx"));
+const EventDetailsPage = lazyPage(() => import("@/page/event/event-details.tsx"));
+const EventCheckoutPage = lazyPage(() => import("@/page/event/event-checkout.tsx"));
+const EventDetailPage = lazyPage(() => import("@/page/order/event-details.tsx"));
+const FieldExpertPage = lazyPage(() => import("@/page/field-expert/field-expert.tsx"));
+const FieldExpertDetails = lazyPage(() => import("@/page/field-expert/field-expert-details.tsx"));
+const BookConsultationPage = lazyPage(() => import("@/page/field-expert/book-consultation.tsx"));
+const MessageExpert = lazyPage(() => import("@/page/field-expert/message-expert.tsx"));
+const OrderPage = lazyPage(() => import("@/page/order/order.tsx"));
+const OrderDetailsPage = lazyPage(() => import("@/page/order/order-details.tsx"));
+const ConsultationDetails = lazyPage(() => import("@/page/order/consultation details.tsx"));
+const CoursesPage = lazyPage(() => import("@/page/courses/courses.tsx"));
+const CourseDetailsPage = lazyPage(() => import("@/page/courses/course-details.tsx"));
+const CoursePlayerPage = lazyPage(() => import("@/page/courses/course-player.tsx"));
+const CourseExamPage = lazyPage(() => import("@/page/courses/course-exam.tsx"));
+const ExamResultPage = lazyPage(() => import("@/page/courses/exam-result.tsx"));
+const CertificateViewPage = lazyPage(() => import("@/page/courses/certificate-view.tsx"));
+const MarketplaceHomePage = lazyPage(() => import("@/page/marketplace/marketplace-home.tsx"));
+const ProductDetailsPage = lazyPage(() => import("@/page/marketplace/product-details.tsx"));
+const MarketplaceSearchPage = lazyPage(() => import("@/page/marketplace/marketplace-search.tsx"));
+const MarketplaceCheckoutPage = lazyPage(() => import("@/page/marketplace/marketplace-checkout.tsx"));
+const ProviderProfilePage = lazyPage(() => import("@/page/provider/provider-profile.tsx"));
+const WishlistPage = lazyPage(() => import("@/page/marketplace/wishlist-page.tsx"));
+const ProductOrderDetailsPage = lazyPage(() => import("@/page/order/product-order-details.tsx"));
+const PaymentCallback = lazyPage(() => import("@/payment/payment.tsx"));
+const ConsultationMatchResult = lazyPage(() => import("@/page/field-expert/consultation-match-result.tsx"));
+const WalletPage = lazyPage(() => import("@/page/wallet/wallet.tsx"));
+const SettingsPage = lazyPage(() => import("@/page/settings/settings.tsx"));
+const PromotePage = lazyPage(() => import("@/page/promote/promote.tsx"));
+const PromoterJoinPage = lazyPage(() => import("@/page/promote/promoter-join.tsx"));
+const CartPage = lazyPage(() => import("@/page/cart/cart-page.tsx"));
+const NotificationsPage = lazyPage(() => import("@/page/notifications/notifications.tsx"));
+const MessagesInboxPage = lazyPage(() => import("@/page/messages/inbox.tsx"));
 import { requestNotificationPermission, listenToForegroundMessages } from '@/services/fcmServices.ts';
 import { useAuth } from '@/context/auth-context';
 import { captureRefFromUrl } from "@/lib/promo-ref";
@@ -702,6 +703,8 @@ function App() {
                                         <Route path={'consultation/:id'} element={<ConsultationDetails/>}/>
                                     </Route>
                                     <Route path={'/bookings'} element={<DashboardLayout />}>
+                                        {/* The bare /bookings was a blank page (UI-05). */}
+                                        <Route index element={<OrderPage/>} />
                                         <Route path={'services/:id'} element={<OrderDetailsPage/>}/>
                                         <Route path={'consultations/:id'} element={<ConsultationDetails/>}/>
                                     </Route>
