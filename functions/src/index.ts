@@ -20,9 +20,10 @@ import {getAccountLedger, getTreasurySummary} from "./payments/treasury.js";
 import {resolveException, runLedgerReconciliation} from "./payments/reconciliation.js";
 import {approveAdjustment, proposeAdjustment, rejectAdjustment} from "./payments/adjustments.js";
 import {ADMIN_ALERTS} from "./payments/alerts.js";
+export {listAccountDeletions, processAccountDeletion, requestAccountDeletion} from "./account-deletion.js";
 import {FLAT_TRANSPORTATION_FEE, CONSULTATION_VAT, CONSULTATION_TRANSPORT_MAINTENANCE_FEE, MIN_HOURS, MAX_HOURS, DEFAULT_CONSULTATION_RATE, consultationExpertPayout, consultationCharges, consultationLateRefund, CONSULTATION_LATE_EXPERT_FEE_RATE} from "./shared/pricing.js";
 import {START_OTP_MAX_ATTEMPTS, parseServiceDateTime, CALL_JOIN_EARLY_GRACE_MIN, parseDurationToMinutes, minutesToTimeStr, toWatInstant, curfewViolation} from "./shared/scheduling.js";
-import {buildBaseEmail, escapeHtml, sendMailWithRetry, sendUserEmail} from "./shared/email.js";
+import {buildBaseEmail, emailButton, emailCode, emailDetails, emailNote, emailP, emailSteps, escapeHtml, sendMailWithRetry, sendUserEmail} from "./shared/email.js";
 import {distanceKm, expertiseQueryKeys, geohashRanges} from "./shared/indexing.js";
 import {PHONE_CODE_CHANNELS, PhoneCodeChannel, TERMII_SECRETS, sendPhoneCode} from "./shared/termii.js";
 import {persistInAppNotification, sendPushNotification, sendInAppNotificationAndPush} from "./shared/notifications.js";
@@ -7174,103 +7175,35 @@ export const sendWelcomeEmail = onDocumentCreated(
     }
 
     const isProvider = role === "provider";
-
-    const clientBody = `
-          <p class="greeting">Hi ${firstName}! 👋</p>
-          <p class="body-text">
-            Welcome to <strong style="color:#0f172a;">EazyBuka</strong> — Nigeria's most trusted platform for booking verified, skilled service professionals.
-            Your account is live and ready to go.
-          </p>
-          <p class="body-text">Here's everything waiting for you:</p>
-          <div class="feature-list">
-            <div class="feature-item">
-              <div class="feature-icon">🔍</div>
-              <div class="feature-text">
-                <span class="feature-label">Discover Experts Near You</span>
-                Browse hundreds of verified professionals — plumbers, electricians, tutors, cleaners, and more — right in your area.
-              </div>
-            </div>
-            <div class="feature-item">
-              <div class="feature-icon">📅</div>
-              <div class="feature-text">
-                <span class="feature-label">Book in Minutes</span>
-                Pick your service, choose a time that works for you, and confirm in seconds. It's that easy.
-              </div>
-            </div>
-            <div class="feature-item">
-              <div class="feature-icon">🔒</div>
-              <div class="feature-text">
-                <span class="feature-label">Pay Safely via Escrow</span>
-                Your payment is held securely and only released to the provider once the job is done to your satisfaction.
-              </div>
-            </div>
-            <div class="feature-item">
-              <div class="feature-icon">💬</div>
-              <div class="feature-text">
-                <span class="feature-label">Chat & Video Consultations</span>
-                Reach out to experts directly through our integrated messaging and one-click video call system.
-              </div>
-            </div>
-          </div>
-          <div class="cta-block">
-            <a href="${appUrl}/dashboard" class="cta-btn">Explore Services &rarr;</a>
-          </div>
-          <div class="security-note">
-            &#128737; <strong>Your account is secured.</strong> We use end-to-end encryption and bank-grade escrow to keep your money and personal data safe at all times.
-          </div>
-        `;
-
-    const providerBody = `
-          <p class="greeting">Hi ${firstName}! 👋</p>
-          <p class="body-text">
-            Welcome to <strong style="color:#0f172a;">EazyBuka for Professionals</strong> — the platform built to help independent service experts build a
-            sustainable, verified business with guaranteed payouts and zero payment chasing.
-          </p>
-          <p class="body-text">Follow these steps to start receiving bookings:</p>
-          <div class="feature-list">
-            <div class="feature-item">
-              <div class="feature-icon" style="font-weight:800;font-size:13px;">01</div>
-              <div class="feature-text">
-                <span class="feature-label">Complete Your Profile</span>
-                Upload a photo, write your professional bio, and highlight your expertise — clients trust a complete profile.
-              </div>
-            </div>
-            <div class="feature-item">
-              <div class="feature-icon" style="font-weight:800;font-size:13px;">02</div>
-              <div class="feature-text">
-                <span class="feature-label">List Your Services</span>
-                Add the services you offer with clear pricing and time estimates so clients know exactly what to expect.
-              </div>
-            </div>
-            <div class="feature-item">
-              <div class="feature-icon" style="font-weight:800;font-size:13px;">03</div>
-              <div class="feature-text">
-                <span class="feature-label">Get Verified</span>
-                Submit your credentials for EazyBuka verification. A verified badge earns you priority placement and significantly higher booking rates.
-              </div>
-            </div>
-            <div class="feature-item">
-              <div class="feature-icon" style="font-weight:800;font-size:13px;">04</div>
-              <div class="feature-text">
-                <span class="feature-label">Go Live &amp; Earn</span>
-                Accept bookings, complete jobs, and receive automatic wallet payouts — no invoices, no chasing.
-              </div>
-            </div>
-          </div>
-          <div class="cta-block">
-            <a href="${appUrl}/dashboard" class="cta-btn">Set Up Your Profile &rarr;</a>
-          </div>
-          <div class="security-note">
-            &#128176; <strong>Zero setup fee &mdash; guaranteed payouts.</strong> Escrow funds unlock automatically upon job confirmation, transferred directly into your EazyBuka wallet.
-          </div>
-        `;
+    const name = escapeHtml(String(firstName));
+    // What's live at launch: marketplace, events, courses, expert consultations (on-demand
+    // services are paused, so they aren't promised here).
+    const clientBody =
+      emailP(`Hi ${name},`) +
+      emailP("Your EazyBuka account is ready. Here's what you can do:") +
+      emailSteps([
+        ["Shop the marketplace", "Tools, parts and supplies from local sellers."],
+        ["Pay with escrow", "Your money is held safely and only released to the seller when you confirm delivery."],
+        ["Book events, courses and experts", "Get tickets, learn new skills, or book a video consultation with a verified expert."],
+      ]) +
+      emailButton("Start exploring", `${appUrl}/dashboard`) +
+      emailNote("We'll never ask for your password, PIN or card details by email or phone.");
+    const providerBody =
+      emailP(`Hi ${name},`) +
+      emailP("Your EazyBuka provider account is ready. A few steps and you can start earning:") +
+      emailSteps([
+        ["Complete your profile", "Add a photo, your store name and a short bio. Buyers trust a complete profile."],
+        ["Verify your identity", "Verified sellers get a badge and can withdraw their earnings."],
+        ["List what you offer", "Products, events, courses or consultations, priced in naira."],
+        ["Get paid safely", "Buyers pay into escrow; your earnings reach your wallet when the order is confirmed."],
+      ]) +
+      emailButton("Set up my profile", `${appUrl}/dashboard`);
 
     const html = buildBaseEmail({
       preheader: isProvider ?
-        `Welcome to EazyBuka, ${firstName}! Set up your profile and start accepting bookings today.` :
-        `Welcome to EazyBuka, ${firstName}! Browse expert professionals and book your first service.`,
-      headerTitle: isProvider ? `Welcome Aboard, ${firstName}!` : `Welcome to EazyBuka, ${firstName}!`,
-      headerEmoji: isProvider ? "🚀" : "🎉",
+        `Welcome to EazyBuka, ${name}. Set up your profile and start selling.` :
+        `Welcome to EazyBuka, ${name}. Shop, book and pay safely with escrow.`,
+      headerTitle: isProvider ? "Welcome to EazyBuka for providers" : "Welcome to EazyBuka",
       bodyHtml: isProvider ? providerBody : clientBody,
     });
 
@@ -7278,9 +7211,7 @@ export const sendWelcomeEmail = onDocumentCreated(
       await sendMailWithRetry({
         from: "EazyBuka <eazybuka@gmail.com>",
         to: email,
-        subject: isProvider ?
-          "Welcome to EazyBuka! Your provider account is ready 🚀" :
-          "Welcome to EazyBuka! Let's get you started 🎉",
+        subject: isProvider ? "Welcome to EazyBuka, your provider account is ready" : "Welcome to EazyBuka",
         html,
       });
       logger.log(`✅ Welcome email (${role}) sent to ${email}`);
@@ -7322,44 +7253,16 @@ async function sendPhoneVerifiedEmailFor(userId: string, phoneNumber: string, fi
     timeStyle: "short",
   });
 
-  const bodyHtml = `
-        <p class="greeting">Hi ${firstName},</p>
-        <p class="body-text">
-          Your phone number has been <strong style="color:#166534;">successfully verified</strong> on EazyBuka.
-          Your account is now fully active and secured.
-        </p>
-        <div class="info-card">
-          <div class="info-row">
-            <div style="font-size:20px;">📱</div>
-            <div>
-              <span style="font-size:11px;font-weight:700;color:#94a3b8;text-transform:uppercase;letter-spacing:1px;display:block;">Verified Number</span>
-              <span style="font-size:15px;font-weight:700;color:#0f172a;">${phoneNumber}</span>
-            </div>
-          </div>
-          <div class="info-row">
-            <div style="font-size:20px;">🕐</div>
-            <div>
-              <span style="font-size:11px;font-weight:700;color:#94a3b8;text-transform:uppercase;letter-spacing:1px;display:block;">Verified At</span>
-              <span style="font-size:15px;font-weight:700;color:#0f172a;">${verifiedAt} (WAT)</span>
-            </div>
-          </div>
-        </div>
-        <div class="cta-block">
-          <a href="${appUrl}/dashboard" class="cta-btn">Go to Dashboard &rarr;</a>
-        </div>
-        <div class="warning-note">
-          &#128274; <strong>Didn't verify this number?</strong> If you did not initiate this action, please
-          <a href="${appUrl}/help" style="color:#92400e;font-weight:700;">contact our support team</a> immediately to secure your account.
-        </div>
-        <p class="body-text" style="margin-top:20px;font-size:13px;color:#94a3b8;">
-          EazyBuka will <strong>never</strong> ask for your OTP, password, or payment details over email or phone.
-        </p>
-      `;
+  const bodyHtml =
+    emailP(`Hi ${escapeHtml(String(firstName))},`) +
+    emailP("The phone number below is now verified on your EazyBuka account.") +
+    emailDetails([["Phone number", phoneNumber], ["Verified", `${verifiedAt} (WAT)`]]) +
+    emailButton("Open EazyBuka", `${appUrl}/dashboard`) +
+    emailNote(`Didn't do this? <a href="${appUrl}/help" style="color:#111827;">Contact support</a> straight away so we can secure your account.`);
 
   const html = buildBaseEmail({
     preheader: `Your EazyBuka phone number ${phoneNumber} has been verified successfully.`,
-    headerTitle: "Phone Number Verified",
-    headerEmoji: "✅",
+    headerTitle: "Your phone number is verified",
     bodyHtml,
   });
 
@@ -7367,7 +7270,7 @@ async function sendPhoneVerifiedEmailFor(userId: string, phoneNumber: string, fi
     await sendMailWithRetry({
       from: "EazyBuka Security <eazybuka@gmail.com>",
       to: email,
-      subject: "Your phone number has been verified ✅ — EazyBuka",
+      subject: "Your phone number is verified",
       html,
     });
     logger.log(`✅ Phone verified email sent to ${email}`);
@@ -7427,55 +7330,19 @@ export const sendProviderVerifiedEmail = onDocumentUpdated(
       return;
     }
 
-    const bodyHtml = `
-          <p class="greeting">Congratulations, ${firstName}! &#127881;</p>
-          <p class="body-text">
-            We've reviewed your credentials and are thrilled to confirm that your
-            <strong style="color:#0f172a;">EazyBuka Provider account is now fully verified</strong>.
-            Your profile now displays the trusted EazyBuka Verified badge.
-          </p>
-          <div class="feature-list">
-            <div class="feature-item">
-              <div class="feature-icon">&#9989;</div>
-              <div class="feature-text">
-                <span class="feature-label">Verified Badge Active</span>
-                Your profile now carries the EazyBuka Verified mark — instantly boosting client confidence and your booking conversion rate.
-              </div>
-            </div>
-            <div class="feature-item">
-              <div class="feature-icon">&#128640;</div>
-              <div class="feature-text">
-                <span class="feature-label">Priority Placement</span>
-                Verified providers appear at the top of search results and are prioritised for high-value, nearby service requests.
-              </div>
-            </div>
-            <div class="feature-item">
-              <div class="feature-icon">&#128179;</div>
-              <div class="feature-text">
-                <span class="feature-label">Full Payout Access Unlocked</span>
-                You now have access to same-day wallet settlements with no holding periods.
-              </div>
-            </div>
-            <div class="feature-item">
-              <div class="feature-icon">&#11088;</div>
-              <div class="feature-text">
-                <span class="feature-label">Collect Verified Reviews</span>
-                Only verified providers can receive official EazyBuka client reviews — the most trusted social proof on the platform.
-              </div>
-            </div>
-          </div>
-          <div class="cta-block">
-            <a href="${appUrl}/dashboard" class="cta-btn">Start Accepting Bookings &rarr;</a>
-          </div>
-          <div class="security-note">
-            &#127774; <strong>Pro tip:</strong> Add portfolio photos and fill in every section of your profile to maximise your visibility and first-week booking rate.
-          </div>
-        `;
+    const bodyHtml =
+      emailP(`Hi ${escapeHtml(String(firstName))},`) +
+      emailP("Good news: your EazyBuka provider account is verified. Here's what that unlocks:") +
+      emailSteps([
+        ["A verified badge", "Shown on your profile and listings, so buyers know you're genuine."],
+        ["Withdrawals", "Move your earnings from your wallet to your bank account."],
+        ["Reviews", "Every completed order can leave a verified review on your profile."],
+      ]) +
+      emailButton("Go to my dashboard", `${appUrl}/dashboard`);
 
     const html = buildBaseEmail({
-      preheader: `Great news ${firstName} — your EazyBuka provider account has been verified! Start accepting bookings now.`,
-      headerTitle: "Your Account is Verified!",
-      headerEmoji: "🏅",
+      preheader: `Good news ${escapeHtml(String(firstName))}: your EazyBuka provider account is verified.`,
+      headerTitle: "Your account is verified",
       bodyHtml,
     });
 
@@ -7483,7 +7350,7 @@ export const sendProviderVerifiedEmail = onDocumentUpdated(
       await sendMailWithRetry({
         from: "EazyBuka Team <eazybuka@gmail.com>",
         to: email,
-        subject: `You're now a Verified EazyBuka Provider 🏅 — ${firstName}, start accepting bookings!`,
+        subject: "Your EazyBuka provider account is verified",
         html,
       });
       logger.log(`✅ Provider verified email sent to ${email}`);
@@ -7532,54 +7399,15 @@ export const sendPasswordResetLink = onCall<SendPasswordResetLinkData>(
       throw new HttpsError("internal", "Failed to generate reset link. Please try again.");
     }
 
-    const bodyHtml = `
-          <p class="greeting">Hi there,</p>
-          <p class="body-text">
-            We received a request to reset the password for the EazyBuka account associated with
-            <strong style="color:#0f172a;">${email}</strong>.
-          </p>
-          <p class="body-text">
-            Click the button below to set a new password. This link is valid for
-            <strong style="color:#0f172a;">1 hour</strong> and can only be used once.
-          </p>
-
-          <div class="cta-block">
-            <a href="${resetLink}" class="cta-btn">Reset My Password &rarr;</a>
-          </div>
-
-          <p style="font-size:12px;color:#94a3b8;text-align:center;margin:10px 0 28px;word-break:break-all;line-height:1.6;">
-            Button not working? Copy this link into your browser:<br/>
-            <a href="${resetLink}" style="color:#64748b;">${resetLink}</a>
-          </p>
-
-          <div class="info-card" style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:12px;padding:20px 24px;margin:0 0 20px;">
-            <p style="font-size:12px;font-weight:700;color:#94a3b8;text-transform:uppercase;letter-spacing:1px;margin-bottom:14px;">What happens next</p>
-            <div style="display:flex;align-items:flex-start;gap:14px;padding:10px 0;border-bottom:1px solid #f1f5f9;">
-              <div style="width:28px;height:28px;border-radius:50%;background:linear-gradient(135deg,#FFDB58,#F59E0B);font-size:12px;font-weight:800;color:#0f172a;text-align:center;line-height:28px;flex-shrink:0;">1</div>
-              <div style="font-size:14px;color:#334155;line-height:1.6;padding-top:4px;">Click the button above to open a secure page where you can enter your new password.</div>
-            </div>
-            <div style="display:flex;align-items:flex-start;gap:14px;padding:10px 0;border-bottom:1px solid #f1f5f9;">
-              <div style="width:28px;height:28px;border-radius:50%;background:linear-gradient(135deg,#FFDB58,#F59E0B);font-size:12px;font-weight:800;color:#0f172a;text-align:center;line-height:28px;flex-shrink:0;">2</div>
-              <div style="font-size:14px;color:#334155;line-height:1.6;padding-top:4px;">Choose a strong password — at least 6 characters with a mix of letters, numbers, and symbols.</div>
-            </div>
-            <div style="display:flex;align-items:flex-start;gap:14px;padding:10px 0;">
-              <div style="width:28px;height:28px;border-radius:50%;background:linear-gradient(135deg,#FFDB58,#F59E0B);font-size:12px;font-weight:800;color:#0f172a;text-align:center;line-height:28px;flex-shrink:0;">3</div>
-              <div style="font-size:14px;color:#334155;line-height:1.6;padding-top:4px;">Once it's saved, go back to EazyBuka and sign in with your new password.</div>
-            </div>
-          </div>
-
-          <div class="warning-note" style="background:#fff7ed;border:1px solid #fed7aa;border-radius:10px;padding:14px 18px;font-size:13px;color:#9a3412;line-height:1.6;">
-            &#x26A0;&#xFE0F; <strong>Didn't request this?</strong> You can safely ignore this email. Your password won't change and this link expires automatically in 1 hour.
-          </div>
-          <div class="security-note" style="background:#f0fdf4;border:1px solid #bbf7d0;border-radius:10px;padding:14px 18px;margin-top:12px;font-size:13px;color:#166534;line-height:1.6;">
-            &#128737; <strong>Security reminder:</strong> EazyBuka will <em>never</em> ask for your password, OTP, or payment details over email or phone. If you receive such a request, please report it immediately.
-          </div>
-        `;
+    const bodyHtml =
+      emailP(`We received a request to reset the password for the EazyBuka account linked to <strong style="color:#111827;">${escapeHtml(email)}</strong>.`) +
+      emailButton("Reset my password", resetLink) +
+      emailP("The link works once and expires in 1 hour. After saving your new password, go back to EazyBuka and sign in with it.") +
+      emailNote("Didn't ask for this? You can ignore this email; your password won't change. EazyBuka will never ask for your password or PIN by email or phone.");
 
     const html = buildBaseEmail({
-      preheader: "Reset your EazyBuka password — your secure link is inside. Expires in 1 hour.",
-      headerTitle: "Password Reset Request",
-      headerEmoji: "🔐",
+      preheader: "Reset your EazyBuka password. The link expires in 1 hour.",
+      headerTitle: "Reset your password",
       bodyHtml,
     });
 
@@ -7587,7 +7415,7 @@ export const sendPasswordResetLink = onCall<SendPasswordResetLinkData>(
       await sendMailWithRetry({
         from: "EazyBuka Security <eazybuka@gmail.com>",
         to: email,
-        subject: "Reset your EazyBuka password 🔐",
+        subject: "Reset your EazyBuka password",
         html,
       });
       logger.log(`✅ Password reset email sent to ${email}`);
@@ -8145,21 +7973,15 @@ export const startEmailSignup = onCall<StartEmailSignupData>(
     });
 
     const greeting = firstName ? `Hi ${escapeHtml(firstName)},` : "Hi there,";
-    const bodyHtml = `
-          <p class="greeting">${greeting}</p>
-          <p class="body-text">Use this code to finish creating your EazyBuka account:</p>
-          <div style="margin:24px 0;text-align:center;">
-            <span style="display:inline-block;font-size:34px;font-weight:800;letter-spacing:10px;color:#0f172a;background:#fffbeb;border:1px solid #fde68a;border-radius:14px;padding:16px 24px;">${code}</span>
-          </div>
-          <p class="body-text">The code expires in 10 minutes.</p>
-          <p class="body-text" style="margin-top:20px;font-size:13px;color:#94a3b8;">
-            Didn't try to sign up? You can ignore this email. EazyBuka will <strong>never</strong> ask you for this code.
-          </p>
-        `;
+    const bodyHtml =
+      emailP(greeting) +
+      emailP("Use this code to finish creating your EazyBuka account:") +
+      emailCode(code) +
+      emailP("The code expires in 10 minutes.") +
+      emailNote("Didn't try to sign up? You can ignore this email.");
     const html = buildBaseEmail({
       preheader: `${code} is your EazyBuka verification code`,
       headerTitle: "Confirm your email",
-      headerEmoji: "✉️",
       bodyHtml,
     });
 

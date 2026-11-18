@@ -83,119 +83,139 @@ export function escapeHtml(value: string): string {
     .replace(/'/g, "&#39;");
 }
 
-/* eslint-disable max-len -- the inline SVG logo below is one long path */
+/* eslint-disable max-len -- email HTML is inline-styled table markup */
+// ---------------------------------------------------------------------------
+// Email design. Light and simple, like the transactional mail of the large
+// marketplaces: the logo, one headline, short text, one clear button, a quiet
+// footer. Built for email clients, not browsers: tables and inline styles (no
+// flex, gradients, web fonts or SVG, which Gmail and Outlook drop), 560px wide,
+// full width on phones. The pieces below compose every email.
+// ---------------------------------------------------------------------------
+const C = {ink: "#111827", text: "#374151", muted: "#6b7280", faint: "#9ca3af", line: "#e5e7eb", page: "#f3f4f6", brand: "#FFDB58", brandInk: "#111827"};
+const FONT = "-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif";
+
 /**
- * Render the shared EazyBuka-branded HTML email shell (header, accent bar,
- * content card, footer) around a caller-supplied body.
- * @param {{preheader: string, headerTitle: string, headerEmoji: string, bodyHtml: string}} params The email's variable content.
+ * A paragraph.
+ * @param {string} html Trusted markup (escape user text with escapeHtml first).
+ * @return {string} The paragraph.
+ */
+export const emailP = (html: string): string =>
+  `<p style="margin:0 0 16px;font-family:${FONT};font-size:15px;line-height:24px;color:${C.text};">${html}</p>`;
+
+/**
+ * The main call to action: a solid brand button that works in every client.
+ * @param {string} label Button text.
+ * @param {string} href Where it goes.
+ * @return {string} The button.
+ */
+export const emailButton = (label: string, href: string): string =>
+  `<table role="presentation" cellpadding="0" cellspacing="0" style="margin:8px 0 24px;"><tr><td style="border-radius:8px;background:${C.brand};">` +
+  `<a href="${href}" style="display:inline-block;padding:13px 26px;font-family:${FONT};font-size:15px;font-weight:700;color:${C.brandInk};text-decoration:none;border-radius:8px;">${label}</a>` +
+  "</td></tr></table>";
+
+/**
+ * A one-time code, large and easy to copy.
+ * @param {string} code The code.
+ * @return {string} The code box.
+ */
+export const emailCode = (code: string): string =>
+  `<table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="margin:8px 0 24px;"><tr><td align="center" style="background:${C.page};border-radius:10px;padding:18px;">` +
+  `<span style="font-family:'SFMono-Regular',Menlo,Consolas,monospace;font-size:32px;font-weight:700;letter-spacing:8px;color:${C.ink};">${code}</span></td></tr></table>`;
+
+/**
+ * Label / value rows (amounts, references), like an order summary.
+ * @param {Array<Array<string>>} rows Label and value pairs; trusted markup.
+ * @return {string} The table.
+ */
+export const emailDetails = (rows: Array<[string, string]>): string =>
+  `<table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="margin:4px 0 24px;border-top:1px solid ${C.line};">` +
+  rows.map(([k, v]) =>
+    `<tr><td style="padding:12px 0;border-bottom:1px solid ${C.line};font-family:${FONT};font-size:14px;color:${C.muted};">${k}</td>` +
+    `<td align="right" style="padding:12px 0;border-bottom:1px solid ${C.line};font-family:${FONT};font-size:14px;font-weight:600;color:${C.ink};">${v}</td></tr>`).join("") +
+  "</table>";
+
+/**
+ * Numbered steps, a title and one line each.
+ * @param {Array<Array<string>>} steps Title and text pairs; trusted markup.
+ * @return {string} The list.
+ */
+export const emailSteps = (steps: Array<[string, string]>): string =>
+  "<table role=\"presentation\" cellpadding=\"0\" cellspacing=\"0\" width=\"100%\" style=\"margin:4px 0 20px;\">" +
+  steps.map(([title, text], i) =>
+    `<tr><td valign="top" width="36" style="padding:8px 0;"><div style="width:26px;height:26px;border-radius:13px;background:${C.brand};text-align:center;line-height:26px;font-family:${FONT};font-size:13px;font-weight:700;color:${C.brandInk};">${i + 1}</div></td>` +
+    `<td valign="top" style="padding:8px 0;font-family:${FONT};font-size:14px;line-height:21px;color:${C.text};"><strong style="color:${C.ink};">${title}</strong><br/>${text}</td></tr>`).join("") +
+  "</table>";
+
+/**
+ * A quiet note, e.g. a security reminder.
+ * @param {string} html Trusted markup.
+ * @return {string} The note.
+ */
+export const emailNote = (html: string): string =>
+  `<table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="margin:8px 0;"><tr><td style="background:${C.page};border-radius:8px;padding:14px 16px;font-family:${FONT};font-size:13px;line-height:20px;color:${C.muted};">${html}</td></tr></table>`;
+
+/**
+ * The EazyBuka email: logo, headline, body, footer.
+ * @param {Object} params preheader: the inbox preview line; headerTitle: the headline;
+ *   bodyHtml: trusted markup (use the email* pieces above); headerEmoji: kept for old
+ *   callers, no longer shown.
  * @return {string} The complete HTML email document.
  */
 export function buildBaseEmail(params: {
     preheader: string;
     headerTitle: string;
-    headerEmoji: string;
+    headerEmoji?: string;
     bodyHtml: string;
 }): string {
   const year = new Date().getFullYear();
   const appUrl = PRODUCTION_ORIGINS[0] || DEFAULT_APP_URL;
+  const link = (href: string, label: string) => `<a href="${href}" style="color:${C.muted};text-decoration:underline;">${label}</a>`;
   return `<!DOCTYPE html>
 <html lang="en" xmlns="http://www.w3.org/1999/xhtml">
 <head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <meta http-equiv="X-UA-Compatible" content="IE=edge" />
-  <title>${params.headerTitle} — EazyBuka</title>
-  <style>
-    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap');
-    *{box-sizing:border-box;margin:0;padding:0;}
-    body{font-family:'Inter',-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;background-color:#f1f5f9;color:#1e293b;-webkit-font-smoothing:antialiased;}
-    table{border-collapse:collapse;mso-table-lspace:0;mso-table-rspace:0;}
-    img{border:0;max-width:100%;}
-    .email-wrapper{width:100%;background-color:#f1f5f9;padding:40px 16px;}
-    .email-card{max-width:600px;margin:0 auto;background:#ffffff;border-radius:20px;overflow:hidden;border:1px solid #e2e8f0;box-shadow:0 4px 24px rgba(0,0,0,0.08);}
-    .email-header{background:#0f172a;padding:24px 32px;}
-    .email-accent-bar{height:4px;background:linear-gradient(90deg,#FFDB58 0%,#F59E0B 50%,#FFDB58 100%);}
-    .email-title-block{background:linear-gradient(160deg,#0f172a 0%,#1e293b 100%);padding:40px 40px 36px;text-align:center;}
-    .email-content{padding:40px 40px 32px;}
-    .greeting{font-size:17px;font-weight:700;color:#0f172a;margin-bottom:12px;}
-    .body-text{font-size:15px;color:#475569;line-height:1.75;margin-bottom:16px;}
-    .feature-list{background:#f8fafc;border:1px solid #e2e8f0;border-radius:14px;padding:8px 20px;margin:24px 0;}
-    .feature-item{display:flex;align-items:flex-start;gap:14px;padding:14px 0;border-bottom:1px solid #f1f5f9;}
-    .feature-item:last-child{border-bottom:none;}
-    .feature-icon{width:32px;height:32px;border-radius:50%;background:linear-gradient(135deg,#FFDB58,#F59E0B);display:flex;align-items:center;justify-content:center;font-size:14px;flex-shrink:0;margin-top:1px;text-align:center;line-height:32px;}
-    .feature-text{font-size:14px;color:#334155;line-height:1.6;}
-    .feature-label{font-size:13px;font-weight:700;color:#0f172a;display:block;margin-bottom:2px;}
-    .cta-block{text-align:center;margin:32px 0 24px;}
-    .cta-btn{display:inline-block;background:linear-gradient(135deg,#FFDB58 0%,#F59E0B 100%);color:#0f172a;font-size:15px;font-weight:800;text-decoration:none;padding:16px 40px;border-radius:50px;letter-spacing:-0.2px;box-shadow:0 4px 16px rgba(245,158,11,0.40);}
-    .info-card{background:#f8fafc;border:1px solid #e2e8f0;border-radius:12px;padding:16px 20px;margin:20px 0;}
-    .info-row{display:flex;align-items:center;gap:12px;padding:8px 0;border-bottom:1px solid #f1f5f9;}
-    .info-row:last-child{border-bottom:none;}
-    .security-note{background:#f0fdf4;border:1px solid #bbf7d0;border-radius:10px;padding:14px 18px;margin-top:20px;font-size:13px;color:#166534;line-height:1.6;}
-    .warning-note{background:#fffbeb;border:1px solid #fde68a;border-radius:10px;padding:14px 18px;margin-top:20px;font-size:13px;color:#92400e;line-height:1.6;}
-    .email-footer{background:#f8fafc;border-top:1px solid #e2e8f0;padding:24px 40px;text-align:center;}
-    .footer-text{font-size:12px;color:#94a3b8;line-height:1.7;}
-    .footer-link{color:#64748b;text-decoration:underline;}
-    @media(max-width:600px){.email-content{padding:28px 22px 24px;}.email-title-block{padding:30px 22px;}.email-footer{padding:20px 22px;}.cta-btn{padding:14px 28px;}.email-header{padding:20px 22px;}}
-  </style>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<meta name="x-apple-disable-message-reformatting" />
+<meta name="color-scheme" content="light only" />
+<title>${params.headerTitle}</title>
+<style>
+  body{margin:0;padding:0;background:${C.page};}
+  a{color:${C.ink};}
+  @media (max-width:600px){ .eb-card{border-radius:0 !important;} .eb-pad{padding-left:20px !important;padding-right:20px !important;} .eb-h1{font-size:22px !important;line-height:28px !important;} }
+  /* Older bodies written with classes keep working. */
+  .greeting{margin:0 0 16px;font-family:${FONT};font-size:15px;line-height:24px;color:${C.ink};font-weight:600;}
+  .body-text{margin:0 0 16px;font-family:${FONT};font-size:15px;line-height:24px;color:${C.text};}
+  .cta-block{margin:8px 0 24px;}
+  .cta-btn{display:inline-block;background:${C.brand};color:${C.brandInk} !important;font-family:${FONT};font-size:15px;font-weight:700;text-decoration:none;padding:13px 26px;border-radius:8px;}
+  .info-card,.security-note,.warning-note{background:${C.page};border-radius:8px;padding:14px 16px;margin:8px 0 16px;font-family:${FONT};font-size:13px;line-height:20px;color:${C.muted};}
+</style>
 </head>
-<body>
-  <div style="display:none;max-height:0;overflow:hidden;font-size:1px;line-height:1px;color:#f1f5f9;">${params.preheader}&nbsp;&#8204;&nbsp;&#8204;&nbsp;&#8204;&nbsp;&#8204;&nbsp;&#8204;&nbsp;&#8204;&nbsp;&#8204;&nbsp;&#8204;&nbsp;&#8204;&nbsp;&#8204;</div>
-  <div class="email-wrapper">
-    <div class="email-card">
-
-      <!-- Header -->
-      <div class="email-header">
-        <table width="100%" cellpadding="0" cellspacing="0">
-          <tr>
-            <td style="vertical-align:middle;">
-              <table cellpadding="0" cellspacing="0">
-                <tr>
-                  <td style="vertical-align:middle;">
-                    <div style="width:36px;height:36px;border-radius:10px;background:linear-gradient(135deg,#FFDB58,#F59E0B);text-align:center;line-height:36px;">
-                      <svg width="18" height="18" viewBox="0 0 24 24" fill="#0f172a" style="vertical-align:middle;"><path d="M14 4.4375C15.3462 4.4375 16.4375 3.34619 16.4375 2H17.5625C17.5625 3.34619 18.6538 4.4375 20 4.4375V5.5625C18.6538 5.5625 17.5625 6.65381 17.5625 8H16.4375C16.4375 6.65381 15.3462 5.5625 14 5.5625V4.4375ZM1 11C4.31371 11 7 8.31371 7 5H9C9 8.31371 11.6863 11 15 11V13C11.6863 13 9 15.6863 9 19H7C7 15.6863 4.31371 13 1 13V11ZM17.25 14C17.25 15.7949 15.7949 17.25 14 17.25V18.75C15.7949 18.75 17.25 20.2051 17.25 22H18.75C18.75 20.2051 20.2051 18.75 22 18.75V17.25C20.2051 17.25 18.75 15.7949 18.75 14H17.25Z"/></svg>
-                    </div>
-                  </td>
-                  <td style="vertical-align:middle;padding-left:12px;">
-                    <span style="font-size:20px;font-weight:900;color:#ffffff;letter-spacing:-0.5px;">EazyBuka</span>
-                    <span style="font-size:10px;color:#FFDB58;font-weight:600;margin-left:8px;text-transform:uppercase;letter-spacing:1.5px;">Trusted Services</span>
-                  </td>
-                </tr>
-              </table>
-            </td>
-          </tr>
-        </table>
-      </div>
-
-      <!-- Amber accent bar -->
-      <div class="email-accent-bar"></div>
-
-      <!-- Dark title block -->
-      <div class="email-title-block">
-        <div style="font-size:44px;margin-bottom:14px;">${params.headerEmoji}</div>
-        <h1 style="font-size:26px;font-weight:900;color:#ffffff;letter-spacing:-0.5px;margin:0;line-height:1.2;">${params.headerTitle}</h1>
-      </div>
-
-      <!-- Body content -->
-      <div class="email-content">
-        ${params.bodyHtml}
-      </div>
-
-      <!-- Footer -->
-      <div class="email-footer">
-        <p class="footer-text">
-          &copy; ${year} EazyBuka Technologies Ltd. All rights reserved.<br/>
-          <a href="${appUrl}" class="footer-link">Visit EazyBuka</a> &nbsp;&middot;&nbsp;
-          <a href="${appUrl}/help" class="footer-link">Help Center</a> &nbsp;&middot;&nbsp;
-          <a href="${appUrl}/privacy" class="footer-link">Privacy Policy</a>
-        </p>
-        <p class="footer-text" style="margin-top:10px;font-size:11px;color:#cbd5e1;">
-          You're receiving this email because you have a EazyBuka account.<br/>
-          EazyBuka Technologies Ltd &mdash; Lagos, Nigeria.
-        </p>
-      </div>
-
-    </div>
-  </div>
+<body style="margin:0;padding:0;background:${C.page};">
+<div style="display:none;max-height:0;overflow:hidden;opacity:0;">${params.preheader}&nbsp;&#8204;&nbsp;&#8204;&nbsp;&#8204;&nbsp;&#8204;&nbsp;&#8204;&nbsp;&#8204;&nbsp;&#8204;&nbsp;&#8204;</div>
+<table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="background:${C.page};">
+<tr><td align="center" style="padding:24px 0;">
+  <table role="presentation" class="eb-card" cellpadding="0" cellspacing="0" width="100%" style="max-width:560px;background:#ffffff;border:1px solid ${C.line};border-top:4px solid ${C.brand};border-radius:12px;">
+    <tr><td class="eb-pad" style="padding:24px 36px 20px;border-bottom:1px solid ${C.line};">
+      <a href="${appUrl}" style="text-decoration:none;">
+        <img src="${appUrl}/icons/pwa-192x192.png" width="36" height="36" alt="" style="display:inline-block;vertical-align:middle;border-radius:8px;border:0;" />
+        <span style="display:inline-block;vertical-align:middle;margin-left:10px;font-family:${FONT};font-size:19px;font-weight:800;color:${C.ink};letter-spacing:-0.3px;">EazyBuka</span>
+      </a>
+    </td></tr>
+    <tr><td class="eb-pad" style="padding:28px 36px 8px;">
+      <h1 class="eb-h1" style="margin:0 0 20px;font-family:${FONT};font-size:24px;line-height:30px;font-weight:800;color:${C.ink};letter-spacing:-0.3px;">${params.headerTitle}</h1>
+      ${params.bodyHtml}
+    </td></tr>
+    <tr><td class="eb-pad" style="padding:0 36px 24px;">
+      <p style="margin:0;font-family:${FONT};font-size:14px;line-height:22px;color:${C.text};">The EazyBuka team</p>
+    </td></tr>
+    <tr><td class="eb-pad" align="center" style="padding:18px 36px 22px;border-top:1px solid ${C.line};font-family:${FONT};font-size:12px;line-height:19px;color:${C.faint};">
+      ${link(`${appUrl}/help`, "Help Center")} &nbsp;&middot;&nbsp; ${link(`${appUrl}/privacy`, "Privacy Policy")} &nbsp;&middot;&nbsp; ${link(appUrl, "Open EazyBuka")}<br/>
+      You're receiving this because you have an EazyBuka account.<br/>
+      &copy; ${year} EazyBuka Technologies Inc. &middot; Lagos, Nigeria
+    </td></tr>
+  </table>
+</td></tr>
+</table>
 </body>
 </html>`;
 }
@@ -270,19 +290,13 @@ export function renderUserEmail(
   const to = String(user.email || "").trim();
   if (!to) return null;
   const name = String(user.firstName || user.fullName || user.displayName || user.userName || "there").split(" ")[0];
-  const details = email.details?.length ?
-    `<div class="info-card">${email.details.map(([k, v]) =>
-      `<p class="body-text" style="margin:4px 0;"><strong>${escapeHtml(k)}:</strong> ${escapeHtml(v)}</p>`).join("")}</div>` :
-    "";
-  const cta = email.cta ?
-    `<div class="cta-block"><a href="${appOrigin(email.cta.app)}${email.cta.path}" class="cta-btn">${escapeHtml(email.cta.label)} &rarr;</a></div>` :
-    "";
   const html = buildBaseEmail({
     preheader: escapeHtml(email.paragraphs[0] || email.title),
     headerTitle: escapeHtml(email.title),
-    headerEmoji: email.emoji,
-    bodyHtml: `<p class="greeting">Hi ${escapeHtml(name)},</p>` +
-      email.paragraphs.map((p) => `<p class="body-text">${escapeHtml(p)}</p>`).join("") + details + cta,
+    bodyHtml: emailP(`Hi ${escapeHtml(name)},`) +
+      email.paragraphs.map((p) => emailP(escapeHtml(p))).join("") +
+      (email.details?.length ? emailDetails(email.details.map(([k, v]) => [escapeHtml(k), escapeHtml(v)])) : "") +
+      (email.cta ? emailButton(escapeHtml(email.cta.label), `${appOrigin(email.cta.app)}${email.cta.path}`) : ""),
   });
   return {to, subject: email.subject, html};
 }

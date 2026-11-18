@@ -57,6 +57,7 @@ import type { Order } from "@/page/order/order.tsx";
 import { type CallPeer } from "@/components/call/service-call-screen";
 import { OrderChatDrawer } from "@/components/order/order-chat-drawer.tsx";
 import { isServiceResolved, getResolutionMessage } from "@/lib/messaging-utils";
+import { SERVICES_ENABLED } from "@/lib/features";
 
 const ORDER_STEPS: { status: Order["orderStatus"]; title: string }[] = [
     { status: "confirmed", title: "Order Confirmed" },
@@ -502,6 +503,25 @@ function OrderDetailsPage() {
                 <a href="/order">
                     <Button variant="outline" className="rounded-xl">
                         Back to Bookings
+                    </Button>
+                </a>
+            </div>
+        );
+    }
+
+    // Services are paused for launch (Phase 7): an old link to a service booking explains that
+    // instead of showing the booking and its actions.
+    if (!SERVICES_ENABLED) {
+        return (
+            <div className="max-w-md mx-auto py-16 px-4 text-center">
+                <div className="w-14 h-14 bg-amber-50 text-amber-600 rounded-full flex items-center justify-center mx-auto mb-3">
+                    <AlertTriangle className="w-7 h-7" />
+                </div>
+                <h3 className="text-lg font-bold text-slate-900">Service bookings are paused</h3>
+                <p className="text-xs text-slate-500 mt-1 mb-4">On-demand services aren't available right now. Your marketplace orders, tickets and consultations are in My Orders.</p>
+                <a href="/order">
+                    <Button variant="outline" className="rounded-xl">
+                        Go to My Orders
                     </Button>
                 </a>
             </div>

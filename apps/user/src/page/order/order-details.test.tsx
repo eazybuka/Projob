@@ -22,6 +22,9 @@ const h = vi.hoisted(() => ({
     resultFor: {} as Record<string, () => Promise<unknown>>,
 }));
 
+// These cover the service-order page itself, so services are on here (they're paused for
+// launch, when the page shows a "paused" notice instead: user.services-off.spec).
+vi.mock("@/lib/features", () => ({ SERVICES_ENABLED: true, REFERRALS_ENABLED: false, featureEnabled: () => true }));
 vi.mock("@/config/firebase", () => ({ db: {}, functions: {}, auth: { currentUser: { uid: "client1" } } }));
 
 vi.mock("firebase/firestore", () => ({

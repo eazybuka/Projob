@@ -15,8 +15,7 @@ import {
     Store,
     LogOut,
     X,
-    Landmark,
-} from "lucide-react";
+    Landmark, UserX } from "lucide-react";
 
 import { BrandLogo } from "./BrandLogo";
 
@@ -53,6 +52,12 @@ export default function Sidebar() {
             label: "Services",
             url: "services",
             icon: Briefcase,
+        },
+        {
+            id: 51,
+            label: "Account Deletions",
+            url: "account-deletions",
+            icon: UserX,
         },
         {
             id: 50,

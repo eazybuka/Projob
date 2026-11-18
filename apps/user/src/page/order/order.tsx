@@ -108,7 +108,9 @@ function OrderPage() {
     const navigate = useNavigate();
     const auth = getAuth();
     const userId = auth.currentUser?.uid;
-    const { pendingRequests, hasAcceptedUnpaid } = useCart();
+    const { pendingRequests, hasAcceptedUnpaid: anyAcceptedUnpaid } = useCart();
+    // Services are paused for launch: nothing about them shows while the flag is off (Phase 7).
+    const hasAcceptedUnpaid = SERVICES_ENABLED && anyAcceptedUnpaid;
 
     const [orders, setOrders] = useState<Order[]>([]);
     const [realEventOrders, setRealEventOrders] = useState<EventProps[]>([]);
@@ -219,8 +221,9 @@ function OrderPage() {
     const consultationColumns = useConsultationColumns();
 
     const serviceOrders = orders.filter((o) => o.orderType === "service");
-    // Services are paused for launch, but anyone who already booked one keeps their history.
-    const showServiceOrders = SERVICES_ENABLED || serviceOrders.length > 0;
+    // Services are paused for launch: their orders are hidden while the flag is off (your decision,
+    // Phase 7); they stay in the database and show again when services are turned on.
+    const showServiceOrders = SERVICES_ENABLED;
     const legacyEventOrders = orders.filter((o) => o.orderType === "event");
     const combinedEventOrders = [...realEventOrders, ...(legacyEventOrders as unknown as EventProps[])];
     const consultationOrders = orders.filter((o) => o.orderType === "consultation");

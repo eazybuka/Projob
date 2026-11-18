@@ -26,6 +26,7 @@ import ConsultationTrackingDetails from "../components/consultations/Consultatio
 import RouteErrorBoundary from "../components/common/RouteErrorBoundary.jsx";
 import MarketplaceAdminPage from "../pages/client/Marketplace.jsx";
 import Treasury from "../pages/client/Treasury.jsx";
+import AccountDeletions from "../pages/client/AccountDeletions.jsx";
 export const adminRoutes = [
     {
         path: "/",
@@ -47,6 +48,13 @@ export const adminRoutes = [
                         <Users />
                     </ProtectedRoute>
                 ,
+            },
+            {
+                path: "account-deletions",
+                element:
+                    <ProtectedRoute>
+                        <AccountDeletions />
+                    </ProtectedRoute>
             },
             {
                 path: "users/:userId",

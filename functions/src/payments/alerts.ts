@@ -20,7 +20,8 @@ export type AlertKind =
   | "negative_balance"
   | "rate_limited"
   | "refund_problem"
-  | "email_failed";
+  | "email_failed"
+  | "account_deletion";
 
 export interface AlertInput {
   kind: AlertKind;

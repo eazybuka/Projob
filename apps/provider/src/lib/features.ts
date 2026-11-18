@@ -5,3 +5,6 @@ export const featureEnabled = (key: FeatureKey): boolean => isFeatureEnabled(key
 
 /** On-demand service providing (select services, service bookings). Paused for the first launch. */
 export const SERVICES_ENABLED = featureEnabled("services");
+
+/** "Refer & Earn": hidden until a referral reward exists (Phase 7). */
+export const REFERRALS_ENABLED = featureEnabled("referrals");

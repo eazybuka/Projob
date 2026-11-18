@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { REFERRALS_ENABLED } from "@/lib/features";
 import { providerProfilePath } from "@/lib/provider-profile";
 import { collection, getDocs, limit, query, where } from "firebase/firestore";
 import type { Product } from "@easybuka/shared";
@@ -19,7 +20,7 @@ const PAGES: SearchDoc[] = [
     { id: "messages", kind: "page", title: "Messages", subtitle: "Chats with sellers and experts", href: "/messages", keywords: ["chat", "inbox", "dm"] },
     { id: "notifications", kind: "page", title: "Notifications", href: "/notifications", keywords: ["alerts", "updates"] },
     { id: "settings", kind: "page", title: "Settings", subtitle: "Profile, security and banks", href: "/settings?tab=account", keywords: ["profile", "account", "password", "bank", "security"] },
-    { id: "refer", kind: "page", title: "Refer and earn", href: "/settings?tab=refer", keywords: ["referral", "invite", "friends", "bonus"] },
+    ...(REFERRALS_ENABLED ? [{ id: "refer", kind: "page", title: "Refer and earn", href: "/settings?tab=refer", keywords: ["referral", "invite", "friends", "bonus"] } as SearchDoc] : []),
     { id: "promote", kind: "page", title: "Promoter dashboard", subtitle: "Earn commission sharing products", href: "/promote", keywords: ["promo code", "affiliate", "commission", "earn"] },
     { id: "marketplace", kind: "page", title: "Marketplace", subtitle: "Shop products from verified sellers", href: "/marketplace", keywords: ["shop", "buy", "store", "products"] },
     { id: "events", kind: "page", title: "Events", subtitle: "Conferences, workshops and meetups", href: "/events", keywords: ["tickets", "conference", "workshop", "meetup", "concert"] },
