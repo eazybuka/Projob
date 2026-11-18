@@ -2,7 +2,8 @@ import { useEffect, useState, useMemo } from "react";
 import { useParams } from "react-router-dom";
 import { doc, onSnapshot, Timestamp, getDoc } from "firebase/firestore";
 import { db, auth } from "@/config/firebase.ts";
-import { getFunctions, httpsCallable } from "firebase/functions";
+import { getFunctions } from "firebase/functions";
+import { httpsCallable } from "@/lib/callable";
 import { useOfflineSync } from "@/hooks/use-offline-sync";
 import { callOfflineAware, isOfflineQueuedResult } from "@/lib/offline-callable";
 import {

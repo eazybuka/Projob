@@ -18,7 +18,7 @@ import { toast } from "sonner";
 import { useState, useEffect, useRef } from "react";
 import { auth, functions } from "@/config/firebase";
 import { signInWithEmailAndPassword, setPersistence, browserLocalPersistence, type User } from "firebase/auth";
-import { httpsCallable } from "firebase/functions";
+import { httpsCallable } from "@/lib/callable";
 import { getVisitorId } from "@/lib/fingerprint";
 import { peekGoogleReturnTo, signInWithGoogle, takeGoogleRedirectPending, takeGoogleRedirectResult } from "@/lib/google-auth";
 import { AuthNotice } from "@/components/auth/AuthNotice";

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { collection, doc, getDoc, getDocs, onSnapshot, query, where, type Timestamp } from "firebase/firestore";
-import { httpsCallable } from "firebase/functions";
+import { httpsCallable } from "@/lib/callable";
 import { Copy, Link2, Wallet } from "lucide-react";
 import { toast } from "sonner";
 import { db, functions } from "@/config/firebase";

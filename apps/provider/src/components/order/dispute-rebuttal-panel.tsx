@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Timestamp } from "firebase/firestore";
-import { httpsCallable } from "firebase/functions";
+import { httpsCallable } from "@/lib/callable";
 import { ref, uploadBytes, getDownloadURL } from "firebase/storage";
 import { toast } from "sonner";
 import { z } from "zod";

@@ -3,7 +3,7 @@ import PhoneInput from "react-phone-number-input";
 import { isValidPhoneNumber } from "libphonenumber-js";
 import "react-phone-number-input/style.css";
 import { doc, getDoc } from "firebase/firestore";
-import { httpsCallable } from "firebase/functions";
+import { httpsCallable } from "@/lib/callable";
 import { CheckCircle2, MessageSquare, Phone } from "lucide-react";
 import { toast } from "sonner";
 import { auth, db, functions } from "@/config/firebase";

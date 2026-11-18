@@ -18,7 +18,7 @@ import { Calendar, Clock, MapPin, QrCode, Download, Ticket, AlertCircle } from "
 import { getEventById, getEventAttendees } from "@/services/eventService";
 import type { EventDocument } from "@easybuka/shared";
 import { toast } from "sonner";
-import { httpsCallable } from "firebase/functions";
+import { httpsCallable } from "@/lib/callable";
 import { functions } from "@/config/firebase";
 
 // Set by the cancelEvent callable (functions/src/payments/event-refunds.ts).

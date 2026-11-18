@@ -5,7 +5,7 @@
 // Each code's visit is also reported once per browser (trackPromoClick), for
 // the promoter's click count; that never gets in the visitor's way.
 
-import { httpsCallable } from "firebase/functions";
+import { httpsCallable } from "@/lib/callable";
 import { functions } from "@/config/firebase";
 
 const KEY = "eazybuka.promoRef";

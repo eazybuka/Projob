@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { collection, doc, getDoc, getDocs, query, where } from "firebase/firestore";
-import { httpsCallable } from "firebase/functions";
+import { httpsCallable } from "@/lib/callable";
 import type { GeoRegion, QuoteShippingResponse } from "@easybuka/shared";
 import { db, functions } from "@/config/firebase";
 import { reverseGeocode } from "@/lib/utils";

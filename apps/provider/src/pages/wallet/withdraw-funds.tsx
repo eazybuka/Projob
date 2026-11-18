@@ -23,7 +23,7 @@ import {
 import { useNavigate } from "react-router-dom";
 import { auth, db, functions } from "@/config/firebase";
 import { doc, collection, onSnapshot, addDoc, serverTimestamp } from "firebase/firestore";
-import { httpsCallable } from "firebase/functions";
+import { httpsCallable } from "@/lib/callable";
 import { z } from "zod";
 import { WITHDRAWAL_MIN, fieldErrors, nairaAmount, nubanAccountNumber } from "@/lib/validation";
 import { toast } from "sonner";

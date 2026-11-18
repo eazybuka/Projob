@@ -6,7 +6,7 @@ import {
     Timestamp
 } from 'firebase/firestore';
 import { db , storage, functions } from '../config/firebase';
-import { httpsCallable } from 'firebase/functions';
+import { httpsCallable } from "@/lib/callable";
 import type {Service , Booking , FieldExpert} from "../../interfaces/interfaces.ts";
 import { doc, getDoc, getDocs, updateDoc, serverTimestamp , collection , query , where} from 'firebase/firestore';
 import { ref, uploadBytes, getDownloadURL } from 'firebase/storage';

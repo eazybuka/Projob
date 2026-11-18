@@ -31,7 +31,7 @@ import { MiniSpinner } from "@/components/ui/mini-spinner";
 import { useAuth } from "@/context/auth-context";
 import { db, functions } from "@/config/firebase";
 import { doc, collection, onSnapshot, query, orderBy, where, type DocumentData, type Timestamp } from "firebase/firestore";
-import { httpsCallable } from "firebase/functions";
+import { httpsCallable } from "@/lib/callable";
 import { toast } from "sonner";
 import { z } from "zod";
 import { TOP_UP_MIN, nairaAmount } from "@/lib/validation";

@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button.tsx";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { db, functions } from "@/config/firebase.ts";
 import { doc, getDoc } from "firebase/firestore";
-import { httpsCallable } from "firebase/functions";
+import { httpsCallable } from "@/lib/callable";
 import {
     totalDurationMinutes,
     latestStartMinutes,

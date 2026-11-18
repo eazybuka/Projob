@@ -1,6 +1,6 @@
 import { useState, useEffect } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
-import { httpsCallable } from "firebase/functions";
+import { httpsCallable } from "@/lib/callable";
 import { doc, getDoc, onSnapshot } from "firebase/firestore";
 import { db, functions } from "@/config/firebase";
 import { useAuth } from "@/context/auth-context";

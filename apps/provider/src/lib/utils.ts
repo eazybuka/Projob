@@ -44,7 +44,8 @@ export function formatDate(date: Date | undefined) {
 // src/utils/googleVisionOCR.ts
 // Google Cloud Vision OCR utility functions
 
-import { getFunctions, httpsCallable } from 'firebase/functions';
+import { getFunctions } from "firebase/functions";
+import { httpsCallable } from "@/lib/callable";
 
 /**
  * Format extracted date string to YYYY-MM-DD
