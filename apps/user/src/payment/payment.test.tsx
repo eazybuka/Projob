@@ -78,7 +78,7 @@ describe("PaymentCallback", () => {
         await act(async () => {
             await vi.advanceTimersByTimeAsync(2500);
         });
-        expect(h.navigate).toHaveBeenCalledWith("/wallet");
+        expect(h.navigate).toHaveBeenCalledWith("/wallet", { replace: true });
     });
 
     it("retries the verify call and settles on its success", async () => {

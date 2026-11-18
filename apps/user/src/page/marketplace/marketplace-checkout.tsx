@@ -2,6 +2,7 @@ import React, { useState, useEffect, useMemo } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { doc, getDoc } from "firebase/firestore";
 import { httpsCallable } from "firebase/functions";
+import { rememberCartPaidByCard } from "@/payment/card-cart";
 import { db, functions } from "@/config/firebase";
 import { useAuth } from "@/context/auth-context";
 import { useCart } from "@/context/cart-context";
@@ -366,17 +367,20 @@ export default function MarketplaceCheckoutPage() {
             // The share link has done its job.
             if (appliedCoupon) clearSavedRefCode();
 
-            // Clear product items from cart
-            for (const item of productItems) {
-                await removeFromCart(item.id);
-            }
-
             if (paymentMethod === "paystack") {
                 // Paystack confirms the payment to our server (webhook); the
-                // callback page then shows the result.
+                // callback page then shows the result. The cart keeps these items until then
+                // (BUG-064): a buyer who goes Back or closes Paystack still has them, and the
+                // callback page removes them once the payment is confirmed.
                 if (!authorization_url) throw new Error("Could not start card payment. Please try again.");
+                rememberCartPaidByCard(productItems.map((item) => item.id));
                 window.location.href = authorization_url;
                 return;
+            }
+
+            // Wallet: paid already; clear the bought items from the cart.
+            for (const item of productItems) {
+                await removeFromCart(item.id);
             }
 
             toast.success("Order placed successfully! Funds secured in escrow.");
