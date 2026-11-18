@@ -2,7 +2,7 @@ import { test, expect } from "@playwright/test";
 
 // BUG-066: every EazyBuka email links to /help and /privacy; both open signed out, not the 404 page.
 for (const [path, heading, text] of [
-  ["/privacy", "Privacy Policy", /Your Legal Data Rights/],
+  ["/privacy", "Privacy Policy", /Privacy at a glance/],
   ["/help", "Help Center", /Contact us/],
 ] as const) {
   test(`${path} opens signed out`, async ({ page }) => {
