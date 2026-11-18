@@ -169,7 +169,9 @@ function OrderPage() {
                 const timeB = b.createdAt?.toMillis ? b.createdAt.toMillis() : 0;
                 return timeB - timeA;
             });
-            setProductOrders(data);
+            // Card checkouts still waiting on, or abandoned at, Paystack aren't orders yet
+            // (BUG-064), as in the seller's list and the dashboard.
+            setProductOrders(data.filter((o) => o.paymentStatus !== "awaiting_payment" && o.paymentStatus !== "payment_failed"));
         }, (err) => {
             console.warn("Could not listen to product_orders:", err);
         });

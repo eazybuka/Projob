@@ -2,6 +2,8 @@ import { useEffect } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { useAuth } from "@/context/auth-context";
 import { toast } from "sonner";
+import { useCart } from "@/context/cart-context";
+import { takeCartPaidByCard } from "./card-cart";
 import { CheckCircle, Clock, ShieldAlert, WifiOff, XCircle } from "lucide-react";
 import { BrandLoader } from "@/components/auth/BrandLoader";
 import { Card, CardContent } from "@/components/ui/card";
@@ -94,6 +96,7 @@ function PaymentCallback() {
     const [searchParams] = useSearchParams();
     const navigate = useNavigate();
     const { loading } = useAuth();
+    const { removeFromCart } = useCart();
 
     const reference = searchParams.get("reference") || searchParams.get("trxref");
     const kind = kindOf(reference || "");
@@ -102,10 +105,15 @@ function PaymentCallback() {
     useEffect(() => {
         if (state.phase === "success") {
             toast.success(kind.successToast);
-            const timer = setTimeout(() => navigate(kind.destination(state.result)), 2500);
+            // Paid: the cart lines kept through Paystack can go now (BUG-064).
+            if (reference?.startsWith("mkt_")) for (const id of takeCartPaidByCard()) void removeFromCart(id);
+            // Replace this page in the history: Back from the order mustn't land here and be sent
+            // forward again (UI-06).
+            const timer = setTimeout(() => navigate(kind.destination(state.result), { replace: true }), 2500);
             return () => clearTimeout(timer);
         }
         if (state.phase === "failed") toast.error("Payment verification failed");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [state, kind, navigate]);
 
     const referenceLine = reference && (
@@ -159,7 +167,7 @@ function PaymentCallback() {
                             <p className="text-gray-600 mb-6">{kind.successMessage(state.result)}</p>
                             <Button
                                 className="bg-[#FFDB58] hover:bg-[#E6C34F] text-gray-950 font-bold"
-                                onClick={() => navigate(kind.destination(state.result))}
+                                onClick={() => navigate(kind.destination(state.result), { replace: true })}
                             >
                                 {kind.successLabel}
                             </Button>
