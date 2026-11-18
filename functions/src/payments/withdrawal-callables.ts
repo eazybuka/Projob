@@ -321,12 +321,29 @@ export const requestWithdrawal = onCall(
       throw new HttpsError("invalid-argument", "Could not verify this bank account. Please check the details and try again.");
     }
 
-    const registeredName = `${userData.firstName || ""} ${userData.lastName || ""}`.trim() || userName;
-    if (!bankAccountNameMatches(registeredName, resolvedAccountName)) {
-      throw new HttpsError(
-        "invalid-argument",
-        `Bank account name does not match your registered name. Account: "${resolvedAccountName}", Your name: "${registeredName}". Please use an account that matches your registered name for security reasons.`
-      );
+    // Who the money may go to (BUG-071). People sign up with any name, so the payout name is
+    // the name their bank confirms: set from the first account they withdraw to, then locked
+    // (only support can change it; the rules keep it out of the apps' reach). A provider with
+    // approved KYC already has a verified name, which counts as theirs. First withdrawals always
+    // go to an admin for review, which covers a hijacked account choosing its own bank.
+    const kycName = userData.kycStatus === "approved" ?
+      `${userData.firstName || ""} ${userData.lastName || ""}`.trim() || userName : "";
+    const payoutName = String(userData.payoutName || "").trim() || kycName;
+    if (payoutName) {
+      if (!bankAccountNameMatches(payoutName, resolvedAccountName)) {
+        throw new HttpsError(
+          "invalid-argument",
+          `This account is in the name "${resolvedAccountName}", but payouts can only go to accounts in your payout name, "${payoutName}". To change your payout name, contact support.`
+        );
+      }
+    } else {
+      await db().collection("users").doc(userId).set({
+        payoutName: resolvedAccountName,
+        payoutNameSource: "bank",
+        payoutNameSetAt: admin.firestore.FieldValue.serverTimestamp(),
+        payoutNameBank: {bankName: String(bankDetails.bankName || ""), accountEnding: accountNumber.slice(-4)},
+      }, {merge: true});
+      logger.log(`🪪 Payout name for ${userId} set from their bank: ${resolvedAccountName}`);
     }
 
     const verifiedBankDetails = {

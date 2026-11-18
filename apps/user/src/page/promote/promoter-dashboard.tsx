@@ -5,6 +5,7 @@ import { httpsCallable } from "@/lib/callable";
 import { Copy, Link2, Wallet } from "lucide-react";
 import { toast } from "sonner";
 import { db, functions } from "@/config/firebase";
+import { PayoutNameNote } from "@/components/payout-name-note";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -366,10 +367,11 @@ function WithdrawCommission({ uid, earned, balance }: { uid: string; earned: num
                 </div>
                 {banks.length === 0 ? (
                     <p className="text-xs text-gray-600">
-                        Add a bank account in your name first, in <Link to="/settings?tab=banks" className="font-bold text-amber-700 underline">Settings &gt; Bank accounts</Link>.
+                        Add your bank account first, in <Link to="/settings?tab=banks" className="font-bold text-amber-700 underline">Settings &gt; Bank accounts</Link>.
                     </p>
                 ) : (
                     <form onSubmit={submit} className="space-y-3">
+                        <PayoutNameNote />
                         <div className="space-y-1.5">
                             <Label htmlFor="bank">Bank account</Label>
                             <select id="bank" value={bankId} onChange={(e) => setBankId(e.target.value)}

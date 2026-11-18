@@ -478,7 +478,7 @@ describe("verification and trust fields", () => {
   // identity is verified (KYC approved) or the person can withdraw as a promoter, the name can't
   // be changed from the app; an admin can. Before, anyone who got into the account could rename
   // it to match their own bank and withdraw.
-  it("lock the name once KYC is approved or the promoter is active", async () => {
+  it("lock a verified (KYC) name; payout names are server-only", async () => {
     await seed("users/K", {role: "provider", firstName: "Ada", lastName: "Obi", kycStatus: "approved"});
     assert.equal(await update("K", "users/K", {firstName: "Victor"}), DENY);
     assert.equal(await update("K", "users/K", {lastName: "Owokolade"}), DENY);
@@ -486,9 +486,12 @@ describe("verification and trust fields", () => {
     assert.equal(await update("A", "users/K", {firstName: "Adaeze"}), ALLOW); // support can correct it
     await seed("users/N", {role: "provider", firstName: "Bayo", lastName: "Ade", kycStatus: "pending"});
     assert.equal(await update("N", "users/N", {firstName: "Bayode"}), ALLOW); // not verified yet: still editable
-    await seed("users/M", {role: "client", firstName: "Chi", lastName: "Eze"});
+    // BUG-071: a promoter's payouts go by the bank-confirmed payout name, so their display name is free.
+    await seed("users/M", {role: "client", firstName: "Chi", lastName: "Eze", payoutName: "EZE CHINEDU"});
     await seed("promoters/M", {status: "active"});
-    assert.equal(await update("M", "users/M", {lastName: "Okafor"}), DENY);
+    assert.equal(await update("M", "users/M", {lastName: "Okafor"}), ALLOW);
+    // ...and nobody but the server sets or changes the payout name.
+    assert.equal(await update("M", "users/M", {payoutName: "THIEF NAME"}), DENY);
     await seed("users/D", {role: "client", firstName: "Dayo", lastName: "Ola"});
     assert.equal(await update("D", "users/D", {firstName: "Dayọ"}), ALLOW); // ordinary customer
   });

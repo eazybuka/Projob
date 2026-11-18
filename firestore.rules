@@ -71,10 +71,11 @@ service cloud.firestore {
     function changesLegalName() {
       return request.resource.data.diff(resource.data).affectedKeys().hasAny(['firstName', 'lastName']);
     }
+    // BUG-059: a provider's verified (KYC) name is what their payouts are checked against, so it
+    // can't be changed from the app. Everyone else's payouts go by `payoutName`, the name their
+    // bank confirmed (BUG-071), so their display name is free to change.
     function legalNameLocked(uid) {
-      return resource.data.get('kycStatus', '') == 'approved'
-        || (exists(/databases/$(database)/documents/promoters/$(uid))
-            && get(/databases/$(database)/documents/promoters/$(uid)).data.get('status', '') == 'active');
+      return resource.data.get('kycStatus', '') == 'approved';
     }
     function trustFieldsUntouched(keys) {
       return !request.resource.data.diff(resource.data).affectedKeys().hasAny(keys);
@@ -195,7 +196,8 @@ service cloud.firestore {
     match /users/{userId} {
       allow read: if isSignedIn() && (isOwner(userId) || isAdmin());
       allow create: if isSignedIn() && isOwner(userId) && roleLockedOnCreate() && createsWithoutTrust() && publicProfileFieldsValid()
-        && !request.resource.data.keys().hasAny(['kycStatus', 'kycApprovedAt', 'kycRejectionNotes', 'kycApplicationId']);
+        && !request.resource.data.keys().hasAny(['kycStatus', 'kycApprovedAt', 'kycRejectionNotes', 'kycApplicationId',
+          'payoutName', 'payoutNameSource', 'payoutNameSetAt', 'payoutNameBank']);
       // BUG-059: withdrawals match the bank account's name against firstName/lastName, so once the
       // identity is verified (KYC approved) or the person withdraws as an active promoter, the name
       // can't be changed from the app (an admin can correct it). Otherwise anyone who got into the
@@ -204,7 +206,8 @@ service cloud.firestore {
         && !(changesLegalName() && legalNameLocked(userId))
         && trustFieldsUntouched(['verified', 'isVerified', 'isCertified', 'ratingSum', 'ratingCount', 'rating',
           'emailVerified', 'phoneVerified', 'phoneVerifiedAt', 'phoneVerificationChannel',
-          'kycApprovedAt', 'kycRejectionNotes', 'kycApplicationId'])
+          'kycApprovedAt', 'kycRejectionNotes', 'kycApplicationId',
+          'payoutName', 'payoutNameSource', 'payoutNameSetAt', 'payoutNameBank'])
         // Submitting KYC marks it pending; only onVerificationReviewed approves or rejects it.
         && kycStatusOnlyToPending()
         // A verified number changes only through confirmPhoneVerificationCode.

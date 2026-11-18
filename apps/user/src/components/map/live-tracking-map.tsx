@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, useCallback } from "react";
+import { STREET_TILES } from "@/lib/map-tiles";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
 import { doc, onSnapshot } from "firebase/firestore";
@@ -53,7 +54,7 @@ export interface MapStyleOption {
     label: string;
     description: string;
     icon: string;
-    url: (cartoKey?: string) => string;
+    url: () => string;
     subdomains?: string;
     maxZoom: number;
     attribution: string;
@@ -84,13 +85,10 @@ const MAP_STYLES: Record<MapStyleKey, MapStyleOption> = {
         label: "Minimal Clean (Carto)",
         description: "Soft pastel background with muted text",
         icon: "🎨",
-        url: (cartoKey) =>
-            cartoKey
-                ? `https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png?key=${cartoKey}`
-                : "https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png",
+        url: () => STREET_TILES.url,
         subdomains: "abcd",
         maxZoom: 19,
-        attribution: '&copy; <a href="https://carto.com/attributions">CARTO</a>',
+        attribution: STREET_TILES.attribution,
     },
 };
 
@@ -134,8 +132,7 @@ export function LiveTrackingMap({
         if (activeTileLayerRef.current) {
             mapInstanceRef.current.removeLayer(activeTileLayerRef.current);
         }
-        const cartoKey = (import.meta.env.VITE_CARTO_API_KEY as string | undefined)?.trim();
-        const newLayer = L.tileLayer(style.url(cartoKey), {
+        const newLayer = L.tileLayer(style.url(), {
             subdomains: style.subdomains || "abc",
             maxZoom: style.maxZoom,
             attribution: style.attribution,
@@ -165,8 +162,7 @@ export function LiveTrackingMap({
 
         // Initialize with selected style (OSM default for full LGAs & local places)
         const initialStyle = MAP_STYLES[currentStyle];
-        const cartoKey = (import.meta.env.VITE_CARTO_API_KEY as string | undefined)?.trim();
-        const tileLayer = L.tileLayer(initialStyle.url(cartoKey), {
+        const tileLayer = L.tileLayer(initialStyle.url(), {
             subdomains: initialStyle.subdomains || "abc",
             maxZoom: initialStyle.maxZoom,
             attribution: initialStyle.attribution,

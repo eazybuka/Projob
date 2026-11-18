@@ -842,6 +842,27 @@ describe("promoters: card checkout, simultaneous withdrawals and expiry", () => 
     assert.equal(live.reduce((n, d) => n + Number(d.data().amount), 0), 2000);
   });
 
+  // BUG-071: the payout name is the name the bank confirms on the first withdrawal, then locked.
+  it("the first withdrawal sets the payout name from the bank; later ones must match it", async () => {
+    const priya = await doc("users/priya");
+    assert.deepEqual([priya?.payoutName, priya?.payoutNameSource], ["PRIYA OKAFOR", "bank"]);
+    // A promoter whose display name isn't the name on their bank can still be paid.
+    await db.collection("users").doc("dave").set({firstName: "Dave", lastName: "Smith", email: "dave@example.com", role: "client"});
+    await db.collection("promoters").doc("dave").set({uid: "dave", handle: "DAVE", status: "active", stats: {earned: 3000}});
+    await db.collection("wallets").doc("dave").set({userId: "dave", balance: 3000, totalSpending: 0});
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    (axios as any).get = async () => ({data: {status: true, data: {account_name: "OLUWATAYO DAVID"}}});
+    const bankDetails = {bankName: "Test Bank", bankCode: "058", accountNumber: "0123456780", accountName: "Dave Smith"};
+    await call(fns.requestWithdrawal, "dave", {amount: 1000, bankDetails});
+    assert.equal((await doc("users/dave"))?.payoutName, "OLUWATAYO DAVID");
+    // After that, an account in someone else's name is refused, naming the payout name.
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    (axios as any).get = async () => ({data: {status: true, data: {account_name: "CHUKWU EMEKA"}}});
+    await assert.rejects(call(fns.requestWithdrawal, "dave", {amount: 1000, bankDetails}), /your payout name, "OLUWATAYO DAVID"/);
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    (axios as any).get = async () => ({data: {status: true, data: {account_name: "PRIYA OKAFOR"}}});
+  });
+
   it("the hourly job ends a campaign past its end date, and its codes stop working", async () => {
     await db.collection("promo_campaigns").doc(campaignId).update({endsAt: Timestamp.fromMillis(Date.now() - 60 * 1000)});
     await fft.wrap(fns.endExpiredPromoCampaigns as never)({} as never);

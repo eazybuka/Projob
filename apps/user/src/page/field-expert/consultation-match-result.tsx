@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { STREET_TILES } from "@/lib/map-tiles";
 import { useParams, useNavigate } from "react-router-dom";
 import { getFirestore, doc, onSnapshot, getDoc } from "firebase/firestore";
 import { httpsCallable } from "@/lib/callable";
@@ -216,16 +217,12 @@ function ExpertMap({
                 zoomControl: true,
                 attributionControl: false,
             });
-
-            const cartoKey = (import.meta.env.VITE_CARTO_API_KEY as string | undefined)?.trim();
             L.tileLayer(
-                cartoKey
-                    ? `https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png?key=${cartoKey}`
-                    : "https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png",
+                STREET_TILES.url,
                 {
                     subdomains: "abcd",
                     maxZoom: 19,
-                    attribution: '&copy; <a href="https://carto.com/attributions">CARTO</a>',
+                    attribution: STREET_TILES.attribution,
                 }
             ).addTo(map);
 

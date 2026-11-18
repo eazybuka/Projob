@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, useCallback } from "react";
+import { STREET_TILES } from "@/lib/map-tiles";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
 import { Compass, ExternalLink, MapPin, Navigation } from "lucide-react";
@@ -84,15 +85,11 @@ export function ProviderTrackingMap({
             zoom: 15,
             zoomControl: false,
         });
-
-        const cartoKey = (import.meta.env.VITE_CARTO_API_KEY as string | undefined)?.trim();
         L.tileLayer(
-            cartoKey
-                ? `https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png?key=${cartoKey}`
-                : "https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png",
+            STREET_TILES.url,
             {
                 subdomains: "abcd",
-                attribution: '&copy; <a href="https://carto.com/attributions">CARTO</a>',
+                attribution: STREET_TILES.attribution,
                 maxZoom: 19,
             }
         ).addTo(map);
