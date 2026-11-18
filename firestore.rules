@@ -639,6 +639,13 @@ service cloud.firestore {
     }
 
     // Top-level withdrawals collection for admin pipeline and provider history
+    // Account deletion requests (BUG-069, NDPA): the person reads their own, admins read all;
+    // only the requestAccountDeletion / processAccountDeletion functions write them.
+    match /account_deletion_requests/{uid} {
+      allow read: if isSignedIn() && (request.auth.uid == uid || isAdmin());
+      allow write: if false;
+    }
+
     match /withdrawals/{withdrawalId} {
       allow read: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
       allow write: if false; // approveWithdrawal / rejectWithdrawal only

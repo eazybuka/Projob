@@ -1217,13 +1217,13 @@ function AccountTab({ userDoc, onSignedOut }: { userDoc: ProviderUserDoc | null;
         if (!user?.uid) return;
         try {
             setRequestingDeletion(true);
-            await updateDoc(doc(db, "users", user.uid), {
-                deletionRequested: true,
-                deletionReason: deleteReason || null,
-                deletionRequestedAt: serverTimestamp(),
-                updatedAt: serverTimestamp(),
+            // A server-side request (BUG-069, NDPA): recorded, acknowledged by email, shown to
+            // admins, settled and completed within 30 days (functions/src/account-deletion.ts).
+            const res = await httpsCallable<{ reason: string | null }, { status: string; respondBy: number }>(functions, "requestAccountDeletion")({
+                reason: deleteReason || null,
             });
-            toast.success("Account deletion requested. We'll settle your wallet and close the account.");
+            const by = new Date(res.data.respondBy).toLocaleDateString("en-NG", { day: "numeric", month: "long", year: "numeric" });
+            toast.success(`Deletion requested. We'll settle your wallet and delete your account by ${by}.`);
             await onSignedOut();
         } catch (err) {
             console.error("Error requesting account deletion:", err);

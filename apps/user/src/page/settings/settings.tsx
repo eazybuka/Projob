@@ -644,15 +644,25 @@ export default function SettingsPage() {
         }
     };
 
+    // BUG-069 (NDPA): this used to only sign the customer out. Now it records a deletion
+    // request; EazyBuka settles anything outstanding and deletes the account within 30 days,
+    // emailing the customer at each step (functions/src/account-deletion.ts).
+    const [requestingDeletion, setRequestingDeletion] = useState(false);
     const handleDeleteAccount = async () => {
         try {
-            toast.info("Signing you out of EazyBuka...");
+            setRequestingDeletion(true);
+            const res = await httpsCallable<{ reason: string | null }, { status: string; respondBy: number }>(functions, "requestAccountDeletion")({
+                reason: deleteReason || null,
+            });
             setIsDeleteDialogOpen(false);
+            const by = new Date(res.data.respondBy).toLocaleDateString("en-NG", { day: "numeric", month: "long", year: "numeric" });
+            toast.success(`Deletion requested. We'll delete your account by ${by} and email you.`);
             await signOut();
             navigate("/sign-in", { replace: true });
-            toast.success("Account session closed.");
         } catch (err: any) {
-            toast.error("Error signing out");
+            toast.error(err?.message || "We couldn't send your request. Please try again.");
+        } finally {
+            setRequestingDeletion(false);
         }
     };
 
@@ -1452,7 +1462,7 @@ export default function SettingsPage() {
                                             Are you sure you want to delete your account?
                                         </DialogTitle>
                                         <DialogDescription className="text-sm text-gray-600 pt-2">
-                                            This action cannot be undone. All your booked services, wallet transaction history, and saved certificates will be permanently archived.
+                                            We'll delete your account within 30 days and email you when it's done. First we settle anything outstanding, like money in your wallet or an order in progress. Your name, contact details, address, photos, ID documents and saved bank accounts are erased; payment and order records the law requires us to keep are kept without your personal details. You'll be signed out now.
                                         </DialogDescription>
                                     </DialogHeader>
 
@@ -1500,9 +1510,10 @@ export default function SettingsPage() {
                                             type="button"
                                             variant="destructive"
                                             onClick={handleDeleteAccount}
+                                            disabled={requestingDeletion}
                                             className="bg-red-600 hover:bg-red-700"
                                         >
-                                            Confirm & Close Account
+                                            {requestingDeletion ? "Sending request..." : "Request account deletion"}
                                         </Button>
                                     </DialogFooter>
                                 </DialogContent>
