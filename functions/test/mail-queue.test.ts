@@ -23,7 +23,8 @@ describe("renderUserEmail", () => {
     assert.match(m.html, /Hi Ada,/);
     assert.match(m.html, /&lt;your bank&gt;/);
     assert.doesNotMatch(m.html, /<your bank>/);
-    assert.match(m.html, /<strong>Amount:<\/strong> ₦5,000/);
+    // Details are a summary table: the label in one cell, the value in the next.
+    assert.match(m.html, />Amount<\/td><td[^>]*>₦5,000<\/td>/);
     assert.match(m.html, /href="[^"]+\/wallet"/);
   });
 
