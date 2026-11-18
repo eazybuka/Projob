@@ -1,4 +1,5 @@
 import './App.css'
+import { REFERRALS_ENABLED } from "@/lib/features";
 import { lazyPage } from "@/lib/lazy-page";
 import { useEffect, useState } from "react";
 import { doc, onSnapshot } from "firebase/firestore";
@@ -54,6 +55,8 @@ const FieldExpertDetails = lazyPage(() => import("@/page/field-expert/field-expe
 const BookConsultationPage = lazyPage(() => import("@/page/field-expert/book-consultation.tsx"));
 const MessageExpert = lazyPage(() => import("@/page/field-expert/message-expert.tsx"));
 const OrderPage = lazyPage(() => import("@/page/order/order.tsx"));
+const PrivacyPage = lazyPage(() => import("@/page/legal/privacy.tsx"));
+const HelpPage = lazyPage(() => import("@/page/legal/help.tsx"));
 const OrderDetailsPage = lazyPage(() => import("@/page/order/order-details.tsx"));
 const ConsultationDetails = lazyPage(() => import("@/page/order/consultation details.tsx"));
 const CoursesPage = lazyPage(() => import("@/page/courses/courses.tsx"));
@@ -418,13 +421,13 @@ function DashboardHeader() {
                                     <span>Account Settings</span>
                                 </DropdownMenuItem>
 
-                                <DropdownMenuItem
+                                {REFERRALS_ENABLED && <DropdownMenuItem
                                     onClick={handleReferClick}
                                     className="cursor-pointer rounded-xl hover:bg-amber-50/80 py-2.5 text-xs font-medium"
                                 >
                                     <FaGift className="mr-2.5 h-4 w-4 text-amber-600" />
                                     <span>Refer and Earn</span>
-                                </DropdownMenuItem>
+                                </DropdownMenuItem>}
 
                                 <DropdownMenuItem
                                     onClick={() => navigate("/promote")}
@@ -730,6 +733,9 @@ function App() {
 
                                 {/* Public certificate verification, signed in or out */}
                                 <Route path={'/verify-certificate/:id'} element={<CertificateViewPage />} />
+                                {/* Linked from every email (BUG-066); open to everyone. */}
+                                <Route path={'/privacy'} element={<PrivacyPage />} />
+                                <Route path={'/help'} element={<HelpPage />} />
 
                                 {/* Public "Become a promoter" page, signed in or out (spec 0007 §4.1) */}
                                 <Route path={'/promote/join'} element={<PromoterJoinPage />} />

@@ -3,6 +3,7 @@ import { useSearchParams, useNavigate } from "react-router-dom";
 import { Header } from "@/components/ui/header";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
+import { REFERRALS_ENABLED } from "@/lib/features";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -60,7 +61,7 @@ import {
 import { MiniSpinner } from "@/components/ui/mini-spinner";
 import { useAuth } from "@/context/auth-context";
 import { auth, db, functions, storage } from "@/config/firebase";
-import { updateProfile, sendPasswordResetEmail } from "firebase/auth";
+import { updateProfile } from "firebase/auth";
 import { ref, uploadBytes, getDownloadURL, deleteObject } from "firebase/storage";
 import {
     doc,
@@ -162,7 +163,7 @@ export default function SettingsPage() {
 
     useEffect(() => {
         const param = searchParams.get("tab");
-        if (param && ["profile", "banks", "refer", "account"].includes(param)) {
+        if (param && ["profile", "banks", ...(REFERRALS_ENABLED ? ["refer"] : []), "account"].includes(param)) {
             setActiveTab(param);
         }
     }, [searchParams]);
@@ -346,8 +347,10 @@ export default function SettingsPage() {
                 // File may not exist, continue
             }
 
+            // Firebase drops a null photoURL from the request, so the account kept the deleted
+            // file's link (BUG-068): an empty string clears it.
             await updateProfile(auth.currentUser, {
-                photoURL: null,
+                photoURL: "",
             });
 
             await setDoc(
@@ -430,9 +433,12 @@ export default function SettingsPage() {
                         accountNumber: cleanNumber,
                         bankCode: selectedBankCode,
                     });
-                    if (!isCancelled && res.data?.account_name) {
-                        setResolvedAccountName(res.data.account_name);
-                        toast.success(`Account verified: ${res.data.account_name}`);
+                    // The server answers { success, accountName } (BUG-067: this read account_name,
+                    // so a name was never shown and the account was saved under the user's own name).
+                    const name = res.data?.accountName || res.data?.account_name;
+                    if (!isCancelled && name) {
+                        setResolvedAccountName(name);
+                        toast.success(`Account verified: ${name}`);
                     }
                 } catch (err: any) {
                     if (!isCancelled) {
@@ -466,7 +472,12 @@ export default function SettingsPage() {
 
         try {
             setIsSavingBank(true);
-            const finalAccountName = resolvedAccountName || `${firstName} ${lastName}`.trim() || "Account Holder";
+            // Only a name the bank confirmed is saved (as in the seller app); withdrawals check it again.
+            if (!resolvedAccountName) {
+                toast.error("Wait for the account name to be verified");
+                return;
+            }
+            const finalAccountName = resolvedAccountName;
 
             const newBankDocRef = doc(collection(db, "wallets", user.uid, "bankAccounts"));
             await setDoc(newBankDocRef, {
@@ -622,7 +633,9 @@ export default function SettingsPage() {
         }
         try {
             setSendingResetEmail(true);
-            await sendPasswordResetEmail(auth, user.email);
+            // The same branded, rate-limited email as Forgot Password (this used Firebase's plain
+            // default email from a firebaseapp.com address).
+            await httpsCallable<{ email: string }, { success: boolean }>(functions, "sendPasswordResetLink")({ email: user.email });
             toast.success(`Password reset link sent to ${user.email}. Please check your inbox.`);
         } catch (err: any) {
             toast.error(err.message || "Failed to send password reset email");
@@ -681,13 +694,13 @@ export default function SettingsPage() {
                         )}
                     </TabsTrigger>
 
-                    <TabsTrigger
+                    {REFERRALS_ENABLED && <TabsTrigger
                         value="refer"
                         className="data-[state=active]:bg-[#FFDB58] data-[state=active]:text-gray-950 font-semibold text-gray-600 hover:text-gray-900 hover:bg-gray-100/70 rounded-lg px-4 py-2.5 flex items-center gap-2 text-sm transition-all shadow-none border border-transparent data-[state=active]:border-[#FFDB58] data-[state=active]:shadow-xs"
                     >
                         <Gift className="h-4 w-4" />
                         <span>Refer & Earn</span>
-                    </TabsTrigger>
+                    </TabsTrigger>}
 
                     <TabsTrigger
                         value="account"
@@ -1082,7 +1095,7 @@ export default function SettingsPage() {
                                     <SheetFooter className="flex-col gap-2 sm:flex-col pt-4">
                                         <Button
                                             type="submit"
-                                            disabled={isSavingBank || accountNumber.length !== 10 || !selectedBankCode}
+                                            disabled={isSavingBank || isResolvingAccount || accountNumber.length !== 10 || !selectedBankCode || !resolvedAccountName}
                                             className="w-full bg-primary text-black hover:bg-primary/90"
                                         >
                                             {isSavingBank ? (
@@ -1198,7 +1211,7 @@ export default function SettingsPage() {
                 {/* ========================================================= */}
                 {/* TAB 3: REFER & EARN */}
                 {/* ========================================================= */}
-                <TabsContent value="refer" className="outline-none space-y-6">
+                {REFERRALS_ENABLED && <TabsContent value="refer" className="outline-none space-y-6">
                     {/* Hero Banner */}
                     <Card className="border-0 bg-gradient-to-r from-amber-400 via-yellow-400 to-amber-300 text-black overflow-hidden shadow-sm">
                         <CardContent className="p-6 md:p-8 flex flex-col md:flex-row items-center justify-between gap-6">
@@ -1319,7 +1332,7 @@ export default function SettingsPage() {
                             </CardContent>
                         </Card>
                     </div>
-                </TabsContent>
+                </TabsContent>}
 
                 {/* ========================================================= */}
                 {/* TAB 4: ACCOUNT & SECURITY */}

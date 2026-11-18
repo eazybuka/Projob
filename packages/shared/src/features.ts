@@ -7,13 +7,16 @@
  * Turning a flag off hides entry points and redirects the routes; the pages, Cloud
  * Functions, rules and data stay untouched.
  */
-export type FeatureKey = "services";
+export type FeatureKey = "services" | "referrals";
 
 /** Defaults for the current release. */
 export const LAUNCH_FEATURES: Record<FeatureKey, boolean> = {
     // On-demand service providers (book an artisan, provider matching).
     // Paused for the first market launch; returns in a later release.
     services: false,
+    // "Refer & Earn": the share link works, but nothing rewards anyone yet, so it stays hidden
+    // rather than promise a reward (your decision, Phase 7).
+    referrals: false,
 };
 
 /** Env var that overrides a flag, e.g. `services` → `VITE_FEATURE_SERVICES`. */

@@ -1,4 +1,5 @@
 import {Tabs, TabsContent, TabsList, TabsTrigger} from "@/components/ui/tabs.tsx";
+import { REFERRALS_ENABLED } from "@/lib/features";
 import {Header} from "@/components/ui/header.tsx";
 import {Label} from "@/components/ui/label.tsx";
 import {Input} from "@/components/ui/input.tsx";
@@ -222,7 +223,7 @@ function SettingsPage() {
                     <TabsTrigger value="profile">Profile Information</TabsTrigger>
                     <TabsTrigger value="specialization">My Specialization</TabsTrigger>
                     <TabsTrigger value="banks">Banks</TabsTrigger>
-                    <TabsTrigger value="Refer">Refer & Earn</TabsTrigger>
+                    {REFERRALS_ENABLED && <TabsTrigger value="Refer">Refer & Earn</TabsTrigger>}
                     <TabsTrigger value="Account">Account Settings</TabsTrigger>
                 </TabsList>
                 <TabsContent value="profile">
@@ -234,9 +235,11 @@ function SettingsPage() {
                 <TabsContent value="banks">
                     <BanksTab />
                 </TabsContent>
-                <TabsContent value="Refer">
-                    <ReferTab />
-                </TabsContent>
+                {REFERRALS_ENABLED && (
+                    <TabsContent value="Refer">
+                        <ReferTab />
+                    </TabsContent>
+                )}
                 <TabsContent value="Account">
                     <AccountTab userDoc={userDoc} onSignedOut={async () => {
                         await signOut();
@@ -269,7 +272,10 @@ function ProfileTab({ userDoc, loading }: { userDoc: ProviderUserDoc | null; loa
     const savedLastName = userDoc?.lastName || user?.displayName?.split(" ").slice(1).join(" ") || "";
     const email = userDoc?.email || user?.email || "";
     const phoneNumber = userDoc?.phoneNumber || user?.phoneNumber || "";
-    const photoURL = userDoc?.photoURL ?? user?.photoURL ?? null;
+    // The profile is read once, so remember this page's own upload or removal: without it the new
+    // photo didn't show, and Remove didn't appear, until a reload.
+    const [changedPhoto, setChangedPhoto] = useState<string | null | undefined>(undefined);
+    const photoURL = changedPhoto !== undefined ? changedPhoto : userDoc?.photoURL || user?.photoURL || null;
     const savedStoreName = userDoc?.businessName || "";
     const nameDirty = firstName.trim() !== savedFirstName || lastName.trim() !== savedLastName;
     const storeNameDirty = storeName.trim() !== savedStoreName;
@@ -348,6 +354,7 @@ function ProfileTab({ userDoc, loading }: { userDoc: ProviderUserDoc | null; loa
             const newPhotoURL = await getDownloadURL(photoRef);
 
             await updateProfile(auth.currentUser, { photoURL: newPhotoURL });
+            setChangedPhoto(newPhotoURL);
             await setDoc(doc(db, "users", user.uid), {
                 photoURL: newPhotoURL,
                 updatedAt: serverTimestamp(),
@@ -377,7 +384,9 @@ function ProfileTab({ userDoc, loading }: { userDoc: ProviderUserDoc | null; loa
                 // File may not exist, continue
             }
 
-            await updateProfile(auth.currentUser, { photoURL: null });
+            // Firebase drops a null photoURL from the request; an empty string clears it (BUG-068).
+            await updateProfile(auth.currentUser, { photoURL: "" });
+            setChangedPhoto(null);
             await setDoc(doc(db, "users", user.uid), {
                 photoURL: null,
                 updatedAt: serverTimestamp(),
