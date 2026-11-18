@@ -7556,7 +7556,7 @@ export const sendPasswordResetLink = onCall<SendPasswordResetLinkData>(
             <p style="font-size:12px;font-weight:700;color:#94a3b8;text-transform:uppercase;letter-spacing:1px;margin-bottom:14px;">What happens next</p>
             <div style="display:flex;align-items:flex-start;gap:14px;padding:10px 0;border-bottom:1px solid #f1f5f9;">
               <div style="width:28px;height:28px;border-radius:50%;background:linear-gradient(135deg,#FFDB58,#F59E0B);font-size:12px;font-weight:800;color:#0f172a;text-align:center;line-height:28px;flex-shrink:0;">1</div>
-              <div style="font-size:14px;color:#334155;line-height:1.6;padding-top:4px;">Click the button above to open a secure EazyBuka page where you can enter your new password.</div>
+              <div style="font-size:14px;color:#334155;line-height:1.6;padding-top:4px;">Click the button above to open a secure page where you can enter your new password.</div>
             </div>
             <div style="display:flex;align-items:flex-start;gap:14px;padding:10px 0;border-bottom:1px solid #f1f5f9;">
               <div style="width:28px;height:28px;border-radius:50%;background:linear-gradient(135deg,#FFDB58,#F59E0B);font-size:12px;font-weight:800;color:#0f172a;text-align:center;line-height:28px;flex-shrink:0;">2</div>
@@ -7564,7 +7564,7 @@ export const sendPasswordResetLink = onCall<SendPasswordResetLinkData>(
             </div>
             <div style="display:flex;align-items:flex-start;gap:14px;padding:10px 0;">
               <div style="width:28px;height:28px;border-radius:50%;background:linear-gradient(135deg,#FFDB58,#F59E0B);font-size:12px;font-weight:800;color:#0f172a;text-align:center;line-height:28px;flex-shrink:0;">3</div>
-              <div style="font-size:14px;color:#334155;line-height:1.6;padding-top:4px;">Once saved, you'll be signed in automatically and redirected to your dashboard.</div>
+              <div style="font-size:14px;color:#334155;line-height:1.6;padding-top:4px;">Once it's saved, go back to EazyBuka and sign in with your new password.</div>
             </div>
           </div>
 
