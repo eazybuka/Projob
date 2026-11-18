@@ -60,22 +60,23 @@ test("top-up: below ₦100 can't be sent; one request; error shown and retryable
   await expect(pay).toBeEnabled();
 });
 
-test("promoter campaign: a missing title is refused; saved once; error shown", async ({ page }) => {
+test("promoter campaign: a missing title is shown under the field; saved once; error shown", async ({ page }) => {
   const held = await hold(page, ["upsertPromoCampaign"]);
   await page.goto("/marketplace/promoters");
   await page.getByRole("button", { name: /New campaign/ }).click();
   const draft = page.getByRole("button", { name: "Save as draft" });
   await draft.click();
-  // Said in a message, not next to the field (noted in the plan).
-  await expect(toast(page, /Give the campaign a title/)).toBeVisible();
+  const titleError = page.getByText("Give the campaign a title (at least 3 characters).");
+  await expect(titleError).toBeVisible();
+  await expect(page.getByPlaceholder("e.g. Festive sale")).toHaveAttribute("aria-invalid", "true");
+  await expect(page.getByPlaceholder("e.g. Festive sale")).toBeFocused();
   expect(held.calls).toHaveLength(0);
 
   await page.getByPlaceholder("e.g. Festive sale").fill("QA forms check (never saved)");
-  const scopeAll = page.getByText(/All my products|Whole store|Everything/i).first();
-  if (await scopeAll.isVisible().catch(() => false)) await scopeAll.click();
+  await expect(titleError).toHaveCount(0); // cleared as soon as the field changes
   await draft.dblclick();
-  if (held.calls.length === 0 && (await toast(page, /Choose at least one product/).isVisible())) {
-    await page.locator("label, button").filter({ hasText: /QA Product/ }).first().click();
+  if (held.calls.length === 0 && (await page.getByText("Choose at least one product.").isVisible())) {
+    await page.locator("#campaign-products label").first().click();
     await draft.dblclick();
   }
   await expect.poll(() => held.calls.length).toBe(1);

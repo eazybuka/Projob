@@ -18,13 +18,16 @@ vi.mock("firebase/firestore", () => ({
     query: (target: { path: string }) => target,
     orderBy: () => ({}),
     where: () => ({}),
-    onSnapshot: (target: { path: string; kind: string }, next: (snap: unknown) => void) => {
+    // Called as (target, next) or (target, options, next), like the real one.
+    onSnapshot: (target: { path: string; kind: string }, ...args: unknown[]) => {
+        const next = (typeof args[0] === "function" ? args[0] : args[1]) as (snap: unknown) => void;
         const value = h.data[target.path];
+        const metadata = { fromCache: false, hasPendingWrites: false };
         if (target.kind === "doc") {
-            next({ exists: () => !!value, data: () => value });
+            next({ exists: () => !!value, data: () => value, metadata });
         } else {
             const rows = (value as { id: string; data: Record<string, unknown> }[]) || [];
-            next({ docs: rows.map((r) => ({ id: r.id, data: () => r.data })) });
+            next({ docs: rows.map((r) => ({ id: r.id, data: () => r.data })), metadata });
         }
         return () => {};
     },

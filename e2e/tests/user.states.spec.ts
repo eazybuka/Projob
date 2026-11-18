@@ -65,11 +65,26 @@ test("offline: a page never opened before waits for the connection instead of th
   const { ctx, page } = await fresh(browser, "qa-customer-2");
   await ctx.setOffline(true);
   await go(page, "/wallet");
-  await expect(page.getByText(/You are offline/).first()).toBeVisible({ timeout: 10_000 });
+  // One notice, at the bottom, clear of the header (there used to be three, covering it).
+  const notice = page.getByText("You are currently offline");
+  await expect(notice).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByText(/You are offline/)).toHaveCount(0);
+  const box = await notice.boundingBox();
+  expect(box!.y, "the offline notice sits in the lower half").toBeGreaterThan((page.viewportSize()!.height) / 2);
   await page.waitForTimeout(5000);
   await expect(page.getByText(ERROR_SCREEN)).toHaveCount(0);
   await ctx.setOffline(false);
   await expect(page.getByRole("heading", { name: "My Wallet" })).toBeVisible({ timeout: 30_000 });
   await expect(page.getByText(ERROR_SCREEN)).toHaveCount(0);
+  await ctx.close();
+});
+
+test("partial figures: the wallet says it's updating until the server has answered", async ({ browser }) => {
+  const { ctx, page } = await fresh(browser, "qa-customer");
+  await page.route(FIRESTORE, async (r) => { await new Promise((ok) => setTimeout(ok, 8000)); await r.continue().catch(() => {}); });
+  await go(page, "/wallet");
+  await expect(page.getByText("Updating…").first()).toBeVisible({ timeout: 6000 });
+  await page.unroute(FIRESTORE);
+  await expect(page.getByText("Updating…")).toHaveCount(0, { timeout: 40_000 });
   await ctx.close();
 });
