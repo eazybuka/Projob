@@ -190,7 +190,7 @@ export default function ProviderProfilePage() {
                 </div>
 
                 <div className="px-4 sm:px-8 pb-6">
-                    <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 -mt-12 sm:-mt-14">
+                    <div className="relative z-10 flex flex-col sm:flex-row sm:items-end justify-between gap-4 -mt-12 sm:-mt-14">
                         <div className="flex flex-col sm:flex-row sm:items-end gap-4 min-w-0">
                             {loading ? (
                                 <Skeleton className="w-24 h-24 sm:w-28 sm:h-28 rounded-3xl border-4 border-white" />
