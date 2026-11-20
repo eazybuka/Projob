@@ -75,7 +75,7 @@ export function PromoterApply({ promoter }: { promoter: Promoter | null }) {
                     <CardContent className="p-5 space-y-3">
                         {promoter.status === "pending" && (
                             <StatusLine icon={<Clock className="h-5 w-5 text-amber-600" />} title="Your application is being reviewed">
-                                We check every promoter by hand. You'll get a notification when it's decided.
+                                An admin is checking your details. You'll get a notification when it's decided.
                             </StatusLine>
                         )}
                         {promoter.status === "active" && (
