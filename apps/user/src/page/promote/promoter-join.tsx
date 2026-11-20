@@ -16,7 +16,7 @@ const BACK_TO_PROMOTE = { from: { pathname: "/promote" } };
 
 const steps = [
     { icon: Send, title: "Apply", body: "Sign up and tell us your handle and where you'll share. It takes two minutes." },
-    { icon: BadgeCheck, title: "We review", body: "We check every promoter by hand and let you know once you're approved." },
+    { icon: BadgeCheck, title: "Get approved", body: "We approve your application and let you know as soon as you're in." },
     { icon: Link2, title: "Get your code", body: "Join sellers' campaigns and get your own promo code and share link for each one." },
     { icon: Banknote, title: "Earn", body: "Buyers get a discount with your code, and you earn a commission on every delivered order." },
 ];
