@@ -51,6 +51,27 @@ export async function appCheckEnforced(): Promise<boolean> {
   return appCheckConfig.enforce;
 }
 
+export const DELETED_ACCOUNT_MESSAGE = "This account has been deleted. Please sign out.";
+
+/**
+ * Refuse a caller whose account an admin has deleted (users/{uid}.deleted, set by
+ * account-deletion.ts). Deleting the sign-in account doesn't end sessions already open: their
+ * login token stays valid for up to an hour, so without this a deleted account could still pay.
+ * If the check itself fails, the call goes ahead, like the rate limiter.
+ * @param {any} request The callable request.
+ */
+export async function refuseDeletedAccount(request: any): Promise<void> {
+  const uid = request.auth?.uid;
+  if (!uid) return;
+  let deleted = false;
+  try {
+    deleted = (await db().collection("users").doc(uid).get()).data()?.deleted === true;
+  } catch (err) {
+    logger.error(`❌ Could not check whether ${uid} is deleted; allowing the call:`, err);
+  }
+  if (deleted) throw new HttpsError("unauthenticated", DELETED_ACCOUNT_MESSAGE);
+}
+
 /**
  * The first line of every money callable. Checks App Check (see above), then
  * counts the call against the caller's limit for `action` (the uid, or the IP
@@ -61,6 +82,7 @@ export async function appCheckEnforced(): Promise<boolean> {
  * @param {RateAction} action Which limit.
  */
 export async function guardMoneyCall(request: any, action: RateAction): Promise<void> {
+  await refuseDeletedAccount(request);
   if (!request.app) {
     if (await appCheckEnforced()) {
       throw new HttpsError("failed-precondition", "This request didn't come from the EazyBuka app. Please refresh the page and try again.");

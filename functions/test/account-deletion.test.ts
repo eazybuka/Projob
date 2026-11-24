@@ -80,4 +80,10 @@ describe("account deletion (NDPA, BUG-069)", () => {
     assert.equal(req?.status, "completed");
     assert.equal(req?.email, null);
   });
+
+  it("a session still open after deletion can't pay", async () => {
+    // The login token outlives the deleted sign-in account by up to an hour.
+    await assert.rejects(call(fns.initializeWalletTopUp, "del_a", {amount: 5000}), /account has been deleted/);
+    await assert.rejects(call(fns.payWithWallet, "del_a", {}), /account has been deleted/);
+  });
 });
