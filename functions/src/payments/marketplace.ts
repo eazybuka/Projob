@@ -24,6 +24,7 @@ import {naira, sendUserEmail} from "../shared/email.js";
 import {PROMO_CODES, PromoCode, allocatePromoDiscount, commissionFor, loadPromoCode, normaliseCode} from "./promo-codes.js";
 import {PROMO_CAMPAIGNS} from "../promoters/campaigns.js";
 import {loadPromoterSettings} from "../promoters/profiles.js";
+import {FLASH_SALES, isSaleLive, releaseFlashSaleUnits, saleUnitPrice} from "./flash-sales.js";
 import {REWARD_CREDITS, allocateCredit, creditToUse, loadReferralSettings, stageCreditRestore} from "../referrals.js";
 import {
   PROMO_ATTRIBUTIONS, hasPromoter, stageAttributionClawedBack, stageAttributionHeld, stageAttributionPaid, stageAttributionReversed,
@@ -291,6 +292,8 @@ export const placeProductOrder = onCall(
     const buyerId = request.auth.uid;
     const {items, couponCode, deliveryOption, shippingAddress, paymentMethod, origin} = request.data || {};
     const useCredit = request.data?.useCredit === true;
+    // What the buyer was shown; we never charge more than that (prices or a flash sale may have changed).
+    const expectedTotal = typeof request.data?.expectedTotal === "number" ? request.data.expectedTotal : null;
 
     if (!Array.isArray(items) || items.length === 0 || items.length > 50) {
       throw new HttpsError("invalid-argument", "Your order must contain between 1 and 50 items");
@@ -356,6 +359,15 @@ export const placeProductOrder = onCall(
       const walletSnap = paymentMethod === "wallet" ? await t.get(walletRef) : null;
       const creditBalance = useCredit ? Number((await t.get(creditRef)).data()?.balance) || 0 : 0;
 
+      // Flash sales on these products, read in the transaction so the units left are current.
+      const nowMs = Date.now();
+      const saleIds = [...new Set(productSnaps.map((snap) => snap.data()?.flashSale?.id).filter(Boolean).map(String))];
+      const saleSnaps = await Promise.all(saleIds.map((id) => t.get(db().collection(FLASH_SALES).doc(id))));
+      const sales = new Map(saleSnaps.filter((snap) => snap.exists).map((snap) => [snap.id, {id: snap.id, ...snap.data()}]));
+      const unitsByProduct = new Map<string, number>();
+      for (const w of wanted) unitsByProduct.set(w.productId, (unitsByProduct.get(w.productId) || 0) + w.quantity);
+      const saleUnits = new Map<string, number>();
+
       const lines = wanted.map((w, idx) => {
         const snap = productSnaps[idx];
         const p = snap?.data();
@@ -366,7 +378,12 @@ export const placeProductOrder = onCall(
         if (p.providerId === buyerId) throw new HttpsError("failed-precondition", "You cannot buy your own product");
         const variant = w.variantId && Array.isArray(p.variants) ? p.variants.find((v: any) => v.id === w.variantId) : null;
         if (w.variantId && !variant) throw new HttpsError("not-found", `Selected option for "${p.title}" no longer exists`);
-        const unitPrice = Number(variant ? variant.price : p.price) || 0;
+        const sale = !variant && p.flashSale?.id ? sales.get(String(p.flashSale.id)) || null : null;
+        const priced = variant ?
+          {unitPrice: Number(variant.price) || 0, flashSaleId: null} :
+          saleUnitPrice(p, sale, unitsByProduct.get(w.productId) || w.quantity, nowMs);
+        const unitPrice = priced.unitPrice;
+        if (priced.flashSaleId) saleUnits.set(priced.flashSaleId, (saleUnits.get(priced.flashSaleId) || 0) + w.quantity);
         const stock = Number(variant ? variant.stock : p.stock);
         if (unitPrice <= 0) throw new HttpsError("failed-precondition", `"${p.title}" has no valid price`);
         if (!Number.isNaN(stock) && stock < w.quantity) {
@@ -384,6 +401,9 @@ export const placeProductOrder = onCall(
             quantity: w.quantity,
             unitPrice,
             totalPrice: unitPrice * w.quantity,
+            // Set when the flash sale price applied: its units are counted on flash_sales/{id}.
+            flashSaleId: priced.flashSaleId,
+            regularPrice: priced.flashSaleId ? Number(p.price) || unitPrice : null,
             providerId: p.providerId,
             providerName: p.providerName || "",
           },
@@ -487,6 +507,11 @@ export const placeProductOrder = onCall(
       });
       totalAmount = orders.reduce((sum, o) => sum + o.totalAmount, 0);
       orderIds = orders.map((o) => o.ref.id);
+      if (expectedTotal !== null && totalAmount > expectedTotal) {
+        throw new HttpsError("failed-precondition",
+          `The total is now ₦${totalAmount.toLocaleString("en-NG")}, not the ₦${expectedTotal.toLocaleString("en-NG")} you saw ` +
+          "(a price changed or a flash sale ended). Please review your order and try again.");
+      }
 
       const currentBal = Number(walletSnap?.data()?.balance) || 0;
       if (paymentMethod === "wallet" && currentBal < totalAmount) {
@@ -616,6 +641,11 @@ export const placeProductOrder = onCall(
         });
       }
 
+      // Flash sale units are taken now, paid or not: an unpaid card checkout gives them back (cancelUnpaidOrder).
+      for (const [saleId, qty] of saleUnits) {
+        t.update(db().collection(FLASH_SALES).doc(saleId), {sold: admin.firestore.FieldValue.increment(qty)});
+      }
+
       if (paid && codeRef) {
         t.update(codeRef, {usedCount: admin.firestore.FieldValue.increment(1)});
       }
@@ -732,7 +762,9 @@ export const quoteShipping = onCall(
         const w = wanted[idx];
         const variant = w.variantId && Array.isArray(p.variants) ? p.variants.find((v: any) => v.id === w.variantId) : null;
         const g: SellerCart = groups.get(p.providerId) || {providerName: p.providerName || "Verified Provider", subtotal: 0, lines: []};
-        g.subtotal += (Number(variant ? variant.price : p.price) || 0) * w.quantity;
+        // Same price checkout uses: the flash sale price while the product's sale is live.
+        const unit = variant ? Number(variant.price) : isSaleLive(p.flashSale, Date.now()) ? Number(p.flashSale.salePrice) : Number(p.price);
+        g.subtotal += (unit || 0) * w.quantity;
         g.lines.push(shippingLineOf(p, w.quantity));
         groups.set(p.providerId, g);
       });
@@ -1155,6 +1187,7 @@ async function cancelUnpaidOrder(orderId: string, reason: string, firestore: Fir
     const order = (await t.get(ref)).data();
     if (!order || order.paymentStatus !== "awaiting_payment") return;
     stageAttributionReversed(t, orderId, order, false);
+    releaseFlashSaleUnits(firestore, t, order);
     stageCreditRestore(firestore, t, String(order.buyerId), Number(order.creditAmount) || 0, orderId,
       `Order #${order.orderNumber || orderId.slice(-6).toUpperCase()} wasn't paid`);
     t.update(ref, {

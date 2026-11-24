@@ -32,6 +32,16 @@ export interface ProductLocation {
     coordinates?: { lat: number; lng: number };
 }
 
+/** A product's flash sale terms, copied from flash_sales/{id}. Times are Firestore Timestamps. */
+export interface ProductFlashSale {
+    id: string;
+    salePrice: number;
+    regularPrice: number;
+    quantity: number;
+    startsAt: { toMillis: () => number };
+    endsAt: { toMillis: () => number };
+}
+
 export interface Product {
     id: string;
     providerId: string;
@@ -74,6 +84,8 @@ export interface Product {
 
     status: ProductStatus;
     featured?: boolean;
+    /** Set by the backend while a flash sale is scheduled or live (spec 0009); never written by apps. */
+    flashSale?: ProductFlashSale;
     verifiedByAdmin?: boolean;
 
     createdAt?: any;

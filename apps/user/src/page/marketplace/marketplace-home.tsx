@@ -11,6 +11,7 @@ import {
 import { db } from "@/config/firebase";
 import { type Product, type ProductCategory, DEFAULT_PRODUCT_CATEGORIES } from "@easybuka/shared";
 import { ProductCard } from "./components/ProductCard";
+import { FlashSalesRow } from "./components/flash-sales-row";
 import { Button } from "@/components/ui/button";
 import {
     Search,
@@ -263,7 +264,10 @@ export default function MarketplaceHomePage() {
                 </div>
             </div>
 
-            {/* FLASH DEALS & HOT DISCOUNTS (Temu / Jumia Style) */}
+            {/* TIMED FLASH SALES (spec 0009): real countdowns and limited units */}
+            <FlashSalesRow />
+
+            {/* DEALS: sellers' everyday markdowns (compare-at price), not timed */}
             {flashDeals.length > 0 && (
                 <div className="p-5 sm:p-7 rounded-3xl bg-linear-to-r from-amber-500/10 via-rose-500/10 to-amber-500/5 border border-amber-300/60 shadow-xs space-y-5">
                     <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
@@ -273,7 +277,7 @@ export default function MarketplaceHomePage() {
                             </div>
                             <div>
                                 <h2 className="text-base sm:text-lg font-black text-gray-950 flex items-center gap-2">
-                                    <span>Hot Deals & Discounts</span>
+                                    <span>Deals</span>
                                 </h2>
                                 <p className="text-xs text-gray-600">
                                     The biggest markdowns from sellers right now

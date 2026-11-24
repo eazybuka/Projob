@@ -107,6 +107,7 @@ const ProviderEditProductPage = lazyPage(() => import("@/pages/marketplace/edit-
 const ProviderOrdersPage = lazyPage(() => import("@/pages/marketplace/orders.tsx"));
 const ProviderShippingPage = lazyPage(() => import("@/pages/marketplace/shipping.tsx"));
 const ProviderPromotersPage = lazyPage(() => import("@/pages/marketplace/promoters.tsx"));
+const ProviderFlashSalesPage = lazyPage(() => import("@/pages/marketplace/flash-sales.tsx"));
 const SignInPage = lazyPage(() => import("@/pages/auth/sign-in.tsx").then((m) => ({ default: m.SignInPage })));
 
 function DashboardHeader() {
@@ -644,6 +645,7 @@ function App() {
                             <Route path={'orders'} element={<ProviderOrdersPage />} />
                             <Route path={'shipping'} element={<ProviderShippingPage />} />
                             <Route path={'promoters'} element={<ProviderPromotersPage />} />
+                            <Route path={'flash-sales'} element={<ProviderFlashSalesPage />} />
                         </Route>
 
 

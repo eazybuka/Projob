@@ -6,6 +6,9 @@ import { rememberCartPaidByCard } from "@/payment/card-cart";
 import { db, functions } from "@/config/firebase";
 import { useAuth } from "@/context/auth-context";
 import { useCart } from "@/context/cart-context";
+import type { Product } from "@easybuka/shared";
+import { useNow } from "@/hooks/use-now";
+import { effectivePrice } from "@/lib/marketplace/flash-sale";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import {
@@ -254,8 +257,34 @@ export default function MarketplaceCheckoutPage() {
     };
 
     // Financial calculations
+    // Today's prices, not the ones saved when each item went into the cart: a
+    // flash sale may have started or ended since (spec 0009). The server charges
+    // these and refuses to charge more than the total shown here (expectedTotal).
+    const [liveProducts, setLiveProducts] = useState<Map<string, Product>>(new Map());
+    const productIdsKey = productItems.map((i) => i.productId).join(",");
+    useEffect(() => {
+        let cancelled = false;
+        const ids = [...new Set(productIdsKey.split(",").filter(Boolean))];
+        if (!ids.length) return;
+        Promise.all(ids.map((id) => getDoc(doc(db, "products", id))))
+            .then((snaps) => {
+                if (cancelled) return;
+                setLiveProducts(new Map(snaps.filter((d) => d.exists()).map((d) => [d.id, { id: d.id, ...(d.data() as Omit<Product, "id">) }])));
+            })
+            .catch((err) => console.warn("Could not refresh cart prices:", err));
+        return () => {
+            cancelled = true;
+        };
+    }, [productIdsKey]);
+    const now = useNow(15_000);
+    const unitPriceOf = (item: (typeof productItems)[number]): number => {
+        const p = item.productId ? liveProducts.get(item.productId) : undefined;
+        if (!p) return item.price || 0;
+        if (item.variantId) return Number(p.variants?.find((v) => v.id === item.variantId)?.price ?? item.price ?? 0);
+        return effectivePrice(p, now);
+    };
     const itemsSubtotal = productItems.reduce(
-        (sum, item) => sum + (item.price || 0) * (item.quantity || 1),
+        (sum, item) => sum + unitPriceOf(item) * (item.quantity || 1),
         0
     );
 
@@ -347,6 +376,7 @@ export default function MarketplaceCheckoutPage() {
                     shippingAddress: { fullName: string; phone: string; street: string; city: string; state: string; stateCode: string; cityId: string };
                     paymentMethod: "wallet" | "paystack";
                     useCredit: boolean;
+                    expectedTotal: number;
                     origin: string;
                 },
                 {
@@ -378,6 +408,7 @@ export default function MarketplaceCheckoutPage() {
                 },
                 paymentMethod,
                 useCredit: creditApplied > 0,
+                expectedTotal: totalAmount,
                 origin: window.location.origin,
             });
             const { orderId, orderIds, authorization_url } = result.data;
@@ -729,7 +760,7 @@ export default function MarketplaceCheckoutPage() {
                                         <div className="flex items-center justify-between mt-1 text-gray-500 text-[11px]">
                                             <span>Qty: {item.quantity || 1}</span>
                                             <span className="font-extrabold text-gray-900">
-                                                ₦{((item.price || 0) * (item.quantity || 1)).toLocaleString("en-NG")}
+                                                ₦{(unitPriceOf(item) * (item.quantity || 1)).toLocaleString("en-NG")}
                                             </span>
                                         </div>
                                     </div>

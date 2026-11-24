@@ -169,6 +169,8 @@ service cloud.firestore {
         "emailSignupCodes", "phoneVerificationCodes",
         // EazyBuka credit is money (spec 0009); referrals decide who gets it.
         "reward_credits", "referrals", "referral_profiles", "referral_codes",
+        // Flash sales keep a copy on the product; admins cancel through cancelFlashSale.
+        "flash_sales",
         // Admins edit events through the events rule below, which keeps paid events from being deleted.
         "events"
       ]);
@@ -843,13 +845,16 @@ service cloud.firestore {
       allow create: if isSignedIn() && request.resource.data.get('providerId', '') == request.auth.uid
         && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('role', '') == 'provider'
         && honestSellerBadge()
-        && !request.resource.data.keys().hasAny(['ratingSum'])
+        && !request.resource.data.keys().hasAny(['ratingSum', 'flashSale'])
         && request.resource.data.get('rating', 0) == 0 && request.resource.data.get('reviewCount', 0) == 0;
       allow update: if isSignedIn() && (
         isAdmin() ||
         (resource.data.get('providerId', '') == request.auth.uid &&
           request.resource.data.get('providerId', '') == request.auth.uid &&
-          !request.resource.data.diff(resource.data).affectedKeys().hasAny(['rating', 'reviewCount', 'ratingSum']) &&
+          !request.resource.data.diff(resource.data).affectedKeys().hasAny(['rating', 'reviewCount', 'ratingSum', 'flashSale']) &&
+          // While a flash sale runs (spec 0009) its "was" price must stay honest: no price or option changes.
+          (resource.data.get('flashSale', null) == null ||
+            !request.resource.data.diff(resource.data).affectedKeys().hasAny(['price', 'hasVariants', 'variants'])) &&
           (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['providerVerified']) || honestSellerBadge()))
       );
       allow delete: if isSignedIn() && (resource.data.get('providerId', '') == request.auth.uid || isAdmin());
@@ -997,6 +1002,15 @@ service cloud.firestore {
     match /platform_settings/promoters {
       allow read: if isSignedIn();
     }
+    // Flash sales (spec 0009): public terms and progress. Only createFlashSale,
+    // cancelFlashSale, checkout and endFlashSales write them.
+    match /flash_sales/{saleId} {
+      allow read: if true;
+    }
+    match /platform_settings/flash_sales {
+      allow read: if true;
+    }
+
     // Invite rewards (spec 0009): the apps show the amounts and limits.
     match /platform_settings/referrals {
       allow read: if isSignedIn();
