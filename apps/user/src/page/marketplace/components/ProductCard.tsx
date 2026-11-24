@@ -11,6 +11,7 @@ import { toast } from "sonner";
 import { useRequireAuth } from "@/hooks/use-require-auth";
 import { useNow } from "@/hooks/use-now";
 import { formatCountdown, liveSale, salePhase, toMs } from "@/lib/marketplace/flash-sale";
+import { isBoosted } from "@/lib/marketplace/sponsored";
 
 interface ProductCardProps {
     product: Product;
@@ -107,6 +108,13 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product }) => {
                     </Badge>
                 )}
             </div>
+
+            {/* Paid placement is always labelled (spec 0009). */}
+            {isBoosted(product, now || Date.now()) && (
+                <span className="absolute top-12 right-2.5 z-10 px-1.5 py-0.5 rounded-md bg-white/90 text-[9px] font-bold uppercase tracking-wide text-gray-500 shadow-xs">
+                    Sponsored
+                </span>
+            )}
 
             {/* Top Right Wishlist Heart */}
             <button

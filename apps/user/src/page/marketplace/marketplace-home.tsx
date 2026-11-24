@@ -12,6 +12,7 @@ import { db } from "@/config/firebase";
 import { type Product, type ProductCategory, DEFAULT_PRODUCT_CATEGORIES } from "@easybuka/shared";
 import { ProductCard } from "./components/ProductCard";
 import { FlashSalesRow } from "./components/flash-sales-row";
+import { DEFAULT_MAX_SPONSORED, fetchSponsored, loadMaxSponsored, mergeProducts, withSponsored } from "@/lib/marketplace/sponsored";
 import { Button } from "@/components/ui/button";
 import {
     Search,
@@ -35,6 +36,13 @@ export default function MarketplaceHomePage() {
     const navigate = useNavigate();
 
     const [products, setProducts] = useState<Product[]>([]);
+    // Boosted products (spec 0009), fetched separately so they show even if the catalogue query missed them.
+    const [sponsored, setSponsored] = useState<Product[]>([]);
+    const [maxSponsored, setMaxSponsored] = useState(DEFAULT_MAX_SPONSORED);
+    useEffect(() => {
+        loadMaxSponsored().then(setMaxSponsored);
+        fetchSponsored().then(setSponsored).catch((err) => console.warn("Could not load sponsored products:", err));
+    }, []);
     const [categories, setCategories] = useState<ProductCategory[]>(DEFAULT_PRODUCT_CATEGORIES);
     const [loading, setLoading] = useState(true);
     const [searchQuery, setSearchQuery] = useState("");
@@ -101,9 +109,10 @@ export default function MarketplaceHomePage() {
 
     // Filter products for category tab
     const filteredProducts = useMemo(() => {
-        if (selectedCategory === "all") return products;
-        return products.filter((p) => p.categoryId === selectedCategory);
-    }, [products, selectedCategory]);
+        const all = mergeProducts(products, sponsored);
+        const inCategory = selectedCategory === "all" ? all : all.filter((p) => p.categoryId === selectedCategory);
+        return withSponsored(inCategory, Date.now(), maxSponsored);
+    }, [products, sponsored, selectedCategory, maxSponsored]);
 
     // Flash deals: products with compareAtPrice discount > 10%
     const flashDeals = useMemo(() => {

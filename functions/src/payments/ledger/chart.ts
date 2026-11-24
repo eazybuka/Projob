@@ -41,6 +41,8 @@ export const PLATFORM_ACCOUNTS = {
   escrow: {accountId: "platform:escrow", normalSide: "credit"},
   /** Revenue: EazyBuka's commission and maintenance fees. */
   commissionRevenue: {accountId: "platform:commission_revenue", normalSide: "credit"},
+  /** Revenue: sellers paying for boosted (sponsored) listings (spec 0009). */
+  advertisingRevenue: {accountId: "platform:advertising_revenue", normalSide: "credit"},
   /** Liability: VAT collected and owed to FIRS. */
   vatPayable: {accountId: "platform:vat_payable", normalSide: "credit"},
   /** Expense: fees Paystack deducts from charges and transfers. */

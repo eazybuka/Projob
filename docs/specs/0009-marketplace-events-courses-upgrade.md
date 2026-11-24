@@ -1,7 +1,7 @@
 # Marketplace, Events and Courses Upgrade
 
 **Date:** 2026-11-24
-**Status:** In progress. Done: Phase 0 (#116), Phase 1 (#117), invite rewards (#118), flash sales (this PR). Next: paid boosts, group buying.
+**Status:** In progress. Done: Phase 0 (#116), Phase 1 (#117), invite rewards (#118), flash sales (#119), paid boosts (this PR). Next: group buying.
 **Sources:** "EazyBuka Marketplace Benchmark" (18 Nov 2026) and the event-ticketing review.
 **Goal:** Close the gaps against Temu, Jumia, Jiji, Alibaba and Eventbrite that matter most for EazyBuka: bring shoppers back, make our buyer protection visible, give organisers a complete ticketing tool, and let promoters sell courses.
 
@@ -55,12 +55,12 @@ Every money flow reuses what exists: the ledger (`moveMoney`, `postJournal`), pa
    - Milestone bonuses ("3 friends → ₦X"). A cap per inviter. The promoter duplicate-account checks apply.
    - Settings live in `platform_settings/referrals`.
    - Invite page with a progress bar.
-5. **Timed flash sales** (done). Products with options (sizes, colours) can't have a flash sale yet; a product's price is locked while its sale runs; checkout never charges more than the total the buyer saw (`expectedTotal`).
+5. **Timed flash sales** (done, #119). Products with options (sizes, colours) can't have a flash sale yet; a product's price is locked while its sale runs; checkout never charges more than the total the buyer saw (`expectedTotal`).
    - `flash_sales/{id}`: product, sale price, `startsAt`/`endsAt`, allocated stock, sold count.
    - `placeProductOrder` applies the sale price only while live and takes sale stock in its transaction.
    - Real countdown and a "% sold" bar. The current `compareAtPrice` row is renamed "Deals".
    - Countdowns are real. The price never goes back up while a sale says it's on.
-6. **Paid boosts.**
+6. **Paid boosts** (done). Price plus 7.5% VAT; a new boost before the current one ends adds its days after it; sponsored slots rotate hourly; boosted products in a category are fetched separately so a page's own query can't miss them.
    - Sellers buy 7- or 30-day placement from their wallet (`purchaseBoost`, booked through the ledger) into `product_boosts`.
    - A scheduler keeps `products.boostedUntil` up to date.
    - Boosted products rank first in search and category pages, always labelled "Sponsored".
