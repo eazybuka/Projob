@@ -7,8 +7,6 @@ import {
     collection,
     query,
     where,
-    limit,
-    getDocs,
     onSnapshot,
     updateDoc,
     increment,
@@ -51,12 +49,16 @@ import {
     ExternalLink,
 } from "lucide-react";
 import { toast } from "sonner";
+import { EazyBukaGuarantee } from "@/components/marketplace/eazybuka-guarantee";
+import { fetchByIds, fetchFromStore, fetchSimilar, ROW_SIZE } from "@/lib/marketplace/recommendations";
+import { loadRecent, recordView } from "@/lib/marketplace/recently-viewed";
+import { ProductRail } from "./components/product-rail";
+import { SELLABLE } from "@/lib/search/product-search";
 import { ProductCard } from "./components/ProductCard";
 import { useGeoRegions, useSavedDestination, useShippingQuote } from "@/lib/shipping";
 import { useRequireAuth } from "@/hooks/use-require-auth";
 import { openProviderChat } from "@/lib/provider-chat";
 import { providerProfilePath } from "@/lib/provider-profile";
-import { SELLABLE } from "@/lib/search/product-search";
 
 export default function ProductDetailsPage() {
     const { id } = useParams<{ id: string }>();
@@ -72,11 +74,29 @@ export default function ProductDetailsPage() {
     const [selectedImage, setSelectedImage] = useState<string>("");
     const [selectedVariant, setSelectedVariant] = useState<ProductVariant | null>(null);
     const [quantity, setQuantity] = useState<number>(1);
-    const [relatedProducts, setRelatedProducts] = useState<Product[]>([]);
+    const [similarProducts, setSimilarProducts] = useState<Product[]>([]);
+    const [storeProducts, setStoreProducts] = useState<Product[]>([]);
+    const [recentProducts, setRecentProducts] = useState<Product[]>([]);
     const [activeTab, setActiveTab] = useState<"description" | "shipping" | "reviews">("description");
     const [reviews, setReviews] = useState<any[]>([]);
     const [loadingReviews, setLoadingReviews] = useState<boolean>(true);
     const [startingChat, setStartingChat] = useState<boolean>(false);
+
+    // Recently viewed: show the others, then record this one (device + account).
+    const uid = user?.uid ?? null;
+    useEffect(() => {
+        if (!id) return;
+        let cancelled = false;
+        setRecentProducts([]);
+        loadRecent(uid)
+            .then((list) => fetchByIds(list.map((e) => e.id).filter((pid) => pid !== id).slice(0, ROW_SIZE)))
+            .then((list) => { if (!cancelled) setRecentProducts(list); })
+            .catch((err) => console.error("Error loading recently viewed products:", err))
+            .finally(() => { void recordView(id, uid); });
+        return () => {
+            cancelled = true;
+        };
+    }, [id, uid]);
 
     // Fetch product details
     useEffect(() => {
@@ -121,25 +141,14 @@ export default function ProductDetailsPage() {
                     const data = { id: docSnap.id, ...(docSnap.data() as Omit<Product, "id">) };
                     show(data);
 
-                    // Fetch related products in same category (only ones for sale: BUG-044); the
+                    // Similar items and more from this store (only ones for sale: BUG-044); the
                     // product is already on screen while these load.
-                    if (data.categoryId) {
-                        const relQ = query(
-                            collection(db, "products"),
-                            where("categoryId", "==", data.categoryId),
-                            where("status", "in", SELLABLE),
-                            limit(5)
-                        );
-                        getDocs(relQ)
-                            .then((relSnap) => {
-                                if (cancelled) return;
-                                const relList: Product[] = relSnap.docs
-                                    .map((d) => ({ id: d.id, ...(d.data() as Omit<Product, "id">) }))
-                                    .filter((p) => p.id !== id);
-                                setRelatedProducts(relList);
-                            })
-                            .catch((err) => console.error("Error fetching related products:", err));
-                    }
+                    fetchSimilar(data)
+                        .then((list) => { if (!cancelled) setSimilarProducts(list); })
+                        .catch((err) => console.error("Error fetching similar products:", err));
+                    fetchFromStore(data)
+                        .then((list) => { if (!cancelled) setStoreProducts(list); })
+                        .catch((err) => console.error("Error fetching the store's products:", err));
                 } else if (!cancelled) {
                     setProduct(null);
                     toast.error("Product not found");
@@ -453,16 +462,7 @@ export default function ProductDetailsPage() {
                         </div>
                     )}
 
-                    {/* ESCROW SECURITY GUARANTEE BANNER */}
-                    <div className="p-4 rounded-2xl bg-amber-500/10 border border-amber-300/80 flex items-start gap-3">
-                        <ShieldCheck className="w-6 h-6 text-amber-600 shrink-0 mt-0.5" />
-                        <div className="space-y-0.5 text-xs text-amber-950">
-                            <span className="font-black">EazyBuka Escrow Buyer Protection</span>
-                            <p className="text-[11px] text-amber-900/80 leading-relaxed">
-                                Your payment is held securely in escrow. The seller is only paid after you inspect and confirm receipt of the item.
-                            </p>
-                        </div>
-                    </div>
+                    <EazyBukaGuarantee />
                 </div>
 
                 {/* RIGHT: BUY BOX & SPECS (6 cols) */}
@@ -965,18 +965,20 @@ export default function ProductDetailsPage() {
             </div>
 
             {/* RELATED PRODUCTS */}
-            {relatedProducts.length > 0 && (
-                <div className="space-y-4 pt-4">
-                    <h2 className="text-lg sm:text-xl font-black text-gray-900 tracking-tight">
-                        You Might Also Like
-                    </h2>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-                        {relatedProducts.map((p) => (
-                            <ProductCard key={p.id} product={p} />
-                        ))}
-                    </div>
-                </div>
-            )}
+            <ProductRail title="Similar items" products={similarProducts} />
+            <ProductRail
+                title={`More from ${product.providerName || "this store"}`}
+                products={storeProducts}
+                action={
+                    <Link
+                        to={providerProfilePath(product.providerId, "products")}
+                        className="text-xs font-bold text-amber-700 hover:underline shrink-0"
+                    >
+                        Visit store &rarr;
+                    </Link>
+                }
+            />
+            <ProductRail title="Recently viewed" products={recentProducts} />
         </div>
     );
 }
