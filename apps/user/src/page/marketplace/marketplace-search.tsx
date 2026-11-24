@@ -17,6 +17,7 @@ import {
     MapPin,
     Package,
     RotateCcw,
+    ShieldCheck,
 } from "lucide-react";
 
 export default function MarketplaceSearchPage() {
@@ -37,6 +38,7 @@ export default function MarketplaceSearchPage() {
     const urlMaxPrice = searchParams.get("maxPrice") || "";
     const urlFreeShipping = searchParams.get("freeShipping") === "true";
     const urlInStockOnly = searchParams.get("inStock") === "true";
+    const urlVerifiedOnly = searchParams.get("verified") === "true";
     const urlSort = searchParams.get("sort") || "featured";
 
     const [searchQuery, setSearchQuery] = useState(urlQuery);
@@ -47,6 +49,7 @@ export default function MarketplaceSearchPage() {
     const [maxPrice, setMaxPrice] = useState(urlMaxPrice);
     const [freeShippingOnly, setFreeShippingOnly] = useState(urlFreeShipping);
     const [inStockOnly, setInStockOnly] = useState(urlInStockOnly);
+    const [verifiedOnly, setVerifiedOnly] = useState(urlVerifiedOnly);
     const [sortBy, setSortBy] = useState(urlSort);
 
     // Fetch matching products from the server's word index (not the whole
@@ -102,6 +105,7 @@ export default function MarketplaceSearchPage() {
         setMaxPrice(searchParams.get("maxPrice") || "");
         setFreeShippingOnly(searchParams.get("freeShipping") === "true");
         setInStockOnly(searchParams.get("inStock") === "true");
+        setVerifiedOnly(searchParams.get("verified") === "true");
         setSortBy(searchParams.get("sort") || "featured");
     }, [searchParams]);
 
@@ -132,6 +136,7 @@ export default function MarketplaceSearchPage() {
         setMaxPrice("");
         setFreeShippingOnly(false);
         setInStockOnly(false);
+        setVerifiedOnly(false);
         setSortBy("featured");
         setSearchParams({});
     };
@@ -189,6 +194,11 @@ export default function MarketplaceSearchPage() {
             result = result.filter((p) => p.stock > 0);
         }
 
+        // Verified sellers only (identity checked by EazyBuka; kept on listings by syncSellerVerification)
+        if (verifiedOnly) {
+            result = result.filter((p) => p.providerVerified === true);
+        }
+
         // Sorting
         switch (sortBy) {
             case "price_asc":
@@ -212,6 +222,7 @@ export default function MarketplaceSearchPage() {
         maxPrice,
         freeShippingOnly,
         inStockOnly,
+        verifiedOnly,
         sortBy,
     ]);
 
@@ -223,6 +234,7 @@ export default function MarketplaceSearchPage() {
         Boolean(maxPrice),
         freeShippingOnly,
         inStockOnly,
+        verifiedOnly,
     ].filter(Boolean).length;
 
     return (
@@ -490,6 +502,20 @@ export default function MarketplaceSearchPage() {
                                 className="accent-amber-500 rounded"
                             />
                             <span>In Stock Only</span>
+                        </label>
+
+                        <label className="flex items-center gap-2.5 text-xs font-semibold text-gray-800 cursor-pointer">
+                            <input
+                                type="checkbox"
+                                checked={verifiedOnly}
+                                onChange={(e) => {
+                                    setVerifiedOnly(e.target.checked);
+                                    updateFilterParams({ verified: e.target.checked });
+                                }}
+                                className="accent-amber-500 rounded"
+                            />
+                            <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
+                            <span>Verified Sellers Only</span>
                         </label>
                     </div>
                 </div>

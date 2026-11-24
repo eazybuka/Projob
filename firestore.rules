@@ -220,6 +220,16 @@ service cloud.firestore {
       // them. Nobody creates entries from a client: anyone could fill a provider's queue
       // with fake requests, and a provider could plant one for a request never offered
       // to them and accept it (notifyUserOnExpertAcceptance claims the request).
+      // The shopper's recently viewed products (ids and view times only, at
+      // most 30), so the "Recently viewed" row follows them across devices.
+      match /recentlyViewed/{docId} {
+        allow read, delete: if isSignedIn() && isOwner(userId);
+        allow create, update: if isSignedIn() && isOwner(userId) && docId == "products"
+          && request.resource.data.keys().hasOnly(["items", "updatedAt"])
+          && request.resource.data.items is list
+          && request.resource.data.items.size() <= 30;
+      }
+
       match /incomingBookings/{bookingId} {
         allow read, update, delete: if isSignedIn() && isOwner(userId);
       }

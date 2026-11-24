@@ -197,6 +197,19 @@ function shippingProfile(providerId: string): Record<string, Value> {
   };
 }
 
+describe("recently viewed products", () => {
+  const items = (n: number) => Array.from({length: n}, (_, i) => ({id: `p${i}`, at: i}));
+  it("are read and written only by their owner, 30 at most", async () => {
+    assert.equal(await create("B", "users/B/recentlyViewed/products", {items: items(3)}), ALLOW);
+    assert.equal(await get("B", "users/B/recentlyViewed/products"), ALLOW);
+    assert.equal(await get("S", "users/B/recentlyViewed/products"), DENY);
+    assert.equal(await create("S", "users/B/recentlyViewed/products", {items: items(1)}), DENY);
+    assert.equal(await create("B", "users/B/recentlyViewed/products", {items: items(31)}), DENY);
+    assert.equal(await create("B", "users/B/recentlyViewed/products", {items: items(1), role: "admin"}), DENY);
+    assert.equal(await create("B", "users/B/recentlyViewed/other", {items: items(1)}), DENY);
+  });
+});
+
 describe("event tickets", () => {
   it("are read only by the buyer, the organiser and admins", async () => {
     assert.equal(await get("B", "eventTickets/valid"), ALLOW);

@@ -141,9 +141,12 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product }) => {
                             navigate(providerProfilePath(product.providerId, "products"));
                         }}
                         className="flex items-center gap-1 truncate max-w-[130px] hover:text-amber-700 transition-colors cursor-pointer group/seller"
-                        title={`View ${product.providerName}'s Store`}
+                        title={product.providerVerified ? `Verified seller: view ${product.providerName}'s store` : `View ${product.providerName}'s store`}
                     >
-                        <ShieldCheck className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                        {/* Only sellers whose identity EazyBuka checked (KYC) get the shield. */}
+                        {product.providerVerified && (
+                            <ShieldCheck className="w-3.5 h-3.5 text-emerald-600 shrink-0" aria-label="Verified seller" />
+                        )}
                         <span className="truncate text-gray-700 font-medium group-hover/seller:text-amber-800 group-hover/seller:underline">
                             {product.providerName}
                         </span>
