@@ -1,5 +1,6 @@
 import * as React from "react"
 import { Slot } from "@radix-ui/react-slot"
+import { Link } from "react-router-dom"
 import { ChevronRight, MoreHorizontal } from "lucide-react"
 
 import { cn } from "@/lib/utils"
@@ -34,19 +35,21 @@ function BreadcrumbItem({ className, ...props }: React.ComponentProps<"li">) {
 function BreadcrumbLink({
   asChild,
   className,
+  href,
   ...props
 }: React.ComponentProps<"a"> & {
   asChild?: boolean
 }) {
+  const classes = cn("hover:text-foreground transition-colors", className)
+
+  // In-app paths go through the router; a plain <a> would reload the whole app.
+  if (!asChild && href?.startsWith("/") && !href.startsWith("//")) {
+    return <Link data-slot="breadcrumb-link" className={classes} to={href} {...props} />
+  }
+
   const Comp = asChild ? Slot : "a"
 
-  return (
-    <Comp
-      data-slot="breadcrumb-link"
-      className={cn("hover:text-foreground transition-colors", className)}
-      {...props}
-    />
-  )
+  return <Comp data-slot="breadcrumb-link" className={classes} href={href} {...props} />
 }
 
 function BreadcrumbPage({ className, ...props }: React.ComponentProps<"span">) {
