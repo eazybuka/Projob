@@ -185,3 +185,76 @@ describe("free ticket quantities", () => {
     assert.equal((await stock()).free, 1);
   });
 });
+
+describe("gate check-in", () => {
+  beforeEach(async () => {
+    await db.collection("eventTickets").doc("TKT_gate_1").set({
+      id: "TKT_gate_1", eventId: EVENT, providerId: "organiser", userId: "buyer", attendeeName: "Ada",
+      tierName: "VIP", ticketCode: "GATE-AAAA-BBBB", status: "valid",
+    });
+    await db.collection("events").doc(EVENT).collection("attendees").doc("TKT_gate_1").set({status: "valid", checkedIn: false});
+  });
+
+  it("lets a ticket in once, even when two scanners read it at the same moment", async () => {
+    const scans = await Promise.all([1, 2, 3].map(() =>
+      call(fns.validateAndCheckInTicket, "organiser", {eventId: EVENT, scannedCode: JSON.stringify({ticketId: "TKT_gate_1"})})
+    ));
+    assert.deepEqual(scans.map((s) => s.resultCode).sort(), ["ALREADY_CHECKED_IN", "ALREADY_CHECKED_IN", "VALID"]);
+    assert.equal((await db.collection("eventTickets").doc("TKT_gate_1").get()).data()?.status, "checked_in");
+    assert.equal((await db.collection("events").doc(EVENT).collection("attendees").doc("TKT_gate_1").get()).data()?.checkedIn, true);
+  });
+
+  it("finds a ticket by its typed code, and refuses cancelled, foreign and unknown ones", async () => {
+    assert.equal((await call(fns.validateAndCheckInTicket, "organiser", {eventId: EVENT, scannedCode: "GATE-AAAA-BBBB"})).resultCode, "VALID");
+    await db.collection("eventTickets").doc("TKT_gate_2").set({eventId: EVENT, providerId: "organiser", status: "refunded", ticketCode: "GATE-REF"});
+    await db.collection("eventTickets").doc("TKT_gate_3").set({eventId: "other", providerId: "organiser", status: "valid", ticketCode: "GATE-OTHER"});
+    assert.equal((await call(fns.validateAndCheckInTicket, "organiser", {eventId: EVENT, scannedCode: "TKT_gate_2"})).resultCode, "CANCELLED");
+    assert.equal((await call(fns.validateAndCheckInTicket, "organiser", {eventId: EVENT, scannedCode: "GATE-OTHER"})).resultCode, "WRONG_EVENT");
+    assert.equal((await call(fns.validateAndCheckInTicket, "organiser", {eventId: EVENT, scannedCode: "NOPE"})).resultCode, "INVALID_TICKET");
+  });
+
+  it("works for a ticket with no attendee row", async () => {
+    await db.collection("events").doc(EVENT).collection("attendees").doc("TKT_gate_1").delete();
+    assert.equal((await call(fns.validateAndCheckInTicket, "organiser", {eventId: EVENT, scannedCode: "TKT_gate_1"})).resultCode, "VALID");
+  });
+
+  it("is refused to anyone but the organiser", async () => {
+    await assert.rejects(call(fns.validateAndCheckInTicket, "stranger", {eventId: EVENT, scannedCode: "TKT_gate_1"}));
+  });
+});
+
+describe("online event access", () => {
+  const ONLINE = "ev_online";
+  const access = (uid: string) => call(fns.getEventAccess, uid, {eventId: ONLINE});
+
+  beforeEach(async () => {
+    await db.collection("events").doc(ONLINE).set({title: "Webinar", status: "published", providerId: "organiser", eventType: "virtual", virtualPlatform: "Zoom"});
+    await db.collection("events").doc(ONLINE).collection("private").doc("access").set({virtualJoinUrl: "https://zoom.us/j/9", virtualInstructions: "Passcode 42"});
+    await db.collection("eventTickets").doc("TKT_online_holder").set({eventId: ONLINE, userId: "holder", status: "valid"});
+    await db.collection("eventTickets").doc("TKT_online_refunded").set({eventId: ONLINE, userId: "refunded", status: "refunded"});
+  });
+
+  it("gives the link to ticket holders and the organiser", async () => {
+    assert.deepEqual(await access("holder"), {joinUrl: "https://zoom.us/j/9", instructions: "Passcode 42", platform: "Zoom"});
+    assert.equal((await access("organiser")).joinUrl, "https://zoom.us/j/9");
+  });
+
+  it("refuses people without a live ticket", async () => {
+    await assert.rejects(access("stranger"), /Only ticket holders/);
+    await assert.rejects(access("refunded"), /Only ticket holders/);
+  });
+
+  it("falls back to an older event's public link until it is moved, then moves it", async () => {
+    await db.collection("events").doc(ONLINE).collection("private").doc("access").delete();
+    await db.collection("events").doc(ONLINE).update({virtualJoinUrl: "https://zoom.us/j/old", virtualInstructions: "Old notes"});
+    assert.equal((await access("holder")).joinUrl, "https://zoom.us/j/old");
+
+    const {moveEventPrivateFields} = await import("../src/event-access.js");
+    assert.equal(await moveEventPrivateFields(ONLINE, db), true);
+    const pub = (await db.collection("events").doc(ONLINE).get()).data()!;
+    assert.equal("virtualJoinUrl" in pub, false);
+    assert.equal("virtualInstructions" in pub, false);
+    assert.equal((await access("holder")).joinUrl, "https://zoom.us/j/old");
+    assert.equal(await moveEventPrivateFields(ONLINE, db), false);
+  });
+});

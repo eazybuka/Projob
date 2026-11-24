@@ -9,6 +9,8 @@ import {
     query,
     where,
     serverTimestamp,
+    runTransaction,
+    writeBatch,
 } from "firebase/firestore";
 import { ref, uploadBytes, getDownloadURL } from "firebase/storage";
 import { httpsCallable } from "@/lib/callable";
@@ -92,8 +94,8 @@ export const createEvent = async (
             venueCity: eventData.venueCity || "",
             venueState: eventData.venueState || "",
             virtualPlatform: eventData.virtualPlatform,
-            virtualJoinUrl: eventData.virtualJoinUrl || "",
-            virtualInstructions: eventData.virtualInstructions || "",
+            // The meeting link and instructions go in private/access below: this
+            // doc is readable by anyone signed in, ticket holders get them from getEventAccess.
             startDateTime: eventData.startDateTime || new Date().toISOString(),
             endDateTime: eventData.endDateTime || new Date().toISOString(),
             timezone: eventData.timezone || "Africa/Lagos",
@@ -108,7 +110,21 @@ export const createEvent = async (
             updatedAt: serverTimestamp(),
         };
 
-        await setDoc(eventRef, newEvent);
+        const joinUrl = (eventData.virtualJoinUrl || "").trim();
+        const instructions = (eventData.virtualInstructions || "").trim();
+        if (newEvent.eventType === "virtual" && (joinUrl || instructions)) {
+            // One batch, so an event is never saved without its link.
+            const batch = writeBatch(db);
+            batch.set(eventRef, newEvent);
+            batch.set(doc(db, EVENTS_COLLECTION, eventId, "private", "access"), {
+                virtualJoinUrl: joinUrl,
+                virtualInstructions: instructions,
+                updatedAt: serverTimestamp(),
+            });
+            await batch.commit();
+        } else {
+            await setDoc(eventRef, newEvent);
+        }
         return eventId;
     } catch (error) {
         console.error("Error creating event:", error);
@@ -359,10 +375,23 @@ export const checkInAttendee = async (
             };
         }
 
-        await updateDoc(ticketDoc.ref, {
-            status: "checked_in",
-            checkedInAt: serverTimestamp(),
+        // Re-check and check in inside one transaction, so two scans of the
+        // same ticket can't both let a guest in.
+        const ticketRef = ticketDoc.ref;
+        const alreadyIn = await runTransaction(db, async (t) => {
+            const fresh = await t.get(ticketRef);
+            if (fresh.data()?.status === "checked_in") return true;
+            t.update(ticketRef, { status: "checked_in", checkedInAt: serverTimestamp() });
+            return false;
         });
+        if (alreadyIn) {
+            return {
+                success: false,
+                resultCode: "ALREADY_CHECKED_IN",
+                message: "Duplicate: Guest has already been checked in.",
+                ticket: data,
+            };
+        }
 
         // Also update subcollection attendee doc if it exists
         try {

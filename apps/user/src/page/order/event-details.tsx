@@ -26,7 +26,7 @@ import {
     ChevronRight,
     RefreshCw,
 } from "lucide-react";
-import { getTicketPassById, getTicketsByOrderId, getEventById } from "@/services/eventService";
+import { getTicketPassById, getTicketsByOrderId, getEventById, getEventAccess, type EventAccess } from "@/services/eventService";
 import { useAuth } from "@/context/auth-context";
 import type { EventTicketPass, EventDocument } from "@easybuka/shared";
 import { toast } from "sonner";
@@ -38,6 +38,8 @@ function EventDetailPage() {
     const [tickets, setTickets] = useState<EventTicketPass[]>([]);
     const [currentIndex, setCurrentIndex] = useState(0);
     const [event, setEvent] = useState<EventDocument | null>(null);
+    // Online events: the meeting link comes from getEventAccess, not the public event doc.
+    const [access, setAccess] = useState<EventAccess | null>(null);
     const [isLoading, setIsLoading] = useState(true);
     const [retryAttempt, setRetryAttempt] = useState(0);
     const ticketRef = useRef<HTMLDivElement>(null);
@@ -65,6 +67,11 @@ function EventDetailPage() {
                     if (foundTickets.length > 0 && foundTickets[0].eventId) {
                         const evt = await getEventById(foundTickets[0].eventId);
                         if (isMounted) setEvent(evt);
+                        if (evt?.eventType === "virtual") {
+                            getEventAccess(evt.id)
+                                .then((a) => { if (isMounted) setAccess(a); })
+                                .catch((err) => console.error("Failed to load event access:", err));
+                        }
                     }
                 }
             } catch (err) {
@@ -92,7 +99,7 @@ function EventDetailPage() {
         const details = encodeURIComponent(event.description || `Ticket for ${event.title}`);
         const location = encodeURIComponent(
             event.eventType === "virtual"
-                ? event.virtualJoinUrl || "Online Event"
+                ? access?.joinUrl || "Online Event"
                 : `${event.venueName || ""} ${event.venueAddress || ""}`
         );
 
@@ -364,17 +371,24 @@ function EventDetailPage() {
                         </div>
 
                         {/* Virtual Stream Link (if applicable) */}
-                        {event?.eventType === "virtual" && event.virtualJoinUrl && (
+                        {event?.eventType === "virtual" && (access?.joinUrl || access?.instructions) && (
                             <div className="bg-yellow-50 p-3 rounded-xl border border-yellow-200 text-xs">
-                                <span className="font-bold text-gray-800 block">Virtual Stream Access</span>
-                                <a
-                                    href={event.virtualJoinUrl}
-                                    target="_blank"
-                                    rel="noreferrer"
-                                    className="text-blue-600 hover:underline flex items-center gap-1 mt-1 font-medium truncate"
-                                >
-                                    {event.virtualJoinUrl} <ExternalLink size={12} />
-                                </a>
+                                <span className="font-bold text-gray-800 block">
+                                    Virtual Stream Access{access.platform ? ` (${access.platform})` : ""}
+                                </span>
+                                {access.joinUrl && (
+                                    <a
+                                        href={access.joinUrl}
+                                        target="_blank"
+                                        rel="noreferrer"
+                                        className="text-blue-600 hover:underline flex items-center gap-1 mt-1 font-medium truncate"
+                                    >
+                                        {access.joinUrl} <ExternalLink size={12} />
+                                    </a>
+                                )}
+                                {access.instructions && (
+                                    <p className="text-gray-700 mt-1 whitespace-pre-line">{access.instructions}</p>
+                                )}
                             </div>
                         )}
 

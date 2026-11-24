@@ -17,7 +17,6 @@ import {
     BreadcrumbSeparator,
 } from "@/components/ui/breadcrumb";
 import {
-    ShieldCheck,
     Truck,
     MapPin,
     Wallet,
@@ -32,6 +31,7 @@ import {
     Tag,
 } from "lucide-react";
 import { toast } from "sonner";
+import { EazyBukaGuarantee } from "@/components/marketplace/eazybuka-guarantee";
 import { z } from "zod";
 import { fieldErrors, nigerianPhone, personName } from "@/lib/validation";
 import { matchCity, matchRegion, useGeoRegions, useShippingQuote } from "@/lib/shipping";
@@ -890,13 +890,7 @@ export default function MarketplaceCheckoutPage() {
                             <p className="text-[11px] font-semibold text-center text-amber-700">{payBlockedReason}</p>
                         )}
 
-                        {/* Reassurance Banner */}
-                        <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 flex items-start gap-2.5 text-[11px] text-gray-600">
-                            <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
-                            <span>
-                                <strong>Zero Risk:</strong> The seller will not receive payment until you inspect the package and provide your 4-digit Delivery PIN.
-                            </span>
-                        </div>
+                        <EazyBukaGuarantee variant="compact" />
                     </div>
                 </div>
             </form>

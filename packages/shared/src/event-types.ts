@@ -60,7 +60,9 @@ export interface EventDocument {
     venueState?: string;
     coordinates?: { lat: number; lng: number };
     virtualPlatform?: "Zoom" | "Google Meet" | "YouTube Live" | "Custom";
-    virtualJoinUrl?: string; // Revealed only on confirmed ticket pass
+    /** Only while creating: saved to events/{id}/private/access, never on the public doc. Ticket holders read it via getEventAccess. */
+    virtualJoinUrl?: string;
+    /** Only while creating, like virtualJoinUrl. */
     virtualInstructions?: string;
 
     // Timing

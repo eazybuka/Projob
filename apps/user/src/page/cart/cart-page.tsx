@@ -34,6 +34,7 @@ import {
     Check,
 } from "lucide-react";
 import { toast } from "sonner";
+import { EazyBukaGuarantee } from "@/components/marketplace/eazybuka-guarantee";
 
 export default function CartPage() {
     const navigate = useNavigate();
@@ -583,10 +584,14 @@ export default function CartPage() {
 
                         {/* Trust Badges */}
                         <div className="pt-4 border-t border-gray-100 space-y-2 text-[11px] text-gray-500">
-                            <div className="flex items-center gap-2">
-                                <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" />
-                                <span>100% Escrow Protection: funds held safely until approved</span>
-                            </div>
+                            {productCartItems.length > 0 ? (
+                                <EazyBukaGuarantee variant="compact" />
+                            ) : (
+                                <div className="flex items-center gap-2">
+                                    <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" />
+                                    <span>100% Escrow Protection: funds held safely until approved</span>
+                                </div>
+                            )}
                             <div className="flex items-center gap-2">
                                 <Wallet className="w-4 h-4 text-amber-600 shrink-0" />
                                 <span>Seamless payments via EazyBuka Wallet or Paystack</span>
