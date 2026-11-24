@@ -53,6 +53,8 @@ export {initializeCoursePayment, verifyCoursePayment} from "./payments/course-pa
 // Event tickets: card payment, free tickets and gate check-in.
 export {initializeTicketPayment, verifyTicketPayment, claimFreeTicket, validateAndCheckInTicket} from "./payments/tickets.js";
 export {getEventAccess} from "./event-access.js";
+export {getMyReferralCode, onProductOrderDeliveredReferral} from "./referrals.js";
+import {attachReferral} from "./referrals.js";
 // Marketplace checkout, card payment, delivery PIN, receipt and admin settlement.
 export {placeProductOrder, quoteShipping, validatePromoCode, confirmProductOrderReceived, verifyProductDeliveryPin, adminSettleProductOrder, adminRefundDeliveredProductOrder, verifyMarketplacePayment} from "./payments/marketplace.js";
 export {registerPromoter, setPromoterStatus} from "./promoters/profiles.js";
@@ -7762,6 +7764,8 @@ async function createUserProfileDocs(userId: string, input: UserProfileInput): P
 
   await batch.commit();
   logger.log(`User collections created for ${userId} (${role}, location: ${hasValidLocation && location ? `${location.latitude}, ${location.longitude}` : "pending"})`);
+  // Link the new account to whoever invited it (spec 0009). Never throws.
+  if (referralCode) await attachReferral(firestore, userId, referralCode);
 }
 
 interface CreateUserCollectionsData {

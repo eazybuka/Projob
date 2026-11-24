@@ -167,6 +167,8 @@ service cloud.firestore {
         "rate_limits", "admin_alerts",
         // Sign-up and phone code hashes: written and checked only by the auth callables.
         "emailSignupCodes", "phoneVerificationCodes",
+        // EazyBuka credit is money (spec 0009); referrals decide who gets it.
+        "reward_credits", "referrals", "referral_profiles", "referral_codes",
         // Admins edit events through the events rule below, which keeps paid events from being deleted.
         "events"
       ]);
@@ -994,6 +996,30 @@ service cloud.firestore {
     // how long share links last. Only admins write (the catch-all).
     match /platform_settings/promoters {
       allow read: if isSignedIn();
+    }
+    // Invite rewards (spec 0009): the apps show the amounts and limits.
+    match /platform_settings/referrals {
+      allow read: if isSignedIn();
+    }
+
+    // Invite-a-friend (spec 0009). Only Cloud Functions write any of these:
+    // codes are created by getMyReferralCode, referrals at sign-up, credit by
+    // rewards and checkout. Codes are looked up by the backend only.
+    match /referral_codes/{code} {
+      allow read, write: if false;
+    }
+    match /referral_profiles/{uid} {
+      allow read: if isSignedIn() && (isOwner(uid) || isAdmin());
+    }
+    match /referrals/{friendUid} {
+      allow read: if isSignedIn() && (isOwner(friendUid) || resource.data.inviterUid == request.auth.uid || isAdmin());
+    }
+    // EazyBuka credit: spendable at checkout, never withdrawable.
+    match /reward_credits/{uid} {
+      allow read: if isSignedIn() && (isOwner(uid) || isAdmin());
+      match /history/{entryId} {
+        allow read: if isSignedIn() && (isOwner(uid) || isAdmin());
+      }
     }
 
     // Expert directory counts and ratings per field, rebuilt hourly by

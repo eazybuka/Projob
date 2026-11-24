@@ -197,6 +197,39 @@ function shippingProfile(providerId: string): Record<string, Value> {
   };
 }
 
+describe("invite rewards and EazyBuka credit", () => {
+  it("are read only by their owner (and admins), and never written by a client", async () => {
+    await seed("reward_credits/B", {balance: 500});
+    await seed("reward_credits/B/history/h1", {type: "earned", amount: 500});
+    await seed("referral_profiles/B", {code: "EB-AAAAAA", invited: 1});
+    await seed("referrals/C", {friendUid: "C", inviterUid: "B", status: "signed_up"});
+    await seed("referral_codes/EB-AAAAAA", {uid: "B"});
+    await seed("platform_settings/referrals", {enabled: true, friendReward: 500});
+
+    assert.equal(await get("B", "reward_credits/B"), ALLOW);
+    assert.equal(await get("B", "reward_credits/B/history/h1"), ALLOW);
+    assert.equal(await get("S", "reward_credits/B"), DENY);
+    assert.equal(await update("B", "reward_credits/B", {balance: 999999}), DENY);
+    assert.equal(await update("A", "reward_credits/B", {balance: 999999}), DENY); // admins move money via callables only
+    assert.equal(await create("B", "reward_credits/B/history/forged", {type: "earned", amount: 1}), DENY);
+
+    assert.equal(await get("B", "referral_profiles/B"), ALLOW);
+    assert.equal(await get("S", "referral_profiles/B"), DENY);
+    assert.equal(await update("B", "referral_profiles/B", {rewarded: 99}), DENY);
+
+    assert.equal(await get("C", "referrals/C"), ALLOW);
+    assert.equal(await get("B", "referrals/C"), ALLOW); // the inviter
+    assert.equal(await get("S", "referrals/C"), DENY);
+    assert.equal(await update("C", "referrals/C", {status: "rewarded"}), DENY);
+    assert.equal(await create("S", "referrals/S", {friendUid: "S", inviterUid: "S2", status: "signed_up"}), DENY);
+
+    assert.equal(await get("B", "referral_codes/EB-AAAAAA"), DENY);
+    assert.equal(await create("S", "referral_codes/EB-ZZZZZZ", {uid: "S"}), DENY);
+    assert.equal(await get("B", "platform_settings/referrals"), ALLOW);
+    assert.equal(await create("B", "platform_settings/referrals", {friendReward: 1000000}), DENY);
+  });
+});
+
 describe("recently viewed products", () => {
   const items = (n: number) => Array.from({length: n}, (_, i) => ({id: `p${i}`, at: i}));
   it("are read and written only by their owner, 30 at most", async () => {

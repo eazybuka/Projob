@@ -24,6 +24,7 @@ import {naira, sendUserEmail} from "../shared/email.js";
 import {PROMO_CODES, PromoCode, allocatePromoDiscount, commissionFor, loadPromoCode, normaliseCode} from "./promo-codes.js";
 import {PROMO_CAMPAIGNS} from "../promoters/campaigns.js";
 import {loadPromoterSettings} from "../promoters/profiles.js";
+import {REWARD_CREDITS, allocateCredit, creditToUse, loadReferralSettings, stageCreditRestore} from "../referrals.js";
 import {
   PROMO_ATTRIBUTIONS, hasPromoter, stageAttributionClawedBack, stageAttributionHeld, stageAttributionPaid, stageAttributionReversed,
 } from "../promoters/attribution.js";
@@ -81,7 +82,9 @@ async function stageProductEscrowRelease(
   const promoterId = hasPromoter(order) ? String(order.promoterId) : null;
   const commissionKobo = promoterId ? Math.min(toKobo(order.commissionAmount), totalKobo - feeKobo) : 0;
   const topUpKobo = order.discountFundedBy === "platform" ? toKobo(order.discountAmount) : 0;
-  const payoutKobo = Math.max(0, totalKobo + topUpKobo - feeKobo - commissionKobo);
+  // EazyBuka credit the buyer spent (spec 0009): the seller still gets full price, from what EazyBuka owes in credit.
+  const creditKobo = toKobo(order.creditAmount);
+  const payoutKobo = Math.max(0, totalKobo + topUpKobo + creditKobo - feeKobo - commissionKobo);
   const payoutAmount = payoutKobo / 100;
   const commissionAmount = commissionKobo / 100;
   const journalId = `product_order:${orderRef.id}:release`;
@@ -90,10 +93,11 @@ async function stageProductEscrowRelease(
   // Plain read (not part of the transaction): the admin's promoter hold length.
   const promoterHoldHours = commissionKobo > 0 ? (await loadPromoterSettings(db())).holdHours : 0;
 
-  if (totalKobo + topUpKobo > 0) {
+  if (totalKobo + topUpKobo + creditKobo > 0) {
     const builder = new EntryBuilder();
     if (totalKobo > 0) builder.debit(escrowAccountFor(order), totalKobo);
     if (topUpKobo > 0) builder.debit(PLATFORM_ACCOUNTS.marketingExpense.accountId, topUpKobo);
+    if (creditKobo > 0) builder.debit(PLATFORM_ACCOUNTS.customerCredit.accountId, creditKobo);
     if (feeKobo > 0) builder.credit(PLATFORM_ACCOUNTS.commissionRevenue.accountId, feeKobo);
     if (commissionKobo > 0 && promoterId) builder.credit(promoterPendingAccount(promoterId), commissionKobo);
     if (payoutKobo > 0) builder.credit(providerPendingAccount(order.providerId), payoutKobo);
@@ -286,6 +290,7 @@ export const placeProductOrder = onCall(
     if (!request.auth) throw new HttpsError("unauthenticated", "User must be authenticated");
     const buyerId = request.auth.uid;
     const {items, couponCode, deliveryOption, shippingAddress, paymentMethod, origin} = request.data || {};
+    const useCredit = request.data?.useCredit === true;
 
     if (!Array.isArray(items) || items.length === 0 || items.length > 50) {
       throw new HttpsError("invalid-argument", "Your order must contain between 1 and 50 items");
@@ -339,12 +344,17 @@ export const placeProductOrder = onCall(
     }
     let totalAmount = 0;
     let orderIds: string[] = [];
+    let creditUsed = 0;
+    // The credit limit is admin-set; read outside the transaction (cached).
+    const maxCreditPercent = useCredit ? (await loadReferralSettings(db())).maxCreditPercent : 0;
+    const creditRef = db().collection(REWARD_CREDITS).doc(buyerId);
 
     await db().runTransaction(async (t) => {
       // ---- reads ----
       const productRefs = wanted.map((i) => db().collection("products").doc(i.productId));
       const productSnaps = await Promise.all(productRefs.map((r) => t.get(r)));
       const walletSnap = paymentMethod === "wallet" ? await t.get(walletRef) : null;
+      const creditBalance = useCredit ? Number((await t.get(creditRef)).data()?.balance) || 0 : 0;
 
       const lines = wanted.map((w, idx) => {
         const snap = productSnaps[idx];
@@ -463,7 +473,17 @@ export const placeProductOrder = onCall(
           shippingFee,
           shippingQuote,
           totalAmount: subtotal - discountAmount + shippingFee,
+          creditAmount: 0,
         };
+      });
+      // EazyBuka credit comes off what the buyer pays, split over the sellers'
+      // orders; each seller is still paid full price on delivery.
+      const beforeCredit = orders.reduce((sum, o) => sum + o.totalAmount, 0);
+      creditUsed = creditToUse(creditBalance, beforeCredit, maxCreditPercent);
+      const creditShares = allocateCredit(orders.map((o) => o.totalAmount), creditUsed);
+      orders.forEach((o, i) => {
+        o.creditAmount = creditShares[i];
+        o.totalAmount -= creditShares[i];
       });
       totalAmount = orders.reduce((sum, o) => sum + o.totalAmount, 0);
       orderIds = orders.map((o) => o.ref.id);
@@ -476,7 +496,9 @@ export const placeProductOrder = onCall(
 
       // Wallet → escrow; each seller's share is released on delivery.
       const walletJournalId = `checkout:${checkoutId}:wallet_payment`;
-      if (paymentMethod === "wallet") {
+      // Credit can cover the whole checkout: then there is nothing to charge.
+      const coveredByCredit = totalAmount === 0 && creditUsed > 0;
+      if (paymentMethod === "wallet" && !coveredByCredit) {
         await moveMoney(db(), t, {
           journalId: walletJournalId,
           type: "marketplace_wallet_payment",
@@ -506,7 +528,19 @@ export const placeProductOrder = onCall(
       }
 
       // ---- writes ----
-      const paid = paymentMethod === "wallet";
+      const paid = paymentMethod === "wallet" || coveredByCredit;
+      if (creditUsed > 0) {
+        t.set(creditRef, {
+          balance: admin.firestore.FieldValue.increment(-creditUsed),
+          lifetimeSpent: admin.firestore.FieldValue.increment(creditUsed),
+          updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+        }, {merge: true});
+        t.set(creditRef.collection("history").doc(`spent_${checkoutId}`), {
+          type: "spent", amount: creditUsed, checkoutId, orderIds,
+          description: `Used at checkout ${checkoutNumber}`,
+          createdAt: admin.firestore.FieldValue.serverTimestamp(),
+        });
+      }
       for (const o of orders) {
         t.set(o.ref, {
           orderNumber: o.orderNumber,
@@ -534,12 +568,14 @@ export const placeProductOrder = onCall(
           // 5%, out of the seller's payout (see marketplacePlatformFee); taken on release.
           platformFee: marketplacePlatformFee(o.subtotal, o.discountAmount > 0 && coupon?.kind !== "platform" ? o.discountAmount : 0),
           totalAmount: o.totalAmount,
+          // EazyBuka credit applied to this order (not in totalAmount, which is what the buyer pays).
+          creditAmount: o.creditAmount,
           shippingAddress: destination ? {...address, stateCode: destination.stateCode, cityId: destination.cityId} : address,
           deliveryOption: isDelivery ? "standard_delivery" : String(deliveryOption || "pickup"),
-          paymentMethod,
+          paymentMethod: coveredByCredit ? "credit" : paymentMethod,
           paymentReference,
           paymentStatus: paid ? "escrow_held" : "awaiting_payment",
-          ...(paid ? {ledgerJournalId: walletJournalId} : {}),
+          ...(paid && !coveredByCredit ? {ledgerJournalId: walletJournalId} : {}),
           deliveryStatus: "order_placed",
           createdAt: admin.firestore.FieldValue.serverTimestamp(),
           updatedAt: admin.firestore.FieldValue.serverTimestamp(),
@@ -595,10 +631,11 @@ export const placeProductOrder = onCall(
       }
     });
 
-    logger.log(`🛒 Checkout ${checkoutId} by ${buyerId} via ${paymentMethod}: ${orderIds.length} order(s), ₦${totalAmount}`);
-    if (paymentMethod === "wallet") {
+    logger.log(`🛒 Checkout ${checkoutId} by ${buyerId} via ${paymentMethod}: ${orderIds.length} order(s), ₦${totalAmount}` +
+      (creditUsed ? ` + ₦${creditUsed} credit` : ""));
+    if (paymentMethod === "wallet" || totalAmount === 0) {
       await tellCheckoutPaid(buyerId, orderIds, true);
-      return {success: true, checkoutId, orderId: orderIds[0], orderIds, orderNumber: checkoutNumber, totalAmount};
+      return {success: true, checkoutId, orderId: orderIds[0], orderIds, orderNumber: checkoutNumber, totalAmount, creditUsed};
     }
 
     // Card: open a Paystack transaction for the whole checkout. If Paystack
@@ -640,17 +677,13 @@ export const placeProductOrder = onCall(
         orderIds,
         orderNumber: checkoutNumber,
         totalAmount,
+        creditUsed,
         authorization_url: response.data.data.authorization_url,
         reference: paymentReference,
       };
     } catch (error: any) {
       logger.error("❌ placeProductOrder Paystack init error:", error.response?.data || error.message);
-      await Promise.all(orderIds.map((id) => db().collection("product_orders").doc(id).update({
-        paymentStatus: "payment_failed",
-        deliveryStatus: "cancelled",
-        paymentFailureReason: "init_failed",
-        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
-      }).catch(() => undefined)));
+      await Promise.all(orderIds.map((id) => cancelUnpaidOrder(id, "init_failed").catch(() => undefined)));
       // Unpaid attributions never counted; just close them (update fails, harmlessly, where there is none).
       await Promise.all(orderIds.map((id) => db().collection(PROMO_ATTRIBUTIONS).doc(id).update({
         status: "reversed",
@@ -938,6 +971,8 @@ export const adminSettleProductOrder = onCall(
         });
       }
       stageAttributionReversed(t, orderRef.id, order, true);
+      stageCreditRestore(db(), t, String(order.buyerId), Number(order.creditAmount) || 0, orderRef.id,
+        `Order #${order.orderNumber || orderRef.id.slice(-6).toUpperCase()} was refunded`);
       t.update(orderRef, {
         deliveryStatus: "cancelled",
         paymentStatus: "refunded",
@@ -1018,7 +1053,8 @@ export const adminRefundDeliveredProductOrder = onCall(
       const commissionKobo = promoterId ? toKobo(order.commissionPaidOut) : 0;
       const feeKobo = toKobo(order.platformFee);
       const topUpKobo = order.discountFundedBy === "platform" ? toKobo(order.discountAmount) : 0;
-      if (payoutKobo + commissionKobo + feeKobo !== totalKobo + topUpKobo) {
+      const creditKobo = toKobo(order.creditAmount);
+      if (payoutKobo + commissionKobo + feeKobo !== totalKobo + topUpKobo + creditKobo) {
         throw new HttpsError("failed-precondition", "This order's settlement doesn't add up; refund it with a ledger adjustment instead");
       }
 
@@ -1053,6 +1089,8 @@ export const adminRefundDeliveredProductOrder = onCall(
       if (commissionKobo > 0 && promoterAccount) builder.debit(promoterAccount, commissionKobo);
       if (feeKobo > 0) builder.debit(PLATFORM_ACCOUNTS.commissionRevenue.accountId, feeKobo);
       if (topUpKobo > 0) builder.credit(PLATFORM_ACCOUNTS.marketingExpense.accountId, topUpKobo);
+      // Credit the buyer spent goes back to their credit, which EazyBuka owes again.
+      if (creditKobo > 0) builder.credit(PLATFORM_ACCOUNTS.customerCredit.accountId, creditKobo);
       if (totalKobo > 0) builder.credit(userWalletAccount(order.buyerId), totalKobo);
       const label = order.orderNumber || orderId.slice(-6).toUpperCase();
       const takeBack = (uid: string, kobo: number, held: boolean, title: string): WalletLeg => ({
@@ -1085,6 +1123,7 @@ export const adminRefundDeliveredProductOrder = onCall(
       if (sellerHeld) t.update(sellerHold.ref, {status: "reversed", reversedAt: admin.firestore.FieldValue.serverTimestamp()});
       if (promoterHeld && promoterHold) t.update(promoterHold.ref, {status: "reversed", reversedAt: admin.firestore.FieldValue.serverTimestamp()});
       stageAttributionClawedBack(t, orderId, order, commissionKobo / 100, !promoterHeld, refundJournalId);
+      stageCreditRestore(db(), t, String(order.buyerId), creditKobo / 100, orderId, `Order #${label} was refunded`);
       t.update(orderRef, {
         paymentStatus: "refunded",
         refundedAfterDelivery: true,
@@ -1101,6 +1140,31 @@ export const adminRefundDeliveredProductOrder = onCall(
     return {success: true, amount: refunded};
   }
 );
+
+/**
+ * Cancel a card-checkout order that was never paid: reverse its promoter
+ * attribution and give back any EazyBuka credit it held. Does nothing once the
+ * order is no longer awaiting payment, so it is safe to run twice.
+ * @param {string} orderId The product order.
+ * @param {string} reason Why: "init_failed" or Paystack's status.
+ * @param {FirebaseFirestore.Firestore} firestore Firestore.
+ */
+async function cancelUnpaidOrder(orderId: string, reason: string, firestore: FirebaseFirestore.Firestore = db()): Promise<void> {
+  const ref = firestore.collection("product_orders").doc(orderId);
+  await firestore.runTransaction(async (t) => {
+    const order = (await t.get(ref)).data();
+    if (!order || order.paymentStatus !== "awaiting_payment") return;
+    stageAttributionReversed(t, orderId, order, false);
+    stageCreditRestore(firestore, t, String(order.buyerId), Number(order.creditAmount) || 0, orderId,
+      `Order #${order.orderNumber || orderId.slice(-6).toUpperCase()} wasn't paid`);
+    t.update(ref, {
+      paymentStatus: "payment_failed",
+      deliveryStatus: "cancelled",
+      paymentFailureReason: reason,
+      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+    });
+  });
+}
 
 /**
  * Fulfil a marketplace card checkout: move every seller order in it from
@@ -1191,20 +1255,7 @@ registerPurposeHandler("marketplace", fulfillMarketplacePayment, {
   // Abandoned or failed card payment: cancel the orders that were waiting for it.
   onNotPaid: async (db, _reference, payment, paystackStatus) => {
     const orderIds: string[] = Array.isArray(payment.orderIds) ? payment.orderIds.map(String) : [];
-    for (const id of orderIds) {
-      const ref = db.collection("product_orders").doc(id);
-      await db.runTransaction(async (t) => {
-        const snap = await t.get(ref);
-        if (snap.data()?.paymentStatus !== "awaiting_payment") return;
-        stageAttributionReversed(t, id, snap.data() || {}, false);
-        t.update(ref, {
-          paymentStatus: "payment_failed",
-          deliveryStatus: "cancelled",
-          paymentFailureReason: paystackStatus,
-          updatedAt: admin.firestore.FieldValue.serverTimestamp(),
-        });
-      });
-    }
+    for (const id of orderIds) await cancelUnpaidOrder(id, paystackStatus, db);
   },
 });
 

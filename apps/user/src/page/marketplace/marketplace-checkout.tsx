@@ -112,6 +112,10 @@ export default function MarketplaceCheckoutPage() {
     const [deliveryOption, setDeliveryOption] = useState<"standard_delivery" | "pickup">("standard_delivery");
     const [paymentMethod, setPaymentMethod] = useState<"wallet" | "paystack">("wallet");
     const [walletBalance, setWalletBalance] = useState<number | null>(null);
+    // EazyBuka credit (invite rewards): spendable here, up to the admin's share of the checkout.
+    const [creditBalance, setCreditBalance] = useState(0);
+    const [maxCreditPercent, setMaxCreditPercent] = useState(50);
+    const [useCredit, setUseCredit] = useState(true);
     const [submitting, setSubmitting] = useState(false);
     const [errors, setErrors] = useState<Record<string, string>>({});
 
@@ -157,6 +161,15 @@ export default function MarketplaceCheckoutPage() {
                             .catch((err) => console.warn("Could not look up state from location:", err));
                     }
                 }
+
+                // EazyBuka credit and its limit; a failure just hides the option.
+                Promise.all([getDoc(doc(db, "reward_credits", user.uid)), getDoc(doc(db, "platform_settings", "referrals"))])
+                    .then(([creditDoc, settingsDoc]) => {
+                        setCreditBalance(Math.max(0, Math.floor(Number(creditDoc.data()?.balance) || 0)));
+                        const pct = Number(settingsDoc.data()?.maxCreditPercent);
+                        if (Number.isInteger(pct) && pct >= 0 && pct <= 100) setMaxCreditPercent(pct);
+                    })
+                    .catch((err) => console.warn("Could not load EazyBuka credit:", err));
 
                 // Check wallet doc
                 const walletDoc = await getDoc(doc(db, "wallets", user.uid));
@@ -282,7 +295,10 @@ export default function MarketplaceCheckoutPage() {
         undeliverable.length > 0 ? `Remove ${undeliverable.map((s) => s.providerName).join(", ")}'s items or choose pickup` :
         null;
 
-    const totalAmount = Math.max(0, itemsSubtotal - couponDiscountAmount) + shippingFee;
+    const totalBeforeCredit = Math.max(0, itemsSubtotal - couponDiscountAmount) + shippingFee;
+    // Same rule as the server (creditToUse in functions/src/referrals.ts), which decides the final figure.
+    const creditApplied = useCredit ? Math.max(0, Math.floor(Math.min(creditBalance, (totalBeforeCredit * maxCreditPercent) / 100))) : 0;
+    const totalAmount = totalBeforeCredit - creditApplied;
 
     const canPayWithWallet = walletBalance !== null && walletBalance >= totalAmount;
 
@@ -330,6 +346,7 @@ export default function MarketplaceCheckoutPage() {
                     deliveryOption: string;
                     shippingAddress: { fullName: string; phone: string; street: string; city: string; state: string; stateCode: string; cityId: string };
                     paymentMethod: "wallet" | "paystack";
+                    useCredit: boolean;
                     origin: string;
                 },
                 {
@@ -360,14 +377,17 @@ export default function MarketplaceCheckoutPage() {
                     cityId: isDelivery && cityId !== OTHER_CITY ? cityId : "",
                 },
                 paymentMethod,
+                useCredit: creditApplied > 0,
                 origin: window.location.origin,
             });
             const { orderId, orderIds, authorization_url } = result.data;
+            // Credit can pay for everything, in which case there is no card payment.
+            const alreadyPaid = paymentMethod === "wallet" || result.data.totalAmount === 0;
 
             // The share link has done its job.
             if (appliedCoupon) clearSavedRefCode();
 
-            if (paymentMethod === "paystack") {
+            if (!alreadyPaid) {
                 // Paystack confirms the payment to our server (webhook); the
                 // callback page then shows the result. The cart keeps these items until then
                 // (BUG-064): a buyer who goes Back or closes Paystack still has them, and the
@@ -827,6 +847,26 @@ export default function MarketplaceCheckoutPage() {
                                     </div>
                                 ))}
                             </div>
+                            {creditBalance > 0 && (
+                                <label className="flex items-center justify-between gap-2 bg-amber-50 px-2.5 py-1.5 rounded-lg cursor-pointer">
+                                    <span className="flex items-center gap-2 font-bold text-gray-900">
+                                        <input
+                                            type="checkbox"
+                                            checked={useCredit}
+                                            onChange={(e) => setUseCredit(e.target.checked)}
+                                            className="accent-amber-500"
+                                        />
+                                        Use EazyBuka credit
+                                        <span className="font-normal text-gray-500">(₦{creditBalance.toLocaleString("en-NG")})</span>
+                                    </span>
+                                    {creditApplied > 0 && (
+                                        <span className="font-bold text-emerald-700">-₦{creditApplied.toLocaleString("en-NG")}</span>
+                                    )}
+                                </label>
+                            )}
+                            {creditBalance > 0 && useCredit && maxCreditPercent < 100 && creditApplied < creditBalance && (
+                                <p className="text-[11px] text-gray-500 -mt-1">Credit can pay up to {maxCreditPercent}% of an order.</p>
+                            )}
                             <div className="flex justify-between text-gray-600">
                                 <span>Escrow Custody & Protection Fee</span>
                                 <span className="font-bold text-emerald-600">FREE</span>

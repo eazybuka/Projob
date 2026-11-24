@@ -51,6 +51,8 @@ export const PLATFORM_ACCOUNTS = {
   refundsInTransit: {accountId: "platform:refunds_in_transit", normalSide: "credit"},
   /** Expense: platform-funded promo discounts (spec 0007), paid to the seller on delivery. */
   marketingExpense: {accountId: "platform:marketing_expense", normalSide: "debit"},
+  /** Liability: EazyBuka credit owed to customers (invite rewards, spec 0009), spendable at checkout, never withdrawable. */
+  customerCredit: {accountId: "platform:customer_credit", normalSide: "credit"},
   /** Equity: offsets the opening balances migrated from the old wallets. */
   openingBalanceEquity: {accountId: "platform:opening_balance_equity", normalSide: "credit"},
 } as const satisfies Record<string, {accountId: string; normalSide: Direction}>;
