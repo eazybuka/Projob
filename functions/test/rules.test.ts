@@ -232,6 +232,39 @@ describe("event tickets", () => {
   });
 });
 
+describe("online event meeting links", () => {
+  it("can't be put on the public event doc, which anyone signed in can read", async () => {
+    assert.equal(await create("O", "events/new-link", {
+      title: "New", providerId: "O", status: "pending_approval", virtualJoinUrl: "https://zoom.us/j/1",
+    }), DENY);
+    assert.equal(await create("O", "events/new-notes", {
+      title: "New", providerId: "O", status: "pending_approval", virtualInstructions: "Passcode 1234",
+    }), DENY);
+    assert.equal(await create("O", "events/new-blank-link", {title: "New", providerId: "O", status: "pending_approval", virtualJoinUrl: ""}), ALLOW);
+    assert.equal(await update("O", "events/free", {virtualJoinUrl: "https://zoom.us/j/2"}), DENY);
+  });
+
+  it("leave an older event editable until its link is moved, and let it be cleared", async () => {
+    await seed("events/legacy-link", {title: "Legacy", providerId: "O", status: "published", virtualJoinUrl: "https://zoom.us/j/old"});
+    assert.equal(await update("O", "events/legacy-link", {title: "Renamed"}), ALLOW);
+    assert.equal(await update("O", "events/legacy-link", {virtualJoinUrl: "https://zoom.us/j/new"}), DENY);
+    assert.equal(await update("O", "events/legacy-link", {virtualJoinUrl: ""}), ALLOW);
+  });
+
+  it("live in private/access: written and read by the organiser and admins only", async () => {
+    assert.equal(await create("O", "events/free/private/access", {virtualJoinUrl: "https://zoom.us/j/3", virtualInstructions: "Mute on entry"}), ALLOW);
+    assert.equal(await get("O", "events/free/private/access"), ALLOW);
+    assert.equal(await get("A", "events/free/private/access"), ALLOW);
+    // Ticket holders get it from getEventAccess, never by reading it directly.
+    assert.equal(await get("B", "events/free/private/access"), DENY);
+    assert.equal(await get("S", "events/free/private/access"), DENY);
+    assert.equal(await get(null, "events/free/private/access"), DENY);
+    assert.equal(await create("S", "events/free/private/access", {virtualJoinUrl: "https://evil.example"}), DENY);
+    assert.equal(await create("O", "events/free/private/other", {virtualJoinUrl: "https://zoom.us/j/3"}), DENY);
+    assert.equal(await create("O", "events/free/private/access", {virtualJoinUrl: "https://zoom.us/j/3", grossRevenue: 0}), DENY);
+  });
+});
+
 describe("event orders", () => {
   it("are read only by the buyer, the organiser and admins", async () => {
     assert.equal(await get("B", "eventOrders/o1"), ALLOW);

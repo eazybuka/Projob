@@ -52,6 +52,7 @@ export {initializeConsultationPayment, verifyConsultationPayment} from "./paymen
 export {initializeCoursePayment, verifyCoursePayment} from "./payments/course-payments.js";
 // Event tickets: card payment, free tickets and gate check-in.
 export {initializeTicketPayment, verifyTicketPayment, claimFreeTicket, validateAndCheckInTicket} from "./payments/tickets.js";
+export {getEventAccess} from "./event-access.js";
 // Marketplace checkout, card payment, delivery PIN, receipt and admin settlement.
 export {placeProductOrder, quoteShipping, validatePromoCode, confirmProductOrderReceived, verifyProductDeliveryPin, adminSettleProductOrder, adminRefundDeliveredProductOrder, verifyMarketplacePayment} from "./payments/marketplace.js";
 export {registerPromoter, setPromoterStatus} from "./promoters/profiles.js";
