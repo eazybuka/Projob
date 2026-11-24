@@ -277,6 +277,17 @@ service cloud.firestore {
     // Events collection - anyone signed in can read; guests can read published events
     // only (queries must filter on status). Provider/creator or admin can modify.
     match /events/{eventId} {
+      // A meeting link or joining instructions may not be added to (or changed
+      // on) the public event doc. An older event keeps its old value until
+      // runIndexBackfill {only: "eventAccess"} moves it, and may clear it.
+      function noNewEventMeetingLink() {
+        let before = resource == null ? {} : resource.data;
+        return (request.resource.data.get("virtualJoinUrl", "") == "" ||
+                request.resource.data.get("virtualJoinUrl", "") == before.get("virtualJoinUrl", ""))
+          && (request.resource.data.get("virtualInstructions", "") == "" ||
+              request.resource.data.get("virtualInstructions", "") == before.get("virtualInstructions", ""));
+      }
+
       allow read: if isSignedIn() || resource.data.get('status', '') in ['published', 'Active'];
       // A new event waits for admin review: an organiser can't publish it,
       // seed its sales counters or mark it cancelled or paid out.
@@ -287,7 +298,9 @@ service cloud.firestore {
       ) && request.resource.data.get("status", "pending_approval") == "pending_approval"
         && request.resource.data.get("grossRevenue", 0) == 0
         && request.resource.data.get("totalTicketsSold", 0) == 0
-        && !request.resource.data.keys().hasAny(["cancelledAt", "cancelledBy", "cancellationReason", "statusBeforeCancel", "ticketPayoutsSettledAt"]);
+        && !request.resource.data.keys().hasAny(["cancelledAt", "cancelledBy", "cancellationReason", "statusBeforeCancel", "ticketPayoutsSettledAt"])
+        // The meeting link goes in private/access, not on this doc anyone signed in can read.
+        && noNewEventMeetingLink();
       // Organisers edit details only. Status changes belong to admins (approve,
       // suspend) and to the cancelEvent function; a cancelled event stays
       // cancelled for everyone, because its buyers have been refunded. Ticket
@@ -303,7 +316,8 @@ service cloud.firestore {
         && request.resource.data.get("totalTicketsSold", 0) == resource.data.get("totalTicketsSold", 0)
         && (isAdmin() || request.resource.data.get("status", null) == resource.data.get("status", null))
         && (resource.data.get("status", null) != "cancelled" || request.resource.data.get("status", null) == "cancelled")
-        && !request.resource.data.diff(resource.data).affectedKeys().hasAny(["cancelledAt", "cancelledBy", "cancellationReason", "statusBeforeCancel", "ticketPayoutsSettledAt"]);
+        && !request.resource.data.diff(resource.data).affectedKeys().hasAny(["cancelledAt", "cancelledBy", "cancellationReason", "statusBeforeCancel", "ticketPayoutsSettledAt"])
+        && noNewEventMeetingLink();
       // An event that sold paid tickets is never deleted: buyers' money is
       // tied to it. Cancel it instead (cancelEvent refunds every buyer).
       allow delete: if isSignedIn() && (
@@ -317,6 +331,27 @@ service cloud.firestore {
       // each attendee's name, email and amount paid: written by Cloud Functions,
       // read by the event's organiser and admins, and the organiser may only
       // record a check-in.
+      // The online meeting link and joining instructions. The organiser writes
+      // it with the event (getAfter: the event may be created in the same
+      // batch) and reads it; ticket holders get it from getEventAccess.
+      match /private/{docId} {
+        function ownsEvent(ev) {
+          return ev.data.get("providerId", "") == request.auth.uid || ev.data.get("userId", "") == request.auth.uid;
+        }
+        function isOrganiser() {
+          let path = /databases/$(database)/documents/events/$(eventId);
+          return exists(path) && ownsEvent(get(path));
+        }
+        function isOrganiserAfter() {
+          let path = /databases/$(database)/documents/events/$(eventId);
+          return existsAfter(path) && ownsEvent(getAfter(path));
+        }
+        allow read: if isSignedIn() && (isAdmin() || isOrganiser());
+        allow write: if isSignedIn() && docId == "access" && (isAdmin() || isOrganiserAfter())
+          && (request.resource == null ||
+              request.resource.data.keys().hasOnly(["virtualJoinUrl", "virtualInstructions", "updatedAt"]));
+      }
+
       match /attendees/{attendeeId} {
         function isEventOrganiser() {
           return isSignedIn() &&

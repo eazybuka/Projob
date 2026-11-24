@@ -124,6 +124,22 @@ export const getEventById = async (eventId: string): Promise<EventDocument | nul
     }
 };
 
+export interface EventAccess {
+    joinUrl: string;
+    instructions: string;
+    platform: string;
+}
+
+/**
+ * The meeting link and joining instructions of an online event. Only ticket
+ * holders (and the organiser) get them: they aren't on the public event doc.
+ */
+export const getEventAccess = async (eventId: string): Promise<EventAccess> => {
+    const fn = httpsCallable<{ eventId: string }, EventAccess>(functions, "getEventAccess");
+    const { data } = await fn({ eventId });
+    return data;
+};
+
 /**
  * Initialize payment via Paystack for paid tickets
  */

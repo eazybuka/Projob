@@ -27,6 +27,7 @@ import {expertiseKeys, geohashOf, productSearchTerms, sameList} from "./shared/i
 import {verifyAdminAuth} from "./payments/guards.js";
 import {hasPrivateFields, moveExpertPrivateFields} from "./shared/expert-private.js";
 import {backfillPublicProfiles} from "./public-profile.js";
+import {backfillEventAccess} from "./event-access.js";
 
 const db = () => admin.firestore();
 const del = () => admin.firestore.FieldValue.delete();
@@ -229,9 +230,10 @@ async function backfillExpertPrivate(): Promise<{scanned: number; moved: number}
 /**
  * Admin: fill expertiseKeys, locationGeohash and searchTerms on existing
  * documents and rebuild the expert directory stats. Safe to run again.
- * Pass {only: "experts" | "providers" | "products" | "stats" | "expertPrivate" | "publicProfiles"} to do one part.
+ * Pass {only: "experts" | "providers" | "products" | "stats" | "expertPrivate" | "publicProfiles" | "eventAccess"} to do one part.
  * expertPrivate moves private fields off public expert profiles; publicProfiles
- * builds every provider's publicProfiles/{uid} record.
+ * builds every provider's publicProfiles/{uid} record; eventAccess moves online
+ * meeting links off public events into events/{id}/private/access.
  */
 export const runIndexBackfill = onCall(
   {region: "us-central1", timeoutSeconds: 540, memory: "512MiB", maxInstances: 1},
@@ -251,6 +253,7 @@ export const runIndexBackfill = onCall(
     if (!only || only === "stats") result.expertDirectoryTotal = await rebuildExpertDirectoryStats();
     if (!only || only === "expertPrivate") result.expertPrivate = await backfillExpertPrivate();
     if (!only || only === "publicProfiles") result.publicProfiles = await backfillPublicProfiles();
+    if (!only || only === "eventAccess") result.eventAccess = await backfillEventAccess();
     logger.log("🧭 Index backfill done:", result);
     return {success: true, ...result};
   }

@@ -612,15 +612,101 @@ export const claimFreeTicket = onCall(
   }
 );
 
+/** What a gate scan returns to the organiser's scanner. */
+export interface CheckInResult {
+  success: boolean;
+  resultCode: "VALID" | "ALREADY_CHECKED_IN" | "INVALID_TICKET" | "WRONG_EVENT" | "CANCELLED";
+  message: string;
+  ticket?: Record<string, unknown>;
+}
+
+/**
+ * Check a scanned ticket in at the gate. The status check and the update run
+ * in one transaction, so two scans of the same ticket at the same moment can't
+ * both let someone in: the second one sees "checked_in".
+ * @param {Firestore} firestore Firestore.
+ * @param {string} eventId The event being checked in.
+ * @param {string} scannedCode The QR payload (JSON), a ticket ID or a ticket code.
+ * @param {string} staffUid Who scanned it.
+ * @return {Promise<CheckInResult>} The outcome for the scanner.
+ */
+export async function checkInTicket(
+  firestore: FirebaseFirestore.Firestore, eventId: string, scannedCode: string, staffUid: string
+): Promise<CheckInResult> {
+  let searchTicketCode = scannedCode.trim();
+  let searchTicketId = scannedCode.trim();
+  try {
+    const parsed = JSON.parse(scannedCode);
+    if (parsed?.ticketCode) searchTicketCode = String(parsed.ticketCode);
+    if (parsed?.ticketId) searchTicketId = String(parsed.ticketId);
+  } catch (_) {/* not JSON — fall back to treating scannedCode as a plain ticketCode/ticketId */}
+
+  // Find the ticket first (a query can't be repeated safely in the transaction), then re-read it inside.
+  let ticketRef: FirebaseFirestore.DocumentReference | null = null;
+  if (searchTicketId && !searchTicketId.includes("/")) {
+    const byId = firestore.collection("eventTickets").doc(searchTicketId);
+    if ((await byId.get()).exists) ticketRef = byId;
+  }
+  if (!ticketRef && searchTicketCode) {
+    const codeQuery = await firestore.collection("eventTickets").where("ticketCode", "==", searchTicketCode).limit(1).get();
+    if (!codeQuery.empty) ticketRef = codeQuery.docs[0].ref;
+  }
+  if (!ticketRef) {
+    return {success: false, resultCode: "INVALID_TICKET", message: "Invalid Ticket: No matching record found in database."};
+  }
+  const ref = ticketRef;
+
+  // Mirrored on the organiser's attendee row, when there is one (older orders may not have it).
+  const attendeeRef = firestore.collection("events").doc(eventId).collection("attendees").doc(ref.id);
+
+  return firestore.runTransaction(async (t): Promise<CheckInResult> => {
+    // Every read before any write, as transactions require.
+    const [snap, attendee] = await Promise.all([t.get(ref), t.get(attendeeRef)]);
+    const ticketData = snap.data();
+    if (!snap.exists || !ticketData) {
+      return {success: false, resultCode: "INVALID_TICKET", message: "Invalid Ticket: No matching record found in database."};
+    }
+    if (ticketData.eventId !== eventId) {
+      return {
+        success: false, resultCode: "WRONG_EVENT", message: "Invalid Ticket: This ticket is for a different event.",
+        ticket: {attendeeName: ticketData.attendeeName, eventTitle: ticketData.eventTitle},
+      };
+    }
+    if (ticketData.status === "checked_in") {
+      return {
+        success: false, resultCode: "ALREADY_CHECKED_IN", message: "Duplicate scan! Guest already checked in.",
+        ticket: {attendeeName: ticketData.attendeeName, tierName: ticketData.tierName, checkedInAt: ticketData.checkedInAt},
+      };
+    }
+    if (ticketData.status === "cancelled" || ticketData.status === "refunded") {
+      return {
+        success: false, resultCode: "CANCELLED", message: `Entry Denied: Ticket has been ${ticketData.status}.`,
+        ticket: {attendeeName: ticketData.attendeeName},
+      };
+    }
+
+    const checkedInAt = admin.firestore.FieldValue.serverTimestamp();
+    t.update(ref, {status: "checked_in", checkedInAt, checkedInBy: staffUid});
+    if (attendee.exists) t.update(attendeeRef, {status: "checked_in", checkedIn: true, checkedInAt});
+
+    return {
+      success: true, resultCode: "VALID", message: `Check-in successful! Welcome, ${ticketData.attendeeName}.`,
+      ticket: {id: ref.id, attendeeName: ticketData.attendeeName, tierName: ticketData.tierName, pricePaid: ticketData.pricePaid},
+    };
+  });
+}
+
 export const validateAndCheckInTicket = onCall(
   {region: "us-central1", cors: true},
   async (request: any) => {
     try {
       if (!request.auth) throw new Error("User must be authenticated");
       const providerUid = request.auth.uid;
-      const {eventId, scannedCode} = request.data;
+      const {eventId, scannedCode} = request.data || {};
 
-      if (!eventId || !scannedCode) throw new Error("Missing eventId or scannedCode");
+      if (typeof eventId !== "string" || !eventId || typeof scannedCode !== "string" || !scannedCode.trim()) {
+        throw new Error("Missing eventId or scannedCode");
+      }
 
       // Verify provider owns this event or is admin
       const eventDoc = await db().collection("events").doc(eventId).get();
@@ -629,101 +715,7 @@ export const validateAndCheckInTicket = onCall(
       const isAuthorized = eventData.providerId === providerUid || eventData.userId === providerUid || (await verifyAdminAuth(request));
       if (!isAuthorized) throw new Error("You are not authorized to check in guests for this event");
 
-      // Attempt to parse if JSON or match by ticketCode / ticketId
-      let searchTicketCode = scannedCode.trim();
-      let searchTicketId = scannedCode.trim();
-
-      try {
-        const parsed = JSON.parse(scannedCode);
-        if (parsed.ticketCode) searchTicketCode = parsed.ticketCode;
-        if (parsed.ticketId) searchTicketId = parsed.ticketId;
-      } catch (_) {/* not JSON — fall back to treating scannedCode as a plain ticketCode/ticketId */}
-
-      let ticketSnap = await db().collection("eventTickets").doc(searchTicketId).get();
-      if (!ticketSnap.exists) {
-        const codeQuery = await db().collection("eventTickets")
-          .where("ticketCode", "==", searchTicketCode)
-          .limit(1)
-          .get();
-        if (!codeQuery.empty) {
-          ticketSnap = codeQuery.docs[0];
-        }
-      }
-
-      if (!ticketSnap.exists) {
-        return {
-          success: false,
-          resultCode: "INVALID_TICKET",
-          message: "Invalid Ticket: No matching record found in database.",
-        };
-      }
-
-      const ticketData = ticketSnap.data()!;
-
-      // Verify ticket belongs to this event
-      if (ticketData.eventId !== eventId) {
-        return {
-          success: false,
-          resultCode: "WRONG_EVENT",
-          message: "Invalid Ticket: This ticket is for a different event.",
-          ticket: {
-            attendeeName: ticketData.attendeeName,
-            eventTitle: ticketData.eventTitle,
-          },
-        };
-      }
-
-      // Check if already checked in
-      if (ticketData.status === "checked_in") {
-        return {
-          success: false,
-          resultCode: "ALREADY_CHECKED_IN",
-          message: "Duplicate scan! Guest already checked in.",
-          ticket: {
-            attendeeName: ticketData.attendeeName,
-            tierName: ticketData.tierName,
-            checkedInAt: ticketData.checkedInAt,
-          },
-        };
-      }
-
-      if (ticketData.status === "cancelled" || ticketData.status === "refunded") {
-        return {
-          success: false,
-          resultCode: "CANCELLED",
-          message: `Entry Denied: Ticket has been ${ticketData.status}.`,
-          ticket: {
-            attendeeName: ticketData.attendeeName,
-          },
-        };
-      }
-
-      // Mark checked in
-      const checkedInAt = admin.firestore.FieldValue.serverTimestamp();
-      await ticketSnap.ref.update({
-        status: "checked_in",
-        checkedInAt,
-        checkedInBy: providerUid,
-      });
-
-      // Also update attendee subcollection record if present
-      await db().collection("events").doc(eventId).collection("attendees").doc(ticketSnap.id).update({
-        status: "checked_in",
-        checkedIn: true,
-        checkedInAt,
-      }).catch(() => {/* best-effort mirror, check-in already recorded above */});
-
-      return {
-        success: true,
-        resultCode: "VALID",
-        message: `Check-in successful! Welcome, ${ticketData.attendeeName}.`,
-        ticket: {
-          id: ticketSnap.id,
-          attendeeName: ticketData.attendeeName,
-          tierName: ticketData.tierName,
-          pricePaid: ticketData.pricePaid,
-        },
-      };
+      return await checkInTicket(db(), eventId, scannedCode, providerUid);
     } catch (error: any) {
       // treasuryError logs it and keeps the message: a plain Error reaches the app as "INTERNAL" (BUG-047).
       throw treasuryError("validateAndCheckInTicket", error);
