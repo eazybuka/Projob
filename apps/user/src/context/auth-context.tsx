@@ -8,7 +8,8 @@ import {
     signOut as firebaseSignOut,
     createUserWithEmailAndPassword
 } from 'firebase/auth';
-import { doc, getDoc } from 'firebase/firestore';
+import { doc, getDoc, onSnapshot } from 'firebase/firestore';
+import { toast } from 'sonner';
 import { auth, db } from '../config/firebase';
 import { flushSync } from 'react-dom';
 import { BrandLoader } from "@/components/auth/BrandLoader";
@@ -93,6 +94,19 @@ export const AuthProvider = ({ children }: AuthProviderProps) => {
         // Cleanup subscription on unmount
         return unsubscribe;
     }, []);
+
+    // An admin deleting the account (account-deletion.ts sets users/{uid}.deleted) doesn't end a
+    // session already open: the login stays valid for up to an hour. Watch the profile and sign
+    // out the moment it's marked deleted, so a deleted account can't keep using the app.
+    const uid = user?.uid;
+    useEffect(() => {
+        if (!uid) return;
+        return onSnapshot(doc(db, "users", uid), (snap) => {
+            if (snap.data()?.deleted !== true) return;
+            toast.error("This account has been deleted, so you've been signed out.");
+            signOut().catch(() => undefined);
+        }, () => undefined);
+    }, [uid]);
 
     const refreshProfile = async () => {
         const current = auth.currentUser;
