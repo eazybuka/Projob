@@ -173,6 +173,23 @@ export const getCourseById = async (courseId: string): Promise<CourseDocument | 
 /**
  * Check if the current user is enrolled in this course
  */
+/**
+ * Ids of every course the student has paid for, from one query on their own enrollments
+ * (instead of one query per course).
+ */
+export const getUserPaidCourseIds = async (userId: string): Promise<Set<string>> => {
+    const snap = await getDocs(query(
+        collection(db, ENROLLMENTS_COLLECTION),
+        where("userId", "==", userId),
+    ));
+    const ids = new Set<string>();
+    snap.forEach((d) => {
+        const data = d.data();
+        if (data.paymentStatus === "paid" && data.courseId) ids.add(String(data.courseId));
+    });
+    return ids;
+};
+
 export const getUserCourseEnrollment = async (
     userId: string,
     courseId: string
