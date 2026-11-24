@@ -4,6 +4,7 @@ import { Header } from "@/components/ui/header";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { REFERRALS_ENABLED } from "@/lib/features";
+import { ReferAndEarn } from "./refer-and-earn";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -41,9 +42,7 @@ import {
     Landmark,
     Gift,
     Shield,
-    Copy,
     Check,
-    Share2,
     MapPin,
     Trash2,
     Plus,
@@ -52,7 +51,6 @@ import {
     Phone,
     Home,
     KeyRound,
-    Sparkles,
     CheckCircle2,
     Upload,
     X,
@@ -541,47 +539,7 @@ export default function SettingsPage() {
     // -------------------------------------------------------------
     // REFER & EARN STATE & LOGIC
     // -------------------------------------------------------------
-    const referralCode =
-        userDoc?.referralCode ||
-        `EB-${user?.uid ? user.uid.substring(0, 6).toUpperCase() : "EAZY"}`;
-    const [copiedCode, setCopiedCode] = useState(false);
-    const [copiedLink, setCopiedLink] = useState(false);
-
-    const shareUrl = `${window.location.origin}/sign-up?ref=${referralCode}`;
-
-    const handleCopyCode = async () => {
-        try {
-            await navigator.clipboard.writeText(referralCode);
-            setCopiedCode(true);
-            toast.success("Referral code copied to clipboard!");
-            setTimeout(() => setCopiedCode(false), 2500);
-        } catch {
-            toast.error("Failed to copy code");
-        }
-    };
-
-    const handleShare = async () => {
-        if (navigator.share) {
-            try {
-                await navigator.share({
-                    title: "Join me on EazyBuka!",
-                    text: `Sign up on EazyBuka with my referral code ${referralCode} and enjoy seamless artisan bookings, courses, and ticketing!`,
-                    url: shareUrl,
-                });
-                return;
-            } catch (err) {
-                // User cancelled or share failed, fallback to copy
-            }
-        }
-        try {
-            await navigator.clipboard.writeText(shareUrl);
-            setCopiedLink(true);
-            toast.success("Referral link copied to clipboard!");
-            setTimeout(() => setCopiedLink(false), 2500);
-        } catch {
-            toast.error("Failed to copy link");
-        }
-    };
+    // Refer & Earn lives in ./refer-and-earn (its own code and stats come from getMyReferralCode).
 
     // -------------------------------------------------------------
     // ACCOUNT SETTINGS & SECURITY STATE & LOGIC
@@ -1223,126 +1181,7 @@ export default function SettingsPage() {
                 {/* TAB 3: REFER & EARN */}
                 {/* ========================================================= */}
                 {REFERRALS_ENABLED && <TabsContent value="refer" className="outline-none space-y-6">
-                    {/* Hero Banner */}
-                    <Card className="border-0 bg-gradient-to-r from-amber-400 via-yellow-400 to-amber-300 text-black overflow-hidden shadow-sm">
-                        <CardContent className="p-6 md:p-8 flex flex-col md:flex-row items-center justify-between gap-6">
-                            <div className="space-y-3 max-w-xl text-center md:text-left">
-                                <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-black/10 text-xs font-semibold">
-                                    <Sparkles className="h-3.5 w-3.5" />
-                                    EazyBuka Referral Program
-                                </div>
-                                <h2 className="text-2xl md:text-3xl font-bold tracking-tight">
-                                    Invite Friends & Earn Rewards
-                                </h2>
-                                <p className="text-sm text-black/80">
-                                    Share your unique code with colleagues and friends. When they register and make their first booking, both of you earn instant wallet bonuses!
-                                </p>
-                            </div>
-
-                            <div className="w-24 h-24 md:w-32 md:h-32 bg-white/30 rounded-2xl flex items-center justify-center backdrop-blur-xs shrink-0 shadow-inner">
-                                <Gift className="h-12 w-12 md:h-16 md:w-16 text-black" />
-                            </div>
-                        </CardContent>
-                    </Card>
-
-                    {/* Referral Code & Share Section */}
-                    <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-                        <Card className="md:col-span-2 border">
-                            <CardHeader>
-                                <CardTitle className="text-lg">Your Unique Referral Code</CardTitle>
-                                <CardDescription>
-                                    Share this code with your contacts or send them your direct invitation link.
-                                </CardDescription>
-                            </CardHeader>
-                            <CardContent className="space-y-6">
-                                {/* Code Box */}
-                                <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
-                                    <div className="flex-1 bg-gray-50 border-2 border-dashed border-gray-300 rounded-xl px-4 py-3 flex items-center justify-between font-mono text-xl font-bold tracking-widest text-gray-800">
-                                        <span>{referralCode}</span>
-                                        <Button
-                                            type="button"
-                                            size="sm"
-                                            variant="ghost"
-                                            onClick={handleCopyCode}
-                                            className="h-8 gap-1 text-xs"
-                                        >
-                                            {copiedCode ? (
-                                                <>
-                                                    <Check className="h-4 w-4 text-green-600" />
-                                                    <span className="text-green-600">Copied</span>
-                                                </>
-                                            ) : (
-                                                <>
-                                                    <Copy className="h-4 w-4" />
-                                                    <span>Copy</span>
-                                                </>
-                                            )}
-                                        </Button>
-                                    </div>
-
-                                    <Button
-                                        onClick={handleShare}
-                                        className="bg-primary text-black hover:bg-primary/90 gap-2 h-12 px-6"
-                                    >
-                                        <Share2 className="h-4 w-4" />
-                                        <span>{copiedLink ? "Link Copied!" : "Share Referral Link"}</span>
-                                    </Button>
-                                </div>
-
-                                {/* How it works */}
-                                <div className="space-y-3 pt-4 border-t border-gray-100">
-                                    <h4 className="text-xs font-semibold text-gray-500 uppercase tracking-wider">
-                                        How It Works
-                                    </h4>
-                                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 text-xs text-gray-600">
-                                        <div className="p-3 bg-gray-50 rounded-lg space-y-1">
-                                            <p className="font-semibold text-gray-900">1. Share your link</p>
-                                            <p>Send your code or registration link to friends and family.</p>
-                                        </div>
-                                        <div className="p-3 bg-gray-50 rounded-lg space-y-1">
-                                            <p className="font-semibold text-gray-900">2. Friend joins</p>
-                                            <p>They create an account and complete their first service booking.</p>
-                                        </div>
-                                        <div className="p-3 bg-gray-50 rounded-lg space-y-1">
-                                            <p className="font-semibold text-gray-900">3. Both earn</p>
-                                            <p>Bonus wallet funds are credited directly to both of your wallets!</p>
-                                        </div>
-                                    </div>
-                                </div>
-                            </CardContent>
-                        </Card>
-
-                        {/* Referral Stats Card */}
-                        <Card className="border">
-                            <CardHeader>
-                                <CardTitle className="text-lg">Referral Stats</CardTitle>
-                                <CardDescription>Track your invites & rewards</CardDescription>
-                            </CardHeader>
-                            <CardContent className="space-y-4">
-                                <div className="p-4 bg-gray-50 rounded-xl space-y-1">
-                                    <p className="text-xs text-gray-500">Friends Referred</p>
-                                    <p className="text-2xl font-bold text-gray-900">
-                                        {userDoc?.referralCount || 0}
-                                    </p>
-                                </div>
-
-                                <div className="p-4 bg-gray-50 rounded-xl space-y-1">
-                                    <p className="text-xs text-gray-500">Bonuses Earned</p>
-                                    <p className="text-2xl font-bold text-green-600">
-                                        ₦{(userDoc?.referralEarnings || 0).toLocaleString()}
-                                    </p>
-                                </div>
-
-                                <Button
-                                    variant="outline"
-                                    onClick={() => navigate("/wallet")}
-                                    className="w-full text-xs"
-                                >
-                                    View in Wallet
-                                </Button>
-                            </CardContent>
-                        </Card>
-                    </div>
+                    <ReferAndEarn />
                 </TabsContent>}
 
                 {/* ========================================================= */}
