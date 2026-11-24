@@ -4320,12 +4320,21 @@ export const checkModuleQuizAnswers = onCall(
     }
 
     try {
+      // This reveals the correct answers, so only a paid student of the course may call it.
+      const enrollmentSnap = await firestore.collection("courseEnrollments")
+        .doc(`${request.auth.uid}_${courseId}`).get();
+      if (!enrollmentSnap.exists || enrollmentSnap.data()?.paymentStatus !== "paid") {
+        throw new HttpsError("permission-denied", "A paid enrollment is required to check quiz answers.");
+      }
+
+      // Module quiz and in-video checkpoint answers only. The final exam's key
+      // (`questions`, `examConfig.questions`) must never be returned here: any
+      // student could send the exam question ids and read every answer before sitting it.
       const answerKeyDoc = await firestore.collection("courseAnswerKeys").doc(courseId).get();
       const keyData = answerKeyDoc.data() || {};
-      let allEntries = [
+      const allEntries = [
         ...(keyData.moduleQuizQuestions || []),
         ...(keyData.inVideoQuestions || []),
-        ...(keyData.questions || []),
       ];
 
       // Fallback to reading course document if courseAnswerKeys doesn't exist
@@ -4339,7 +4348,6 @@ export const checkModuleQuizAnswers = onCall(
               (l.inVideoQuestions || []).forEach((q: any) => allEntries.push(q));
             });
           });
-          (cData.examConfig?.questions || []).forEach((q: any) => allEntries.push(q));
         }
       }
 

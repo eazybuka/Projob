@@ -76,9 +76,15 @@ registerRoute(
 // --- Workbox: Runtime caching for remote images (Unsplash, Firebase Storage, etc.) ---
 registerRoute(
     ({ request, url }) =>
-        request.destination === "image" ||
-        url.hostname.includes("unsplash.com") ||
-        url.hostname.includes("firebasestorage.googleapis.com"),
+        // Video and audio stay out: iOS asks for them in byte ranges and needs a 206
+        // partial response back. Answering from this cache (a full 200) leaves the iPhone
+        // PWA's player spinning forever, and whole videos would flood the image cache.
+        request.destination !== "video" &&
+        request.destination !== "audio" &&
+        !request.headers.has("range") &&
+        (request.destination === "image" ||
+            url.hostname.includes("unsplash.com") ||
+            url.hostname.includes("firebasestorage.googleapis.com")),
     new StaleWhileRevalidate({
         cacheName: "remote-images-cache",
         plugins: [

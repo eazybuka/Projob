@@ -12,7 +12,7 @@ import {
 } from "@/components/ui/select.tsx";
 import { Card, CardContent } from "@/components/ui/card.tsx";
 import { useNavigate } from "react-router-dom";
-import { getAllCourses, getUserCourseEnrollment } from "@/services/courseService";
+import { getAllCourses, getUserPaidCourseIds } from "@/services/courseService";
 import { useAuth } from "@/context/auth-context";
 import type { CourseDocument } from "@easybuka/shared";
 import {
@@ -37,31 +37,33 @@ function CoursesPage() {
     const [enrolledCourseIds, setEnrolledCourseIds] = useState<Set<string>>(new Set());
 
     useEffect(() => {
-        loadCourses();
-    }, [user?.uid]);
-
-    const loadCourses = async () => {
-        try {
-            setLoading(true);
-            const data = await getAllCourses();
-            setCourses(data);
-
-            if (user?.uid) {
-                const enrolled = new Set<string>();
-                for (const c of data) {
-                    const enrollment = await getUserCourseEnrollment(user.uid, c.id);
-                    if (enrollment && enrollment.paymentStatus === "paid") {
-                        enrolled.add(c.id);
-                    }
-                }
-                setEnrolledCourseIds(enrolled);
+        let cancelled = false;
+        (async () => {
+            try {
+                setLoading(true);
+                const data = await getAllCourses();
+                if (!cancelled) setCourses(data);
+            } catch (error) {
+                console.error("Error loading courses:", error);
+            } finally {
+                if (!cancelled) setLoading(false);
             }
-        } catch (error) {
-            console.error("Error loading courses:", error);
-        } finally {
-            setLoading(false);
+        })();
+        return () => { cancelled = true; };
+    }, []);
+
+    // Enrolled badges fill in after the catalog shows; one query, not one per course.
+    useEffect(() => {
+        if (!user?.uid) {
+            setEnrolledCourseIds(new Set());
+            return;
         }
-    };
+        let cancelled = false;
+        getUserPaidCourseIds(user.uid)
+            .then((ids) => { if (!cancelled) setEnrolledCourseIds(ids); })
+            .catch((error) => console.error("Error loading course enrollments:", error));
+        return () => { cancelled = true; };
+    }, [user?.uid]);
 
     const categories = useMemo(() => {
         const set = new Set<string>();
