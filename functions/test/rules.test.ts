@@ -197,6 +197,27 @@ function shippingProfile(providerId: string): Record<string, Value> {
   };
 }
 
+describe("flash sales", () => {
+  it("are public to read and written only by the backend", async () => {
+    await seed("flash_sales/fs1", {productId: "p1", providerId: "O", salePrice: 800, quantity: 5, sold: 0, status: "active"});
+    assert.equal(await get(null, "flash_sales/fs1"), ALLOW);
+    assert.equal(await update("O", "flash_sales/fs1", {sold: 0, quantity: 500}), DENY);
+    assert.equal(await update("A", "flash_sales/fs1", {status: "cancelled"}), DENY); // admins cancel via cancelFlashSale
+    assert.equal(await create("O", "flash_sales/forged", {productId: "p1", providerId: "O", salePrice: 1}), DENY);
+  });
+
+  it("lock the product's sale copy, and its price while a sale runs", async () => {
+    await seed("users/O", {role: "provider", verified: false});
+    await seed("products/fs_on", {providerId: "O", title: "On sale", price: 1000, flashSale: {id: "fs1", salePrice: 800}});
+    await seed("products/fs_off", {providerId: "O", title: "No sale", price: 1000});
+    assert.equal(await update("O", "products/fs_on", {price: 2000}), DENY);
+    assert.equal(await update("O", "products/fs_on", {title: "Renamed"}), ALLOW);
+    assert.equal(await update("O", "products/fs_off", {price: 2000}), ALLOW);
+    assert.equal(await update("O", "products/fs_off", {flashSale: {id: "fake", salePrice: 1}}), DENY);
+    assert.equal(await create("O", "products/fs_new", {providerId: "O", title: "New", price: 1000, flashSale: {id: "x"}}), DENY);
+  });
+});
+
 describe("invite rewards and EazyBuka credit", () => {
   it("are read only by their owner (and admins), and never written by a client", async () => {
     await seed("reward_credits/B", {balance: 500});

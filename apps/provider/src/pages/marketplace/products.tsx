@@ -40,6 +40,7 @@ import {
     Megaphone,
     SlidersHorizontal,
     Save,
+    Zap,
 } from "lucide-react";
 import { toast } from "sonner";
 import { useKycStatus } from "@/hooks/use-kyc-status";
@@ -383,6 +384,15 @@ export default function ProviderProductsPage() {
                     >
                         <Megaphone className="w-4 h-4 mr-1.5 text-amber-600" />
                         Promoters
+                    </Button>
+
+                    <Button
+                        onClick={() => navigate("/marketplace/flash-sales")}
+                        variant="outline"
+                        className="font-bold text-xs h-10 rounded-xl border-slate-200"
+                    >
+                        <Zap className="w-4 h-4 mr-1.5 text-amber-600" />
+                        Flash Sales
                     </Button>
 
                     <Button

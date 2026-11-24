@@ -1,7 +1,7 @@
 # Marketplace, Events and Courses Upgrade
 
 **Date:** 2026-11-24
-**Status:** Planned. Phase 0 in progress.
+**Status:** In progress. Done: Phase 0 (#116), Phase 1 (#117), invite rewards (#118), flash sales (this PR). Next: paid boosts, group buying.
 **Sources:** "EazyBuka Marketplace Benchmark" (18 Nov 2026) and the event-ticketing review.
 **Goal:** Close the gaps against Temu, Jumia, Jiji, Alibaba and Eventbrite that matter most for EazyBuka: bring shoppers back, make our buyer protection visible, give organisers a complete ticketing tool, and let promoters sell courses.
 
@@ -28,7 +28,7 @@ Every money flow reuses what exists: the ledger (`moveMoney`, `postJournal`), pa
 
 ---
 
-## Phase 0: Event security fixes (first PR)
+## Phase 0: Event security fixes (done, #116)
 
 1. **The online meeting link is readable by anyone signed in.** `virtualJoinUrl` and `virtualInstructions` sit on `events/{id}`, which any signed-in user can read.
    - New `events/{id}/private/access` holds them. The organiser writes it in the same batch as the event. Organiser and admins read it.
@@ -38,7 +38,7 @@ Every money flow reuses what exists: the ledger (`moveMoney`, `postJournal`), pa
    - The user app's ticket page and its Google Calendar link use `getEventAccess`.
 2. **Check-in races.** `validateAndCheckInTicket` reads and then updates the ticket. Two simultaneous scans can both return "Valid". The check and the update move into one transaction. The provider app's offline fallback does the same with a client transaction.
 
-## Phase 1: Marketplace quick wins (about 1 week)
+## Phase 1: Marketplace quick wins (done, #117)
 
 1. **Verified-seller badge and filter.** Badge on product cards and a "Verified sellers only" search filter (`providerVerified == true`, already maintained by `syncSellerVerification`).
 2. **EazyBuka Guarantee.** One promise (money held until delivery, delivery PIN, disputes, returns once Phase 3 ships) shown as a badge and explainer on product, cart and checkout pages.
@@ -49,13 +49,13 @@ Every money flow reuses what exists: the ledger (`moveMoney`, `postJournal`), pa
 
 ## Phase 2: Marketplace top five (about 3–4 weeks)
 
-4. **Invite-a-friend rewards with milestones.**
+4. **Invite-a-friend rewards with milestones** (done, #118).
    - `referral_rewards/{friendUid}` is created at sign-up from `referralCode`.
    - When the friend's first order is delivered (escrow release), both people get wallet credit. The credit can be spent but not withdrawn, like top-ups. It is paid from `marketingExpense`.
    - Milestone bonuses ("3 friends → ₦X"). A cap per inviter. The promoter duplicate-account checks apply.
    - Settings live in `platform_settings/referrals`.
    - Invite page with a progress bar.
-5. **Timed flash sales.**
+5. **Timed flash sales** (done). Products with options (sizes, colours) can't have a flash sale yet; a product's price is locked while its sale runs; checkout never charges more than the total the buyer saw (`expectedTotal`).
    - `flash_sales/{id}`: product, sale price, `startsAt`/`endsAt`, allocated stock, sold count.
    - `placeProductOrder` applies the sale price only while live and takes sale stock in its transaction.
    - Real countdown and a "% sold" bar. The current `compareAtPrice` row is renamed "Deals".

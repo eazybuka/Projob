@@ -1,7 +1,7 @@
 import React from "react";
 import { providerProfilePath } from "@/lib/provider-profile";
 import { Link, useNavigate } from "react-router-dom";
-import { Star, ShieldCheck, MapPin, ShoppingCart, MessageSquare, Flame, Heart } from "lucide-react";
+import { Star, ShieldCheck, MapPin, ShoppingCart, MessageSquare, Flame, Heart, Zap } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { useCart } from "@/context/cart-context";
@@ -9,6 +9,8 @@ import { useWishlist } from "@/context/wishlist-context";
 import { type Product } from "@easybuka/shared";
 import { toast } from "sonner";
 import { useRequireAuth } from "@/hooks/use-require-auth";
+import { useNow } from "@/hooks/use-now";
+import { formatCountdown, liveSale, salePhase, toMs } from "@/lib/marketplace/flash-sale";
 
 interface ProductCardProps {
     product: Product;
@@ -19,7 +21,16 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product }) => {
     const { addToCart, isItemInCart } = useCart();
     const { isInWishlist, toggleWishlist } = useWishlist();
 
-    const discountPercentage = product.compareAtPrice && product.compareAtPrice > product.price
+    // Flash sale (spec 0009): only cards with a sale tick every second.
+    const now = useNow(product.flashSale ? 1000 : 0);
+    const sale = liveSale(product, now);
+    const upcoming = product.flashSale && !product.hasVariants && salePhase(product.flashSale, now) === "upcoming" ? product.flashSale : null;
+    const price = sale ? sale.salePrice : Number(product.price || 0);
+    const wasPrice = sale ? sale.regularPrice : product.compareAtPrice && product.compareAtPrice > product.price ? product.compareAtPrice : null;
+
+    const discountPercentage = sale
+        ? Math.round(((sale.regularPrice - sale.salePrice) / sale.regularPrice) * 100)
+        : product.compareAtPrice && product.compareAtPrice > product.price
         ? Math.round(((product.compareAtPrice - product.price) / product.compareAtPrice) * 100)
         : null;
 
@@ -36,7 +47,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product }) => {
             productId: product.id,
             productTitle: product.title,
             thumbnailUrl: product.thumbnailUrl || (product.images && product.images[0]) || "",
-            price: product.price,
+            price,
             quantity: 1,
             providerId: product.providerId,
             providerName: product.providerName,
@@ -67,6 +78,18 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product }) => {
         >
             {/* Top Badges */}
             <div className="absolute top-2.5 left-2.5 z-10 flex flex-col gap-1 items-start">
+                {sale && (
+                    <Badge className="bg-gray-950 text-amber-300 font-extrabold text-[10px] px-2 py-0.5 shadow-xs border-0 flex items-center gap-1 tabular-nums">
+                        <Zap className="w-3 h-3 fill-current" />
+                        Ends in {formatCountdown(toMs(sale.endsAt) - now)}
+                    </Badge>
+                )}
+                {upcoming && (
+                    <Badge className="bg-white/90 text-gray-900 font-bold text-[10px] px-2 py-0.5 shadow-xs border border-amber-300 flex items-center gap-1 tabular-nums">
+                        <Zap className="w-3 h-3 text-amber-500" />
+                        Sale in {formatCountdown(toMs(upcoming.startsAt) - now)}
+                    </Badge>
+                )}
                 {discountPercentage && (
                     <Badge className="bg-rose-500 hover:bg-rose-600 text-white font-extrabold text-[10px] tracking-wide px-2 py-0.5 shadow-xs border-0">
                         -{discountPercentage}% OFF
@@ -161,12 +184,12 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product }) => {
 
                 {/* Price & Savings */}
                 <div className="mt-auto pt-2 flex items-baseline gap-2">
-                    <span className="text-base sm:text-lg font-black text-gray-950">
-                        ₦{Number(product.price || 0).toLocaleString("en-NG")}
+                    <span className={`text-base sm:text-lg font-black ${sale ? "text-rose-600" : "text-gray-950"}`}>
+                        ₦{price.toLocaleString("en-NG")}
                     </span>
-                    {product.compareAtPrice && product.compareAtPrice > product.price && (
+                    {wasPrice && (
                         <span className="text-xs text-gray-400 line-through">
-                            ₦{Number(product.compareAtPrice).toLocaleString("en-NG")}
+                            ₦{Number(wasPrice).toLocaleString("en-NG")}
                         </span>
                     )}
                 </div>

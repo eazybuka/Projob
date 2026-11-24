@@ -53,6 +53,9 @@ import { EazyBukaGuarantee } from "@/components/marketplace/eazybuka-guarantee";
 import { fetchByIds, fetchFromStore, fetchSimilar, ROW_SIZE } from "@/lib/marketplace/recommendations";
 import { loadRecent, recordView } from "@/lib/marketplace/recently-viewed";
 import { ProductRail } from "./components/product-rail";
+import { FlashSaleBanner } from "./components/flash-sale-banner";
+import { useNow } from "@/hooks/use-now";
+import { liveSale } from "@/lib/marketplace/flash-sale";
 import { SELLABLE } from "@/lib/search/product-search";
 import { ProductCard } from "./components/ProductCard";
 import { useGeoRegions, useSavedDestination, useShippingQuote } from "@/lib/shipping";
@@ -238,8 +241,11 @@ export default function ProductDetailsPage() {
         enabled: !!product && !product.shipping?.freeShipping && !!destination,
     });
 
-    const currentPrice = selectedVariant?.price || product?.price || 0;
-    const comparePrice = selectedVariant?.compareAtPrice || product?.compareAtPrice || 0;
+    // Flash sale (spec 0009): the sale price while it is live (never for products with options).
+    const now = useNow(product?.flashSale ? 1000 : 0);
+    const sale = product && !selectedVariant ? liveSale(product, now) : null;
+    const currentPrice = sale ? sale.salePrice : selectedVariant?.price || product?.price || 0;
+    const comparePrice = sale ? sale.regularPrice : selectedVariant?.compareAtPrice || product?.compareAtPrice || 0;
     const discountPercentage = comparePrice > currentPrice
         ? Math.round(((comparePrice - currentPrice) / comparePrice) * 100)
         : null;
@@ -500,6 +506,8 @@ export default function ProductDetailsPage() {
                             </span>
                         </div>
                     </div>
+
+                    {product.flashSale && !product.hasVariants && <FlashSaleBanner sale={product.flashSale} now={now} />}
 
                     {/* Price Block */}
                     <div className="p-4 sm:p-5 rounded-2xl bg-slate-50 border border-slate-200/80 space-y-1">

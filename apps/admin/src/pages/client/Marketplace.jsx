@@ -41,6 +41,7 @@ import CouponsAdminPanel from "../../components/coupons/CouponsAdminPanel";
 import PromotersAdminPanel from "../../components/promoters/PromotersAdminPanel";
 import PromoReportAdminPanel from "../../components/promoters/PromoReportAdminPanel";
 import ReferralsAdminPanel from "../../components/referrals/ReferralsAdminPanel";
+import FlashSalesAdminPanel from "../../components/flashSales/FlashSalesAdminPanel";
 
 export default function MarketplaceAdminPage() {
     const [products, setProducts] = useState([]);
@@ -422,6 +423,16 @@ export default function MarketplaceAdminPage() {
                 >
                     Invites
                 </button>
+                <button
+                    onClick={() => setActiveTab("flash")}
+                    className={`py-3 px-4 font-bold text-xs border-b-2 transition-all cursor-pointer ${
+                        activeTab === "flash"
+                            ? "border-amber-500 text-amber-900 font-black"
+                            : "border-transparent text-gray-500 hover:text-gray-900"
+                    }`}
+                >
+                    Flash Sales
+                </button>
             </div>
 
             {/* TAB 5: COUPONS */}
@@ -435,6 +446,9 @@ export default function MarketplaceAdminPage() {
 
             {/* TAB 8: INVITE-A-FRIEND REWARDS */}
             {activeTab === "invites" && <ReferralsAdminPanel />}
+
+            {/* TAB 9: FLASH SALES */}
+            {activeTab === "flash" && <FlashSalesAdminPanel />}
 
             {/* TAB 4: SHIPPING & DELIVERY */}
             {activeTab === "shipping" && <ShippingAdminPanel products={products} />}

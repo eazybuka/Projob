@@ -54,6 +54,7 @@ export {initializeCoursePayment, verifyCoursePayment} from "./payments/course-pa
 export {initializeTicketPayment, verifyTicketPayment, claimFreeTicket, validateAndCheckInTicket} from "./payments/tickets.js";
 export {getEventAccess} from "./event-access.js";
 export {getMyReferralCode, onProductOrderDeliveredReferral} from "./referrals.js";
+export {createFlashSale, cancelFlashSale, endFlashSales} from "./payments/flash-sales.js";
 import {attachReferral} from "./referrals.js";
 // Marketplace checkout, card payment, delivery PIN, receipt and admin settlement.
 export {placeProductOrder, quoteShipping, validatePromoCode, confirmProductOrderReceived, verifyProductDeliveryPin, adminSettleProductOrder, adminRefundDeliveredProductOrder, verifyMarketplacePayment} from "./payments/marketplace.js";
