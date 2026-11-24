@@ -197,6 +197,22 @@ function shippingProfile(providerId: string): Record<string, Value> {
   };
 }
 
+describe("paid boosts", () => {
+  it("can't be set on a product by a client, and receipts are the seller's own", async () => {
+    await seed("users/O", {role: "provider", verified: false});
+    await seed("products/bs_rule", {providerId: "O", title: "Fan", price: 1000});
+    assert.equal(await update("O", "products/bs_rule", {boostedUntil: "2099-01-01T00:00:00Z"}), DENY);
+    assert.equal(await create("O", "products/bs_new", {providerId: "O", title: "New", price: 1000, boostedUntil: "2099-01-01T00:00:00Z"}), DENY);
+    await seed("product_boosts/b1", {providerId: "O", productId: "bs_rule", days: 7, total: 2150});
+    assert.equal(await get("O", "product_boosts/b1"), ALLOW);
+    assert.equal(await get("S", "product_boosts/b1"), DENY);
+    assert.equal(await create("O", "product_boosts/forged", {providerId: "O", productId: "bs_rule", days: 30}), DENY);
+    assert.equal(await update("A", "product_boosts/b1", {days: 30}), DENY);
+    await seed("platform_settings/boosts", {price7: 2000});
+    assert.equal(await get(null, "platform_settings/boosts"), ALLOW);
+  });
+});
+
 describe("flash sales", () => {
   it("are public to read and written only by the backend", async () => {
     await seed("flash_sales/fs1", {productId: "p1", providerId: "O", salePrice: 800, quantity: 5, sold: 0, status: "active"});

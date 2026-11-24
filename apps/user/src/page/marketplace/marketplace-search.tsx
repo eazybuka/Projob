@@ -3,6 +3,7 @@ import { useSearchParams, useNavigate } from "react-router-dom";
 import { collection, query, where, onSnapshot } from "firebase/firestore";
 import { db } from "@/config/firebase";
 import { fetchProducts } from "@/lib/search/product-search";
+import { DEFAULT_MAX_SPONSORED, fetchSponsored, loadMaxSponsored, mergeProducts, withSponsored } from "@/lib/marketplace/sponsored";
 import { type Product, type ProductCategory, type ProductCondition, DEFAULT_PRODUCT_CATEGORIES } from "@easybuka/shared";
 import { ProductCard } from "./components/ProductCard";
 import { Button } from "@/components/ui/button";
@@ -51,6 +52,10 @@ export default function MarketplaceSearchPage() {
     const [inStockOnly, setInStockOnly] = useState(urlInStockOnly);
     const [verifiedOnly, setVerifiedOnly] = useState(urlVerifiedOnly);
     const [sortBy, setSortBy] = useState(urlSort);
+    const [maxSponsored, setMaxSponsored] = useState(DEFAULT_MAX_SPONSORED);
+    useEffect(() => {
+        loadMaxSponsored().then(setMaxSponsored);
+    }, []);
 
     // Fetch matching products from the server's word index (not the whole
     // catalogue): re-queried 300 ms after typing stops or the category changes.
@@ -64,6 +69,8 @@ export default function MarketplaceSearchPage() {
                 // fall back to the category's products, which the text filter below narrows.
                 .then((list) => (list.length || !searchQuery.trim() ? list : fetchProducts({ categoryId: selectedCategory, max: 200 })))
                 .catch(() => fetchProducts({ categoryId: selectedCategory, max: 200 }))
+                // Browsing (no text): make sure the category's boosted products are in the list.
+                .then((list) => (searchQuery.trim() ? list : fetchSponsored(selectedCategory).then((extra) => mergeProducts(list, extra)).catch(() => list)))
                 .then((list) => {
                     if (!cancelled) setProducts(list);
                 })
@@ -210,9 +217,11 @@ export default function MarketplaceSearchPage() {
             case "popular":
                 return [...result].sort((a, b) => (b.soldCount || 0) - (a.soldCount || 0));
             default:
-                return result;
+                // "Featured": paid boosts first (labelled Sponsored), up to the admin's slots per page.
+                return withSponsored(result, Date.now(), maxSponsored);
         }
     }, [
+        maxSponsored,
         products,
         searchQuery,
         selectedCategory,

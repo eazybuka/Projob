@@ -86,6 +86,8 @@ export interface Product {
     featured?: boolean;
     /** Set by the backend while a flash sale is scheduled or live (spec 0009); never written by apps. */
     flashSale?: ProductFlashSale;
+    /** Set by the backend while a paid boost runs (spec 0009): shown first and labelled "Sponsored". */
+    boostedUntil?: { toMillis: () => number };
     verifiedByAdmin?: boolean;
 
     createdAt?: any;

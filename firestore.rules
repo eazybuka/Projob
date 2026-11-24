@@ -171,6 +171,8 @@ service cloud.firestore {
         "reward_credits", "referrals", "referral_profiles", "referral_codes",
         // Flash sales keep a copy on the product; admins cancel through cancelFlashSale.
         "flash_sales",
+        // Boost receipts are paid records; products.boostedUntil follows them.
+        "product_boosts",
         // Admins edit events through the events rule below, which keeps paid events from being deleted.
         "events"
       ]);
@@ -845,13 +847,13 @@ service cloud.firestore {
       allow create: if isSignedIn() && request.resource.data.get('providerId', '') == request.auth.uid
         && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('role', '') == 'provider'
         && honestSellerBadge()
-        && !request.resource.data.keys().hasAny(['ratingSum', 'flashSale'])
+        && !request.resource.data.keys().hasAny(['ratingSum', 'flashSale', 'boostedUntil'])
         && request.resource.data.get('rating', 0) == 0 && request.resource.data.get('reviewCount', 0) == 0;
       allow update: if isSignedIn() && (
         isAdmin() ||
         (resource.data.get('providerId', '') == request.auth.uid &&
           request.resource.data.get('providerId', '') == request.auth.uid &&
-          !request.resource.data.diff(resource.data).affectedKeys().hasAny(['rating', 'reviewCount', 'ratingSum', 'flashSale']) &&
+          !request.resource.data.diff(resource.data).affectedKeys().hasAny(['rating', 'reviewCount', 'ratingSum', 'flashSale', 'boostedUntil']) &&
           // While a flash sale runs (spec 0009) its "was" price must stay honest: no price or option changes.
           (resource.data.get('flashSale', null) == null ||
             !request.resource.data.diff(resource.data).affectedKeys().hasAny(['price', 'hasVariants', 'variants'])) &&
@@ -1008,6 +1010,15 @@ service cloud.firestore {
       allow read: if true;
     }
     match /platform_settings/flash_sales {
+      allow read: if true;
+    }
+
+    // Paid boosts (spec 0009): the seller's receipts; prices and the sponsored
+    // slots per page are public (guests browse search). purchaseBoost writes.
+    match /product_boosts/{boostId} {
+      allow read: if isSignedIn() && (resource.data.providerId == request.auth.uid || isAdmin());
+    }
+    match /platform_settings/boosts {
       allow read: if true;
     }
 

@@ -45,6 +45,7 @@ import {
 import { toast } from "sonner";
 import { useKycStatus } from "@/hooks/use-kyc-status";
 import { SellerVerificationBanner } from "@/components/verification/seller-verification-banner";
+import { BoostDialog } from "@/components/marketplace/boost-dialog";
 
 export default function ProviderProductsPage() {
     const navigate = useNavigate();
@@ -62,6 +63,7 @@ export default function ProviderProductsPage() {
     const [editCompareAtPrice, setEditCompareAtPrice] = useState<string>("");
     const [editStock, setEditStock] = useState<string>("");
     const [savingQuickEdit, setSavingQuickEdit] = useState(false);
+    const [boostingProduct, setBoostingProduct] = useState<Product | null>(null);
 
     useEffect(() => {
         if (!user?.uid) {
@@ -141,6 +143,12 @@ export default function ProviderProductsPage() {
 
         if (isNaN(stockNum) || stockNum < 0) {
             toast.error("Please enter a valid stock quantity");
+            return;
+        }
+
+        // firestore.rules locks the price while a flash sale is set (spec 0009); say so plainly.
+        if (editingProduct.flashSale && priceNum !== editingProduct.price) {
+            toast.error("The price can't change while this product has a flash sale. Cancel the sale first (Flash Sales).");
             return;
         }
 
@@ -307,6 +315,20 @@ export default function ProviderProductsPage() {
                 const p = row.original;
                 return (
                     <div className="flex items-center justify-end gap-1.5">
+                        <Button
+                            variant="ghost"
+                            size="icon"
+                            onClick={() => setBoostingProduct(p)}
+                            className={`w-8 h-8 rounded-lg cursor-pointer hover:bg-amber-50 ${
+                                (p.boostedUntil?.toMillis?.() || 0) > Date.now() ? "text-emerald-600" : "text-gray-500 hover:text-amber-700"
+                            }`}
+                            title={(p.boostedUntil?.toMillis?.() || 0) > Date.now()
+                                ? `Boosted until ${new Date(p.boostedUntil!.toMillis()).toLocaleDateString("en-NG")}`
+                                : "Boost: show first as Sponsored"}
+                            aria-label="Boost product"
+                        >
+                            <Megaphone className="w-3.5 h-3.5" />
+                        </Button>
                         <Button
                             variant="ghost"
                             size="icon"
@@ -513,6 +535,12 @@ export default function ProviderProductsPage() {
                         </Button>
                     ),
                 }}
+            />
+
+            <BoostDialog
+                product={boostingProduct}
+                onClose={() => setBoostingProduct(null)}
+                onBoosted={(id, until) => setProducts((list) => list.map((x) => (x.id === id ? { ...x, boostedUntil: { toMillis: () => until } } : x)))}
             />
 
             {/* QUICK EDIT STOCK & PRICE DIALOG */}
