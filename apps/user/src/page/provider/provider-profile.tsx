@@ -37,6 +37,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
+import { SellerPerformance } from "@/components/marketplace/seller-performance";
 import {
     Breadcrumb,
     BreadcrumbItem,
@@ -247,6 +248,7 @@ export default function ProviderProfilePage() {
                                                     {identity.location}
                                                 </span>
                                             )}
+                                            {providerId && <SellerPerformance sellerId={providerId} className="gap-1" />}
                                             {identity.memberSince && (
                                                 <span className="flex items-center gap-1">
                                                     <CalendarDays className="w-3.5 h-3.5 text-gray-400" />

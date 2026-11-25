@@ -63,6 +63,7 @@ import { useGeoRegions, useSavedDestination, useShippingQuote } from "@/lib/ship
 import { useRequireAuth } from "@/hooks/use-require-auth";
 import { openProviderChat } from "@/lib/provider-chat";
 import { providerProfilePath } from "@/lib/provider-profile";
+import { SellerPerformance } from "@/components/marketplace/seller-performance";
 
 export default function ProductDetailsPage() {
     const { id } = useParams<{ id: string }>();
@@ -671,6 +672,7 @@ export default function ProductDetailsPage() {
 
                         {/* Location & Delivery Info */}
                         <div className="grid grid-cols-2 gap-2 pt-2 border-t border-slate-100 text-[11px] text-gray-600">
+                            <SellerPerformance sellerId={product.providerId} className="col-span-2" />
                             {product.location?.city && (
                                 <div className="flex items-center gap-1.5">
                                     <MapPin className="w-3.5 h-3.5 text-gray-400 shrink-0" />

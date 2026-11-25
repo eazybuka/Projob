@@ -4,7 +4,14 @@ import { doc, onSnapshot } from "firebase/firestore";
 import { httpsCallable } from "@/lib/callable";
 import { db, functions } from "@/config/firebase";
 import { useAuth } from "@/context/auth-context";
-import { type ProductOrder } from "@easybuka/shared";
+import {
+    type ProductOrder,
+    ORDER_STATUS_LABEL,
+    buyerCancelMode,
+    cancelSummary,
+    formatDeadline,
+    toMillis,
+} from "@easybuka/shared";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import {
@@ -16,7 +23,6 @@ import {
     BreadcrumbSeparator,
 } from "@/components/ui/breadcrumb";
 import {
-    ShieldCheck,
     Truck,
     Package,
     CheckCircle2,
@@ -25,18 +31,17 @@ import {
     MessageSquare,
     AlertTriangle,
     KeyRound,
-    ArrowLeft,
     PhoneCall,
-    Share2,
     Printer,
     Star,
-    ExternalLink,
     Copy,
 } from "lucide-react";
 import { toast } from "sonner";
 import { ProductReviewModal } from "./components/ProductReviewModal";
 import { ReportDisputeModal } from "./components/ReportDisputeModal";
 import { TeamStatusCard } from "./components/team-status-card";
+import { OrderTimeline } from "./components/order-timeline";
+import { CancelOrderModal } from "./components/cancel-order-modal";
 
 export default function ProductOrderDetailsPage() {
     const { id } = useParams<{ id: string }>();
@@ -51,6 +56,8 @@ export default function ProductOrderDetailsPage() {
     const [isReviewModalOpen, setIsReviewModalOpen] = useState(false);
     const [isDisputeModalOpen, setIsDisputeModalOpen] = useState(false);
     const [reviewProductId, setReviewProductId] = useState<string | undefined>(undefined);
+    const [cancelDialog, setCancelDialog] = useState<"instant" | "request" | null>(null);
+    const [disputeCategory, setDisputeCategory] = useState<string | undefined>(undefined);
 
     useEffect(() => {
         if (!id) return;
@@ -122,7 +129,8 @@ export default function ProductOrderDetailsPage() {
         navigate(`/messages?recipientId=${order.providerId}&orderId=${order.id}`);
     };
 
-    const handleReportDispute = () => {
+    const handleReportDispute = (category?: string) => {
+        setDisputeCategory(category);
         setIsDisputeModalOpen(true);
     };
 
@@ -147,34 +155,40 @@ export default function ProductOrderDetailsPage() {
         );
     }
 
-    // Milestones progression
-    const steps = [
-        { id: "order_placed", label: "Order Placed", desc: "Payment secured in Escrow" },
-        { id: "confirmed", label: "Confirmed", desc: "Seller preparing items" },
-        { id: "dispatched", label: "Dispatched", desc: "In transit / Courier assigned" },
-        { id: "delivered", label: "Delivered", desc: "Arrived at destination" },
-        { id: "completed", label: "Completed", desc: "Receipt confirmed & settled" },
-    ];
-
-    const getStepIndex = (status: string) => {
-        switch (status) {
-            case "order_placed":
-                return 0;
-            case "confirmed":
-            case "processing":
-                return 1;
-            case "dispatched":
-                return 2;
-            case "delivered":
-                return 3;
-            case "completed":
-                return 4;
-            default:
-                return 0;
-        }
+    // Order lifecycle (spec 0009): what's happening now, its deadline, and what the buyer may do.
+    const status = order.deliveryStatus;
+    const ms = (v: unknown) => toMillis(v);
+    const shipBy = ms(order.shipBy);
+    const cancelMode = buyerCancelMode(status, shipBy, order.cancellationRequest?.status === "pending");
+    const deliverBy = ms(order.deliverBy);
+    const notReceivedOpen = status === "dispatched" && deliverBy !== null && Date.now() >= deliverBy;
+    const pinUseful = ["order_placed", "confirmed", "processing", "dispatched", "delivery_claimed", "ready_for_pickup"].includes(status);
+    const canConfirm = ["dispatched", "delivery_claimed", "ready_for_pickup"].includes(status);
+    const canDispute = ["confirmed", "processing", "dispatched", "delivery_claimed", "ready_for_pickup"].includes(status);
+    const headline: Record<string, string> = {
+        awaiting_team: "The seller starts on your order once your team is full.",
+        order_placed: ms(order.acceptBy)
+            ? `Waiting for ${order.providerName} to confirm by ${formatDeadline(ms(order.acceptBy)!)}. If they don't, you're refunded automatically.`
+            : `Waiting for ${order.providerName} to confirm your order.`,
+        confirmed: shipBy
+            ? Date.now() >= shipBy
+                ? `${order.providerName} was due to ship by ${formatDeadline(shipBy)}. You can cancel for a full refund, or keep waiting.`
+                : `${order.providerName} is preparing your order. ${order.deliveryOption === "pickup" ? "Ready to collect" : "Ships"} by ${formatDeadline(shipBy)}.`
+            : "The seller is preparing your order.",
+        dispatched: notReceivedOpen
+            ? "It should have arrived by now. If it hasn't, tell us and EazyBuka support will step in. Your payment stays held."
+            : `On its way with ${order.trackingInfo?.courierName || "the courier"}${deliverBy ? `. Should arrive by ${formatDeadline(deliverBy)}` : ""}.`,
+        delivery_claimed: ms(order.autoCompleteAt)
+            ? `The seller says it was delivered. Confirm it, or report a problem before ${formatDeadline(ms(order.autoCompleteAt)!)}, when it completes automatically.`
+            : "The seller says it was delivered. Please confirm or report a problem.",
+        ready_for_pickup: ms(order.pickupBy)
+            ? `Ready to collect from ${order.providerName} by ${formatDeadline(ms(order.pickupBy)!)}. Give your delivery PIN when you collect it.`
+            : `Ready to collect from ${order.providerName}.`,
+        completed: "Order completed and the payment released to the seller.",
+        disputed: "Your payment is held while EazyBuka support reviews the problem you reported.",
+        cancelled: cancelSummary(order),
     };
-
-    const currentStepIndex = getStepIndex(order.deliveryStatus);
+    headline.processing = headline.confirmed;
 
     return (
         <div className="w-full max-w-4xl mx-auto px-3 sm:px-6 py-6 pb-24 space-y-6">
@@ -245,7 +259,7 @@ export default function ProductOrderDetailsPage() {
             </div>
 
             {/* DELIVERY PIN CARD (High Trust Security Feature) */}
-            {order.deliveryStatus !== "completed" && (
+            {pinUseful && (
                 <div className="p-5 sm:p-6 rounded-3xl bg-linear-to-r from-amber-500/15 via-yellow-400/10 to-amber-500/5 border border-amber-300 shadow-sm space-y-3">
                     <div className="flex items-start justify-between">
                         <div className="space-y-1">
@@ -268,58 +282,21 @@ export default function ProductOrderDetailsPage() {
                 </div>
             )}
 
-            {/* ANIMATED LIFELIKE TRACKING LIFELINE */}
-            <div className="p-5 sm:p-7 rounded-3xl bg-white border border-slate-200 shadow-sm space-y-6 overflow-hidden relative">
-                {/* Live Tracking Header Bar */}
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-slate-100">
-                    <div className="flex items-center gap-3">
-                        <div className="relative flex items-center justify-center">
-                            <span className="absolute w-10 h-10 rounded-2xl bg-amber-400/30 animate-ping" />
-                            <div className="w-10 h-10 rounded-2xl bg-gradient-to-tr from-amber-400 to-[#FFDB58] text-gray-950 flex items-center justify-center font-bold shadow-xs relative z-10">
-                                <Truck className="w-5 h-5 animate-pulse" />
-                            </div>
+            {/* WHERE THE ORDER IS, WITH REAL DATES (spec 0009) */}
+            <div className="p-5 sm:p-7 rounded-3xl bg-white border border-slate-200 shadow-sm space-y-5">
+                <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3 pb-4 border-b border-slate-100">
+                    <div className="flex items-start gap-3">
+                        <div className="w-10 h-10 rounded-2xl bg-gradient-to-tr from-amber-400 to-[#FFDB58] text-gray-950 flex items-center justify-center shrink-0">
+                            <Truck className="w-5 h-5" />
                         </div>
                         <div>
-                            <div className="flex items-center gap-2">
-                                <h3 className="font-black text-base text-gray-950 tracking-tight">
-                                    Live Package Tracking
-                                </h3>
-                                <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-amber-100 text-amber-900 border border-amber-300 animate-pulse">
-                                    <span className="w-1.5 h-1.5 rounded-full bg-amber-600 animate-ping" />
-                                    {order.deliveryStatus === "dispatched"
-                                        ? "Live in Transit"
-                                        : order.deliveryStatus === "delivered"
-                                        ? "Delivered & Awaiting Approval"
-                                        : order.deliveryStatus === "completed"
-                                        ? "Delivered & Completed"
-                                        : order.deliveryStatus === "disputed"
-                                        ? "Dispute Under Investigation"
-                                        : order.deliveryStatus === "awaiting_team"
-                                        ? "Waiting for Your Team"
-                                        : "Packaging in Progress"}
-                                </span>
-                            </div>
-                            <p className="text-xs text-gray-500 mt-0.5">
-                                {order.deliveryStatus === "dispatched"
-                                    ? `Estimated Arrival: ${order.trackingInfo?.estimatedDeliveryDate || "In progress today"} • Handled by ${order.trackingInfo?.courierName || "Courier"}`
-                                    : order.deliveryStatus === "delivered"
-                                    ? "Driver delivered item to your address. Please verify goods."
-                                    : order.deliveryStatus === "completed"
-                                    ? "Order completed and escrow released to seller."
-                                    : order.deliveryStatus === "disputed"
-                                    ? "Escrow payment is frozen while our mediation team reviews the dispute."
-                                    : order.deliveryStatus === "awaiting_team"
-                                    ? "The seller starts on your order once your team is full."
-                                    : "Seller has confirmed your order and is packaging the items."}
-                            </p>
+                            <h3 className="font-black text-base text-gray-950 tracking-tight">{ORDER_STATUS_LABEL[status] || status}</h3>
+                            <p className="text-xs text-gray-600 mt-0.5 max-w-xl">{headline[status] || ""}</p>
                         </div>
                     </div>
-
                     {order.trackingInfo?.trackingNumber && (
-                        <div className="flex items-center gap-2 bg-slate-50 p-1.5 pl-3 rounded-2xl border border-slate-200">
-                            <span className="text-[11px] font-mono font-bold text-gray-700">
-                                {order.trackingInfo.trackingNumber}
-                            </span>
+                        <div className="flex items-center gap-2 bg-slate-50 p-1.5 pl-3 rounded-2xl border border-slate-200 self-start">
+                            <span className="text-[11px] font-mono font-bold text-gray-700">{order.trackingInfo.trackingNumber}</span>
                             <Button
                                 size="sm"
                                 variant="ghost"
@@ -331,138 +308,43 @@ export default function ProductOrderDetailsPage() {
                         </div>
                     )}
                 </div>
-
-                {/* Animated Horizontal Lifeline (Desktop & Tablet) */}
-                <div className="hidden sm:block pt-3 pb-2 relative">
-                    {/* Background Track Line */}
-                    <div className="absolute top-[28px] left-[5%] right-[5%] h-2 bg-slate-100 rounded-full -translate-y-1/2 z-0" />
-
-                    {/* Animated Filled Progress Beam */}
-                    <div
-                        className="absolute top-[28px] left-[5%] h-2 rounded-full -translate-y-1/2 z-0 bg-gradient-to-r from-amber-400 via-yellow-400 to-amber-500 shadow-xs transition-all duration-1000 ease-out overflow-hidden"
-                        style={{ width: `${Math.min(90, Math.max(0, (currentStepIndex / 4) * 90))}%` }}
-                    >
-                        {/* Flowing Shimmer Animation */}
-                        <div className="w-full h-full bg-gradient-to-r from-transparent via-white/60 to-transparent animate-pulse" />
-                    </div>
-
-                    {/* Milestone Nodes */}
-                    <div className="grid grid-cols-5 relative z-10">
-                        {steps.map((st, idx) => {
-                            const isDone = idx <= currentStepIndex;
-                            const isCurrent = idx === currentStepIndex;
-
-                            return (
-                                <div key={st.id} className="flex flex-col items-center text-center group">
-                                    {/* Icon / Node */}
-                                    <div className="relative mb-3 flex items-center justify-center">
-                                        {isCurrent && (
-                                            <span className="absolute -inset-1.5 rounded-full bg-amber-400/40 animate-ping" />
-                                        )}
-                                        <div
-                                            className={`w-11 h-11 rounded-2xl flex items-center justify-center font-bold text-xs transition-all duration-300 ${
-                                                isCurrent
-                                                    ? "bg-[#FFDB58] border-2 border-amber-500 text-gray-950 shadow-md ring-4 ring-amber-300/40 scale-110"
-                                                    : isDone
-                                                    ? "bg-amber-400 border border-amber-400 text-gray-950 shadow-xs"
-                                                    : "bg-white border-2 border-slate-200 text-gray-400"
-                                            }`}
-                                        >
-                                            {isDone && !isCurrent ? (
-                                                <CheckCircle2 className="w-5 h-5 text-gray-950" />
-                                            ) : idx === 0 ? (
-                                                <Package className="w-5 h-5" />
-                                            ) : idx === 1 ? (
-                                                <CheckCircle2 className="w-5 h-5" />
-                                            ) : idx === 2 ? (
-                                                <Truck className={`w-5 h-5 ${isCurrent ? "animate-bounce" : ""}`} />
-                                            ) : idx === 3 ? (
-                                                <MapPin className="w-5 h-5" />
-                                            ) : (
-                                                <ShieldCheck className="w-5 h-5" />
-                                            )}
-                                        </div>
-                                    </div>
-
-                                    {/* Text Info */}
-                                    <span
-                                        className={`text-xs font-black transition-colors ${
-                                            isCurrent
-                                                ? "text-amber-950"
-                                                : isDone
-                                                ? "text-gray-900"
-                                                : "text-gray-400"
-                                        }`}
-                                    >
-                                        {st.label}
-                                    </span>
-                                    <span className="text-[10px] text-gray-500 leading-tight max-w-[110px] mt-0.5">
-                                        {st.desc}
-                                    </span>
-
-                                    {isCurrent && (
-                                        <span className="inline-flex items-center gap-1 text-[9px] font-black uppercase text-amber-900 bg-amber-100 border border-amber-300 px-2 py-0.5 rounded-full mt-1.5 shadow-2xs">
-                                            <span className="w-1.5 h-1.5 rounded-full bg-amber-600 animate-ping" />
-                                            Active
-                                        </span>
-                                    )}
-                                </div>
-                            );
-                        })}
-                    </div>
-                </div>
-
-                {/* Mobile Animated Vertical Lifeline */}
-                <div className="sm:hidden space-y-4 relative pl-8">
-                    {/* Vertical Beam */}
-                    <div className="absolute top-4 bottom-4 left-3.5 w-1 bg-slate-100 rounded-full" />
-                    <div
-                        className="absolute top-4 left-3.5 w-1 rounded-full bg-gradient-to-b from-amber-400 to-yellow-400 transition-all duration-700 overflow-hidden"
-                        style={{ height: `${Math.min(100, Math.max(15, (currentStepIndex / 4) * 100))}%` }}
-                    />
-
-                    {steps.map((st, idx) => {
-                        const isDone = idx <= currentStepIndex;
-                        const isCurrent = idx === currentStepIndex;
-
-                        return (
-                            <div key={st.id} className="relative flex items-start gap-3.5 pb-2 last:pb-0">
-                                <div
-                                    className={`absolute -left-8 w-8 h-8 rounded-xl flex items-center justify-center font-bold text-xs transition-all ${
-                                        isCurrent
-                                            ? "bg-[#FFDB58] border border-amber-500 text-gray-950 shadow-xs ring-4 ring-amber-300/40"
-                                            : isDone
-                                            ? "bg-amber-400 text-gray-950"
-                                            : "bg-white border border-slate-200 text-gray-400"
-                                    }`}
-                                >
-                                    {isDone && !isCurrent ? (
-                                        <CheckCircle2 className="w-4 h-4" />
-                                    ) : idx === 2 ? (
-                                        <Truck className="w-4 h-4" />
-                                    ) : (
-                                        <span>{idx + 1}</span>
-                                    )}
-                                </div>
-
-                                <div>
-                                    <div className="flex items-center gap-2">
-                                        <h4 className={`text-xs font-black ${isCurrent ? "text-amber-950" : isDone ? "text-gray-900" : "text-gray-400"}`}>
-                                            {st.label}
-                                        </h4>
-                                        {isCurrent && (
-                                            <span className="text-[9px] font-extrabold uppercase px-1.5 py-0.2 rounded-full bg-amber-100 text-amber-900 border border-amber-300">
-                                                Current
-                                            </span>
-                                        )}
-                                    </div>
-                                    <p className="text-[11px] text-gray-500 mt-0.5">{st.desc}</p>
-                                </div>
-                            </div>
-                        );
-                    })}
-                </div>
+                <OrderTimeline order={order} />
             </div>
+
+            {/* A cancellation request waiting on the seller */}
+            {order.cancellationRequest?.status === "pending" && (status === "confirmed" || status === "processing") && (
+                <div className="p-4 rounded-2xl bg-amber-50 border border-amber-200 flex items-start gap-3 text-xs text-amber-950">
+                    <Clock className="w-5 h-5 text-amber-600 shrink-0" />
+                    <p>
+                        <strong>You asked to cancel.</strong> The seller can approve it or ship the order.
+                        {ms(order.cancelRespondBy) ? ` If they don't answer by ${formatDeadline(ms(order.cancelRespondBy)!)}, it's cancelled and refunded.` : ""}
+                    </p>
+                </div>
+            )}
+            {order.cancellationRequest?.status === "refused" && status !== "cancelled" && (
+                <p className="text-xs text-gray-600 bg-slate-50 border border-slate-200 rounded-2xl p-3">
+                    The seller shipped your order instead of cancelling it. If there's a problem when it arrives, you can report it here.
+                </p>
+            )}
+
+            {/* Cancelled: why, and where the money went */}
+            {status === "cancelled" && (
+                <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 text-xs text-gray-700 space-y-1">
+                    <p className="font-black text-gray-900">Order cancelled</p>
+                    <p>{cancelSummary(order)}</p>
+                    {(order.refundAmount || 0) > 0 && (
+                        <p>
+                            ₦{(order.refundAmount || 0).toLocaleString("en-NG")}{" "}
+                            {order.refundMethod === "card"
+                                ? order.refundStatus === "refunded"
+                                    ? "was refunded to your card."
+                                    : "is on its way back to your card (your bank may take a few days)."
+                                : "was refunded to your EazyBuka wallet."}
+                            {order.sellerKeptFee ? ` The ₦${order.sellerKeptFee.toLocaleString("en-NG")} delivery fee went to the seller for the delivery attempts.` : ""}
+                        </p>
+                    )}
+                </div>
+            )}
 
             {/* COURIER & LIVE DISPATCH DETAILS */}
             {(order.trackingInfo?.trackingNumber || order.trackingInfo?.courierName || order.trackingInfo?.riderPhone) && (
@@ -538,16 +420,33 @@ export default function ProductOrderDetailsPage() {
                 </div>
             )}
 
-            {/* AUTO-RELEASE GRACE PERIOD BANNER */}
-            {order.deliveryStatus === "delivered" && (
+            {/* DELIVERED (the seller says): confirm or report before it completes */}
+            {status === "delivery_claimed" && (
                 <div className="p-4 rounded-2xl bg-blue-50 border border-blue-200 flex items-start gap-3">
                     <Clock className="w-5 h-5 text-blue-600 shrink-0 mt-0.5" />
-                    <div className="text-xs text-blue-900 space-y-0.5">
-                        <p className="font-bold">48-Hour Inspection & Auto-Release Window Active</p>
+                    <div className="text-xs text-blue-900 space-y-1.5">
+                        <p className="font-bold">Check your items</p>
                         <p className="text-blue-800/80">
-                            Please inspect your package. Payment held in escrow will be automatically credited to {order.providerName} in 48 hours unless you report an issue.
+                            {order.providerName} marked this order delivered
+                            {order.deliveryNote ? ` ("${order.deliveryNote}")` : ""}. Your payment is released to them
+                            {ms(order.autoCompleteAt) ? ` on ${formatDeadline(ms(order.autoCompleteAt)!)}` : " in 72 hours"} unless you report a problem.
                         </p>
+                        {order.deliveryPhotoUrl && (
+                            <a href={order.deliveryPhotoUrl} target="_blank" rel="noreferrer" className="inline-block">
+                                <img src={order.deliveryPhotoUrl} alt="Delivery photo" className="w-24 h-24 rounded-xl object-cover border border-blue-200" />
+                            </a>
+                        )}
                     </div>
+                </div>
+            )}
+
+            {(order.failedAttempts || 0) > 0 && status === "dispatched" && (
+                <div className="p-4 rounded-2xl bg-rose-50 border border-rose-200 text-xs text-rose-900 flex items-start gap-3">
+                    <PhoneCall className="w-5 h-5 text-rose-600 shrink-0" />
+                    <p>
+                        <strong>A delivery attempt failed.</strong> Please call or message the seller to arrange delivery. After another failed
+                        attempt the order is cancelled and the delivery fee isn't refunded.
+                    </p>
                 </div>
             )}
 
@@ -626,26 +525,8 @@ export default function ProductOrderDetailsPage() {
                     {/* TEAM ORDER (spec 0009): progress and the invite link */}
                     {order.groupBuyId && <TeamStatusCard groupId={String(order.groupBuyId)} />}
 
-                    {/* CONFIRMATION OR DISPUTE CTA (not while the order waits for its team) */}
-                    {order.deliveryStatus === "awaiting_team" ? null : order.deliveryStatus !== "completed" ? (
-                        <div className="p-5 rounded-3xl bg-white border border-slate-200 shadow-xs space-y-3">
-                            <Button
-                                onClick={handleConfirmReceipt}
-                                disabled={confirming}
-                                className="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-black text-xs sm:text-sm h-12 rounded-2xl shadow-md cursor-pointer"
-                            >
-                                <CheckCircle2 className="w-4 h-4 mr-2" />
-                                {confirming ? "Releasing Escrow..." : "Confirm Delivery & Release Payment"}
-                            </Button>
-
-                            <button
-                                onClick={handleReportDispute}
-                                className="w-full text-center text-xs text-rose-600 hover:text-rose-700 font-bold hover:underline cursor-pointer"
-                            >
-                                Report an Issue / Open Dispute
-                            </button>
-                        </div>
-                    ) : (
+                    {/* WHAT YOU CAN DO NOW (spec 0009 lifecycle) */}
+                    {status === "completed" ? (
                         <div className="p-5 rounded-3xl bg-white border border-slate-200 shadow-xs space-y-3">
                             <div className="flex items-center gap-3 text-emerald-800 bg-emerald-50/80 p-3.5 rounded-2xl border border-emerald-200">
                                 <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0" />
@@ -666,9 +547,54 @@ export default function ProductOrderDetailsPage() {
                                 <span>Leave a Verified Review</span>
                             </Button>
                         </div>
-                    )}
+                    ) : canConfirm || canDispute || cancelMode === "instant" || cancelMode === "request" ? (
+                        <div className="p-5 rounded-3xl bg-white border border-slate-200 shadow-xs space-y-3">
+                            {canConfirm && (
+                                <Button
+                                    onClick={handleConfirmReceipt}
+                                    disabled={confirming}
+                                    className="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-black text-xs sm:text-sm h-12 rounded-2xl shadow-md cursor-pointer"
+                                >
+                                    <CheckCircle2 className="w-4 h-4 mr-2" />
+                                    {confirming ? "Releasing Escrow..." : "I've Received It: Release Payment"}
+                                </Button>
+                            )}
+
+                            {notReceivedOpen && (
+                                <Button
+                                    onClick={() => handleReportDispute("not_received")}
+                                    variant="outline"
+                                    className="w-full border-rose-300 text-rose-700 hover:bg-rose-50 font-black text-xs sm:text-sm h-11 rounded-2xl cursor-pointer"
+                                >
+                                    <AlertTriangle className="w-4 h-4 mr-2" />
+                                    Not Received
+                                </Button>
+                            )}
+
+                            {(cancelMode === "instant" || cancelMode === "request") && (
+                                <Button
+                                    onClick={() => setCancelDialog(cancelMode)}
+                                    variant="outline"
+                                    className="w-full border-slate-300 text-gray-800 hover:bg-slate-50 font-bold text-xs sm:text-sm h-11 rounded-2xl cursor-pointer"
+                                >
+                                    {cancelMode === "instant" ? "Cancel Order" : "Ask to Cancel"}
+                                </Button>
+                            )}
+
+                            {canDispute && (
+                                <button
+                                    onClick={() => handleReportDispute()}
+                                    className="w-full text-center text-xs text-rose-600 hover:text-rose-700 font-bold hover:underline cursor-pointer"
+                                >
+                                    Report an Issue / Open Dispute
+                                </button>
+                            )}
+                        </div>
+                    ) : null}
                 </div>
             </div>
+
+            {cancelDialog && <CancelOrderModal order={order} mode={cancelDialog} onClose={() => setCancelDialog(null)} />}
 
             {/* Product Review Modal */}
             <ProductReviewModal
@@ -683,6 +609,7 @@ export default function ProductOrderDetailsPage() {
                 isOpen={isDisputeModalOpen}
                 onClose={() => setIsDisputeModalOpen(false)}
                 order={order}
+                initialCategory={disputeCategory}
             />
         </div>
     );
