@@ -355,8 +355,10 @@ export async function tellTeamComplete(groupId: string): Promise<void> {
   }
 }
 
-/** Refund one team order if it was paid: the naira refunded to the wallet, or null if it was never paid. */
-export type RefundTeamOrder = (orderId: string) => Promise<number | null>;
+/** Refund one team order if it was paid: how much and where (card or wallet), or null if it was never paid. */
+export type RefundTeamOrder = (orderId: string) => Promise<{amount: number; to: "card" | "wallet"} | null>;
+/** Ask Paystack to start a queued card refund now (else the 15-minute sweep does). */
+export type StartCardRefund = (orderId: string) => Promise<unknown>;
 export type CancelUnpaid = (orderId: string, reason: string) => Promise<void>;
 
 /**
@@ -366,10 +368,13 @@ export type CancelUnpaid = (orderId: string, reason: string) => Promise<void>;
  * @param {FirebaseFirestore.Firestore} db Firestore.
  * @param {RefundTeamOrder} refund Refunds one paid order (marketplace.ts).
  * @param {CancelUnpaid} cancelUnpaid Cancels one unpaid order (marketplace.ts).
+ * @param {StartCardRefund} startCardRefund Starts a card refund (marketplace-card-refunds.ts).
  * @param {number} nowMs The time now.
  * @return {Promise<number>} Teams closed.
  */
-export async function expireDueTeams(db: FirebaseFirestore.Firestore, refund: RefundTeamOrder, cancelUnpaid: CancelUnpaid, nowMs = Date.now()): Promise<number> {
+export async function expireDueTeams(
+  db: FirebaseFirestore.Firestore, refund: RefundTeamOrder, cancelUnpaid: CancelUnpaid, startCardRefund: StartCardRefund, nowMs = Date.now()
+): Promise<number> {
   // "failing": closed but not every member handled yet (a run stopped part-way); picked up again.
   const due = await db.collection(GROUP_BUYS)
     .where("status", "in", ["forming", "failing"])
@@ -396,10 +401,16 @@ export async function expireDueTeams(db: FirebaseFirestore.Firestore, refund: Re
           const refunded = await refund(orderId);
           if (refunded === null) {
             await cancelUnpaid(orderId, "team_expired");
-          } else if (refunded > 0) {
+          } else if (refunded.amount > 0) {
+            if (refunded.to === "card") {
+              // Best effort now; processProductCardRefundsJob retries.
+              await startCardRefund(orderId).catch((e) => logger.warn(`Card refund for ${orderId} will be retried:`, e));
+            }
             await sendInAppNotificationAndPush(uid, {
               title: "Your team didn't fill",
-              body: `Not enough people joined in time, so we've refunded ${naira(refunded)} to your EazyBuka wallet.`,
+              body: refunded.to === "card" ?
+                `Not enough people joined in time, so we're refunding ${naira(refunded.amount)} to your card. Your bank may take a few days to show it.` :
+                `Not enough people joined in time, so we've refunded ${naira(refunded.amount)} to your EazyBuka wallet.`,
               category: "wallet", type: "team_buy_failed", link: `/order/product/${orderId}`,
               data: {type: "team_buy_failed", orderId},
             }).catch((e) => logger.warn("Team refund notification error:", e));
@@ -422,11 +433,13 @@ export async function expireDueTeams(db: FirebaseFirestore.Firestore, refund: Re
 
 /** Every 5 minutes: close teams whose window ended, refunding their members. */
 export const expireTeamBuys = onSchedule(
-  {schedule: "every 5 minutes", timeZone: "Africa/Lagos", region: "us-central1"},
+  {schedule: "every 5 minutes", timeZone: "Africa/Lagos", region: "us-central1", secrets: ["PAYSTACK_SECRET_KEY"]},
   async () => {
     // Imported here: marketplace.ts imports this module.
     const {refundTeamOrder, cancelUnpaidOrder} = await import("./marketplace.js");
-    const closed = await expireDueTeams(admin.firestore(), refundTeamOrder, cancelUnpaidOrder);
+    const {startProductCardRefund} = await import("./marketplace-card-refunds.js");
+    const db = admin.firestore();
+    const closed = await expireDueTeams(db, refundTeamOrder, cancelUnpaidOrder, (id) => startProductCardRefund(db, id));
     if (closed) logger.log(`👥 Closed ${closed} team(s) that didn't fill`);
   }
 );

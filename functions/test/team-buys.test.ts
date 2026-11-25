@@ -12,6 +12,9 @@ import {fulfillPayment} from "../src/payments/fulfillment.js";
 import {toPaystackTransaction} from "../src/payments/paystack/client.js";
 import {GROUP_BUYS, expireDueTeams} from "../src/payments/team-buys.js";
 import {cancelUnpaidOrder, refundTeamOrder} from "../src/payments/marketplace.js";
+import {startProductCardRefund} from "../src/payments/marketplace-card-refunds.js";
+import {setPaystackRefundApi} from "../src/payments/event-refunds.js";
+import {PLATFORM_ACCOUNTS, getAccountBalanceKobo} from "../src/payments/ledger/index.js";
 
 const fft = functionsTest();
 let db: Firestore;
@@ -142,7 +145,7 @@ describe("a team that doesn't fill in time", () => {
     assert.equal(await stock(), stockBefore - 1);
 
     await db.collection(GROUP_BUYS).doc(String(a.groupId)).update({expiresAt: Timestamp.fromMillis(Date.now() - 1000)});
-    assert.ok(await expireDueTeams(db, refundTeamOrder, cancelUnpaidOrder) >= 1);
+    assert.ok(await expireDueTeams(db, refundTeamOrder, cancelUnpaidOrder, (id) => startProductCardRefund(db, id)) >= 1);
     assert.equal((await group(a.groupId)).status, "failed");
     assert.equal(await wallet("tb_d"), before);
     assert.equal(await stock(), stockBefore);
@@ -151,12 +154,65 @@ describe("a team that doesn't fill in time", () => {
     assert.equal((await order(b.orderId)).paymentStatus, "payment_failed");
 
     // Running again changes nothing.
-    await expireDueTeams(db, refundTeamOrder, cancelUnpaidOrder);
+    await expireDueTeams(db, refundTeamOrder, cancelUnpaidOrder, (id) => startProductCardRefund(db, id));
     assert.equal(await wallet("tb_d"), before);
 
     // A card payment that lands after the team closed is flagged for a refund, not fulfilled.
     const late = await fulfillPayment(db, String(b.reference), "webhook", paid(800_000));
     assert.equal(late.status, "flagged");
+  });
+});
+
+describe("a card member of a team that doesn't fill", () => {
+  it("is refunded to the card through Paystack, not the wallet", async () => {
+    const refunds: {reference: string; amountKobo: number}[] = [];
+    setPaystackRefundApi({
+      createRefund: async ({reference, amountKobo}) => {
+        refunds.push({reference, amountKobo});
+        return {id: "rf_1", status: "pending"};
+      },
+      fetchRefund: async () => ({id: "rf_1", status: "processed"}),
+    });
+    await call(fns.setTeamBuy, "tb_seller", {productId: "tb_blender", teamPrice: 8000, teamSize: 2});
+    const walletBefore = await wallet("tb_c");
+    const a = await teamBuy("tb_c", {mode: "start"}, {paymentMethod: "paystack"});
+    await fulfillPayment(db, String(a.reference), "webhook", paid(800_000));
+    assert.equal((await order(a.orderId)).paymentStatus, "escrow_held");
+    const inTransitBefore = await getAccountBalanceKobo(db, PLATFORM_ACCOUNTS.refundsInTransit.accountId);
+
+    await db.collection(GROUP_BUYS).doc(String(a.groupId)).update({expiresAt: Timestamp.fromMillis(Date.now() - 1000)});
+    await expireDueTeams(db, refundTeamOrder, cancelUnpaidOrder, (id) => startProductCardRefund(db, id));
+    const o = await order(a.orderId);
+    assert.equal(o.refundMethod, "card");
+    assert.deepEqual(refunds, [{reference: String(a.reference), amountKobo: 800_000}]);
+    assert.equal(o.cardRefund.status, "processing");
+    assert.equal(await wallet("tb_c"), walletBefore); // nothing went to the wallet
+    assert.equal(await getAccountBalanceKobo(db, PLATFORM_ACCOUNTS.refundsInTransit.accountId) - inTransitBefore, 800_000);
+
+    // Paystack confirms (webhook or sweep): the money leaves "refunds in transit".
+    const {settleProductCardRefund} = await import("../src/payments/marketplace-card-refunds.js");
+    assert.equal(await settleProductCardRefund(db, String(a.orderId)), "refunded");
+    assert.equal((await order(a.orderId)).cardRefund.status, "refunded");
+    assert.equal(await getAccountBalanceKobo(db, PLATFORM_ACCOUNTS.refundsInTransit.accountId), inTransitBefore);
+  });
+
+  it("falls back to the wallet when the card can't be refunded after every retry", async () => {
+    setPaystackRefundApi({
+      createRefund: async () => {
+        throw new Error("Transaction has been fully reversed");
+      },
+      fetchRefund: async () => ({id: null, status: "failed"}),
+    });
+    await call(fns.setTeamBuy, "tb_seller", {productId: "tb_blender", teamPrice: 8000, teamSize: 2});
+    const walletBefore = await wallet("tb_d");
+    const a = await teamBuy("tb_d", {mode: "start"}, {paymentMethod: "paystack"});
+    await fulfillPayment(db, String(a.reference), "webhook", paid(800_000));
+    await db.collection(GROUP_BUYS).doc(String(a.groupId)).update({expiresAt: Timestamp.fromMillis(Date.now() - 1000)});
+    await expireDueTeams(db, refundTeamOrder, cancelUnpaidOrder, (id) => startProductCardRefund(db, id));
+    for (let i = 0; i < 6; i++) await startProductCardRefund(db, String(a.orderId));
+    const o = await order(a.orderId);
+    assert.equal(o.cardRefund.status, "credited_to_wallet");
+    assert.equal(await wallet("tb_d"), walletBefore + 8000);
   });
 });
 

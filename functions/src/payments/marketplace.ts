@@ -25,6 +25,7 @@ import {PROMO_CODES, PromoCode, allocatePromoDiscount, commissionFor, loadPromoC
 import {PROMO_CAMPAIGNS} from "../promoters/campaigns.js";
 import {loadPromoterSettings} from "../promoters/profiles.js";
 import {FLASH_SALES, isSaleLive, releaseFlashSaleUnits, saleUnitPrice} from "./flash-sales.js";
+import {productPaidByCard} from "./marketplace-card-refunds.js";
 import {
   AWAITING_TEAM, TeamPlan, finishTeamPlan, loadTeamBuySettings, planTeamCheckout, planTeamPayment, stageTeamCheckout,
   stageTeamPayment, stageTeamPlaceReleased, tellTeamComplete,
@@ -1241,23 +1242,44 @@ export async function cancelUnpaidOrder(orderId: string, reason: string, firesto
   });
 }
 
+/** A team refund: how much, and whether it goes back to the card or the wallet. */
+export interface TeamRefund {
+  amount: number;
+  to: "card" | "wallet";
+}
+
 /**
  * Refund a paid team order whose team didn't fill (expireTeamBuys): the cash
- * back to the buyer's wallet, credit back, stock back. Only an order still
- * waiting for its team is refunded, so a retry does nothing.
+ * back the way it was paid (card through Paystack, wallet to the wallet),
+ * credit back, stock back. Only an order still waiting for its team is
+ * refunded, so a retry does nothing.
  * @param {string} orderId The product order.
- * @return {Promise<number | null>} Naira refunded to the wallet (0 if already settled), or null if it was never paid.
+ * @return {Promise<TeamRefund | null>} What was refunded (amount 0 if already settled), or null if never paid.
  */
-export async function refundTeamOrder(orderId: string): Promise<number | null> {
+export async function refundTeamOrder(orderId: string): Promise<TeamRefund | null> {
   const orderRef = db().collection("product_orders").doc(orderId);
   return db().runTransaction(async (t) => {
     const order = (await t.get(orderRef)).data();
-    if (!order) return 0;
+    if (!order) return {amount: 0, to: "wallet" as const};
     if (order.paymentStatus === "awaiting_payment") return null;
-    if (order.paymentStatus !== "escrow_held" || order.deliveryStatus !== AWAITING_TEAM) return 0;
+    if (order.paymentStatus !== "escrow_held" || order.deliveryStatus !== AWAITING_TEAM) return {amount: 0, to: "wallet" as const};
     const amount = Number(order.totalAmount) || 0;
     const label = order.orderNumber || orderId.slice(-6).toUpperCase();
-    if (toKobo(amount) > 0) {
+    // Paid by card: back to the card (marketplace-card-refunds.ts sends it to Paystack), as card shops do.
+    const toCard = toKobo(amount) > 0 && productPaidByCard(order);
+    if (toCard) {
+      await moveMoney(db(), t, {
+        journalId: `product_order:${orderId}:team_refund`,
+        type: "marketplace_card_refund",
+        description: `Team order ${label} refunded to the card: the team didn't fill`,
+        entries: new EntryBuilder()
+          .debit(escrowAccountFor(order), toKobo(amount))
+          .credit(PLATFORM_ACCOUNTS.refundsInTransit.accountId, toKobo(amount))
+          .entries,
+        actor: {type: "system", id: "team_expired"},
+        refs: {orderId, groupBuyId: String(order.groupBuyId || ""), paystackReference: String(order.paymentReference || "")},
+      });
+    } else if (toKobo(amount) > 0) {
       await moveMoney(db(), t, {
         journalId: `product_order:${orderId}:team_refund`,
         type: "marketplace_refund",
@@ -1295,9 +1317,11 @@ export async function refundTeamOrder(orderId: string): Promise<number | null> {
       deliveryStatus: "cancelled",
       refundAmount: amount,
       refundReason: "team_not_filled",
+      refundMethod: toCard ? "card" : "wallet",
+      ...(toCard ? {cardRefund: {status: "queued", amountKobo: toKobo(amount), attempts: 0}} : {}),
       updatedAt: admin.firestore.FieldValue.serverTimestamp(),
     });
-    return amount;
+    return {amount, to: toCard ? "card" as const : "wallet" as const};
   });
 }
 

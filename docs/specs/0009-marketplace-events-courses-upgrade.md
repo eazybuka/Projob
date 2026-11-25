@@ -65,7 +65,7 @@ Every money flow reuses what exists: the ledger (`moveMoney`, `postJournal`), pa
    - A scheduler keeps `products.boostedUntil` up to date.
    - Boosted products rank first in search and category pages, always labelled "Sponsored".
    - Prices are set in `platform_settings/boosts`.
-7. **Group buying ("Team up")** (done). One product per team order, no options, no coupons; refunds go to the buyer's EazyBuka wallet like other marketplace refunds; a member paying by card holds a place until paid or abandoned.
+7. **Group buying ("Team up")** (done). One product per team order, no options, no coupons; refunds go back the way the member paid (card through Paystack, wallet to the wallet); open teams are listed on the product page so anyone can join; a member paying by card holds a place until paid or abandoned.
    - The seller sets `teamPrice` and `teamSize` (2–3) per product.
    - The first buyer pays the team price, which opens `group_buys/{id}` with a 24h deadline and a share link carrying their referral code. Others join by paying.
    - Stock is reserved per payment. A full team releases all orders to fulfilment.

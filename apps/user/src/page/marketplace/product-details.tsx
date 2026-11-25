@@ -243,7 +243,8 @@ export default function ProductDetailsPage() {
     });
 
     // Flash sale (spec 0009): the sale price while it is live (never for products with options).
-    const now = useNow(product?.flashSale || location.search.includes("team=") ? 1000 : 0);
+    // Tick every second for a flash sale or team countdown.
+    const now = useNow(product?.flashSale || product?.teamBuy || location.search.includes("team=") ? 1000 : 0);
     const sale = product && !selectedVariant ? liveSale(product, now) : null;
     const currentPrice = sale ? sale.salePrice : selectedVariant?.price || product?.price || 0;
     const comparePrice = sale ? sale.regularPrice : selectedVariant?.compareAtPrice || product?.compareAtPrice || 0;

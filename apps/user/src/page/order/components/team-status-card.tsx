@@ -62,12 +62,12 @@ export function TeamStatusCard({ groupId }: { groupId: string }) {
                         <Share2 className="w-4 h-4" /> Invite friends to join
                     </Button>
                     <p className="text-[11px] text-violet-900/70">
-                        The seller starts on your order when the team is full. If it doesn't fill in time, you're refunded to your EazyBuka wallet.
+                        The seller starts on your order when the team is full. If it doesn't fill in time, you're refunded automatically, the way you paid (card or wallet).
                     </p>
                 </>
             )}
             {!forming && group.status !== "complete" && (
-                <p className="text-[11px] text-violet-900/70">Your payment has been (or is being) refunded to your EazyBuka wallet.</p>
+                <p className="text-[11px] text-violet-900/70">Your payment has been (or is being) refunded the way you paid: card refunds can take a few days to show.</p>
             )}
         </div>
     );

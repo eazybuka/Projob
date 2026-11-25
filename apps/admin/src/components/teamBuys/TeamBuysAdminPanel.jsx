@@ -76,7 +76,7 @@ export default function TeamBuysAdminPanel() {
                         <input type="number" min={min} max={max} value={settings[key]} onChange={(e) => setSettings({ ...settings, [key]: e.target.value })} className={`${inputClass} w-20`} />
                     </label>
                 ))}
-                <p className="text-[11px] text-gray-500">Teams already forming keep their window and price. Unfilled teams are refunded to members&apos; wallets.</p>
+                <p className="text-[11px] text-gray-500">Teams already forming keep their window and price. Unfilled teams are refunded the way each member paid (card through Paystack, or wallet).</p>
                 <button onClick={save} className="px-3 py-1.5 rounded-xl bg-amber-400 hover:bg-amber-500 text-xs font-black cursor-pointer">Save settings</button>
             </div>
 
