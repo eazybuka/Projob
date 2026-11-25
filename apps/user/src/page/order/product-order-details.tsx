@@ -224,7 +224,7 @@ export default function ProductOrderDetailsPage() {
                                     : "bg-amber-100 text-amber-900"
                             }`}
                         >
-                            {order.deliveryStatus.replace(/_/g, " ").toUpperCase()}
+                            {(ORDER_STATUS_LABEL[order.deliveryStatus] || order.deliveryStatus.replace(/_/g, " ")).toUpperCase()}
                         </Badge>
                     </div>
                     <p className="text-xs text-gray-500 mt-1">

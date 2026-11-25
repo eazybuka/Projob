@@ -38,6 +38,8 @@ function buildSteps(order: ProductOrder): Step[] {
 
     const arrivesText = (() => {
         if (claimed) return formatDeadline(claimed);
+        // Completed without a delivery claim (PIN or the buyer confirming): it arrived when it completed.
+        if (s === "completed") return completed ? formatDeadline(completed) : "";
         if (deliverBy) return `By ${formatDay(deliverBy)}`;
         if (shipBy && eta?.etaMinDays && eta?.etaMaxDays) {
             const day = 24 * 3600_000;
