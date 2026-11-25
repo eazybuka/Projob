@@ -1,7 +1,7 @@
 # Marketplace, Events and Courses Upgrade
 
 **Date:** 2026-11-24
-**Status:** In progress. Done: Phase 0 (#116), Phase 1 (#117), invite rewards (#118), flash sales (#119), paid boosts (#120), group buying and minimum checkout (#121, #122), order lifecycle (#124), product page redesign (#125), returns window (this PR). Next: Phase 3 item 12 (better search).
+**Status:** In progress. Done: Phase 0 (#116), Phase 1 (#117), invite rewards (#118), flash sales (#119), paid boosts (#120), group buying and minimum checkout (#121, #122), order lifecycle (#124), product page redesign (#125), returns window (#127), better search (this PR). Next: Phase 4 (events).
 **Sources:** "EazyBuka Marketplace Benchmark" (18 Nov 2026) and the event-ticketing review.
 **Goal:** Close the gaps against Temu, Jumia, Jiji, Alibaba and Eventbrite that matter most for EazyBuka: bring shoppers back, make our buyer protection visible, give organisers a complete ticketing tool, and let promoters sell courses.
 
@@ -160,7 +160,7 @@ Not copied: fake countdowns, invented "X people viewing" counts, spin-to-win and
    - The seller accepts, or disputes into `resolveOrderDispute`. An accepted return is refunded from the still-held escrow.
    - Escrow release waits for the window to close (see Decisions). "Keep item" releases it early.
    - The window and who pays return shipping are set in `platform_settings/returns`.
-12. **Better search on Firestore.**
+12. **Better search on Firestore** (done). As built: `onProductIndexed` also keeps `stateKey`, `priceBand` (7 bands, edges in `PRICE_BAND_LIMITS`) and `ratingStars` (whole stars, 0 without reviews) on products; the search page queries them with `providerVerified` (equality / `in`, no new composite indexes) and checks every filter exactly after. If the filtered query fails or finds nothing it retries without them, and a typed word that finds nothing retries by its first three letters. Results are ranked by `rankProducts` (all words must match, typo-tolerant, title above brand/tags/seller, then best sellers); sponsored products go first under "Featured", searching or browsing. New filter: "Rated 4★ & up". Run `runIndexBackfill({only: "products"})` after deploying.
    - Server-side filters for verified seller, state, price band and rating.
    - Fuzzy re-ranking of candidates (typo tolerance via edit distance on titles and tags).
    - Boosted listings first.

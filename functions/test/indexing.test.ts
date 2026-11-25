@@ -3,7 +3,8 @@
 import {describe, it} from "node:test";
 import assert from "node:assert/strict";
 import {
-  distanceKm, expertiseKeys, expertiseQueryKeys, geohashOf, geohashRanges, productSearchTerms, searchQueryTerm,
+  distanceKm, expertiseKeys, expertiseQueryKeys, geohashOf, geohashRanges, priceBandOf, productFacets, productSearchTerms,
+  searchQueryTerm, stateKeyOf,
 } from "../src/shared/indexing.js";
 import {expertDirectoryStats, expertIndexUpdate, productIndexUpdate, userIndexUpdate} from "../src/index-maintenance.js";
 import {tallyClicks} from "../src/promoters/campaigns.js";
@@ -86,8 +87,34 @@ describe("product search terms", () => {
 
   it("updates a product only when the terms are wrong", () => {
     const terms = productSearchTerms(product);
-    assert.equal(productIndexUpdate({...product, searchTerms: terms}), null);
-    assert.deepEqual(productIndexUpdate(product), {searchTerms: terms});
+    const facets = productFacets(product);
+    assert.equal(productIndexUpdate({...product, searchTerms: terms, ...facets}), null);
+    assert.deepEqual(productIndexUpdate({...product, ...facets}), {searchTerms: terms});
+    assert.deepEqual(productIndexUpdate({...product, searchTerms: terms, ...facets, ratingStars: 5}), {ratingStars: 0});
+  });
+});
+
+describe("product search filters", () => {
+  it("puts prices in bands, edges going up", () => {
+    assert.equal(priceBandOf(0), 0);
+    assert.equal(priceBandOf(9_999), 0);
+    assert.equal(priceBandOf(10_000), 1);
+    assert.equal(priceBandOf(99_999), 3);
+    assert.equal(priceBandOf(100_000), 4);
+    assert.equal(priceBandOf(5_000_000), 6);
+    assert.equal(priceBandOf("oops"), 0);
+  });
+
+  it("matches states however they were typed", () => {
+    assert.equal(stateKeyOf("Abuja (FCT)"), "abuja fct");
+    assert.equal(stateKeyOf(" LAGOS "), "lagos");
+    assert.equal(stateKeyOf(undefined), "");
+  });
+
+  it("counts whole stars only for reviewed products", () => {
+    assert.deepEqual(productFacets({price: 30_000, rating: 4.7, reviewCount: 3, location: {state: "Lagos"}}),
+      {stateKey: "lagos", priceBand: 2, ratingStars: 4});
+    assert.equal(productFacets({rating: 5, reviewCount: 0}).ratingStars, 0);
   });
 });
 

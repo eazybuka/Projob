@@ -3,6 +3,7 @@
 //   field-experts.expertiseKeys  → match experts by field (array-contains-any)
 //   users.locationGeohash        → find providers near a point (geohash ranges)
 //   products.searchTerms         → product search (array-contains)
+//   products.stateKey, priceBand, ratingStars → search filters (equality / in)
 // All pure; the triggers in src/index-maintenance.ts keep them up to date.
 import {distanceBetween, geohashForLocation, geohashQueryBounds} from "geofire-common";
 
@@ -129,4 +130,44 @@ export function searchQueryTerm(typed: string): {term: string | null; words: str
  */
 export function sameList(a: unknown, b: string[]): boolean {
   return Array.isArray(a) && a.length === b.length && a.every((x, i) => x === b[i]);
+}
+
+// Price bands (₦) for the search price filter. A typed range is turned into
+// the bands it overlaps (`priceBand in [...]`) and the exact range is checked
+// after. At most 7 bands, so with status (2) and rating (2) a query stays
+// within Firestore's 30 disjunctions. Mirrored in apps/user/src/lib/search/product-search.ts.
+export const PRICE_BAND_LIMITS = [10_000, 25_000, 50_000, 100_000, 250_000, 1_000_000];
+
+/**
+ * @param {unknown} price A price in naira.
+ * @return {number} Its band, 0 (under ₦10k) to 6 (₦1m and over).
+ */
+export function priceBandOf(price: unknown): number {
+  const n = Number(price) || 0;
+  const i = PRICE_BAND_LIMITS.findIndex((limit) => n < limit);
+  return i === -1 ? PRICE_BAND_LIMITS.length : i;
+}
+
+/**
+ * A state name as the search filter matches it: lowercase, accents and punctuation removed.
+ * @param {unknown} state E.g. "Abuja (FCT)".
+ * @return {string} E.g. "abuja fct" ("" if none).
+ */
+export function stateKeyOf(state: unknown): string {
+  return searchWords(typeof state === "string" ? state : "").join(" ");
+}
+
+/**
+ * The search filter fields of a product.
+ * @param {FirebaseFirestore.DocumentData} p The product.
+ * @return {object} {stateKey, priceBand, ratingStars}; ratingStars is the
+ * whole stars of its rating (0 without reviews), so "4★ and up" is `in [4, 5]`.
+ */
+export function productFacets(p: FirebaseFirestore.DocumentData): {stateKey: string; priceBand: number; ratingStars: number} {
+  const rating = Number(p.reviewCount) > 0 ? Number(p.rating) || 0 : 0;
+  return {
+    stateKey: stateKeyOf(p.location?.state),
+    priceBand: priceBandOf(p.price),
+    ratingStars: Math.max(0, Math.min(5, Math.floor(rating))),
+  };
 }
