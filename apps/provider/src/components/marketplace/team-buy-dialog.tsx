@@ -44,6 +44,13 @@ export function TeamBuyDialog({ product, onClose, onSaved }: TeamBuyDialogProps)
     if (!product) return null;
     const maxPrice = Math.floor((product.price * (100 - limits.minDiscountPercent)) / 100);
     const sizes = Array.from({ length: limits.maxTeamSize - 1 }, (_, i) => i + 2);
+    // The team price is what EACH buyer pays, so it must be below the regular price; checked as the seller types.
+    const priceNum = Number(price);
+    const priceError = price === "" ? null :
+        !Number.isInteger(priceNum) || priceNum < 1 ? "Enter a whole naira amount." :
+        priceNum > maxPrice ? `Too high. This is what each buyer pays, so it must be ₦${maxPrice.toLocaleString("en-NG")} or less (at least ${limits.minDiscountPercent}% below the ₦${product.price.toLocaleString("en-NG")} regular price).` :
+        null;
+    const savingPercent = priceError || price === "" ? 0 : Math.round(((product.price - priceNum) / product.price) * 100);
 
     const save = async (off = false) => {
         setSaving(true);
@@ -79,11 +86,25 @@ export function TeamBuyDialog({ product, onClose, onSaved }: TeamBuyDialogProps)
                             full; if it doesn't fill, everyone is refunded and the stock comes back.
                         </p>
                         <label className="block space-y-1 text-xs font-bold text-gray-700">
-                            Team price (₦)
-                            <input type="number" min={1} value={price} onChange={(e) => setPrice(e.target.value)} className={inputClass} />
-                            <span className="block font-normal text-gray-500">
-                                Regular price ₦{product.price.toLocaleString("en-NG")}. At least {limits.minDiscountPercent}% off: ₦{maxPrice.toLocaleString("en-NG")} or less.
-                            </span>
+                            Price each buyer pays (₦)
+                            <input
+                                type="number"
+                                min={1}
+                                max={maxPrice}
+                                value={price}
+                                onChange={(e) => setPrice(e.target.value)}
+                                placeholder={`₦${maxPrice.toLocaleString("en-NG")} or less`}
+                                aria-invalid={!!priceError}
+                                className={`${inputClass} ${priceError ? "border-rose-400 focus:ring-rose-300" : ""}`}
+                            />
+                            {priceError ? (
+                                <span className="block font-semibold text-rose-600">{priceError}</span>
+                            ) : (
+                                <span className="block font-normal text-gray-500">
+                                    Not the total for the team. Regular price ₦{product.price.toLocaleString("en-NG")}; the team price must be at least{" "}
+                                    {limits.minDiscountPercent}% off: ₦{maxPrice.toLocaleString("en-NG")} or less.
+                                </span>
+                            )}
                         </label>
                         <label className="block space-y-1 text-xs font-bold text-gray-700">
                             Team size
@@ -91,8 +112,14 @@ export function TeamBuyDialog({ product, onClose, onSaved }: TeamBuyDialogProps)
                                 {sizes.map((n) => <option key={n} value={n}>{n} people</option>)}
                             </select>
                         </label>
+                        {price !== "" && !priceError && (
+                            <p className="rounded-xl bg-violet-50 px-3 py-2 text-xs text-violet-900">
+                                Each of the {size} buyers pays <b>₦{priceNum.toLocaleString("en-NG")}</b> ({savingPercent}% off). When the team fills you
+                                sell {size} units for ₦{(priceNum * Number(size)).toLocaleString("en-NG")} in total.
+                            </p>
+                        )}
                         <div className="flex gap-2">
-                            <Button onClick={() => save(false)} disabled={saving || !price} className="flex-1 bg-violet-600 hover:bg-violet-700 text-white font-black">
+                            <Button onClick={() => save(false)} disabled={saving || !price || !!priceError} className="flex-1 bg-violet-600 hover:bg-violet-700 text-white font-black">
                                 {saving ? "Saving…" : "Save team price"}
                             </Button>
                             {product.teamBuy && (

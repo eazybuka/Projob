@@ -350,6 +350,8 @@ export const placeProductOrder = onCall(
     // Only admin-managed codes exist; there are no built-in ones.
     if (team) {
       if (wanted.length !== 1 || wanted[0].variantId) throw new HttpsError("invalid-argument", "A team order is for one product without options");
+      // Each member buys one unit at the team price; more would undercut the regular price on a single place.
+      if (wanted[0].quantity !== 1) throw new HttpsError("invalid-argument", "A team order is for one unit; each team member buys their own");
       if (normaliseCode(couponCode)) throw new HttpsError("invalid-argument", "Coupons can't be used with a team price");
     }
     const teamSettings = team ? await loadTeamBuySettings(db()) : null;

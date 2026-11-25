@@ -103,6 +103,13 @@ describe("a team of two paid from wallets", () => {
       paymentMethod: "wallet", team: {mode: "start"},
     }), /without options/);
   });
+
+  it("is one unit per member", async () => {
+    await assert.rejects(call(fns.placeProductOrder, "tb_a", {
+      items: [{productId: "tb_blender", variantId: null, quantity: 5}], deliveryOption: "pickup", shippingAddress: address,
+      paymentMethod: "wallet", team: {mode: "start"},
+    }), /one unit; each team member buys their own/);
+  });
 });
 
 describe("a team of three with a card member", () => {
