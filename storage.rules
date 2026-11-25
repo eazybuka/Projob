@@ -153,6 +153,15 @@ service firebase.storage {
       allow create, update: if isUser(userId) && isImage(5);
     }
 
+    // Proof of delivery (spec 0009 lifecycle): the seller's photo at handover,
+    // product_delivery/{orderId}/{sellerUid}/... markOrderDeliveryClaimed checks the path;
+    // the buyer and support see it through the link stored on the order.
+    match /product_delivery/{orderId}/{userId}/{allPaths=**} {
+      allow read: if isUser(userId) || isAdmin();
+      allow delete: if isAdmin();
+      allow create, update: if isUser(userId) && isImage(5);
+    }
+
     // Older folders that nothing writes to any more; existing files stay readable.
     match /product-reviews/{allPaths=**} {
       allow read: if true;

@@ -25,6 +25,7 @@ const ADMIN_ONLY = [
   "approveLedgerAdjustment", "proposeLedgerAdjustment", "rejectLedgerAdjustment", "resolveLedgerException",
   "approveWithdrawal", "rejectWithdrawal", "getLedgerEntries", "getTreasuryOverview", "runLedgerReconciliationNow",
   "resolveExamGradeDispute", "resolveOrderDispute", "revokeCertificate", "runIndexBackfill", "setPromoterStatus",
+  "adminExtendOrderDeadline", "listStuckOrders", "runOrderDeadlineBackfill",
 ];
 
 const AUTH_ERROR = /authenticat|sign(ed)? in|Admin privileges/i;

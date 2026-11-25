@@ -175,6 +175,9 @@ service cloud.firestore {
         "product_boosts",
         // Team progress decides when orders ship or are refunded.
         "group_buys",
+        // Order steps carry deadlines and refunds (spec 0009 lifecycle): admins act through
+        // adminSettleProductOrder and adminExtendOrderDeadline. Seller stats are computed.
+        "product_orders", "seller_stats",
         // Admins edit events through the events rule below, which keeps paid events from being deleted.
         "events"
       ]);
@@ -883,25 +886,18 @@ service cloud.firestore {
         isAdmin()
       );
       allow create, delete: if false;
-      allow update: if isSignedIn() && (
-        (resource.data.providerId == request.auth.uid &&
-          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['deliveryStatus', 'trackingInfo', 'updatedAt']) &&
-          request.resource.data.deliveryStatus in ['confirmed', 'dispatched'] &&
-          resource.data.deliveryStatus in ['order_placed', 'confirmed'] &&
-          // Never ship an order nobody has paid for (card checkouts wait for Paystack).
-          resource.data.paymentStatus == 'escrow_held') ||
-        (resource.data.buyerId == request.auth.uid &&
-          request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-            'deliveryStatus', 'disputeReason', 'disputeCategory', 'disputeDetails',
-            'disputeEvidenceImages', 'disputedAt', 'updatedAt'
-          ]) &&
-          request.resource.data.deliveryStatus == 'disputed' &&
-          resource.data.paymentStatus == 'escrow_held' &&
-          // A team order that hasn't gone ahead is refunded automatically if its team doesn't fill.
-          resource.data.deliveryStatus != 'awaiting_team') ||
-        (resource.data.buyerId == request.auth.uid &&
-          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['reviewedItems', 'updatedAt']))
-      );
+      // Every order step (accept, decline, ship, deliver, cancel, dispute) is a callable that
+      // sets deadlines, refunds and notifies (spec 0009 lifecycle, src/payments/order-lifecycle.ts),
+      // so neither side writes deliveryStatus or tracking. The buyer may only mark items reviewed.
+      allow update: if isSignedIn() &&
+        resource.data.buyerId == request.auth.uid &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['reviewedItems', 'updatedAt']);
+    }
+
+    // Seller performance (spec 0009), shown on store and product pages; rebuilt daily
+    // by refreshSellerStats.
+    match /seller_stats/{uid} {
+      allow read: if true;
     }
 
     // Delivery PIN for a product order: the buyer reads it and hands it over
@@ -1034,6 +1030,10 @@ service cloud.firestore {
       match /members/{uid} {
         allow read, write: if false;
       }
+    }
+    // Order timings (spec 0009 lifecycle): the apps explain the deadlines.
+    match /platform_settings/orders {
+      allow read: if true;
     }
     match /platform_settings/team_buys {
       allow read: if true;

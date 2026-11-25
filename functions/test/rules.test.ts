@@ -218,6 +218,32 @@ describe("team buying", () => {
   });
 });
 
+describe("order lifecycle", () => {
+  it("only the server moves an order: sellers, buyers and admins can't write its status", async () => {
+    await seed("product_orders/lc1", {buyerId: "B", providerId: "O", paymentStatus: "escrow_held", deliveryStatus: "order_placed"});
+    assert.equal(await update("O", "product_orders/lc1", {deliveryStatus: "confirmed"}), DENY);
+    await seed("product_orders/lc2", {buyerId: "B", providerId: "O", paymentStatus: "escrow_held", deliveryStatus: "confirmed"});
+    assert.equal(await update("O", "product_orders/lc2", {deliveryStatus: "dispatched", trackingInfo: {courierName: "GIG"}}), DENY);
+    assert.equal(await update("O", "product_orders/lc2", {trackingInfo: {courierName: "GIG"}}), DENY);
+    assert.equal(await update("B", "product_orders/lc2", {deliveryStatus: "disputed", disputeReason: "x"}), DENY);
+    assert.equal(await update("B", "product_orders/lc2", {deliveryStatus: "cancelled"}), DENY);
+    assert.equal(await update("B", "product_orders/lc2", {acceptBy: "2099-01-01"}), DENY);
+    assert.equal(await update("A", "product_orders/lc2", {deliveryStatus: "completed"}), DENY);
+    // Marking items reviewed is still the buyer's.
+    assert.equal(await update("B", "product_orders/lc2", {reviewedItems: ["p1"]}), ALLOW);
+  });
+
+  it("seller stats and order timings are public and computed", async () => {
+    await seed("seller_stats/O", {onTimeRate: 90, usualShipDays: 2});
+    assert.equal(await get(null, "seller_stats/O"), ALLOW);
+    assert.equal(await update("O", "seller_stats/O", {onTimeRate: 100}), DENY);
+    assert.equal(await update("A", "seller_stats/O", {onTimeRate: 100}), DENY);
+    await seed("platform_settings/orders", {acceptHours: 24});
+    assert.equal(await get(null, "platform_settings/orders"), ALLOW);
+    assert.equal(await update("O", "platform_settings/orders", {acceptHours: 1}), DENY);
+  });
+});
+
 describe("paid boosts", () => {
   it("can't be set on a product by a client, and receipts are the seller's own", async () => {
     await seed("users/O", {role: "provider", verified: false});
