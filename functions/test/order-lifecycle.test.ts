@@ -68,6 +68,8 @@ before(async () => {
   if (!process.env.FIRESTORE_EMULATOR_HOST) throw new Error("FIRESTORE_EMULATOR_HOST is not set — refusing to run against a real project");
   db = getFirestore();
   await db.collection("platform_settings").doc("marketplace").set({minOrderAmount: 0}, {merge: true});
+  // These tests pay the seller on delivery; the returns window has its own (order-returns.test.ts).
+  await db.collection("platform_settings").doc("returns").set({windowDays: 0});
   await db.collection("platform_settings").doc("orders").delete();
   await db.collection("users").doc(BUYER).set({firstName: "Ada", lastName: "B", email: "ada@example.com", role: "client"});
   await db.collection("users").doc(SELLER).set({firstName: "Sola", lastName: "S", email: "sola@example.com", role: "provider"});

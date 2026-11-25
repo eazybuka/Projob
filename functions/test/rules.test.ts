@@ -241,6 +241,9 @@ describe("order lifecycle", () => {
     await seed("platform_settings/orders", {acceptHours: 24});
     assert.equal(await get(null, "platform_settings/orders"), ALLOW);
     assert.equal(await update("O", "platform_settings/orders", {acceptHours: 1}), DENY);
+    await seed("platform_settings/returns", {windowDays: 7});
+    assert.equal(await get(null, "platform_settings/returns"), ALLOW);
+    assert.equal(await update("O", "platform_settings/returns", {windowDays: 30}), DENY);
   });
 });
 

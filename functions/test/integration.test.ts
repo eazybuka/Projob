@@ -58,6 +58,8 @@ before(async () => {
   await fetch(`http://${host}/emulator/v1/projects/${PROJECT_ID}/databases/(default)/documents`, {method: "DELETE"});
   // These tests buy cheap items; the minimum checkout has its own tests.
   await db.collection("platform_settings").doc("marketplace").set({minOrderAmount: 0}, {merge: true});
+  // These tests pay the seller on delivery; the returns window has its own (order-returns.test.ts).
+  await db.collection("platform_settings").doc("returns").set({windowDays: 0});
 
   await db.collection("users").doc("buyer").set({firstName: "Ada", lastName: "Buyer", email: "ada@example.com", role: "client"});
   await db.collection("users").doc("seller").set({firstName: "Seyi", lastName: "Seller", email: "seyi@example.com", role: "provider"});

@@ -63,6 +63,9 @@ export {
   respondToCancellation, cancelProductOrder, requestOrderCancellation, openProductOrderDispute, adminExtendOrderDeadline, listStuckOrders,
 } from "./payments/order-lifecycle.js";
 export {advanceProductOrders, runOrderDeadlineBackfill, refreshSellerStats} from "./payments/order-scheduler.js";
+export {
+  keepOrderItem, requestOrderReturn, markReturnSent, respondToReturn, confirmReturnReceived, reportReturnProblem,
+} from "./payments/order-returns.js";
 import {attachReferral} from "./referrals.js";
 // Marketplace checkout, card payment, delivery PIN, receipt and admin settlement.
 export {placeProductOrder, quoteShipping, validatePromoCode, confirmProductOrderReceived, verifyProductDeliveryPin, adminSettleProductOrder, adminRefundDeliveredProductOrder, verifyMarketplacePayment} from "./payments/marketplace.js";

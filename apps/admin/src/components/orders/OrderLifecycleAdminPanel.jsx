@@ -4,6 +4,7 @@ import { httpsCallable } from "firebase/functions";
 import { AlertTriangle, Clock, RefreshCw } from "lucide-react";
 import toast from "react-hot-toast";
 import { db, functions } from "../../config/firebase";
+import ReturnSettingsPanel from "./ReturnSettingsPanel";
 
 // Order lifecycle (spec 0009): the deadline timings and the orders that need a person.
 // The backend (functions/src/payments/order-rules.ts) reads platform_settings/orders and
@@ -103,7 +104,7 @@ export default function OrderLifecycleAdminPanel() {
             return;
         }
         const resolution = action === "refund" ? "refund" : "release";
-        const verb = resolution === "refund" ? "cancel and refund the buyer" : "complete it and pay the seller";
+        const verb = resolution === "refund" ? "cancel and refund the buyer" : "complete it and pay the seller (ends any return window)";
         note = window.prompt(`Order #${order.orderNumber}: ${verb}? Add a note for both sides.`) ?? null;
         if (note === null) return;
         setBusyId(order.id);
@@ -183,6 +184,7 @@ export default function OrderLifecycleAdminPanel() {
                 )}
             </div>
 
+            <div className="space-y-6">
             <div className="p-5 rounded-2xl bg-white border border-gray-200 space-y-3">
                 <div className="flex items-center gap-2">
                     <Clock className="w-4 h-4 text-amber-600" />
@@ -206,6 +208,8 @@ export default function OrderLifecycleAdminPanel() {
                     <button onClick={save} className="px-3 py-1.5 rounded-xl bg-amber-400 hover:bg-amber-500 text-xs font-black cursor-pointer">Save timings</button>
                     <button onClick={backfill} className="px-3 py-1.5 rounded-xl border border-gray-200 text-xs font-bold hover:bg-gray-50 cursor-pointer">Add deadlines to old orders</button>
                 </div>
+            </div>
+            <ReturnSettingsPanel />
             </div>
         </div>
     );

@@ -26,7 +26,7 @@ const PROMISES = [
     {
         icon: LifeBuoy,
         title: "Something wrong? Open a dispute",
-        body: "Report a problem from your order before you confirm it. The payment stays frozen while our team reviews it.",
+        body: "Report a problem from your order before it's delivered, or return it within the return window after. The payment stays held while it's sorted out.",
     },
     {
         icon: BadgeCheck,

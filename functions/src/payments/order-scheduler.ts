@@ -6,7 +6,11 @@
 //   order_placed past acceptBy          → cancelled, refunded, a seller miss
 //   confirmed past shipBy + grace       → cancelled, refunded, a seller miss
 //   confirmed past cancelRespondBy      → the buyer's cancellation request is approved
-//   delivery_claimed past autoCompleteAt → completed, escrow released to the seller
+//   delivery_claimed past autoCompleteAt → delivered (return window opens), or paid with returns off
+//   delivered past returnWindowEndsAt   → completed, escrow released to the seller
+//   return_requested past returnRespondBy → the return is accepted
+//   return_accepted past returnSendBy   → the return lapses, escrow released to the seller
+//   return_shipped past returnReceiveBy → returned, the buyer refunded
 //   any order past reminderAt           → its reminder (or soft deadline) fires
 //
 // Each order is handled in its own transaction that re-checks the order, so a
@@ -28,12 +32,14 @@ import {
   nextTimer, placedFields, sellerPerformance, sellerShortfalls,
 } from "./order-rules.js";
 import {labelOf, ms, startCardRefundIfAny, tell, tellCancelled, when} from "./order-lifecycle.js";
+import {loadReturnSettings} from "./return-rules.js";
 
 const ORDERS = "product_orders";
 const BATCH = 100;
 
 /** What one run did. */
-export type AdvanceCounts = Record<"acceptMissed" | "lateShip" | "requestsApproved" | "autoCompleted" | "reminders" | "failed", number>;
+export type AdvanceCounts = Record<"acceptMissed" | "lateShip" | "requestsApproved" | "autoCompleted" | "windowClosed" |
+  "returnsAccepted" | "returnsLapsed" | "returnsRefunded" | "reminders" | "failed", number>;
 
 /**
  * Handle every order past one of its deadlines. Safe to run at any time and again.
@@ -43,7 +49,10 @@ export type AdvanceCounts = Record<"acceptMissed" | "lateShip" | "requestsApprov
  */
 export async function advanceOrders(db: FirebaseFirestore.Firestore, nowMs = Date.now()): Promise<AdvanceCounts> {
   const settings = await loadOrderSettings(db);
-  const counts: AdvanceCounts = {acceptMissed: 0, lateShip: 0, requestsApproved: 0, autoCompleted: 0, reminders: 0, failed: 0};
+  const counts: AdvanceCounts = {
+    acceptMissed: 0, lateShip: 0, requestsApproved: 0, autoCompleted: 0, windowClosed: 0,
+    returnsAccepted: 0, returnsLapsed: 0, returnsRefunded: 0, reminders: 0, failed: 0,
+  };
   const at = (t: number) => admin.firestore.Timestamp.fromMillis(t);
   const orders = db.collection(ORDERS);
   const each = async (q: FirebaseFirestore.Query, key: keyof AdvanceCounts, fn: (id: string) => Promise<boolean>) => {
@@ -110,28 +119,50 @@ export async function advanceOrders(db: FirebaseFirestore.Firestore, nowMs = Dat
     return true;
   });
 
-  // 4. Delivered (the seller says) and the buyer stayed silent: complete.
+  // 4. Delivered (the seller says) and the buyer stayed silent: delivered (the return window opens), or paid with returns off.
+  const returns = await loadReturnSettings(db);
   await each(orders.where("deliveryStatus", "==", "delivery_claimed").where("autoCompleteAt", "<=", at(nowMs)), "autoCompleted", async (id) => {
-    const {stageProductEscrowRelease} = await import("./marketplace.js");
+    const {stageOrderDelivered} = await import("./marketplace.js");
     const ref = db.collection(ORDERS).doc(id);
-    let payout = -1;
+    let done: Awaited<ReturnType<typeof stageOrderDelivered>> | null = null;
     let order: FirebaseFirestore.DocumentData = {};
     await db.runTransaction(async (t) => {
       const o = (await t.get(ref)).data();
       if (!o || o.deliveryStatus !== "delivery_claimed" || o.paymentStatus !== "escrow_held" || (ms(o.autoCompleteAt) ?? Infinity) > nowMs) return;
       order = o;
-      payout = await stageProductEscrowRelease(t, ref, o, "auto_completed");
+      done = await stageOrderDelivered(t, ref, o, "auto_completed", returns);
     });
-    if (payout < 0) return false;
+    if (!done) return false;
+    const d = done as Awaited<ReturnType<typeof stageOrderDelivered>>;
     const label = labelOf(order, id);
-    await tell(String(order.buyerId), id, "✅ Order complete", `Order #${label} completed automatically. Enjoy it, and leave a review to help other buyers.`,
-      "buyer", "marketplace_order_completed");
-    await tell(String(order.providerId), id, "💰 Marketplace payout credited", `${naira(payout)} for order #${label} is in your wallet (held for 48 hours).`,
-      "seller", "wallet_payout");
+    if (d.released) {
+      await tell(String(order.buyerId), id, "✅ Order complete", `Order #${label} completed automatically. Enjoy it, and leave a review to help other buyers.`,
+        "buyer", "marketplace_order_completed");
+      await tell(String(order.providerId), id, "💰 Marketplace payout credited", `${naira(d.payout)} for order #${label} is in your wallet (held for 48 hours).`,
+        "seller", "wallet_payout");
+    } else {
+      await tell(String(order.buyerId), id, "✅ Order delivered",
+        `Order #${label} is marked delivered. Something wrong? You can return it until ${when(d.windowEndsAt as number)}.`,
+        "buyer", "marketplace_order_delivered");
+      await tell(String(order.providerId), id, "📦 Order delivered",
+        `Order #${label} is complete on the buyer's side. Your payment is released on ${when(d.windowEndsAt as number)}, when the return window closes.`,
+        "seller", "marketplace_order_delivered");
+    }
     return true;
   });
 
-  // 5. Reminders and soft deadlines.
+  // 5–8. The returns window (spec 0009 Phase 3), each step in its own re-checking transaction.
+  const r = await import("./order-returns.js");
+  await each(orders.where("deliveryStatus", "==", "delivered").where("returnWindowEndsAt", "<=", at(nowMs)), "windowClosed",
+    (id) => r.releaseAfterDeadline(id, "return_window_closed", nowMs));
+  await each(orders.where("deliveryStatus", "==", "return_requested").where("returnRespondBy", "<=", at(nowMs)), "returnsAccepted",
+    (id) => r.autoAcceptReturn(id, nowMs, returns));
+  await each(orders.where("deliveryStatus", "==", "return_accepted").where("returnSendBy", "<=", at(nowMs)), "returnsLapsed",
+    (id) => r.releaseAfterDeadline(id, "return_lapsed", nowMs));
+  await each(orders.where("deliveryStatus", "==", "return_shipped").where("returnReceiveBy", "<=", at(nowMs)), "returnsRefunded",
+    (id) => r.autoRefundReturn(id, nowMs));
+
+  // 9. Reminders and soft deadlines.
   await each(orders.where("reminderAt", "<=", at(nowMs)), "reminders", (id) => fireReminder(db, id, nowMs, settings));
 
   return counts;
@@ -217,6 +248,11 @@ async function fireReminder(db: FirebaseFirestore.Firestore, id: string, nowMs: 
   case "pickup_d6":
     await tell(buyer, id, "📦 Your order is waiting to be collected",
       `Collect order #${label} from ${o.providerName || "the seller"} by ${when(ms(o.pickupBy) as number)}.`, "buyer", "marketplace_pickup_reminder");
+    break;
+  case "return_window_1d":
+    await tell(buyer, id, "Return window closes tomorrow",
+      `You can return order #${label} until ${when(ms(o.returnWindowEndsAt) as number)}. After that the seller is paid. ` +
+      "Happy with it? Tap \"Keep item\" or leave a review.", "buyer", "marketplace_return_window_reminder");
     break;
   case "pickup_expired":
     await tell(seller, id, "Order not collected", `The buyer didn't collect order #${label} in time. EazyBuka support will contact you both.`,

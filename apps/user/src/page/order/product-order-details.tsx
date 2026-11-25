@@ -42,6 +42,7 @@ import { ReportDisputeModal } from "./components/ReportDisputeModal";
 import { TeamStatusCard } from "./components/team-status-card";
 import { OrderTimeline } from "./components/order-timeline";
 import { CancelOrderModal } from "./components/cancel-order-modal";
+import { ReturnCard } from "./components/return-card";
 
 export default function ProductOrderDetailsPage() {
     const { id } = useParams<{ id: string }>();
@@ -94,20 +95,22 @@ export default function ProductOrderDetailsPage() {
 
     const handleConfirmReceipt = async () => {
         if (!order || !id) return;
-        if (!window.confirm("Confirm that you have received and inspected all items in good condition? This will release payment from escrow to the seller.")) {
+        if (!window.confirm("Confirm that you have received and checked all the items? If something's wrong later, you can still return it within the return window.")) {
             return;
         }
 
         setConfirming(true);
         try {
             // The server checks the order is ours and paid, then releases escrow to the seller.
-            const confirmFn = httpsCallable<{ orderId: string }, { success: boolean; payoutAmount: number }>(
+            const confirmFn = httpsCallable<{ orderId: string }, { success: boolean; payoutAmount: number; released: boolean }>(
                 functions,
                 "confirmProductOrderReceived"
             );
-            await confirmFn({ orderId: id });
+            const res = await confirmFn({ orderId: id });
 
-            toast.success("Delivery confirmed! Payment has been safely released to the seller.");
+            toast.success(res.data.released
+                ? "Delivery confirmed! Payment has been released to the seller."
+                : "Delivery confirmed! If anything's wrong, you can still return it.");
             setTimeout(() => {
                 setIsReviewModalOpen(true);
             }, 600);
@@ -184,6 +187,13 @@ export default function ProductOrderDetailsPage() {
         ready_for_pickup: ms(order.pickupBy)
             ? `Ready to collect from ${order.providerName} by ${formatDeadline(ms(order.pickupBy)!)}. Give your delivery PIN when you collect it.`
             : `Ready to collect from ${order.providerName}.`,
+        delivered: ms(order.returnWindowEndsAt)
+            ? `Delivered. You can return it until ${formatDeadline(ms(order.returnWindowEndsAt)!)}; the seller is paid after that.`
+            : "Delivered.",
+        return_requested: `You asked to return it (${order.returnRequest?.label?.toLowerCase() || "return"}). Waiting for the seller.`,
+        return_accepted: "Return accepted. Send it back and mark it as sent.",
+        return_shipped: "On its way back to the seller. You're refunded once it arrives.",
+        returned: "Returned and refunded.",
         completed: "Order completed and the payment released to the seller.",
         disputed: "Your payment is held while EazyBuka support reviews the problem you reported.",
         cancelled: cancelSummary(order),
@@ -217,7 +227,7 @@ export default function ProductOrderDetailsPage() {
                         </h1>
                         <Badge
                             className={`font-black text-xs ${
-                                order.deliveryStatus === "completed"
+                                order.deliveryStatus === "completed" || order.deliveryStatus === "delivered"
                                     ? "bg-emerald-100 text-emerald-800"
                                     : order.deliveryStatus === "disputed"
                                     ? "bg-rose-100 text-rose-800"
@@ -526,7 +536,15 @@ export default function ProductOrderDetailsPage() {
                     {order.groupBuyId && <TeamStatusCard groupId={String(order.groupBuyId)} />}
 
                     {/* WHAT YOU CAN DO NOW (spec 0009 lifecycle) */}
-                    {status === "completed" ? (
+                    {["delivered", "return_requested", "return_accepted", "return_shipped", "returned"].includes(status) ? (
+                        <ReturnCard
+                            order={order}
+                            onReview={() => {
+                                setReviewProductId(order.items[0]?.productId);
+                                setIsReviewModalOpen(true);
+                            }}
+                        />
+                    ) : status === "completed" ? (
                         <div className="p-5 rounded-3xl bg-white border border-slate-200 shadow-xs space-y-3">
                             <div className="flex items-center gap-3 text-emerald-800 bg-emerald-50/80 p-3.5 rounded-2xl border border-emerald-200">
                                 <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0" />
@@ -556,7 +574,7 @@ export default function ProductOrderDetailsPage() {
                                     className="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-black text-xs sm:text-sm h-12 rounded-2xl shadow-md cursor-pointer"
                                 >
                                     <CheckCircle2 className="w-4 h-4 mr-2" />
-                                    {confirming ? "Releasing Escrow..." : "I've Received It: Release Payment"}
+                                    {confirming ? "Confirming..." : "I've Received It"}
                                 </Button>
                             )}
 

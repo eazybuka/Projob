@@ -1,10 +1,11 @@
 import { useState } from "react";
-import { BadgeCheck, ChevronDown, Clock, KeyRound, Lock, MapPin, MessageSquare, Star, Truck } from "lucide-react";
+import { BadgeCheck, ChevronDown, Clock, KeyRound, Lock, MapPin, MessageSquare, RotateCcw, Star, Truck } from "lucide-react";
 import { formatDay, type Product, type SellerShippingQuote, type SellerStats } from "@easybuka/shared";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { EazyBukaGuarantee } from "@/components/marketplace/eazybuka-guarantee";
 import { arrivalWindow, formatSold, shipByPromise } from "@/lib/marketplace/product-page";
+import { returnsPromise, useReturnSettings } from "@/lib/marketplace/return-settings";
 
 const naira = (n: number) => `₦${Math.round(n).toLocaleString("en-NG")}`;
 
@@ -21,13 +22,14 @@ interface DeliveryStripProps {
 /**
  * When it arrives and what delivery costs, then the protections that are real today:
  * money held until delivery, the delivery PIN, and a refund if it doesn't ship on time
- * (the order lifecycle). Free returns appear only once returns ship (Phase 3).
+ * (the order lifecycle), and the returns window when the admin has it on.
  */
 export function DeliveryStrip({ product, quote, loading, stateName, handlingDays, now }: DeliveryStripProps) {
     const free = product.shipping?.freeShipping;
     const available = quote && quote.available ? quote : null;
     const window = available ? arrivalWindow(now, handlingDays, available.etaMinDays, available.etaMaxDays) : null;
     const shipBy = shipByPromise(now, handlingDays);
+    const returns = returnsPromise(product, useReturnSettings());
 
     let arrives: string;
     if (quote && !quote.available) arrives = `Doesn't deliver to ${stateName || "your state"}${product.shipping?.pickupAvailable ? "; pickup available" : ""}`;
@@ -66,6 +68,14 @@ export function DeliveryStrip({ product, quote, loading, stateName, handlingDays
                     <span className="font-bold text-gray-900">Paid only on delivery.</span> EazyBuka holds your money until you have the item.
                 </p>
             </div>
+            {returns && (
+                <div className="flex items-start gap-2.5 p-3">
+                    <RotateCcw className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                    <p className="text-gray-700">
+                        <span className="font-bold text-gray-900">{returns.title}</span> {returns.body}
+                    </p>
+                </div>
+            )}
             <div className="flex items-start gap-2.5 p-3">
                 <KeyRound className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
                 <p className="text-gray-700">

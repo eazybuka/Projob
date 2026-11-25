@@ -1,16 +1,18 @@
 // =============================================================================
-// ONE REFUND PATH FOR UNDELIVERED ORDERS (spec 0009, order lifecycle)
+// ONE REFUND PATH FOR ORDERS WHOSE MONEY IS STILL HELD (spec 0009, order lifecycle)
 //
-// Every cancellation of a paid marketplace order that hasn't been delivered
+// Every refund of a paid marketplace order whose escrow hasn't been released
 // comes through refundUndeliveredOrder: the seller declining or not answering,
 // the buyer cancelling, a late shipment, failed deliveries, a team that didn't
-// fill, and support's refund. In one transaction it:
+// fill, support's refund, and an accepted return (Phase 3: the money is held
+// through the return window, so a returned item is refunded from escrow too).
+// In one transaction it:
 //   - moves the money out of escrow the way the buyer paid: card through
 //     Paystack (queued here, sent by marketplace-card-refunds.ts), wallet to the wallet;
 //   - after failed deliveries, pays the seller the delivery fee (held 48h like any payout);
-//   - gives back stock, flash-sale units, EazyBuka credit, the coupon's use
+//   - gives back stock (not for faulty returns), flash-sale units, EazyBuka credit, the coupon's use
 //     (once no order of that checkout still uses it) and the promoter attribution;
-//   - closes the order: cancelled, refunded, who cancelled and why, history.
+//   - closes the order: cancelled (or returned), refunded, who and why, history.
 // It does nothing to an order that has already left the allowed states, so a retry is safe.
 // =============================================================================
 
@@ -53,6 +55,10 @@ export interface RefundOptions {
   journalSuffix?: string;
   /** Extra order fields to write with the cancellation. */
   extra?: Record<string, unknown>;
+  /** Where the order ends: "cancelled" (default), or "returned" for an accepted return. */
+  finalStatus?: "cancelled" | "returned";
+  /** Put the units back in stock (default). A faulty item that came back isn't sold again. */
+  restock?: boolean;
 }
 
 export interface UndeliveredRefund {
@@ -107,7 +113,7 @@ export async function refundUndeliveredOrder(orderId: string, opts: RefundOption
     let codeRef: FirebaseFirestore.DocumentReference | null = null;
     if (order.couponCode && order.checkoutId) {
       const siblings = await t.get(db().collection("product_orders").where("checkoutId", "==", order.checkoutId));
-      const stillUsed = siblings.docs.some((d) => d.id !== orderId && d.data().couponCode && d.data().deliveryStatus !== "cancelled");
+      const stillUsed = siblings.docs.some((d) => d.id !== orderId && d.data().couponCode && !["cancelled", "returned"].includes(d.data().deliveryStatus));
       const code = await t.get(db().collection(PROMO_CODES).doc(String(order.couponCode)));
       if (!stillUsed && code.exists && (Number(code.data()?.usedCount) || 0) > 0) codeRef = code.ref;
     }
@@ -150,7 +156,8 @@ export async function refundUndeliveredOrder(orderId: string, opts: RefundOption
           record: {
             type: "marketplace_payout",
             title: `Delivery fee: Order #${label}`,
-            description: "The delivery failed after repeated attempts; you keep the delivery fee. Held for 48 hours",
+            description: (opts.finalStatus === "returned" ? "The buyer returned it (change of mind); you keep the delivery fee." :
+              "The delivery failed after repeated attempts; you keep the delivery fee.") + " Held for 48 hours",
             orderId,
             amount: keptKobo / 100,
             direction: "credit",
@@ -193,14 +200,14 @@ export async function refundUndeliveredOrder(orderId: string, opts: RefundOption
         } else {
           update.stock = 0;
         }
-      } else {
+      } else if (opts.restock !== false) {
         update.stock = inc(qty);
       }
       t.update(db().collection("products").doc(id), update);
     }
     t.update(orderRef, {
       paymentStatus: "refunded",
-      deliveryStatus: "cancelled",
+      deliveryStatus: opts.finalStatus || "cancelled",
       cancelledBy: opts.by,
       cancelReason: opts.reason,
       ...(opts.note ? {cancelNote: opts.note.slice(0, 300)} : {}),
@@ -214,7 +221,7 @@ export async function refundUndeliveredOrder(orderId: string, opts: RefundOption
       reminderAt: null,
       reminderKind: null,
       cancelRespondBy: null,
-      history: historyEntry("cancelled", opts.by, opts.note || opts.reason, opts.byUid),
+      history: historyEntry(opts.finalStatus || "cancelled", opts.by, opts.note || opts.reason, opts.byUid),
       updatedAt: now,
       ...(opts.extra || {}),
       ...checked,

@@ -54,6 +54,38 @@
       "queryScope": "COLLECTION",
       "fields": [
         { "fieldPath": "deliveryStatus", "order": "ASCENDING" },
+        { "fieldPath": "returnWindowEndsAt", "order": "ASCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "product_orders",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "deliveryStatus", "order": "ASCENDING" },
+        { "fieldPath": "returnRespondBy", "order": "ASCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "product_orders",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "deliveryStatus", "order": "ASCENDING" },
+        { "fieldPath": "returnSendBy", "order": "ASCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "product_orders",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "deliveryStatus", "order": "ASCENDING" },
+        { "fieldPath": "returnReceiveBy", "order": "ASCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "product_orders",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "deliveryStatus", "order": "ASCENDING" },
         { "fieldPath": "pickupBy", "order": "ASCENDING" }
       ]
     },

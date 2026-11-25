@@ -112,7 +112,8 @@ export type ReminderKind =
   | "not_received" // buyer: past deliverBy without a delivery claim
   | "auto_complete_24h" // buyer: the order completes in a day
   | "pickup_d3" | "pickup_d6" // buyer: collect your order
-  | "pickup_expired"; // admin: not collected in time
+  | "pickup_expired" // admin: not collected in time
+  | "return_window_1d"; // buyer: the return window closes in a day (spec 0009 returns)
 
 /** A deadline-and-timer patch, in milliseconds; the caller turns it into Timestamps. */
 export interface DeadlinePatch {
@@ -268,6 +269,7 @@ export const TIMER_STATUS: Record<ReminderKind, string> = {
   pickup_d3: "ready_for_pickup",
   pickup_d6: "ready_for_pickup",
   pickup_expired: "ready_for_pickup",
+  return_window_1d: "delivered",
 };
 
 /** States in which an order is still on its way (paid, not finished). */
