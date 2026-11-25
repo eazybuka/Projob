@@ -44,6 +44,8 @@ const realPost = axios.post;
 before(async () => {
   if (!process.env.FIRESTORE_EMULATOR_HOST) throw new Error("FIRESTORE_EMULATOR_HOST is not set — refusing to run against a real project");
   db = getFirestore();
+  // The ₦10,000 minimum stays on: team orders (₦8,000 here) are exempt from it.
+  await db.collection("platform_settings").doc("marketplace").set({minOrderAmount: 10000}, {merge: true});
   for (const uid of ["tb_seller", "tb_a", "tb_b", "tb_c", "tb_d"]) {
     await db.collection("users").doc(uid).set({firstName: uid.toUpperCase(), lastName: "T", email: `${uid}@example.com`, role: uid === "tb_seller" ? "provider" : "client"});
     await db.collection("wallets").doc(uid).set({userId: uid, balance: 100000, totalSpending: 0});

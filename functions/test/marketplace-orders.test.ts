@@ -5,7 +5,7 @@
 // left locked, and the trial balance is checked at the end.
 import {after, before, beforeEach, describe, it} from "node:test";
 import assert from "node:assert/strict";
-import {getFirestore, Firestore} from "firebase-admin/firestore";
+import {FieldValue, getFirestore, Firestore} from "firebase-admin/firestore";
 import functionsTest from "firebase-functions-test";
 import * as fns from "../src/index.js";
 import {computeTrialBalance} from "../src/payments/ledger/index.js";
@@ -46,6 +46,8 @@ const status = async (orderId: string) => (await db.collection("product_orders")
 before(async () => {
   if (!process.env.FIRESTORE_EMULATOR_HOST) throw new Error("FIRESTORE_EMULATOR_HOST is not set — refusing to run against a real project");
   db = getFirestore();
+  // These tests buy cheap items; the minimum checkout has its own tests.
+  await db.collection("platform_settings").doc("marketplace").set({minOrderAmount: 0}, {merge: true});
   await db.collection("users").doc("pin_buyer").set({firstName: "Dele", lastName: "Buyer", email: "dele@example.com", role: "client"});
   await db.collection("users").doc("pin_seller").set({firstName: "Funmi", lastName: "Seller", email: "funmi@example.com", role: "provider"});
   await db.collection("users").doc("pin_other").set({firstName: "Tobi", lastName: "Other", email: "tobi@example.com", role: "provider"});
@@ -60,6 +62,39 @@ beforeEach(async () => {
 });
 after(async () => {
   fft.cleanup();
+});
+
+describe("minimum checkout (spec 0009)", () => {
+  const settings = () => db.collection("platform_settings").doc("marketplace");
+  const order = (quantity: number) => call(fns.placeProductOrder, "pin_buyer", {
+    items: [{productId: "pin_p1", variantId: null, quantity}],
+    couponCode: null, deliveryOption: "pickup", shippingAddress: address, paymentMethod: "wallet",
+  });
+
+  it("refuses a cart under ₦10,000 without charging anything, and takes one of exactly ₦10,000", async () => {
+    await settings().set({minOrderAmount: 10000}, {merge: true});
+    try {
+      const before = (await db.collection("wallets").doc("pin_buyer").get()).data()?.balance;
+      const ordersBefore = (await db.collection("product_orders").where("buyerId", "==", "pin_buyer").get()).size;
+      await assert.rejects(order(2), /The minimum order is ₦10,000\. Add ₦6,000 more/);
+      assert.equal((await db.collection("wallets").doc("pin_buyer").get()).data()?.balance, before);
+      assert.equal((await db.collection("product_orders").where("buyerId", "==", "pin_buyer").get()).size, ordersBefore);
+
+      const res = await order(5); // 5 × ₦2,000
+      assert.equal((await status(String(res.orderId))).paymentStatus, "escrow_held");
+    } finally {
+      await settings().set({minOrderAmount: 0}, {merge: true});
+    }
+  });
+
+  it("uses ₦10,000 when the admin hasn't set a minimum", async () => {
+    await settings().update({minOrderAmount: FieldValue.delete()});
+    try {
+      await assert.rejects(order(1), /The minimum order is ₦10,000\. Add ₦8,000 more/);
+    } finally {
+      await settings().set({minOrderAmount: 0}, {merge: true});
+    }
+  });
 });
 
 describe("delivery PIN (LED-04)", () => {

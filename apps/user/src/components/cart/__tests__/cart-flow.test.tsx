@@ -40,6 +40,8 @@ vi.mock("firebase/firestore", () => ({
     doc: (_db: unknown, coll: string, id: string) => ({ coll, id }),
     deleteDoc: vi.fn().mockResolvedValue(undefined),
     serverTimestamp: () => ({}),
+    // platform_settings/marketplace for the minimum order; empty means the default.
+    getDoc: vi.fn().mockResolvedValue({ exists: () => false, data: () => undefined }),
 }));
 
 function ConsumerComponent() {

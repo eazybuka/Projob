@@ -39,6 +39,7 @@ describe("notification emails (J-16)", () => {
   });
 
   it("a paid marketplace order emails the seller", async () => {
+    await db.collection("platform_settings").doc("marketplace").set({minOrderAmount: 0}, {merge: true}); // a ₦6,000 order
     await db.collection("users").doc("ne_buyer").set({firstName: "Uche", email: "uche@example.com", role: "client"});
     await db.collection("users").doc("ne_seller").set({firstName: "Bisi", email: "bisi@example.com", role: "provider"});
     await db.collection("wallets").doc("ne_buyer").set({userId: "ne_buyer", balance: 20000, totalSpending: 0});

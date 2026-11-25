@@ -383,7 +383,7 @@ export default function MarketplaceAdminPage() {
                             : "border-transparent text-gray-500 hover:text-gray-900"
                     }`}
                 >
-                    Shipping & Delivery
+                    Checkout & Delivery
                 </button>
                 <button
                     onClick={() => setActiveTab("coupons")}

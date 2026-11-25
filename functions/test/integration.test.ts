@@ -56,6 +56,8 @@ before(async () => {
   if (!host) throw new Error("FIRESTORE_EMULATOR_HOST is not set — refusing to run against a real project");
   db = getFirestore();
   await fetch(`http://${host}/emulator/v1/projects/${PROJECT_ID}/databases/(default)/documents`, {method: "DELETE"});
+  // These tests buy cheap items; the minimum checkout has its own tests.
+  await db.collection("platform_settings").doc("marketplace").set({minOrderAmount: 0}, {merge: true});
 
   await db.collection("users").doc("buyer").set({firstName: "Ada", lastName: "Buyer", email: "ada@example.com", role: "client"});
   await db.collection("users").doc("seller").set({firstName: "Seyi", lastName: "Seller", email: "seyi@example.com", role: "provider"});

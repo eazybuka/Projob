@@ -28,6 +28,8 @@ import { useCart, type PendingServiceRequest } from "@/context/cart-context";
 import { SERVICES_ENABLED } from "@/lib/features";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { useRequireAuth } from "@/hooks/use-require-auth";
+import { MinOrderNotice } from "@/components/marketplace/min-order-notice";
+import { minOrderProgress, useMinOrderAmount } from "@/lib/marketplace/min-order";
 
 export function CartDrawer() {
     const navigate = useNavigate();
@@ -61,6 +63,13 @@ export function CartDrawer() {
     const selectedCourseItems = selectedCartItems.filter((item) => item.type === "course");
     const selectedProductItems = selectedCartItems.filter((item) => item.type === "product");
 
+    // Minimum checkout (spec 0009) counts the selected marketplace products only; checkout re-checks at today's prices.
+    const minOrderAmount = useMinOrderAmount();
+    const minOrder = minOrderProgress(
+        selectedProductItems.reduce((sum, i) => sum + (i.price || 0) * (i.quantity || 1), 0),
+        minOrderAmount
+    );
+
     const allSelected = cartItems.length > 0 && selectedItemIds.length === cartItems.length;
     const someSelected = selectedItemIds.length > 0 && selectedItemIds.length < cartItems.length;
 
@@ -72,7 +81,7 @@ export function CartDrawer() {
     };
 
     const handleCheckoutProducts = () => {
-        if (selectedProductItems.length === 0) return;
+        if (selectedProductItems.length === 0 || !minOrder.met) return;
         // A guest's cart is on this device: sign in first. It moves into the
         // account (new ids) and the drawer reopens, ready to check out.
         if (!requireAuth("check out")) return;
@@ -478,10 +487,12 @@ export function CartDrawer() {
                             </Button>
                         )}
 
+                        {selectedProductItems.length > 0 && <MinOrderNotice progress={minOrder} />}
+
                         {cartItems.some(i => i.type === "product") && (
                             <Button
                                 onClick={handleCheckoutProducts}
-                                disabled={selectedProductItems.length === 0}
+                                disabled={selectedProductItems.length === 0 || !minOrder.met}
                                 className="w-full bg-[#FFDB58] hover:bg-[#ffd13d] text-gray-950 font-black py-2.5 text-xs rounded-xl shadow-xs cursor-pointer flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed"
                             >
                                 <span>Checkout Marketplace Products ({selectedProductItems.length})</span>

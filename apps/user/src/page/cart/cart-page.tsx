@@ -35,6 +35,8 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { EazyBukaGuarantee } from "@/components/marketplace/eazybuka-guarantee";
+import { MinOrderNotice } from "@/components/marketplace/min-order-notice";
+import { minOrderProgress, useMinOrderAmount } from "@/lib/marketplace/min-order";
 
 export default function CartPage() {
     const navigate = useNavigate();
@@ -66,6 +68,13 @@ export default function CartPage() {
     const selectedProductItems = selectedCartItems.filter((i) => i.type === "product");
     const selectedServiceItems = selectedCartItems.filter((i) => i.type === "service" || (!i.type && !i.courseId && !i.productId));
     const selectedCourseItems = selectedCartItems.filter((i) => i.type === "course");
+
+    // Minimum checkout (spec 0009) counts the selected marketplace products only; checkout re-checks at today's prices.
+    const minOrderAmount = useMinOrderAmount();
+    const minOrder = minOrderProgress(
+        selectedProductItems.reduce((sum, i) => sum + (i.price || 0) * (i.quantity || 1), 0),
+        minOrderAmount
+    );
 
     const cartSubtotal = selectedTotalAmount;
     const vatEstimate = cartSubtotal * 0.075;
@@ -514,6 +523,7 @@ export default function CartPage() {
 
                         {/* CTAs */}
                         <div className="space-y-2.5 pt-2">
+                            {selectedProductItems.length > 0 && <MinOrderNotice progress={minOrder} />}
                             {productCartItems.length > 0 && (
                                 <Button
                                     onClick={() => {
@@ -521,9 +531,10 @@ export default function CartPage() {
                                             toast.info("Please select at least 1 marketplace product to checkout");
                                             return;
                                         }
+                                        if (!minOrder.met) return;
                                         navigate(`/marketplace/checkout?items=${selectedProductItems.map((i) => i.id).join(",")}`);
                                     }}
-                                    disabled={selectedProductItems.length === 0}
+                                    disabled={selectedProductItems.length === 0 || !minOrder.met}
                                     className="w-full bg-[#FFDB58] hover:bg-[#ffd13d] text-gray-950 font-black py-3 text-xs rounded-xl shadow-xs cursor-pointer flex items-center justify-center gap-2 disabled:opacity-40 disabled:cursor-not-allowed"
                                 >
                                     <span>
