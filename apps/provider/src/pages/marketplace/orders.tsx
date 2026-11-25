@@ -1,19 +1,17 @@
 import React, { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import {
-    collection,
-    query,
-    where,
-    onSnapshot,
-    doc,
-    updateDoc,
-    serverTimestamp,
-    runTransaction,
-    increment,
-} from "firebase/firestore";
-import { db } from "@/config/firebase";
+import { collection, query, where, onSnapshot } from "firebase/firestore";
+import { db, functions } from "@/config/firebase";
+import { httpsCallable } from "@/lib/callable";
 import { useAuth } from "@/context/auth-context";
-import { type ProductOrder, type ProductDeliveryStatus } from "@easybuka/shared";
+import {
+    type ProductOrder,
+    ORDER_STATUS_LABEL,
+    RUNNING_DEADLINE,
+    cancelSummary,
+    formatDeadline,
+    toMillis,
+} from "@easybuka/shared";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import {
@@ -27,24 +25,47 @@ import {
     MessageSquare,
     KeyRound,
     AlertCircle,
-    ArrowRight,
     Search,
-    Filter,
 } from "lucide-react";
 import { toast } from "sonner";
 import { DispatchOrderModal } from "@/components/modals/DispatchOrderModal";
 import { VerifyDeliveryPinModal } from "@/components/modals/VerifyDeliveryPinModal";
+import { DeadlineChip, DeclineOrderModal, OrderNoteModal } from "@/components/modals/OrderStepModals";
+
+/** What the running deadline means, per state, for the seller. */
+const DEADLINE_LABEL: Record<string, string> = {
+    order_placed: "Accept by",
+    confirmed: "Ship by",
+    processing: "Ship by",
+    dispatched: "Arrives by",
+    delivery_claimed: "Completes",
+    ready_for_pickup: "Collect by",
+};
+
+/** The seller has something to do: accept, ship, mark ready, or mark delivered. */
+const needsAction = (o: ProductOrder) => ["order_placed", "confirmed", "processing", "dispatched"].includes(o.deliveryStatus);
+
+/** The order's running deadline in ms (or Infinity, so it sorts last). */
+const deadlineOf = (o: ProductOrder) => {
+    const field = RUNNING_DEADLINE[o.deliveryStatus];
+    const at = field ? toMillis((o as unknown as Record<string, unknown>)[field]) : null;
+    // A buyer's cancellation request is more urgent than the order's own deadline.
+    const request = o.cancellationRequest?.status === "pending" ? toMillis(o.cancelRespondBy) : null;
+    return Math.min(at ?? Infinity, request ?? Infinity);
+};
 
 export default function ProviderOrdersPage() {
     const navigate = useNavigate();
     const { user } = useAuth();
     const [orders, setOrders] = useState<ProductOrder[]>([]);
     const [loading, setLoading] = useState(true);
-    const [activeTab, setActiveTab] = useState<string>("all");
+    const [activeTab, setActiveTab] = useState<string>("action");
     const [searchQuery, setSearchQuery] = useState("");
     const [processingId, setProcessingId] = useState<string | null>(null);
     const [dispatchOrder, setDispatchOrder] = useState<ProductOrder | null>(null);
     const [verifyPinOrder, setVerifyPinOrder] = useState<ProductOrder | null>(null);
+    const [declineOrder, setDeclineOrder] = useState<ProductOrder | null>(null);
+    const [noteStep, setNoteStep] = useState<{ order: ProductOrder; step: "delivered" | "failed" | "ready" | "approve_cancel" } | null>(null);
 
     useEffect(() => {
         if (!user?.uid) {
@@ -84,17 +105,17 @@ export default function ProviderOrdersPage() {
         return () => unsub();
     }, [user?.uid]);
 
-    // Accept Order
+    // Accept: the server sets the ship-by date from your handling days and tells the buyer.
     const handleAcceptOrder = async (orderId: string) => {
+        setProcessingId(orderId);
         try {
-            await updateDoc(doc(db, "product_orders", orderId), {
-                deliveryStatus: "confirmed",
-                updatedAt: serverTimestamp(),
-            });
-            toast.success("Order accepted. You can now prepare items for dispatch.");
+            const result = await httpsCallable<{ orderId: string }, { shipBy: number }>(functions, "acceptProductOrder")({ orderId });
+            toast.success(`Order accepted. Ship it by ${formatDeadline(result.data.shipBy)}.`);
         } catch (error) {
             console.error("Error accepting order:", error);
-            toast.error("Failed to accept order");
+            toast.error((error as Error)?.message || "Failed to accept order");
+        } finally {
+            setProcessingId(null);
         }
     };
 
@@ -110,15 +131,19 @@ export default function ProviderOrdersPage() {
             o.items.some((it) => it.title.toLowerCase().includes(searchQuery.toLowerCase()));
 
         if (activeTab === "all") return matchesQuery;
+        if (activeTab === "action") return matchesQuery && needsAction(o);
         if (activeTab === "new") return matchesQuery && o.deliveryStatus === "order_placed";
         if (activeTab === "processing") return matchesQuery && (o.deliveryStatus === "confirmed" || o.deliveryStatus === "processing");
-        if (activeTab === "dispatched") return matchesQuery && o.deliveryStatus === "dispatched";
+        if (activeTab === "dispatched") return matchesQuery && ["dispatched", "delivery_claimed", "ready_for_pickup"].includes(o.deliveryStatus);
         if (activeTab === "completed") return matchesQuery && o.deliveryStatus === "completed";
+        if (activeTab === "cancelled") return matchesQuery && o.deliveryStatus === "cancelled";
         if (activeTab === "disputed") return matchesQuery && o.deliveryStatus === "disputed";
         // Team orders (spec 0009): paid, but not to ship until the team fills.
         if (activeTab === "team") return matchesQuery && o.deliveryStatus === "awaiting_team";
         return matchesQuery;
     });
+    // The action queue is sorted by deadline, soonest first (spec 0009).
+    if (activeTab === "action") filteredOrders.sort((a, b) => deadlineOf(a) - deadlineOf(b));
 
     return (
         <div className="w-full max-w-7xl mx-auto px-3 sm:px-6 py-6 pb-24 space-y-6">
@@ -147,11 +172,13 @@ export default function ProviderOrdersPage() {
             {/* STATUS FILTER TABS */}
             <div className="flex items-center gap-2 overflow-x-auto pb-1 scrollbar-none border-b border-slate-200">
                 {[
+                    { id: "action", label: "Action needed", count: orders.filter(needsAction).length },
                     { id: "all", label: "All Orders", count: orders.length },
                     { id: "new", label: "New (Unprocessed)", count: orders.filter((o) => o.deliveryStatus === "order_placed").length },
                     { id: "processing", label: "Preparing", count: orders.filter((o) => o.deliveryStatus === "confirmed" || o.deliveryStatus === "processing").length },
-                    { id: "dispatched", label: "Dispatched", count: orders.filter((o) => o.deliveryStatus === "dispatched").length },
+                    { id: "dispatched", label: "Shipped / Ready", count: orders.filter((o) => ["dispatched", "delivery_claimed", "ready_for_pickup"].includes(o.deliveryStatus)).length },
                     { id: "completed", label: "Completed", count: orders.filter((o) => o.deliveryStatus === "completed").length },
+                    { id: "cancelled", label: "Cancelled", count: orders.filter((o) => o.deliveryStatus === "cancelled").length },
                     { id: "disputed", label: "Disputed", count: orders.filter((o) => o.deliveryStatus === "disputed").length },
                     { id: "team", label: "Waiting for team", count: orders.filter((o) => o.deliveryStatus === "awaiting_team").length },
                 ].map((tab) => (
@@ -226,8 +253,12 @@ export default function ProviderOrdersPage() {
                                                     : "bg-amber-100 text-amber-900"
                                             }`}
                                         >
-                                            {ord.deliveryStatus.replace("_", " ").toUpperCase()}
+                                            {(ORDER_STATUS_LABEL[ord.deliveryStatus] || ord.deliveryStatus.replace(/_/g, " ")).toUpperCase()}
                                         </Badge>
+                                        {DEADLINE_LABEL[ord.deliveryStatus] && (() => {
+                                            const at = toMillis((ord as unknown as Record<string, unknown>)[RUNNING_DEADLINE[ord.deliveryStatus]]);
+                                            return at ? <DeadlineChip label={DEADLINE_LABEL[ord.deliveryStatus]} at={at} /> : null;
+                                        })()}
                                     </div>
                                     <span className="text-[11px] text-gray-400">
                                         Buyer: <strong className="text-gray-700 font-bold">{ord.buyerName}</strong> • {ord.buyerPhone}
@@ -322,6 +353,36 @@ export default function ProviderOrdersPage() {
                                 </div>
                             </div>
 
+                            {/* A buyer's cancellation request waits on you (spec 0009). */}
+                            {ord.cancellationRequest?.status === "pending" && ["confirmed", "processing"].includes(ord.deliveryStatus) && (
+                                <div className="p-3.5 rounded-2xl bg-rose-50 border border-rose-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+                                    <div className="text-rose-900">
+                                        <p className="font-black flex items-center gap-1.5">
+                                            <AlertCircle className="w-4 h-4 text-rose-600" /> The buyer wants to cancel
+                                        </p>
+                                        <p className="text-rose-800/90 mt-0.5">
+                                            {ord.cancellationRequest.reason}
+                                            {ord.cancellationRequest.note ? `: "${ord.cancellationRequest.note}"` : ""}. Approve it, or ship the order to keep it.
+                                            {toMillis(ord.cancelRespondBy) ? ` No answer by ${formatDeadline(toMillis(ord.cancelRespondBy)!)} approves it.` : ""}
+                                        </p>
+                                    </div>
+                                    <Button
+                                        size="sm"
+                                        onClick={() => setNoteStep({ order: ord, step: "approve_cancel" })}
+                                        className="bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs rounded-xl shrink-0 cursor-pointer"
+                                    >
+                                        Approve cancellation
+                                    </Button>
+                                </div>
+                            )}
+
+                            {ord.deliveryStatus === "cancelled" && (
+                                <p className="text-xs text-gray-600 bg-slate-50 border border-slate-200 rounded-2xl p-3">
+                                    <strong className="text-gray-900">Cancelled.</strong> {cancelSummary(ord)}
+                                    {ord.sellerKeptFee ? ` You kept the ₦${ord.sellerKeptFee.toLocaleString("en-NG")} delivery fee.` : ""}
+                                </p>
+                            )}
+
                             {/* Card Footer: Action Buttons */}
                             <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-slate-100">
                                 <Button
@@ -336,16 +397,39 @@ export default function ProviderOrdersPage() {
 
                                 <div className="flex items-center gap-2">
                                     {ord.deliveryStatus === "order_placed" && (
+                                        <>
+                                            <Button
+                                                size="sm"
+                                                variant="outline"
+                                                onClick={() => setDeclineOrder(ord)}
+                                                disabled={processingId === ord.id}
+                                                className="text-xs font-bold border-rose-200 text-rose-700 hover:bg-rose-50 rounded-xl cursor-pointer"
+                                            >
+                                                Decline
+                                            </Button>
+                                            <Button
+                                                size="sm"
+                                                onClick={() => handleAcceptOrder(ord.id)}
+                                                disabled={processingId === ord.id}
+                                                className="bg-[#FFDB58] hover:bg-[#ffd13d] text-gray-950 font-black text-xs rounded-xl shadow-xs cursor-pointer"
+                                            >
+                                                {processingId === ord.id ? "Accepting..." : "Accept & Prepare Items"}
+                                            </Button>
+                                        </>
+                                    )}
+
+                                    {(ord.deliveryStatus === "confirmed" || ord.deliveryStatus === "processing") && ord.deliveryOption === "pickup" && (
                                         <Button
                                             size="sm"
-                                            onClick={() => handleAcceptOrder(ord.id)}
-                                            className="bg-[#FFDB58] hover:bg-[#ffd13d] text-gray-950 font-black text-xs rounded-xl shadow-xs cursor-pointer"
+                                            onClick={() => setNoteStep({ order: ord, step: "ready" })}
+                                            className="bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs rounded-xl shadow-xs cursor-pointer flex items-center gap-1.5"
                                         >
-                                            Accept & Prepare Items
+                                            <Package className="w-3.5 h-3.5" />
+                                            <span>Ready for Pickup</span>
                                         </Button>
                                     )}
 
-                                    {(ord.deliveryStatus === "confirmed" || ord.deliveryStatus === "processing") && (
+                                    {(ord.deliveryStatus === "confirmed" || ord.deliveryStatus === "processing") && ord.deliveryOption !== "pickup" && (
                                         <Button
                                             size="sm"
                                             onClick={() => setDispatchOrder(ord)}
@@ -357,7 +441,7 @@ export default function ProviderOrdersPage() {
                                     )}
 
                                     {ord.deliveryStatus === "dispatched" && (
-                                        <div className="flex items-center gap-2">
+                                        <div className="flex flex-wrap items-center justify-end gap-2">
                                             <Button
                                                 size="sm"
                                                 variant="outline"
@@ -369,8 +453,43 @@ export default function ProviderOrdersPage() {
                                             </Button>
                                             <Button
                                                 size="sm"
+                                                variant="outline"
+                                                onClick={() => setNoteStep({ order: ord, step: "failed" })}
+                                                className="text-xs font-bold border-slate-200 text-gray-700 hover:bg-slate-50 rounded-xl cursor-pointer"
+                                            >
+                                                Delivery Failed{ord.failedAttempts ? ` (${ord.failedAttempts})` : ""}
+                                            </Button>
+                                            <Button
+                                                size="sm"
+                                                variant="outline"
+                                                onClick={() => setNoteStep({ order: ord, step: "delivered" })}
+                                                className="text-xs font-bold border-emerald-200 text-emerald-700 hover:bg-emerald-50 rounded-xl cursor-pointer flex items-center gap-1.5"
+                                            >
+                                                <CheckCircle2 className="w-3.5 h-3.5" />
+                                                <span>Mark Delivered</span>
+                                            </Button>
+                                            <Button
+                                                size="sm"
                                                 onClick={() => setVerifyPinOrder(ord)}
                                                 disabled={processingId === ord.id}
+                                                className="bg-emerald-600 hover:bg-emerald-700 text-white font-black text-xs rounded-xl shadow-xs cursor-pointer flex items-center gap-1.5"
+                                            >
+                                                <KeyRound className="w-3.5 h-3.5" />
+                                                <span>Enter Buyer PIN</span>
+                                            </Button>
+                                        </div>
+                                    )}
+
+                                    {(ord.deliveryStatus === "delivery_claimed" || ord.deliveryStatus === "ready_for_pickup") && (
+                                        <div className="flex items-center gap-2">
+                                            {ord.deliveryStatus === "delivery_claimed" && (
+                                                <span className="text-[11px] text-gray-500 flex items-center gap-1">
+                                                    <Clock className="w-3.5 h-3.5" /> Waiting for the buyer to confirm
+                                                </span>
+                                            )}
+                                            <Button
+                                                size="sm"
+                                                onClick={() => setVerifyPinOrder(ord)}
                                                 className="bg-emerald-600 hover:bg-emerald-700 text-white font-black text-xs rounded-xl shadow-xs cursor-pointer flex items-center gap-1.5"
                                             >
                                                 <KeyRound className="w-3.5 h-3.5" />
@@ -398,6 +517,9 @@ export default function ProviderOrdersPage() {
                 onClose={() => setDispatchOrder(null)}
                 order={dispatchOrder}
             />
+
+            <DeclineOrderModal order={declineOrder} onClose={() => setDeclineOrder(null)} />
+            <OrderNoteModal order={noteStep?.order || null} step={noteStep?.step || null} onClose={() => setNoteStep(null)} />
 
             {/* Aesthetic Verify Delivery PIN Modal */}
             <VerifyDeliveryPinModal

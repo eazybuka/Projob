@@ -110,10 +110,36 @@ export type ProductDeliveryStatus =
     | "confirmed"
     | "processing"
     | "dispatched"
+    /** Order lifecycle (spec 0009): the seller says it was delivered; completes 72h later unless the buyer acts. */
+    | "delivery_claimed"
+    /** Pickup orders: ready at the seller's for the buyer to collect. */
+    | "ready_for_pickup"
+    /** @deprecated No order reaches it; kept for old documents. */
     | "delivered"
     | "completed"
     | "disputed"
     | "cancelled";
+
+/** One step in an order's history (spec 0009 lifecycle), written by the server. */
+export interface ProductOrderHistoryEntry {
+    status: string;
+    by: "buyer" | "seller" | "system" | "admin";
+    byUid?: string;
+    note?: string;
+    at: any;
+}
+
+/** Seller performance over the last 90 days (seller_stats/{uid}), rebuilt daily. */
+export interface SellerStats {
+    orders: number;
+    acceptanceRate: number | null;
+    avgAcceptHours: number | null;
+    onTimeRate: number | null;
+    cancellationRate: number | null;
+    usualShipDays: number | null;
+    windowDays: number;
+    updatedAt?: any;
+}
 
 export interface ProductOrderItem {
     productId: string;
@@ -175,13 +201,53 @@ export interface ProductOrder {
         deliveredAt?: any;
     };
 
-    paymentMethod: "paystack" | "wallet";
+    paymentMethod: "paystack" | "wallet" | "credit";
     paymentReference: string;
     paymentStatus: ProductPaymentStatus;
     deliveryStatus: ProductDeliveryStatus;
 
     deliveryPin?: string;
     disputeReason?: string;
+    disputeCategory?: string;
+    disputedAt?: any;
+
+    // ---- Order lifecycle (spec 0009): every waiting state has a deadline (Timestamps) ----
+    history?: ProductOrderHistoryEntry[];
+    /** When the seller's clock started (paid, or the team filled). */
+    placedAt?: any;
+    /** The seller accepts or declines by this, or the order is cancelled and refunded. */
+    acceptBy?: any;
+    acceptedAt?: any;
+    /** The seller's handling days when they accepted. */
+    handlingDays?: number;
+    /** Ship (or have ready for pickup) by this; after it the buyer may cancel at once. */
+    shipBy?: any;
+    dispatchedAt?: any;
+    /** Expected to arrive by this; after it the buyer can report it not received. */
+    deliverBy?: any;
+    deliveryOverdue?: boolean;
+    deliveryClaimedAt?: any;
+    deliveryPhotoUrl?: string;
+    deliveryNote?: string;
+    /** Completes on its own at this time unless the buyer confirms or disputes first. */
+    autoCompleteAt?: any;
+    readyAt?: any;
+    pickupBy?: any;
+    pickupNote?: string;
+    failedAttempts?: number;
+    cancellationRequest?: { status: "pending" | "approved" | "refused"; reason: string; note?: string; requestedAt: any; answeredAt?: any };
+    cancelRespondBy?: any;
+    cancelledBy?: "buyer" | "seller" | "system" | "admin";
+    cancelReason?: string;
+    cancelNote?: string;
+    cancelledAt?: any;
+    refundAmount?: number;
+    refundMethod?: "card" | "wallet" | "wallet_credit";
+    refundStatus?: "processing" | "refunded";
+    sellerKeptFee?: number;
+    creditAmount?: number;
+    discountAmount?: number;
+    needsAdmin?: { reason: string; at: any } | null;
 
     createdAt?: any;
     updatedAt?: any;

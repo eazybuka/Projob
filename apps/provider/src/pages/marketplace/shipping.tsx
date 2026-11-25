@@ -8,6 +8,7 @@ import { toast } from "sonner";
 import type { ShippingProfile } from "@easybuka/shared";
 import { db } from "@/config/firebase";
 import { useAuth } from "@/context/auth-context";
+import { HandlingTimeCard } from "@/components/marketplace/handling-time-card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import {
@@ -154,6 +155,8 @@ export default function ProviderShippingPage() {
                     </Button>
                 )}
             </div>
+
+            <HandlingTimeCard />
 
             {profiles.length === 0 ? (
                 <div className="bg-white p-6 sm:p-8 rounded-3xl border border-slate-200 shadow-xs text-center space-y-3">
