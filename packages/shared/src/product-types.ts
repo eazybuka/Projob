@@ -3,6 +3,15 @@ import type { ShippingQuoteSnapshot } from "./shipping-types.js";
 export type ProductCondition = "new" | "refurbished" | "used_like_new" | "used_good" | "used_fair";
 export type ProductStatus = "draft" | "active" | "out_of_stock" | "suspended" | "archived";
 
+/** One row of a product's specifications table. */
+export interface ProductAttribute {
+    name: string;
+    value: string;
+}
+
+/** The most specification rows a product may have. */
+export const MAX_PRODUCT_ATTRIBUTES = 20;
+
 export interface ProductVariant {
     id: string;
     sku?: string;
@@ -90,6 +99,8 @@ export interface Product {
     boostedUntil?: { toMillis: () => number };
     /** Team buying (spec 0009): the price each member pays when a team of `size` forms. Set only by setTeamBuy. */
     teamBuy?: { price: number; size: number };
+    /** Specifications table (spec 0009 product page), e.g. {name: "Voltage", value: "18V"}; edited by the seller. */
+    attributes?: ProductAttribute[];
     verifiedByAdmin?: boolean;
 
     createdAt?: any;
@@ -137,6 +148,11 @@ export interface SellerStats {
     onTimeRate: number | null;
     cancellationRate: number | null;
     usualShipDays: number | null;
+    /** All-time, across the seller's listings. */
+    itemsSold?: number;
+    /** Average product rating, weighted by reviews; null with none. */
+    rating?: number | null;
+    ratingCount?: number;
     windowDays: number;
     updatedAt?: any;
 }

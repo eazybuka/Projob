@@ -321,11 +321,34 @@ export async function rebuildSellerStats(db: FirebaseFirestore.Firestore, nowMs 
     });
     bySeller.set(o.providerId, list);
   }
+  // All-time items sold and rating across the seller's listings, for the product page's seller card.
+  // A projection keeps the read small; reviews are rated per product, weighted by review count here.
+  const listings = await db.collection("products").select("providerId", "soldCount", "rating", "reviewCount").get();
+  const shop = new Map<string, {itemsSold: number; ratingSum: number; ratingCount: number}>();
+  for (const d of listings.docs) {
+    const p = d.data();
+    if (!p.providerId) continue;
+    const s = shop.get(p.providerId) || {itemsSold: 0, ratingSum: 0, ratingCount: 0};
+    s.itemsSold += Math.max(0, Number(p.soldCount) || 0);
+    const count = Math.max(0, Number(p.reviewCount) || 0);
+    if (count > 0 && Number(p.rating) > 0) {
+      s.ratingSum += Number(p.rating) * count;
+      s.ratingCount += count;
+    }
+    shop.set(p.providerId, s);
+  }
+
   let alerts = 0;
-  for (const [uid, list] of bySeller) {
-    const perf = sellerPerformance(list);
+  for (const uid of new Set([...bySeller.keys(), ...shop.keys()])) {
+    const perf = sellerPerformance(bySeller.get(uid) || []);
+    const s = shop.get(uid) || {itemsSold: 0, ratingSum: 0, ratingCount: 0};
     await db.collection(SELLER_STATS).doc(uid).set({
-      ...perf, windowDays: WINDOW_DAYS, updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+      ...perf,
+      itemsSold: s.itemsSold,
+      rating: s.ratingCount ? Math.round((s.ratingSum / s.ratingCount) * 10) / 10 : null,
+      ratingCount: s.ratingCount,
+      windowDays: WINDOW_DAYS,
+      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
     });
     const short = sellerShortfalls(perf, settings);
     if (short.length) {
@@ -338,7 +361,7 @@ export async function rebuildSellerStats(db: FirebaseFirestore.Firestore, nowMs 
       if (made) alerts++;
     }
   }
-  return {sellers: bySeller.size, alerts};
+  return {sellers: new Set([...bySeller.keys(), ...shop.keys()]).size, alerts};
 }
 
 /** Daily: seller performance for store and product pages, and alerts for admins. */

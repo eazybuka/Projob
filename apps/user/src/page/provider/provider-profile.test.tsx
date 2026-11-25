@@ -23,6 +23,8 @@ vi.mock("@/hooks/use-provider-profile", () => ({ useProviderProfile: () => h.dat
 vi.mock("@/context/auth-context", () => ({ useAuth: () => ({ user: h.user }) }));
 vi.mock("@/hooks/use-require-auth", () => ({ useRequireAuth: () => h.requireAuth }));
 vi.mock("@/lib/provider-chat", () => ({ openProviderChat: h.openChat }));
+// Seller stats come from Firestore; covered by their own component.
+vi.mock("@/components/marketplace/seller-performance", () => ({ SellerPerformance: () => null }));
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn(), info: vi.fn() } }));
 // ProductCard needs the cart and wishlist providers; its own tests cover it.
 vi.mock("@/page/marketplace/components/ProductCard", () => ({
