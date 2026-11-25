@@ -30,6 +30,7 @@ import {
   AWAITING_TEAM, TeamPlan, finishTeamPlan, loadTeamBuySettings, planTeamCheckout, planTeamPayment, stageTeamCheckout,
   stageTeamPayment, stageTeamPlaceReleased, tellTeamComplete,
 } from "./team-buys.js";
+import {assertMinOrder, loadMinOrderAmount} from "./checkout-minimum.js";
 import {REWARD_CREDITS, allocateCredit, creditToUse, loadReferralSettings, stageCreditRestore} from "../referrals.js";
 import {
   PROMO_ATTRIBUTIONS, hasPromoter, stageAttributionClawedBack, stageAttributionHeld, stageAttributionPaid, stageAttributionReversed,
@@ -343,6 +344,8 @@ export const placeProductOrder = onCall(
       if (normaliseCode(couponCode)) throw new HttpsError("invalid-argument", "Coupons can't be used with a team price");
     }
     const teamSettings = team ? await loadTeamBuySettings(db()) : null;
+    // The minimum checkout (spec 0009) covers cart checkouts; team orders are exempt.
+    const minOrderAmount = team ? 0 : await loadMinOrderAmount(db());
     const coupon: PromoCode | null = normaliseCode(couponCode) ? await loadPromoCode(db(), couponCode, buyerId) : null;
 
     const buyerDoc = await db().collection("users").doc(buyerId).get();
@@ -429,6 +432,9 @@ export const placeProductOrder = onCall(
           },
         };
       });
+
+      // Checked on the server's prices (flash sales included), before coupons, credit and delivery.
+      assertMinOrder(lines.reduce((sum, l) => sum + l.item.totalPrice, 0), minOrderAmount);
 
       // One order per seller: each seller is paid only for their own items and
       // confirms their own delivery. The code's discount comes off only the

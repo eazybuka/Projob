@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { collection, doc, getDoc, getDocs, serverTimestamp, setDoc, updateDoc } from "firebase/firestore";
-import { MapPin, Plus, Save, Search, Truck, X } from "lucide-react";
+import { MapPin, Plus, Save, Search, ShoppingBag, Truck, X } from "lucide-react";
 import toast from "react-hot-toast";
 import { db } from "../../config/firebase";
 
@@ -26,6 +26,68 @@ function Section({ title, icon: Icon, children, action }) {
             </div>
             {children}
         </div>
+    );
+}
+
+// ---------------------------------------------------------------- minimum order
+// Spec 0009: a cart checkout's items total (today's prices, before coupons,
+// credit and delivery) must reach this. Team-up orders are exempt. The server
+// (functions/src/payments/checkout-minimum.ts) uses ₦10,000 when it isn't set.
+const DEFAULT_MIN_ORDER = 10000;
+
+function MinimumOrder() {
+    const [value, setValue] = useState("");
+    const [saving, setSaving] = useState(false);
+
+    useEffect(() => {
+        getDoc(doc(db, "platform_settings", "marketplace"))
+            .then((snap) => {
+                const n = snap.exists() ? snap.data().minOrderAmount : undefined;
+                setValue(String(Number.isInteger(n) && n >= 0 ? n : DEFAULT_MIN_ORDER));
+            })
+            .catch((err) => {
+                console.error("Error loading the minimum order:", err);
+                toast.error("Failed to load the minimum order");
+            });
+    }, []);
+
+    const handleSave = async () => {
+        const n = Number(value);
+        if (value.trim() === "" || !Number.isInteger(n) || n < 0 || n > 1_000_000) {
+            toast.error("The minimum order must be a whole naira amount from ₦0 to ₦1,000,000");
+            return;
+        }
+        setSaving(true);
+        try {
+            await setDoc(doc(db, "platform_settings", "marketplace"), { minOrderAmount: n, updatedAt: serverTimestamp() }, { merge: true });
+            toast.success(n === 0 ? "Minimum order turned off" : `Minimum order set to ${naira(n)}`);
+        } catch (err) {
+            console.error("Error saving the minimum order:", err);
+            toast.error(err.message || "Failed to save the minimum order");
+        } finally {
+            setSaving(false);
+        }
+    };
+
+    return (
+        <Section
+            title="Minimum order"
+            icon={ShoppingBag}
+            action={
+                <button onClick={handleSave} disabled={saving || value === ""} className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-400 hover:bg-amber-500 text-gray-950 text-xs font-black cursor-pointer disabled:opacity-60">
+                    <Save className="w-3.5 h-3.5" /> {saving ? "Saving…" : "Save"}
+                </button>
+            }
+        >
+            <div className="space-y-1 max-w-xs">
+                <label className="text-xs font-bold text-gray-700">Minimum items total (₦)</label>
+                <input type="number" min={0} step={1} value={value} onChange={(e) => setValue(e.target.value)} className={inputClass} />
+                <p className="text-[11px] text-gray-500">
+                    Buyers can&apos;t check out until the items in their cart add up to this, before discounts and delivery. Team-up orders are
+                    exempt. 0 turns it off. Changes apply within a minute.
+                </p>
+            </div>
+        </Section>
     );
 }
 
@@ -430,14 +492,18 @@ export default function ShippingAdminPanel({ products = [] }) {
 
     if (regions.length === 0) {
         return (
-            <div className="p-6 rounded-2xl bg-white border border-gray-200 text-xs text-gray-600">
-                No states found. Run <code className="font-mono bg-gray-100 px-1 rounded">node scripts/seed-geo-regions.cjs</code> in functions/ to load them.
+            <div className="space-y-5">
+                <MinimumOrder />
+                <div className="p-6 rounded-2xl bg-white border border-gray-200 text-xs text-gray-600">
+                    No states found. Run <code className="font-mono bg-gray-100 px-1 rounded">node scripts/seed-geo-regions.cjs</code> in functions/ to load them.
+                </div>
             </div>
         );
     }
 
     return (
         <div className="space-y-5">
+            <MinimumOrder />
             <FeeLimits />
             <Zones regions={regions} />
             <StatesAndCities regions={regions} onSaved={loadRegions} />

@@ -35,6 +35,8 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { EazyBukaGuarantee } from "@/components/marketplace/eazybuka-guarantee";
+import { MinOrderNotice } from "@/components/marketplace/min-order-notice";
+import { minOrderProgress, useMinOrderAmount } from "@/lib/marketplace/min-order";
 import { z } from "zod";
 import { fieldErrors, nigerianPhone, personName } from "@/lib/validation";
 import { matchCity, matchRegion, useGeoRegions, useShippingQuote } from "@/lib/shipping";
@@ -337,6 +339,10 @@ export default function MarketplaceCheckoutPage() {
         0
     );
 
+    // Minimum checkout (spec 0009): items at today's prices, before coupons, credit and delivery. Team orders are exempt.
+    const minOrderAmount = useMinOrderAmount();
+    const minOrder = minOrderProgress(itemsSubtotal, teamMode ? 0 : minOrderAmount);
+
     const couponDiscountAmount = appliedCoupon ? Math.min(appliedCoupon.discountAmount, itemsSubtotal) : 0;
 
     // Delivery fees come from the server (quoteShipping), priced the same way
@@ -401,6 +407,10 @@ export default function MarketplaceCheckoutPage() {
             return;
         }
         setErrors({});
+        if (!minOrder.met) {
+            toast.error(`The minimum order is ₦${minOrder.minimum.toLocaleString("en-NG")}. Add ₦${minOrder.short.toLocaleString("en-NG")} more to check out.`);
+            return;
+        }
         if (payBlockedReason) {
             toast.error(payBlockedReason);
             return;
@@ -977,10 +987,12 @@ export default function MarketplaceCheckoutPage() {
                             </div>
                         </div>
 
+                        <MinOrderNotice progress={minOrder} />
+
                         {/* Place Order CTA */}
                         <Button
                             type="submit"
-                            disabled={submitting || !shippingReady || !!payBlockedReason || (paymentMethod === "wallet" && !canPayWithWallet)}
+                            disabled={submitting || !minOrder.met || !shippingReady || !!payBlockedReason || (paymentMethod === "wallet" && !canPayWithWallet)}
                             className="w-full bg-[#FFDB58] hover:bg-[#ffd13d] text-gray-950 font-black text-sm h-12 rounded-2xl shadow-md cursor-pointer"
                         >
                             {submitting ? "Securing Escrow..." : `Pay ₦${totalAmount.toLocaleString("en-NG")} into Escrow`}

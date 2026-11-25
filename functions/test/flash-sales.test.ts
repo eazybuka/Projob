@@ -51,6 +51,8 @@ const realPost = axios.post;
 before(async () => {
   if (!process.env.FIRESTORE_EMULATOR_HOST) throw new Error("FIRESTORE_EMULATOR_HOST is not set — refusing to run against a real project");
   db = getFirestore();
+  // These tests buy cheap items; the minimum checkout has its own tests.
+  await db.collection("platform_settings").doc("marketplace").set({minOrderAmount: 0}, {merge: true});
   for (const uid of ["fs_seller", "fs_a", "fs_b", "fs_other"]) {
     await db.collection("users").doc(uid).set({firstName: uid, lastName: "T", email: `${uid}@example.com`, role: uid.endsWith("seller") || uid === "fs_other" ? "provider" : "client"});
     await db.collection("wallets").doc(uid).set({userId: uid, balance: 200000, totalSpending: 0});
