@@ -5,7 +5,7 @@
 // matching and search read only documents that can match:
 //   field-experts.expertiseKeys  ← onFieldExpertIndexed
 //   users.locationGeohash        ← onProviderLocationIndexed (providers only)
-//   products.searchTerms         ← onProductIndexed
+//   products.searchTerms, stateKey, priceBand, ratingStars ← onProductIndexed
 // Each trigger writes only when the value actually changes, so its own write
 // (which fires the trigger again) is a no-op.
 //
@@ -23,7 +23,7 @@ import * as logger from "firebase-functions/logger";
 import {onDocumentWritten} from "firebase-functions/v2/firestore";
 import {onSchedule} from "firebase-functions/v2/scheduler";
 import {onCall, HttpsError} from "firebase-functions/v2/https";
-import {expertiseKeys, geohashOf, productSearchTerms, sameList} from "./shared/indexing.js";
+import {expertiseKeys, geohashOf, productFacets, productSearchTerms, sameList} from "./shared/indexing.js";
 import {verifyAdminAuth} from "./payments/guards.js";
 import {hasPrivateFields, moveExpertPrivateFields} from "./shared/expert-private.js";
 import {backfillPublicProfiles} from "./public-profile.js";
@@ -60,8 +60,13 @@ export function userIndexUpdate(user: FirebaseFirestore.DocumentData): {location
  * @return {object | null} The update.
  */
 export function productIndexUpdate(product: FirebaseFirestore.DocumentData): Record<string, unknown> | null {
+  const update: Record<string, unknown> = {};
   const terms = productSearchTerms(product);
-  return sameList(product.searchTerms, terms) ? null : {searchTerms: terms};
+  if (!sameList(product.searchTerms, terms)) update.searchTerms = terms;
+  for (const [key, value] of Object.entries(productFacets(product))) {
+    if (product[key] !== value) update[key] = value;
+  }
+  return Object.keys(update).length ? update : null;
 }
 
 export const onFieldExpertIndexed = onDocumentWritten(

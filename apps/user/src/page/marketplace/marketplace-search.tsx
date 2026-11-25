@@ -1,10 +1,10 @@
 import React, { useEffect, useState, useMemo } from "react";
-import { useSearchParams, useNavigate } from "react-router-dom";
+import { useSearchParams } from "react-router-dom";
 import { collection, query, where, onSnapshot } from "firebase/firestore";
 import { db } from "@/config/firebase";
-import { fetchProducts } from "@/lib/search/product-search";
+import { fetchProducts, matchesFilters, rankProducts, type ProductFilters } from "@/lib/search/product-search";
 import { DEFAULT_MAX_SPONSORED, fetchSponsored, loadMaxSponsored, mergeProducts, withSponsored } from "@/lib/marketplace/sponsored";
-import { type Product, type ProductCategory, type ProductCondition, DEFAULT_PRODUCT_CATEGORIES } from "@easybuka/shared";
+import { type Product, type ProductCategory, DEFAULT_PRODUCT_CATEGORIES } from "@easybuka/shared";
 import { ProductCard } from "./components/ProductCard";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -14,16 +14,14 @@ import {
     X,
     Filter,
     ArrowUpDown,
-    Check,
-    MapPin,
     Package,
     RotateCcw,
     ShieldCheck,
+    Star,
 } from "lucide-react";
 
 export default function MarketplaceSearchPage() {
     const [searchParams, setSearchParams] = useSearchParams();
-    const navigate = useNavigate();
 
     const [products, setProducts] = useState<Product[]>([]);
     const [categories, setCategories] = useState<ProductCategory[]>(DEFAULT_PRODUCT_CATEGORIES);
@@ -40,6 +38,7 @@ export default function MarketplaceSearchPage() {
     const urlFreeShipping = searchParams.get("freeShipping") === "true";
     const urlInStockOnly = searchParams.get("inStock") === "true";
     const urlVerifiedOnly = searchParams.get("verified") === "true";
+    const urlMinRating = Number(searchParams.get("rating")) || 0;
     const urlSort = searchParams.get("sort") || "featured";
 
     const [searchQuery, setSearchQuery] = useState(urlQuery);
@@ -51,26 +50,47 @@ export default function MarketplaceSearchPage() {
     const [freeShippingOnly, setFreeShippingOnly] = useState(urlFreeShipping);
     const [inStockOnly, setInStockOnly] = useState(urlInStockOnly);
     const [verifiedOnly, setVerifiedOnly] = useState(urlVerifiedOnly);
+    const [minRating, setMinRating] = useState(urlMinRating);
     const [sortBy, setSortBy] = useState(urlSort);
     const [maxSponsored, setMaxSponsored] = useState(DEFAULT_MAX_SPONSORED);
     useEffect(() => {
         loadMaxSponsored().then(setMaxSponsored);
     }, []);
 
-    // Fetch matching products from the server's word index (not the whole
-    // catalogue): re-queried 300 ms after typing stops or the category changes.
-    // Price, condition, state and the other words are still filtered below.
+    const filters = useMemo<ProductFilters>(() => {
+        const num = (v: string) => (v.trim() !== "" && Number.isFinite(Number(v)) ? Number(v) : undefined);
+        return {
+            categoryId: selectedCategory,
+            verifiedOnly,
+            state: selectedState,
+            minPrice: num(minPrice),
+            maxPrice: num(maxPrice),
+            minRating,
+            condition: selectedCondition,
+            freeShipping: freeShippingOnly,
+            inStock: inStockOnly,
+        };
+    }, [selectedCategory, verifiedOnly, selectedState, minPrice, maxPrice, minRating, selectedCondition, freeShippingOnly, inStockOnly]);
+
+    // Server-side filters (verified seller, state, price band, rating) only change
+    // which candidates come back; every filter is still checked exactly below.
+    const { verifiedOnly: fVerified, state: fState, minPrice: fMin, maxPrice: fMax, minRating: fRating } = filters;
+
+    // Fetch matching products from the server's indexes (not the whole
+    // catalogue): re-queried 300 ms after typing stops or a server filter changes.
     useEffect(() => {
         let cancelled = false;
         setLoading(true);
+        const text = searchQuery.trim();
+        const serverFilters: ProductFilters = { categoryId: selectedCategory, verifiedOnly: fVerified, state: fState, minPrice: fMin, maxPrice: fMax, minRating: fRating };
         const timer = setTimeout(() => {
-            fetchProducts({ text: searchQuery, categoryId: selectedCategory, max: 200 })
-                // Nothing from the word index (or it failed, e.g. products not indexed yet):
-                // fall back to the category's products, which the text filter below narrows.
-                .then((list) => (list.length || !searchQuery.trim() ? list : fetchProducts({ categoryId: selectedCategory, max: 200 })))
-                .catch(() => fetchProducts({ categoryId: selectedCategory, max: 200 }))
-                // Browsing (no text): make sure the category's boosted products are in the list.
-                .then((list) => (searchQuery.trim() ? list : fetchSponsored(selectedCategory).then((extra) => mergeProducts(list, extra)).catch(() => list)))
+            fetchProducts({ text, filters: serverFilters, max: 200 })
+                // Nothing even by the word's first letters (or it failed): fall back to the
+                // category's products, which the typo-tolerant ranking below narrows.
+                .then((list) => (list.length || !text ? list : fetchProducts({ filters: serverFilters, max: 200 })))
+                .catch(() => fetchProducts({ filters: { categoryId: selectedCategory }, max: 200 }))
+                // Make sure the category's boosted products are candidates too.
+                .then((list) => fetchSponsored(selectedCategory).then((extra) => mergeProducts(list, extra)).catch(() => list))
                 .then((list) => {
                     if (!cancelled) setProducts(list);
                 })
@@ -83,7 +103,7 @@ export default function MarketplaceSearchPage() {
             cancelled = true;
             clearTimeout(timer);
         };
-    }, [searchQuery, selectedCategory]);
+    }, [searchQuery, selectedCategory, fVerified, fState, fMin, fMax, fRating]);
 
     // Fetch categories
     useEffect(() => {
@@ -113,6 +133,7 @@ export default function MarketplaceSearchPage() {
         setFreeShippingOnly(searchParams.get("freeShipping") === "true");
         setInStockOnly(searchParams.get("inStock") === "true");
         setVerifiedOnly(searchParams.get("verified") === "true");
+        setMinRating(Number(searchParams.get("rating")) || 0);
         setSortBy(searchParams.get("sort") || "featured");
     }, [searchParams]);
 
@@ -144,69 +165,15 @@ export default function MarketplaceSearchPage() {
         setFreeShippingOnly(false);
         setInStockOnly(false);
         setVerifiedOnly(false);
+        setMinRating(0);
         setSortBy("featured");
         setSearchParams({});
     };
 
-    // Filter and sort products
+    // Filter exactly, rank by relevance (typo-tolerant), then sort
     const filteredProducts = useMemo(() => {
-        let result = products;
+        const result = rankProducts(products.filter((p) => matchesFilters(p, filters)), searchQuery);
 
-        // Text search
-        if (searchQuery.trim()) {
-            const q = searchQuery.toLowerCase().trim();
-            result = result.filter(
-                (p) =>
-                    p.title.toLowerCase().includes(q) ||
-                    (p.brand && p.brand.toLowerCase().includes(q)) ||
-                    (p.categoryName && p.categoryName.toLowerCase().includes(q)) ||
-                    (p.tags && p.tags.some((t) => t.toLowerCase().includes(q)))
-            );
-        }
-
-        // Category
-        if (selectedCategory !== "all") {
-            result = result.filter((p) => p.categoryId === selectedCategory);
-        }
-
-        // Condition
-        if (selectedCondition !== "all") {
-            result = result.filter((p) => p.condition === selectedCondition);
-        }
-
-        // Location / State
-        if (selectedState !== "all") {
-            result = result.filter(
-                (p) => p.location?.state && p.location.state.toLowerCase() === selectedState.toLowerCase()
-            );
-        }
-
-        // Price range
-        if (minPrice) {
-            const min = Number(minPrice);
-            if (!isNaN(min)) result = result.filter((p) => p.price >= min);
-        }
-        if (maxPrice) {
-            const max = Number(maxPrice);
-            if (!isNaN(max)) result = result.filter((p) => p.price <= max);
-        }
-
-        // Free shipping
-        if (freeShippingOnly) {
-            result = result.filter((p) => p.shipping?.freeShipping);
-        }
-
-        // In stock only
-        if (inStockOnly) {
-            result = result.filter((p) => p.stock > 0);
-        }
-
-        // Verified sellers only (identity checked by EazyBuka; kept on listings by syncSellerVerification)
-        if (verifiedOnly) {
-            result = result.filter((p) => p.providerVerified === true);
-        }
-
-        // Sorting
         switch (sortBy) {
             case "price_asc":
                 return [...result].sort((a, b) => a.price - b.price);
@@ -217,23 +184,11 @@ export default function MarketplaceSearchPage() {
             case "popular":
                 return [...result].sort((a, b) => (b.soldCount || 0) - (a.soldCount || 0));
             default:
-                // "Featured": paid boosts first (labelled Sponsored), up to the admin's slots per page.
+                // "Featured": paid boosts first (labelled Sponsored), up to the admin's
+                // slots per page; then best match when searching, as fetched when browsing.
                 return withSponsored(result, Date.now(), maxSponsored);
         }
-    }, [
-        maxSponsored,
-        products,
-        searchQuery,
-        selectedCategory,
-        selectedCondition,
-        selectedState,
-        minPrice,
-        maxPrice,
-        freeShippingOnly,
-        inStockOnly,
-        verifiedOnly,
-        sortBy,
-    ]);
+    }, [maxSponsored, products, searchQuery, filters, sortBy]);
 
     const activeFilterCount = [
         selectedCategory !== "all",
@@ -244,6 +199,7 @@ export default function MarketplaceSearchPage() {
         freeShippingOnly,
         inStockOnly,
         verifiedOnly,
+        minRating > 0,
     ].filter(Boolean).length;
 
     return (
@@ -525,6 +481,21 @@ export default function MarketplaceSearchPage() {
                             />
                             <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
                             <span>Verified Sellers Only</span>
+                        </label>
+
+                        <label className="flex items-center gap-2.5 text-xs font-semibold text-gray-800 cursor-pointer">
+                            <input
+                                type="checkbox"
+                                checked={minRating >= 4}
+                                onChange={(e) => {
+                                    const next = e.target.checked ? 4 : 0;
+                                    setMinRating(next);
+                                    updateFilterParams({ rating: next ? "4" : undefined });
+                                }}
+                                className="accent-amber-500 rounded"
+                            />
+                            <Star className="w-3.5 h-3.5 text-amber-500 fill-amber-400" />
+                            <span>Rated 4★ &amp; Up</span>
                         </label>
                     </div>
                 </div>
