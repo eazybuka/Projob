@@ -396,12 +396,14 @@ describe("rollout and stats", () => {
     assert.equal(ms((await order(id)).acceptBy), now + 24 * HOUR);
   });
 
-  it("builds seller stats from the orders", async () => {
+  it("builds seller stats from the orders and listings", async () => {
+    await db.collection("products").doc(PRODUCT).update({soldCount: 7, rating: 4.5, reviewCount: 2});
     await rebuildSellerStats(db);
     const stats = (await db.collection("seller_stats").doc(SELLER).get()).data() || {};
     assert.ok(Number(stats.orders) > 5);
     assert.equal(typeof stats.acceptanceRate, "number");
     assert.equal(typeof stats.cancellationRate, "number");
+    assert.deepEqual([stats.itemsSold, stats.rating, stats.ratingCount], [7, 4.5, 2], "items sold and rating across the seller's listings");
   });
 
   it("the trial balance still balances", async () => {

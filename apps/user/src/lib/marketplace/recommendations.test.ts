@@ -49,3 +49,14 @@ describe("inIdOrder", () => {
         expect(inIdOrder(["a", "missing", "gone", "b"], list).map((x) => x.id)).toEqual(["a", "b"]);
     });
 });
+
+describe("top sellers", () => {
+    it("badges a product only in its category's top 10, and only once it has sold", async () => {
+        const { isTopSeller } = await import("./recommendations");
+        const top = Array.from({ length: 12 }, (_, i) => p(`t${i}`, { soldCount: 100 - i }));
+        expect(isTopSeller("t0", top)).toBe(true);
+        expect(isTopSeller("t9", top)).toBe(true);
+        expect(isTopSeller("t10", top)).toBe(false);
+        expect(isTopSeller("new", [p("new", { soldCount: 0 })])).toBe(false);
+    });
+});

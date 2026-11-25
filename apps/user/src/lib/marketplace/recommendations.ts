@@ -1,7 +1,9 @@
 // Product page rows: "Similar items", "More from this store" and "Recently
 // viewed". Only products on sale (SELLABLE) are shown; the ranking is pure so
 // it can be tested without Firestore.
-import { collection, documentId, getDocs, limit, query, where } from "firebase/firestore";
+import {
+    collection, documentId, getDocs, limit, orderBy, query, startAfter, where, type QueryDocumentSnapshot,
+} from "firebase/firestore";
 import type { Product } from "@easybuka/shared";
 import { db } from "@/config/firebase";
 import { SELLABLE } from "@/lib/search/product-search";
@@ -67,6 +69,40 @@ export async function fetchFromStore(base: Product): Promise<Product[]> {
     if (!base.providerId) return [];
     const list = await sellableWhere("providerId", base.providerId, ROW_SIZE + 1);
     return list.filter((p) => p.id !== base.id).slice(0, ROW_SIZE);
+}
+
+/** A page of a category's best sellers (most sold first), for the product page's endless grid. */
+export interface BestSellerPage {
+    products: Product[];
+    /** Pass back to get the next page; null when there are no more. */
+    cursor: QueryDocumentSnapshot | null;
+}
+
+export const BEST_SELLER_PAGE = 12;
+
+/** One page of a category's products on sale, most sold first (index: categoryId, status, soldCount desc). */
+export async function fetchCategoryBestSellers(categoryId: string, cursor: QueryDocumentSnapshot | null = null): Promise<BestSellerPage> {
+    if (!categoryId) return { products: [], cursor: null };
+    const snap = await getDocs(query(
+        collection(db, "products"),
+        where("categoryId", "==", categoryId),
+        where("status", "in", SELLABLE),
+        orderBy("soldCount", "desc"),
+        ...(cursor ? [startAfter(cursor)] : []),
+        limit(BEST_SELLER_PAGE)
+    ));
+    return {
+        products: snap.docs.map(toProduct),
+        cursor: snap.docs.length === BEST_SELLER_PAGE ? snap.docs[snap.docs.length - 1] : null,
+    };
+}
+
+/**
+ * Whether a product is one of its category's 10 best sellers ("Top seller in …"). Only
+ * products that have actually sold count, so a new category doesn't badge everything.
+ */
+export function isTopSeller(productId: string, topTen: Product[]): boolean {
+    return topTen.slice(0, 10).some((p) => p.id === productId && (p.soldCount || 0) > 0);
 }
 
 /** The given products (at most 30, Firestore's "in" limit), in the given order. */

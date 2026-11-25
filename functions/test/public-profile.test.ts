@@ -43,7 +43,7 @@ describe("publicProfileFrom", () => {
   it("copies only the public whitelist", () => {
     const p = publicProfileFrom(provider);
     assert.deepEqual(Object.keys(p!).sort(), [
-      "bio", "city", "coverImage", "displayName", "memberSince", "photoURL", "state", "verified",
+      "bio", "city", "coverImage", "displayName", "handlingDays", "memberSince", "photoURL", "state", "verified",
     ]);
     assert.deepEqual({...p, memberSince: p!.memberSince?.toMillis()}, {
       displayName: "Ada Gadgets",
@@ -54,7 +54,10 @@ describe("publicProfileFrom", () => {
       state: "Lagos",
       verified: true,
       memberSince: joined.toMillis(),
+      handlingDays: null,
     });
+    assert.equal(publicProfileFrom({...provider, handlingDays: 3})!.handlingDays, 3);
+    assert.equal(publicProfileFrom({...provider, handlingDays: 99})!.handlingDays, null);
     const json = JSON.stringify(p);
     for (const secret of ["ada@example.com", "8031234567", "ADA1", "s14abc", "approved", "app1", "female", "tok"]) {
       assert.equal(json.includes(secret), false, secret);

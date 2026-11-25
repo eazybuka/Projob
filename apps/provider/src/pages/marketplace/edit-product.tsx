@@ -15,7 +15,8 @@ import { ref, uploadBytes, getDownloadURL } from "firebase/storage";
 import { db, storage } from "@/config/firebase";
 import { useAuth } from "@/context/auth-context";
 import { saveStoreName, storeNameError, STORE_NAME_MAX } from "@/lib/store-name";
-import { type Product, type ProductCategory, type ProductVariant, type ProductCondition, type ShippingProfile, DEFAULT_PRODUCT_CATEGORIES } from "@easybuka/shared";
+import { type Product, type ProductAttribute, type ProductCategory, type ProductVariant, type ProductCondition, type ShippingProfile, DEFAULT_PRODUCT_CATEGORIES, MAX_PRODUCT_ATTRIBUTES } from "@easybuka/shared";
+import { OptionsEditor, SpecsEditor } from "@/components/marketplace/product-options-editor";
 import { z } from "zod";
 import { fetchProviderProfiles, useShippingReference } from "@/lib/shipping";
 import { Button } from "@/components/ui/button";
@@ -65,6 +66,11 @@ function makeProductSchema(opts: { maxShippingFee: number; needsFlatFee: boolean
                 price: z.number({ error: "Each option needs a price" }).positive("Option price must be more than ₦0").max(MAX_PRICE),
                 stock: z.number({ error: "Each option needs a stock" }).int("Option stock must be a whole number").min(0, "Option stock can't be negative"),
             })),
+            // Specifications table on the product page (spec 0009).
+            attributes: z.array(z.object({
+                name: z.string().trim().min(1, "Each specification needs a name").max(40, "Specification names must be at most 40 characters"),
+                value: z.string().trim().min(1, "Each specification needs a value").max(120, "Specification values must be at most 120 characters"),
+            })).max(MAX_PRODUCT_ATTRIBUTES, `At most ${MAX_PRODUCT_ATTRIBUTES} specifications`),
             shippingProfileId: z.string(),
             freeShipping: z.boolean(),
             shippingFee: z.number({ error: "Enter the delivery fee" }).int("Whole naira only").min(0, "Fee can't be negative")
@@ -123,6 +129,7 @@ export default function ProviderEditProductPage() {
     // Variants
     const [hasVariants, setHasVariants] = useState(false);
     const [variants, setVariants] = useState<ProductVariant[]>([]);
+    const [specs, setSpecs] = useState<ProductAttribute[]>([]);
 
     // Shipping & Delivery
     const [freeShipping, setFreeShipping] = useState(false);
@@ -212,6 +219,7 @@ export default function ProviderEditProductPage() {
                     setThumbnailUrl(data.thumbnailUrl || (data.images && data.images[0]) || "");
                     setHasVariants(Boolean(data.hasVariants));
                     setVariants(data.variants || []);
+                    setSpecs(Array.isArray(data.attributes) ? data.attributes : []);
                     if (data.shipping) {
                         setFreeShipping(Boolean(data.shipping.freeShipping));
                         setShippingFee(String(data.shipping.shippingFee || 0));
@@ -332,6 +340,8 @@ export default function ProviderEditProductPage() {
             images,
             hasVariants,
             variants: hasVariants ? variants.map((v) => ({ title: v.title, price: Number(v.price), stock: Number(v.stock) })) : [],
+            // Rows left completely empty are dropped; half-filled ones are reported.
+            attributes: specs.filter((r) => r.name.trim() || r.value.trim()).map((r) => ({ name: r.name.trim(), value: r.value.trim() })),
             shippingProfileId,
             freeShipping,
             shippingFee: profiles.length === 0 && !freeShipping ? optionalNumber(shippingFee) : undefined,
@@ -345,8 +355,8 @@ export default function ProviderEditProductPage() {
             const next: Record<string, string> = {};
             if (storeNameProblem) next.storeName = storeNameProblem;
             for (const issue of parsed.error?.issues ?? []) {
-                // Variant rows share one message slot; the first problem is enough.
-                const key = issue.path[0] === "variants" ? "variants" : issue.path.join(".");
+                // Option and specification rows each share one message slot; the first problem is enough.
+                const key = issue.path[0] === "variants" || issue.path[0] === "attributes" ? String(issue.path[0]) : issue.path.join(".");
                 if (!next[key]) next[key] = issue.message;
             }
             setErrors(next);
@@ -420,8 +430,13 @@ export default function ProviderEditProductPage() {
                 thumbnailUrl: thumbnailUrl || v.images[0] || "",
                 hasVariants: v.hasVariants,
                 variants: v.hasVariants ?
-                    variants.map((variant, i) => ({ ...variant, title: v.variants[i].title, price: v.variants[i].price, stock: v.variants[i].stock })) :
+                    variants.map((variant, i) => {
+                        // This Firestore client rejects undefined, so an option without a photo has no imageUrl key.
+                        const { imageUrl, ...rest } = variant;
+                        return { ...rest, title: v.variants[i].title, price: v.variants[i].price, stock: v.variants[i].stock, ...(imageUrl ? { imageUrl } : {}) };
+                    }) :
                     [],
+                attributes: v.attributes,
                 shipping: {
                     profileId: v.shippingProfileId || null,
                     freeShipping: v.freeShipping,
@@ -667,6 +682,16 @@ export default function ProviderEditProductPage() {
                                 <FieldError errors={errors} name="lowStockThreshold" />
                             </div>
                         </div>
+
+                        <OptionsEditor
+                            enabled={hasVariants}
+                            variants={variants}
+                            images={images}
+                            onToggle={setHasVariants}
+                            onAdd={handleAddVariant}
+                            onChange={handleUpdateVariant}
+                            onRemove={handleRemoveVariant}
+                        />
                     </div>
 
                     {/* SECTION 3: PRODUCT IMAGES */}
@@ -781,6 +806,9 @@ export default function ProviderEditProductPage() {
                             />
                             <FieldError errors={errors} name="tags" />
                         </div>
+
+                        <SpecsEditor rows={specs} onChange={setSpecs} />
+                        <FieldError errors={errors} name="attributes" />
                     </div>
 
                     {/* SECTION 5: DELIVERY & PICKUP SETTINGS */}
