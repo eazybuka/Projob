@@ -1,7 +1,7 @@
 # Marketplace, Events and Courses Upgrade
 
 **Date:** 2026-11-24
-**Status:** In progress. Done: Phase 0 (#116), Phase 1 (#117), invite rewards (#118), flash sales (#119), paid boosts (#120), group buying and minimum checkout (this PR). Next in Phase 2: order lifecycle revamp and product page redesign (planned 2026-11-25), then Phase 3 (returns window, better search).
+**Status:** In progress. Done: Phase 0 (#116), Phase 1 (#117), invite rewards (#118), flash sales (#119), paid boosts (#120), group buying and minimum checkout (#121, #122), order lifecycle (this PR). Next in Phase 2: product page redesign, then Phase 3 (returns window, better search).
 **Sources:** "EazyBuka Marketplace Benchmark" (18 Nov 2026) and the event-ticketing review.
 **Goal:** Close the gaps against Temu, Jumia, Jiji, Alibaba and Eventbrite that matter most for EazyBuka: bring shoppers back, make our buyer protection visible, give organisers a complete ticketing tool, and let promoters sell courses.
 
@@ -77,7 +77,7 @@ Every money flow reuses what exists: the ledger (`moveMoney`, `postJournal`), pa
    - "Team up" orders are exempt: each member buys one product at the team price.
    - `placeProductOrder` enforces it (`src/payments/checkout-minimum.ts`) before anything is charged or reserved. The cart page, cart drawer and checkout show "Add ₦X more" with a progress bar and block checkout until it's met.
    - Admin → Marketplace → Checkout & Delivery → Minimum order. Changes apply within a minute (server cache).
-9. **Order lifecycle revamp** (planned, about 2–2.5 weeks). See "Order lifecycle" below.
+9. **Order lifecycle revamp** (done). See "Order lifecycle" below. As built: the code is in `functions/src/payments/order-rules.ts` (timings and deadline maths), `order-refunds.ts` (`refundUndeliveredOrder`), `order-lifecycle.ts` (the callables, plus `openProductOrderDispute`, `adminExtendOrderDeadline` and `listStuckOrders`) and `order-scheduler.ts` (`advanceProductOrders`, `refreshSellerStats`, `runOrderDeadlineBackfill`). Reminders and soft deadlines share one timer per order (`reminderAt` + `reminderKind`). Sellers set their handling days on the delivery prices page (`users.handlingDays`). Coupon uses are given back only once no other order of the checkout still uses the code. Admins can no longer write `product_orders` from the browser.
 10. **Product page redesign** (planned, about 1.5–2 weeks). See "Product page" below.
 
 ### Order lifecycle
