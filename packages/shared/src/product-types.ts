@@ -88,6 +88,8 @@ export interface Product {
     flashSale?: ProductFlashSale;
     /** Set by the backend while a paid boost runs (spec 0009): shown first and labelled "Sponsored". */
     boostedUntil?: { toMillis: () => number };
+    /** Team buying (spec 0009): the price each member pays when a team of `size` forms. Set only by setTeamBuy. */
+    teamBuy?: { price: number; size: number };
     verifiedByAdmin?: boolean;
 
     createdAt?: any;
@@ -102,6 +104,8 @@ export type ProductPaymentStatus =
     | "escrow_released"
     | "refunded";
 export type ProductDeliveryStatus =
+    /** Team buying (spec 0009): paid, waiting for the team to fill; can't ship yet. */
+    | "awaiting_team"
     | "order_placed"
     | "confirmed"
     | "processing"
@@ -138,6 +142,8 @@ export interface ProductShippingAddress {
 }
 
 export interface ProductOrder {
+    /** Team buying (spec 0009): the team this order belongs to (group_buys/{id}). */
+    groupBuyId?: string;
     id: string;
     orderNumber: string;
     buyerId: string;

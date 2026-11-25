@@ -115,6 +115,8 @@ export default function ProviderOrdersPage() {
         if (activeTab === "dispatched") return matchesQuery && o.deliveryStatus === "dispatched";
         if (activeTab === "completed") return matchesQuery && o.deliveryStatus === "completed";
         if (activeTab === "disputed") return matchesQuery && o.deliveryStatus === "disputed";
+        // Team orders (spec 0009): paid, but not to ship until the team fills.
+        if (activeTab === "team") return matchesQuery && o.deliveryStatus === "awaiting_team";
         return matchesQuery;
     });
 
@@ -151,6 +153,7 @@ export default function ProviderOrdersPage() {
                     { id: "dispatched", label: "Dispatched", count: orders.filter((o) => o.deliveryStatus === "dispatched").length },
                     { id: "completed", label: "Completed", count: orders.filter((o) => o.deliveryStatus === "completed").length },
                     { id: "disputed", label: "Disputed", count: orders.filter((o) => o.deliveryStatus === "disputed").length },
+                    { id: "team", label: "Waiting for team", count: orders.filter((o) => o.deliveryStatus === "awaiting_team").length },
                 ].map((tab) => (
                     <button
                         key={tab.id}

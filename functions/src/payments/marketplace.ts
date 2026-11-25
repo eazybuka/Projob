@@ -25,6 +25,10 @@ import {PROMO_CODES, PromoCode, allocatePromoDiscount, commissionFor, loadPromoC
 import {PROMO_CAMPAIGNS} from "../promoters/campaigns.js";
 import {loadPromoterSettings} from "../promoters/profiles.js";
 import {FLASH_SALES, isSaleLive, releaseFlashSaleUnits, saleUnitPrice} from "./flash-sales.js";
+import {
+  AWAITING_TEAM, TeamPlan, finishTeamPlan, loadTeamBuySettings, planTeamCheckout, planTeamPayment, stageTeamCheckout,
+  stageTeamPayment, stageTeamPlaceReleased, tellTeamComplete,
+} from "./team-buys.js";
 import {REWARD_CREDITS, allocateCredit, creditToUse, loadReferralSettings, stageCreditRestore} from "../referrals.js";
 import {
   PROMO_ATTRIBUTIONS, hasPromoter, stageAttributionClawedBack, stageAttributionHeld, stageAttributionPaid, stageAttributionReversed,
@@ -294,6 +298,8 @@ export const placeProductOrder = onCall(
     const useCredit = request.data?.useCredit === true;
     // What the buyer was shown; we never charge more than that (prices or a flash sale may have changed).
     const expectedTotal = typeof request.data?.expectedTotal === "number" ? request.data.expectedTotal : null;
+    // Team buying ("Team up", spec 0009): one product, no options, no coupon.
+    const team = request.data?.team ?? null;
 
     if (!Array.isArray(items) || items.length === 0 || items.length > 50) {
       throw new HttpsError("invalid-argument", "Your order must contain between 1 and 50 items");
@@ -331,6 +337,11 @@ export const placeProductOrder = onCall(
 
     // Resolve the code before the transaction; it isn't a hot document.
     // Only admin-managed codes exist; there are no built-in ones.
+    if (team) {
+      if (wanted.length !== 1 || wanted[0].variantId) throw new HttpsError("invalid-argument", "A team order is for one product without options");
+      if (normaliseCode(couponCode)) throw new HttpsError("invalid-argument", "Coupons can't be used with a team price");
+    }
+    const teamSettings = team ? await loadTeamBuySettings(db()) : null;
     const coupon: PromoCode | null = normaliseCode(couponCode) ? await loadPromoCode(db(), couponCode, buyerId) : null;
 
     const buyerDoc = await db().collection("users").doc(buyerId).get();
@@ -348,6 +359,7 @@ export const placeProductOrder = onCall(
     let totalAmount = 0;
     let orderIds: string[] = [];
     let creditUsed = 0;
+    let teamPlan: TeamPlan | null = null;
     // The credit limit is admin-set; read outside the transaction (cached).
     const maxCreditPercent = useCredit ? (await loadReferralSettings(db())).maxCreditPercent : 0;
     const creditRef = db().collection(REWARD_CREDITS).doc(buyerId);
@@ -367,6 +379,11 @@ export const placeProductOrder = onCall(
       const unitsByProduct = new Map<string, number>();
       for (const w of wanted) unitsByProduct.set(w.productId, (unitsByProduct.get(w.productId) || 0) + w.quantity);
       const saleUnits = new Map<string, number>();
+      if (team && teamSettings) {
+        const p0 = productSnaps[0]?.data();
+        if (!p0) throw new HttpsError("not-found", "A product in your cart no longer exists");
+        teamPlan = await planTeamCheckout(db(), t, team, buyerId, wanted[0].productId, p0, teamSettings, nowMs);
+      }
 
       const lines = wanted.map((w, idx) => {
         const snap = productSnaps[idx];
@@ -379,9 +396,11 @@ export const placeProductOrder = onCall(
         const variant = w.variantId && Array.isArray(p.variants) ? p.variants.find((v: any) => v.id === w.variantId) : null;
         if (w.variantId && !variant) throw new HttpsError("not-found", `Selected option for "${p.title}" no longer exists`);
         const sale = !variant && p.flashSale?.id ? sales.get(String(p.flashSale.id)) || null : null;
-        const priced = variant ?
-          {unitPrice: Number(variant.price) || 0, flashSaleId: null} :
-          saleUnitPrice(p, sale, unitsByProduct.get(w.productId) || w.quantity, nowMs);
+        const priced = teamPlan ?
+          {unitPrice: teamPlan.price, flashSaleId: null} :
+          variant ?
+            {unitPrice: Number(variant.price) || 0, flashSaleId: null} :
+            saleUnitPrice(p, sale, unitsByProduct.get(w.productId) || w.quantity, nowMs);
         const unitPrice = priced.unitPrice;
         if (priced.flashSaleId) saleUnits.set(priced.flashSaleId, (saleUnits.get(priced.flashSaleId) || 0) + w.quantity);
         const stock = Number(variant ? variant.stock : p.stock);
@@ -523,6 +542,8 @@ export const placeProductOrder = onCall(
       const walletJournalId = `checkout:${checkoutId}:wallet_payment`;
       // Credit can cover the whole checkout: then there is nothing to charge.
       const coveredByCredit = totalAmount === 0 && creditUsed > 0;
+      // A paid member may fill the team: read the other members' orders now (reads before writes).
+      if (teamPlan) await finishTeamPlan(t, teamPlan, paymentMethod === "wallet" || coveredByCredit);
       if (paymentMethod === "wallet" && !coveredByCredit) {
         await moveMoney(db(), t, {
           journalId: walletJournalId,
@@ -601,7 +622,9 @@ export const placeProductOrder = onCall(
           paymentReference,
           paymentStatus: paid ? "escrow_held" : "awaiting_payment",
           ...(paid && !coveredByCredit ? {ledgerJournalId: walletJournalId} : {}),
-          deliveryStatus: "order_placed",
+          // A team order waits until the team is full (the seller can't ship it before then).
+          deliveryStatus: teamPlan && !(teamPlan as TeamPlan).completes ? AWAITING_TEAM : "order_placed",
+          ...(teamPlan ? {groupBuyId: (teamPlan as TeamPlan).groupRef.id} : {}),
           createdAt: admin.firestore.FieldValue.serverTimestamp(),
           updatedAt: admin.firestore.FieldValue.serverTimestamp(),
         });
@@ -646,6 +669,13 @@ export const placeProductOrder = onCall(
         t.update(db().collection(FLASH_SALES).doc(saleId), {sold: admin.firestore.FieldValue.increment(qty)});
       }
 
+      if (teamPlan) {
+        stageTeamCheckout(t, teamPlan, {
+          orderId: orders[0].ref.id, buyerId, buyerFirstName: String(buyerDoc.data()?.firstName || "A buyer").slice(0, 30),
+          productId: wanted[0].productId, product: lines[0].product, paid,
+        }, teamSettings!, nowMs);
+      }
+
       if (paid && codeRef) {
         t.update(codeRef, {usedCount: admin.firestore.FieldValue.increment(1)});
       }
@@ -663,9 +693,13 @@ export const placeProductOrder = onCall(
 
     logger.log(`🛒 Checkout ${checkoutId} by ${buyerId} via ${paymentMethod}: ${orderIds.length} order(s), ₦${totalAmount}` +
       (creditUsed ? ` + ₦${creditUsed} credit` : ""));
+    const plan = teamPlan as TeamPlan | null;
+    const groupId = plan?.groupRef.id;
     if (paymentMethod === "wallet" || totalAmount === 0) {
-      await tellCheckoutPaid(buyerId, orderIds, true);
-      return {success: true, checkoutId, orderId: orderIds[0], orderIds, orderNumber: checkoutNumber, totalAmount, creditUsed};
+      // Sellers hear about a team order once the team is full (tellTeamComplete), not before.
+      await tellCheckoutPaid(buyerId, orderIds, !plan);
+      if (plan?.completes && groupId) await tellTeamComplete(groupId);
+      return {success: true, checkoutId, orderId: orderIds[0], orderIds, orderNumber: checkoutNumber, totalAmount, creditUsed, groupId};
     }
 
     // Card: open a Paystack transaction for the whole checkout. If Paystack
@@ -708,6 +742,7 @@ export const placeProductOrder = onCall(
         orderNumber: checkoutNumber,
         totalAmount,
         creditUsed,
+        groupId,
         authorization_url: response.data.data.authorization_url,
         reference: paymentReference,
       };
@@ -860,6 +895,7 @@ export const confirmProductOrderReceived = onCall(
       if (["completed", "cancelled", "disputed"].includes(order.deliveryStatus)) {
         throw new HttpsError("failed-precondition", `This order is already ${order.deliveryStatus}`);
       }
+      if (order.deliveryStatus === AWAITING_TEAM) throw new HttpsError("failed-precondition", "This team order hasn't gone ahead yet");
       providerId = order.providerId;
       payoutAmount = await stageProductEscrowRelease(t, orderRef, order, "buyer_confirmed");
     });
@@ -907,6 +943,7 @@ export const verifyProductDeliveryPin = onCall(
       if (["completed", "cancelled", "disputed"].includes(order.deliveryStatus)) {
         throw new HttpsError("failed-precondition", `This order is already ${order.deliveryStatus}`);
       }
+      if (order.deliveryStatus === AWAITING_TEAM) throw new HttpsError("failed-precondition", "This team order hasn't gone ahead yet");
       // Orders placed before productOrderSecrets existed kept the PIN on the order doc.
       const storedPin = secret?.deliveryPin || order.deliveryPin;
       if (!storedPin) throw new HttpsError("failed-precondition", "No delivery PIN on file for this order");
@@ -966,6 +1003,10 @@ export const adminSettleProductOrder = onCall(
       if (!order) throw new HttpsError("not-found", "Order not found");
       if (order.paymentStatus !== "escrow_held") {
         throw new HttpsError("failed-precondition", `Escrow is not held for this order (status '${order.paymentStatus}')`);
+      }
+      // Team orders settle themselves: shipped once the team fills, refunded if it doesn't.
+      if (order.deliveryStatus === AWAITING_TEAM) {
+        throw new HttpsError("failed-precondition", "This team order is waiting for its team; it's refunded automatically if the team doesn't fill");
       }
 
       if (resolution === "release") {
@@ -1181,13 +1222,14 @@ export const adminRefundDeliveredProductOrder = onCall(
  * @param {string} reason Why: "init_failed" or Paystack's status.
  * @param {FirebaseFirestore.Firestore} firestore Firestore.
  */
-async function cancelUnpaidOrder(orderId: string, reason: string, firestore: FirebaseFirestore.Firestore = db()): Promise<void> {
+export async function cancelUnpaidOrder(orderId: string, reason: string, firestore: FirebaseFirestore.Firestore = db()): Promise<void> {
   const ref = firestore.collection("product_orders").doc(orderId);
   await firestore.runTransaction(async (t) => {
     const order = (await t.get(ref)).data();
     if (!order || order.paymentStatus !== "awaiting_payment") return;
     stageAttributionReversed(t, orderId, order, false);
     releaseFlashSaleUnits(firestore, t, order);
+    if (order.groupBuyId) stageTeamPlaceReleased(t, String(order.groupBuyId), String(order.buyerId));
     stageCreditRestore(firestore, t, String(order.buyerId), Number(order.creditAmount) || 0, orderId,
       `Order #${order.orderNumber || orderId.slice(-6).toUpperCase()} wasn't paid`);
     t.update(ref, {
@@ -1196,6 +1238,66 @@ async function cancelUnpaidOrder(orderId: string, reason: string, firestore: Fir
       paymentFailureReason: reason,
       updatedAt: admin.firestore.FieldValue.serverTimestamp(),
     });
+  });
+}
+
+/**
+ * Refund a paid team order whose team didn't fill (expireTeamBuys): the cash
+ * back to the buyer's wallet, credit back, stock back. Only an order still
+ * waiting for its team is refunded, so a retry does nothing.
+ * @param {string} orderId The product order.
+ * @return {Promise<number | null>} Naira refunded to the wallet (0 if already settled), or null if it was never paid.
+ */
+export async function refundTeamOrder(orderId: string): Promise<number | null> {
+  const orderRef = db().collection("product_orders").doc(orderId);
+  return db().runTransaction(async (t) => {
+    const order = (await t.get(orderRef)).data();
+    if (!order) return 0;
+    if (order.paymentStatus === "awaiting_payment") return null;
+    if (order.paymentStatus !== "escrow_held" || order.deliveryStatus !== AWAITING_TEAM) return 0;
+    const amount = Number(order.totalAmount) || 0;
+    const label = order.orderNumber || orderId.slice(-6).toUpperCase();
+    if (toKobo(amount) > 0) {
+      await moveMoney(db(), t, {
+        journalId: `product_order:${orderId}:team_refund`,
+        type: "marketplace_refund",
+        description: `Team order ${label} refunded: the team didn't fill`,
+        entries: new EntryBuilder()
+          .debit(escrowAccountFor(order), toKobo(amount))
+          .credit(userWalletAccount(order.buyerId), toKobo(amount))
+          .entries,
+        actor: {type: "system", id: "team_expired"},
+        refs: {orderId, groupBuyId: String(order.groupBuyId || "")},
+        wallets: [{
+          uid: order.buyerId,
+          balanceDelta: amount,
+          counters: {totalRefunded: amount},
+          record: {
+            type: "marketplace_refund",
+            title: `Refund: Team Order #${label}`,
+            description: "Your team didn't fill in time, so your payment is back in your wallet",
+            orderId,
+          },
+        }],
+      });
+    }
+    // ---- writes ----
+    stageCreditRestore(db(), t, String(order.buyerId), Number(order.creditAmount) || 0, orderId, `Team order #${label} didn't go ahead`);
+    for (const item of order.items || []) {
+      t.update(db().collection("products").doc(String(item.productId)), {
+        stock: admin.firestore.FieldValue.increment(Number(item.quantity) || 0),
+        soldCount: admin.firestore.FieldValue.increment(-(Number(item.quantity) || 0)),
+        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+      });
+    }
+    t.update(orderRef, {
+      paymentStatus: "refunded",
+      deliveryStatus: "cancelled",
+      refundAmount: amount,
+      refundReason: "team_not_filled",
+      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+    });
+    return amount;
   });
 }
 
@@ -1238,6 +1340,12 @@ const fulfillMarketplacePayment: PurposeHandler = async (t, {db, reference, paym
   // One use of the checkout's code, if it has a promo_codes document.
   const usedCode = orders.map((o) => o.couponCode).find(Boolean);
   const usedCodeSnap = usedCode ? await t.get(db.collection(PROMO_CODES).doc(String(usedCode))) : null;
+  // A team member paying by card: the team must still be forming (else this charge is refunded).
+  const teamOrder = orders.find((o) => o.groupBuyId);
+  const teamPay = teamOrder ? await planTeamPayment(db, t, String(teamOrder.groupBuyId), buyerId) : null;
+  if (teamPay && "closed" in teamPay) {
+    throw new PaymentFlaggedError(`Team ${teamOrder?.groupBuyId} closed before this member paid; this charge needs a refund`);
+  }
   productSnaps.forEach((snap, i) => {
     const stock = Number(snap.data()?.stock);
     if (!snap.exists) throw new PaymentFlaggedError(`Product ${productIds[i]} no longer exists; this charge needs a refund`);
@@ -1258,13 +1366,19 @@ const fulfillMarketplacePayment: PurposeHandler = async (t, {db, reference, paym
   // ---- writes ----
   orders.forEach((order, i) => stageAttributionPaid(t, orderIds[i], order));
   if (usedCodeSnap?.exists) t.update(usedCodeSnap.ref, {usedCount: admin.firestore.FieldValue.increment(1)});
+  const teamFills = !!teamPay && !("closed" in teamPay) && teamPay.completes;
   for (const ref of orderRefs) {
     t.update(ref, {
       paymentStatus: "escrow_held",
       paidAt: admin.firestore.FieldValue.serverTimestamp(),
       ledgerJournalId: `paystack:charge:${reference}`,
+      ...(teamFills ? {deliveryStatus: "order_placed", teamCompletedAt: admin.firestore.FieldValue.serverTimestamp()} : {}),
       updatedAt: admin.firestore.FieldValue.serverTimestamp(),
     });
+  }
+  if (teamOrder && teamPay && !("closed" in teamPay)) {
+    stageTeamPayment(t, String(teamOrder.groupBuyId), buyerId, teamPay.completes,
+      teamPay.otherOrderIds.filter((id) => !orderIds.includes(id)));
   }
   productSnaps.forEach((snap, i) => {
     const quantity = wantedByProduct.get(productIds[i]) || 0;
@@ -1279,7 +1393,8 @@ const fulfillMarketplacePayment: PurposeHandler = async (t, {db, reference, paym
     result: {orderIds, orderId: orderIds[0], checkoutId: payment.checkoutId || null},
     afterCommit: async () => {
       logger.log(`✅ Marketplace checkout ${payment.checkoutId} paid by card: ${orderIds.length} order(s)`);
-      await tellCheckoutPaid(buyerId, orderIds, true);
+      await tellCheckoutPaid(buyerId, orderIds, !teamOrder);
+      if (teamFills && teamOrder) await tellTeamComplete(String(teamOrder.groupBuyId));
     },
   };
 };

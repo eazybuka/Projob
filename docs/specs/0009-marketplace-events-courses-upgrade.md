@@ -1,7 +1,7 @@
 # Marketplace, Events and Courses Upgrade
 
 **Date:** 2026-11-24
-**Status:** In progress. Done: Phase 0 (#116), Phase 1 (#117), invite rewards (#118), flash sales (#119), paid boosts (this PR). Next: group buying.
+**Status:** In progress. Done: Phase 0 (#116), Phase 1 (#117), invite rewards (#118), flash sales (#119), paid boosts (#120), group buying (this PR). Phase 2 complete. Next: Phase 3 (returns window, better search).
 **Sources:** "EazyBuka Marketplace Benchmark" (18 Nov 2026) and the event-ticketing review.
 **Goal:** Close the gaps against Temu, Jumia, Jiji, Alibaba and Eventbrite that matter most for EazyBuka: bring shoppers back, make our buyer protection visible, give organisers a complete ticketing tool, and let promoters sell courses.
 
@@ -60,12 +60,12 @@ Every money flow reuses what exists: the ledger (`moveMoney`, `postJournal`), pa
    - `placeProductOrder` applies the sale price only while live and takes sale stock in its transaction.
    - Real countdown and a "% sold" bar. The current `compareAtPrice` row is renamed "Deals".
    - Countdowns are real. The price never goes back up while a sale says it's on.
-6. **Paid boosts** (done). Price plus 7.5% VAT; a new boost before the current one ends adds its days after it; sponsored slots rotate hourly; boosted products in a category are fetched separately so a page's own query can't miss them.
+6. **Paid boosts** (done, #120). Price plus 7.5% VAT; a new boost before the current one ends adds its days after it; sponsored slots rotate hourly; boosted products in a category are fetched separately so a page's own query can't miss them.
    - Sellers buy 7- or 30-day placement from their wallet (`purchaseBoost`, booked through the ledger) into `product_boosts`.
    - A scheduler keeps `products.boostedUntil` up to date.
    - Boosted products rank first in search and category pages, always labelled "Sponsored".
    - Prices are set in `platform_settings/boosts`.
-7. **Group buying ("Team up").**
+7. **Group buying ("Team up")** (done). One product per team order, no options, no coupons; refunds go to the buyer's EazyBuka wallet like other marketplace refunds; a member paying by card holds a place until paid or abandoned.
    - The seller sets `teamPrice` and `teamSize` (2–3) per product.
    - The first buyer pays the team price, which opens `group_buys/{id}` with a 24h deadline and a share link carrying their referral code. Others join by paying.
    - Stock is reserved per payment. A full team releases all orders to fulfilment.

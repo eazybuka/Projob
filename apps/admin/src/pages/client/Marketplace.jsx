@@ -43,6 +43,7 @@ import PromoReportAdminPanel from "../../components/promoters/PromoReportAdminPa
 import ReferralsAdminPanel from "../../components/referrals/ReferralsAdminPanel";
 import FlashSalesAdminPanel from "../../components/flashSales/FlashSalesAdminPanel";
 import BoostsAdminPanel from "../../components/boosts/BoostsAdminPanel";
+import TeamBuysAdminPanel from "../../components/teamBuys/TeamBuysAdminPanel";
 
 export default function MarketplaceAdminPage() {
     const [products, setProducts] = useState([]);
@@ -444,6 +445,16 @@ export default function MarketplaceAdminPage() {
                 >
                     Boosts
                 </button>
+                <button
+                    onClick={() => setActiveTab("teams")}
+                    className={`py-3 px-4 font-bold text-xs border-b-2 transition-all cursor-pointer ${
+                        activeTab === "teams"
+                            ? "border-amber-500 text-amber-900 font-black"
+                            : "border-transparent text-gray-500 hover:text-gray-900"
+                    }`}
+                >
+                    Team Buys
+                </button>
             </div>
 
             {/* TAB 5: COUPONS */}
@@ -463,6 +474,9 @@ export default function MarketplaceAdminPage() {
 
             {/* TAB 10: PAID BOOSTS */}
             {activeTab === "boosts" && <BoostsAdminPanel />}
+
+            {/* TAB 11: TEAM BUYING */}
+            {activeTab === "teams" && <TeamBuysAdminPanel />}
 
             {/* TAB 4: SHIPPING & DELIVERY */}
             {activeTab === "shipping" && <ShippingAdminPanel products={products} />}

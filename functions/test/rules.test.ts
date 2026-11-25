@@ -197,6 +197,27 @@ function shippingProfile(providerId: string): Record<string, Value> {
   };
 }
 
+describe("team buying", () => {
+  it("team prices are set only through setTeamBuy; teams are public, their members aren't", async () => {
+    await seed("users/O", {role: "provider", verified: false});
+    await seed("products/tb_rule", {providerId: "O", title: "Blender", price: 1000});
+    assert.equal(await update("O", "products/tb_rule", {teamBuy: {price: 1, size: 2}}), DENY);
+    assert.equal(await create("O", "products/tb_new", {providerId: "O", title: "New", price: 1000, teamBuy: {price: 1, size: 2}}), DENY);
+    await seed("group_buys/g1", {productId: "tb_rule", size: 2, reserved: 1, paid: 1, status: "forming", leaderName: "Ada"});
+    await seed("group_buys/g1/members/B", {uid: "B", orderId: "o1", paid: true});
+    assert.equal(await get(null, "group_buys/g1"), ALLOW);
+    assert.equal(await get("B", "group_buys/g1/members/B"), DENY);
+    assert.equal(await update("B", "group_buys/g1", {paid: 2, status: "complete"}), DENY);
+    assert.equal(await update("A", "group_buys/g1", {status: "complete"}), DENY);
+  });
+
+  it("an order waiting for its team can't be disputed or shipped", async () => {
+    await seed("product_orders/team1", {buyerId: "B", providerId: "O", paymentStatus: "escrow_held", deliveryStatus: "awaiting_team"});
+    assert.equal(await update("B", "product_orders/team1", {deliveryStatus: "disputed", disputeReason: "x"}), DENY);
+    assert.equal(await update("O", "product_orders/team1", {deliveryStatus: "confirmed"}), DENY);
+  });
+});
+
 describe("paid boosts", () => {
   it("can't be set on a product by a client, and receipts are the seller's own", async () => {
     await seed("users/O", {role: "provider", verified: false});
