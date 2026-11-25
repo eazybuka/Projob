@@ -6,7 +6,7 @@ import type { CourseEnrollment, EventOrder, ProductOrder } from "@easybuka/share
 import type { Order } from "@/page/order/order.tsx";
 
 // Product orders still moving towards the buyer (payment settled or legacy).
-const ACTIVE_DELIVERY = ["order_placed", "confirmed", "processing", "dispatched"];
+const ACTIVE_DELIVERY = ["order_placed", "confirmed", "processing", "dispatched", "delivery_claimed", "ready_for_pickup"];
 const DEAD_PAYMENT = ["payment_failed", "awaiting_payment", "refunded"];
 const ACTIVE_CONSULTATION = ["confirmed", "pending", "accepted", "service_started"];
 const FINISHED_COURSE = ["completed", "certified", "passed"];
@@ -16,6 +16,8 @@ const DELIVERY_LABEL: Record<string, string> = {
     confirmed: "Confirmed by seller",
     processing: "Being prepared",
     dispatched: "On its way to you",
+    delivery_claimed: "Delivered: please confirm",
+    ready_for_pickup: "Ready to collect",
 };
 
 type ConsultationOrder = Order & {

@@ -1,11 +1,7 @@
-import React, { useState } from "react";
-import {
-    doc,
-    updateDoc,
-    serverTimestamp,
-} from "firebase/firestore";
+import React, { useEffect, useState } from "react";
 import { ref, uploadBytes, getDownloadURL } from "firebase/storage";
-import { auth, db, storage } from "@/config/firebase";
+import { auth, functions, storage } from "@/config/firebase";
+import { httpsCallable } from "@/lib/callable";
 import { type ProductOrder } from "@easybuka/shared";
 import {
     Dialog,
@@ -38,18 +34,20 @@ const disputeDetailsSchema = z
     .string()
     .trim()
     .min(15, "Please provide a bit more detail (at least 15 characters) so support can assist you quickly.")
-    .max(2000, "Keep the details under 2,000 characters");
+    .max(1000, "Keep the details under 1,000 characters");
 
 interface ReportDisputeModalProps {
     isOpen: boolean;
     onClose: () => void;
     order: ProductOrder;
     onDisputeSubmitted?: () => void;
+    /** Open on this category ("not_received" from the order page's "Not received" button). */
+    initialCategory?: string;
 }
 
 const DISPUTE_CATEGORIES = [
     {
-        id: "not_delivered",
+        id: "not_received",
         label: "Package Never Arrived / Driver No-Show",
         icon: Truck,
         desc: "Order marked delivered or driver never showed up at delivery address.",
@@ -73,7 +71,7 @@ const DISPUTE_CATEGORIES = [
         desc: "Package was opened or partial quantity arrived.",
     },
     {
-        id: "defective",
+        id: "not_as_described",
         label: "Item Defective / Not Working as Described",
         icon: ShieldAlert,
         desc: "Hardware does not turn on, perform, or match listing specifications.",
@@ -91,8 +89,12 @@ export const ReportDisputeModal: React.FC<ReportDisputeModalProps> = ({
     onClose,
     order,
     onDisputeSubmitted,
+    initialCategory,
 }) => {
-    const [selectedCategory, setSelectedCategory] = useState<string>("damaged");
+    const [selectedCategory, setSelectedCategory] = useState<string>(initialCategory || "damaged");
+    useEffect(() => {
+        if (isOpen) setSelectedCategory(initialCategory || "damaged");
+    }, [isOpen, initialCategory]);
     const [details, setDetails] = useState<string>("");
     const [images, setImages] = useState<string[]>([]);
     const [uploadingImage, setUploadingImage] = useState<boolean>(false);
@@ -148,18 +150,16 @@ export const ReportDisputeModal: React.FC<ReportDisputeModalProps> = ({
         }
 
         const categoryObj = DISPUTE_CATEGORIES.find((c) => c.id === selectedCategory);
-        const resolvedReason = `${categoryObj?.label || selectedCategory}: ${details.trim()}`;
 
         setSubmitting(true);
         try {
-            await updateDoc(doc(db, "product_orders", order.id), {
-                deliveryStatus: "disputed",
-                disputeReason: resolvedReason,
-                disputeCategory: selectedCategory,
-                disputeDetails: details.trim(),
-                disputeEvidenceImages: images,
-                disputedAt: serverTimestamp(),
-                updatedAt: serverTimestamp(),
+            // The server freezes the order (no deadlines run) and alerts support (spec 0009).
+            await httpsCallable(functions, "openProductOrderDispute")({
+                orderId: order.id,
+                category: selectedCategory,
+                label: categoryObj?.label || selectedCategory,
+                details: details.trim(),
+                images,
             });
 
             toast.success("Dispute logged successfully. Escrow funds have been frozen and support has been alerted.");

@@ -16,7 +16,7 @@ import { ArrowRight, Clock, Star, Sparkles, MapPin, ShoppingBag, Truck, ChevronR
 import { Badge } from "@/components/ui/badge";
 import { useServerSync } from "@/hooks/use-server-sync";
 import { SyncingBadge } from "@/components/ui/syncing-badge";
-import type { ProductOrder } from "@easybuka/shared";
+import { type ProductOrder, ORDER_STATUS_LABEL } from "@easybuka/shared";
 
 export interface Order {
     id: string;
@@ -450,12 +450,12 @@ function OrderPage() {
                                                                 ? "bg-blue-100 text-blue-800 border-blue-300 animate-pulse"
                                                                 : ord.deliveryStatus === "disputed"
                                                                 ? "bg-rose-100 text-rose-800 border-rose-300"
+                                                                : ord.deliveryStatus === "cancelled"
+                                                                ? "bg-slate-100 text-slate-700 border-slate-300"
                                                                 : "bg-amber-100 text-amber-900 border-amber-300"
                                                         }`}
                                                     >
-                                                        {ord.deliveryStatus === "dispatched"
-                                                            ? "In Transit"
-                                                            : ord.deliveryStatus.replace("_", " ").toUpperCase()}
+                                                        {(ORDER_STATUS_LABEL[ord.deliveryStatus] || ord.deliveryStatus.replace(/_/g, " ")).toUpperCase()}
                                                     </Badge>
 
                                                     <span className="text-xs sm:text-sm font-black text-gray-950">

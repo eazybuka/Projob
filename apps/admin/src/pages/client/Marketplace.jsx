@@ -44,6 +44,7 @@ import ReferralsAdminPanel from "../../components/referrals/ReferralsAdminPanel"
 import FlashSalesAdminPanel from "../../components/flashSales/FlashSalesAdminPanel";
 import BoostsAdminPanel from "../../components/boosts/BoostsAdminPanel";
 import TeamBuysAdminPanel from "../../components/teamBuys/TeamBuysAdminPanel";
+import OrderLifecycleAdminPanel from "../../components/orders/OrderLifecycleAdminPanel";
 
 export default function MarketplaceAdminPage() {
     const [products, setProducts] = useState([]);
@@ -455,6 +456,16 @@ export default function MarketplaceAdminPage() {
                 >
                     Team Buys
                 </button>
+                <button
+                    onClick={() => setActiveTab("lifecycle")}
+                    className={`py-3 px-4 font-bold text-xs border-b-2 transition-all cursor-pointer ${
+                        activeTab === "lifecycle"
+                            ? "border-amber-500 text-amber-900 font-black"
+                            : "border-transparent text-gray-500 hover:text-gray-900"
+                    }`}
+                >
+                    Stuck Orders &amp; Timings
+                </button>
             </div>
 
             {/* TAB 5: COUPONS */}
@@ -477,6 +488,9 @@ export default function MarketplaceAdminPage() {
 
             {/* TAB 11: TEAM BUYING */}
             {activeTab === "teams" && <TeamBuysAdminPanel />}
+
+            {/* TAB 12: ORDER LIFECYCLE (spec 0009) */}
+            {activeTab === "lifecycle" && <OrderLifecycleAdminPanel />}
 
             {/* TAB 4: SHIPPING & DELIVERY */}
             {activeTab === "shipping" && <ShippingAdminPanel products={products} />}

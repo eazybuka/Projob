@@ -1,17 +1,12 @@
 import React, { useState, useEffect } from "react";
-import {
-    doc,
-    updateDoc,
-    serverTimestamp,
-} from "firebase/firestore";
-import { db } from "@/config/firebase";
-import { type ProductOrder } from "@easybuka/shared";
+import { httpsCallable } from "@/lib/callable";
+import { functions } from "@/config/firebase";
+import { type ProductOrder, formatDeadline, toMillis } from "@easybuka/shared";
 import {
     Dialog,
     DialogContent,
     DialogDescription,
     DialogFooter,
-    DialogHeader,
     DialogTitle,
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
@@ -29,7 +24,6 @@ import {
     Copy,
     Check,
     ShieldCheck,
-    Sparkles,
     AlertCircle,
     FileText,
 } from "lucide-react";
@@ -136,8 +130,13 @@ export const DispatchOrderModal: React.FC<DispatchOrderModalProps> = ({
 
         setSubmitting(true);
         try {
-            await updateDoc(doc(db, "product_orders", order.id), {
-                deliveryStatus: "dispatched",
+            // The server moves the order, sets its arrival deadline and tells the buyer (spec 0009).
+            const dispatchFn = httpsCallable<
+                { orderId: string; trackingInfo: Record<string, string> },
+                { success: boolean; updated?: boolean; deliverBy?: number }
+            >(functions, "markOrderDispatched");
+            const result = await dispatchFn({
+                orderId: order.id,
                 trackingInfo: {
                     courierName: resolvedCourier,
                     trackingNumber: trackingNumber.trim(),
@@ -145,18 +144,20 @@ export const DispatchOrderModal: React.FC<DispatchOrderModalProps> = ({
                     riderPhone: riderPhone.trim(),
                     pickupAddress: pickupAddress.trim(),
                     dispatchNotes: dispatchNotes.trim(),
-                    dispatchDate: serverTimestamp(),
                     estimatedDeliveryDate: estimatedDelivery,
                 },
-                updatedAt: serverTimestamp(),
             });
 
-            toast.success("Order dispatched! Buyer has been notified with rider and tracking info.");
+            toast.success(
+                result.data.updated
+                    ? "Dispatch details updated."
+                    : `Order dispatched. The buyer has the tracking details and expects it by ${result.data.deliverBy ? formatDeadline(result.data.deliverBy) : "the arrival date"}.`
+            );
             onDispatched?.();
             onClose();
         } catch (error) {
             console.error("Error dispatching order:", error);
-            toast.error("Failed to mark order as dispatched");
+            toast.error((error as Error)?.message || "Failed to mark order as dispatched");
         } finally {
             setSubmitting(false);
         }
@@ -381,6 +382,17 @@ export const DispatchOrderModal: React.FC<DispatchOrderModalProps> = ({
                         />
                         {errors.dispatchNotes && <p className="text-[11px] font-semibold text-red-600 mt-1">{errors.dispatchNotes}</p>}
                     </div>
+
+                    {/* A buyer's cancellation request: shipping now answers it (refused). */}
+                    {order.cancellationRequest?.status === "pending" && order.deliveryStatus !== "dispatched" && (
+                        <div className="p-3.5 rounded-2xl bg-rose-50 border border-rose-200 flex items-start gap-2.5 text-xs text-rose-900">
+                            <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                            <span>
+                                The buyer asked to cancel ({order.cancellationRequest.reason.toLowerCase()}). Shipping it now keeps the order and
+                                declines their request{toMillis(order.cancelRespondBy) ? `; otherwise it's cancelled on ${formatDeadline(toMillis(order.cancelRespondBy)!)}` : ""}.
+                            </span>
+                        </div>
+                    )}
 
                     {/* Escrow Delivery PIN Reminder Notice */}
                     <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 flex items-start gap-2.5 text-xs text-gray-600">

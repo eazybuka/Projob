@@ -1,6 +1,54 @@
 {
   "indexes": [
     {
+      "collectionGroup": "product_orders",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "deliveryStatus", "order": "ASCENDING" },
+        { "fieldPath": "acceptBy", "order": "ASCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "product_orders",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "deliveryStatus", "order": "ASCENDING" },
+        { "fieldPath": "shipBy", "order": "ASCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "product_orders",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "deliveryStatus", "order": "ASCENDING" },
+        { "fieldPath": "cancelRespondBy", "order": "ASCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "product_orders",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "deliveryStatus", "order": "ASCENDING" },
+        { "fieldPath": "deliverBy", "order": "ASCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "product_orders",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "deliveryStatus", "order": "ASCENDING" },
+        { "fieldPath": "autoCompleteAt", "order": "ASCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "product_orders",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "deliveryStatus", "order": "ASCENDING" },
+        { "fieldPath": "pickupBy", "order": "ASCENDING" }
+      ]
+    },
+    {
       "collectionGroup": "group_buys",
       "queryScope": "COLLECTION",
       "fields": [

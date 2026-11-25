@@ -25,7 +25,9 @@ import {PROMO_CODES, PromoCode, allocatePromoDiscount, commissionFor, loadPromoC
 import {PROMO_CAMPAIGNS} from "../promoters/campaigns.js";
 import {loadPromoterSettings} from "../promoters/profiles.js";
 import {FLASH_SALES, isSaleLive, releaseFlashSaleUnits, saleUnitPrice} from "./flash-sales.js";
-import {productPaidByCard} from "./marketplace-card-refunds.js";
+import {startProductCardRefund} from "./marketplace-card-refunds.js";
+import {OPEN_STATUSES, loadOrderSettings, placedFields} from "./order-rules.js";
+import {historyEntry, refundUndeliveredOrder} from "./order-refunds.js";
 import {
   AWAITING_TEAM, TeamPlan, finishTeamPlan, loadTeamBuySettings, planTeamCheckout, planTeamPayment, stageTeamCheckout,
   stageTeamPayment, stageTeamPlaceReleased, tellTeamComplete,
@@ -75,10 +77,10 @@ function notDeliveredMessage(sellerName: string, state: string, quote: SellerShi
  * @param {FirebaseFirestore.Transaction} t The running transaction.
  * @param {FirebaseFirestore.DocumentReference} orderRef The product order.
  * @param {any} order The order data read in this transaction.
- * @param {string} reason Who released it: "buyer_confirmed", "delivery_pin_verified" or "admin:<uid>".
+ * @param {string} reason Who released it: "buyer_confirmed", "delivery_pin_verified", "auto_completed" or "admin:<uid>".
  * @return {Promise<number>} The amount credited to the seller.
  */
-async function stageProductEscrowRelease(
+export async function stageProductEscrowRelease(
   t: FirebaseFirestore.Transaction,
   orderRef: FirebaseFirestore.DocumentReference,
   order: any,
@@ -187,6 +189,13 @@ async function stageProductEscrowRelease(
     escrowReleasedBy: reason,
     settlementJournalId: journalId,
     completedAt: admin.firestore.FieldValue.serverTimestamp(),
+    // The order's deadlines are over (spec 0009 lifecycle).
+    reminderAt: null,
+    reminderKind: null,
+    cancelRespondBy: null,
+    history: historyEntry("completed", adminId ? "admin" : reason === "auto_completed" ? "system" : reason === "delivery_pin_verified" ? "seller" : "buyer",
+      reason === "auto_completed" ? "Completed automatically: the buyer didn't respond to the delivery" :
+        reason === "delivery_pin_verified" ? "Delivery PIN verified" : adminId ? "Released by EazyBuka support" : "The buyer confirmed delivery", adminId || undefined),
     updatedAt: admin.firestore.FieldValue.serverTimestamp(),
   });
 
@@ -346,6 +355,8 @@ export const placeProductOrder = onCall(
     const teamSettings = team ? await loadTeamBuySettings(db()) : null;
     // The minimum checkout (spec 0009) covers cart checkouts; team orders are exempt.
     const minOrderAmount = team ? 0 : await loadMinOrderAmount(db());
+    // Paid orders start the seller's 24h to accept (spec 0009 lifecycle).
+    const orderSettings = await loadOrderSettings(db());
     const coupon: PromoCode | null = normaliseCode(couponCode) ? await loadPromoCode(db(), couponCode, buyerId) : null;
 
     const buyerDoc = await db().collection("users").doc(buyerId).get();
@@ -632,6 +643,8 @@ export const placeProductOrder = onCall(
           // A team order waits until the team is full (the seller can't ship it before then).
           deliveryStatus: teamPlan && !(teamPlan as TeamPlan).completes ? AWAITING_TEAM : "order_placed",
           ...(teamPlan ? {groupBuyId: (teamPlan as TeamPlan).groupRef.id} : {}),
+          // Paid and going ahead: the seller's clock starts now. Card checkouts start it when paid.
+          ...(paid && !(teamPlan && !(teamPlan as TeamPlan).completes) ? placedFields(nowMs, orderSettings) : {}),
           createdAt: admin.firestore.FieldValue.serverTimestamp(),
           updatedAt: admin.firestore.FieldValue.serverTimestamp(),
         });
@@ -680,7 +693,7 @@ export const placeProductOrder = onCall(
         stageTeamCheckout(t, teamPlan, {
           orderId: orders[0].ref.id, buyerId, buyerFirstName: String(buyerDoc.data()?.firstName || "A buyer").slice(0, 30),
           productId: wanted[0].productId, product: lines[0].product, paid,
-        }, teamSettings!, nowMs);
+        }, teamSettings!, nowMs, placedFields(nowMs, orderSettings));
       }
 
       if (paid && codeRef) {
@@ -991,7 +1004,7 @@ export const verifyProductDeliveryPin = onCall(
  * Admin escrow decision on a product order: release to seller or refund buyer.
  */
 export const adminSettleProductOrder = onCall(
-  {region: "us-central1", cors: true, secrets: ["EMAIL_PASSWORD"]},
+  {region: "us-central1", cors: true, secrets: ["EMAIL_PASSWORD", "PAYSTACK_SECRET_KEY"]},
   async (request) => {
     await guardMoneyCall(request, "admin_money");
     const isAdmin = await verifyAdminAuth(request);
@@ -1003,65 +1016,38 @@ export const adminSettleProductOrder = onCall(
 
     const orderRef = db().collection("product_orders").doc(String(orderId));
     let amount = 0;
-
-    await db().runTransaction(async (t) => {
-      const orderSnap = await t.get(orderRef);
-      const order = orderSnap.data();
-      if (!order) throw new HttpsError("not-found", "Order not found");
-      if (order.paymentStatus !== "escrow_held") {
-        throw new HttpsError("failed-precondition", `Escrow is not held for this order (status '${order.paymentStatus}')`);
-      }
+    let refundTo: "card" | "wallet" = "wallet";
+    const teamCheck = (order: FirebaseFirestore.DocumentData) => {
       // Team orders settle themselves: shipped once the team fills, refunded if it doesn't.
       if (order.deliveryStatus === AWAITING_TEAM) {
         throw new HttpsError("failed-precondition", "This team order is waiting for its team; it's refunded automatically if the team doesn't fill");
       }
+    };
 
-      if (resolution === "release") {
+    if (resolution === "refund") {
+      // The one refund path (spec 0009): back the way the buyer paid, with stock, credit, coupon and attribution.
+      const r = await refundUndeliveredOrder(orderRef.id, {
+        reason: "admin_refund", by: "admin", byUid: request.auth!.uid, note: String(notes || "") || "Refunded by EazyBuka support",
+        allowed: [...OPEN_STATUSES, "disputed", AWAITING_TEAM], strict: true, check: teamCheck,
+        extra: {adminNotes: String(notes || ""), adminRefundedAt: admin.firestore.FieldValue.serverTimestamp()},
+      });
+      if (!r) throw new HttpsError("failed-precondition", "Escrow is not held for this order (status 'awaiting_payment')");
+      amount = r.amount;
+      refundTo = r.to;
+      if (r.to === "card") await startProductCardRefund(db(), orderRef.id).catch((e) => logger.warn(`Card refund for ${orderRef.id} will be retried:`, e));
+    } else {
+      await db().runTransaction(async (t) => {
+        const orderSnap = await t.get(orderRef);
+        const order = orderSnap.data();
+        if (!order) throw new HttpsError("not-found", "Order not found");
+        if (order.paymentStatus !== "escrow_held") {
+          throw new HttpsError("failed-precondition", `Escrow is not held for this order (status '${order.paymentStatus}')`);
+        }
+        teamCheck(order);
         amount = await stageProductEscrowRelease(t, orderRef, order, `admin:${request.auth!.uid}`);
         t.update(orderRef, {adminSettledAt: admin.firestore.FieldValue.serverTimestamp(), adminNotes: String(notes || "")});
-        return;
-      }
-
-      // Escrow → the buyer's wallet, in full.
-      amount = Number(order.totalAmount) || 0;
-      if (toKobo(amount) > 0) {
-        await moveMoney(db(), t, {
-          journalId: `product_order:${orderRef.id}:refund`,
-          type: "marketplace_refund",
-          description: `Marketplace order ${order.orderNumber || orderRef.id} refunded`,
-          entries: new EntryBuilder()
-            .debit(escrowAccountFor(order), toKobo(amount))
-            .credit(userWalletAccount(order.buyerId), toKobo(amount))
-            .entries,
-          actor: {type: "admin", id: request.auth!.uid},
-          reason: String(notes || "") || "Refunded by EazyBuka support",
-          refs: {orderId: orderRef.id},
-          wallets: [{
-            uid: order.buyerId,
-            balanceDelta: amount,
-            counters: {totalRefunded: amount},
-            record: {
-              type: "marketplace_refund",
-              title: `Refund: Marketplace Order #${order.orderNumber || orderRef.id.slice(-6).toUpperCase()}`,
-              description: String(notes || "Refunded by EazyBuka support"),
-              orderId: orderRef.id,
-              reason: `admin:${request.auth!.uid}`,
-            },
-          }],
-        });
-      }
-      stageAttributionReversed(t, orderRef.id, order, true);
-      stageCreditRestore(db(), t, String(order.buyerId), Number(order.creditAmount) || 0, orderRef.id,
-        `Order #${order.orderNumber || orderRef.id.slice(-6).toUpperCase()} was refunded`);
-      t.update(orderRef, {
-        deliveryStatus: "cancelled",
-        paymentStatus: "refunded",
-        refundAmount: amount,
-        adminNotes: String(notes || ""),
-        adminRefundedAt: admin.firestore.FieldValue.serverTimestamp(),
-        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
       });
-    });
+    }
 
     logger.log(`🧾 Admin ${request.auth!.uid} ${resolution}d product order ${orderId}: ₦${amount}`);
     const settled = (await orderRef.get()).data();
@@ -1071,7 +1057,9 @@ export const adminSettleProductOrder = onCall(
       const label = settled.orderNumber || orderRef.id.slice(-6).toUpperCase();
       await sendInAppNotificationAndPush(String(settled.buyerId), {
         title: "💰 Order refunded",
-        body: `${naira(amount)} for order #${label} is back in your wallet.`,
+        body: refundTo === "card" ?
+          `We're refunding ${naira(amount)} for order #${label} to your card. Your bank may take a few days to show it.` :
+          `${naira(amount)} for order #${label} is back in your wallet.`,
         category: "wallet", type: "marketplace_refund", link: "/wallet",
         data: {orderId: orderRef.id, amount: String(amount), type: "marketplace_refund"},
       }).catch((e) => logger.warn("Buyer refund notification error:", e));
@@ -1085,8 +1073,9 @@ export const adminSettleProductOrder = onCall(
         subject: `Refund for order #${label}`,
         title: "Your order was refunded",
         emoji: "💰",
-        paragraphs: [`EazyBuka support refunded order #${label}. ${naira(amount)} is back in your wallet.`,
-          ...(notes ? [`Note from support: ${String(notes)}`] : [])],
+        paragraphs: [`EazyBuka support refunded order #${label}. ` +
+          (refundTo === "card" ? `${naira(amount)} is on its way back to your card.` : `${naira(amount)} is back in your wallet.`),
+        ...(notes ? [`Note from support: ${String(notes)}`] : [])],
         details: [["Order", `#${label}`], ["Refund", naira(amount)]],
         cta: {label: "Open your wallet", path: "/wallet", app: "user"},
       });
@@ -1255,80 +1244,18 @@ export interface TeamRefund {
 }
 
 /**
- * Refund a paid team order whose team didn't fill (expireTeamBuys): the cash
- * back the way it was paid (card through Paystack, wallet to the wallet),
- * credit back, stock back. Only an order still waiting for its team is
- * refunded, so a retry does nothing.
+ * Refund a paid team order whose team didn't fill (expireTeamBuys), through the
+ * one refund path (refundUndeliveredOrder): back the way it was paid, credit and
+ * stock back. Only an order still waiting for its team is refunded, so a retry does nothing.
  * @param {string} orderId The product order.
  * @return {Promise<TeamRefund | null>} What was refunded (amount 0 if already settled), or null if never paid.
  */
 export async function refundTeamOrder(orderId: string): Promise<TeamRefund | null> {
-  const orderRef = db().collection("product_orders").doc(orderId);
-  return db().runTransaction(async (t) => {
-    const order = (await t.get(orderRef)).data();
-    if (!order) return {amount: 0, to: "wallet" as const};
-    if (order.paymentStatus === "awaiting_payment") return null;
-    if (order.paymentStatus !== "escrow_held" || order.deliveryStatus !== AWAITING_TEAM) return {amount: 0, to: "wallet" as const};
-    const amount = Number(order.totalAmount) || 0;
-    const label = order.orderNumber || orderId.slice(-6).toUpperCase();
-    // Paid by card: back to the card (marketplace-card-refunds.ts sends it to Paystack), as card shops do.
-    const toCard = toKobo(amount) > 0 && productPaidByCard(order);
-    if (toCard) {
-      await moveMoney(db(), t, {
-        journalId: `product_order:${orderId}:team_refund`,
-        type: "marketplace_card_refund",
-        description: `Team order ${label} refunded to the card: the team didn't fill`,
-        entries: new EntryBuilder()
-          .debit(escrowAccountFor(order), toKobo(amount))
-          .credit(PLATFORM_ACCOUNTS.refundsInTransit.accountId, toKobo(amount))
-          .entries,
-        actor: {type: "system", id: "team_expired"},
-        refs: {orderId, groupBuyId: String(order.groupBuyId || ""), paystackReference: String(order.paymentReference || "")},
-      });
-    } else if (toKobo(amount) > 0) {
-      await moveMoney(db(), t, {
-        journalId: `product_order:${orderId}:team_refund`,
-        type: "marketplace_refund",
-        description: `Team order ${label} refunded: the team didn't fill`,
-        entries: new EntryBuilder()
-          .debit(escrowAccountFor(order), toKobo(amount))
-          .credit(userWalletAccount(order.buyerId), toKobo(amount))
-          .entries,
-        actor: {type: "system", id: "team_expired"},
-        refs: {orderId, groupBuyId: String(order.groupBuyId || "")},
-        wallets: [{
-          uid: order.buyerId,
-          balanceDelta: amount,
-          counters: {totalRefunded: amount},
-          record: {
-            type: "marketplace_refund",
-            title: `Refund: Team Order #${label}`,
-            description: "Your team didn't fill in time, so your payment is back in your wallet",
-            orderId,
-          },
-        }],
-      });
-    }
-    // ---- writes ----
-    stageCreditRestore(db(), t, String(order.buyerId), Number(order.creditAmount) || 0, orderId, `Team order #${label} didn't go ahead`);
-    for (const item of order.items || []) {
-      t.update(db().collection("products").doc(String(item.productId)), {
-        stock: admin.firestore.FieldValue.increment(Number(item.quantity) || 0),
-        soldCount: admin.firestore.FieldValue.increment(-(Number(item.quantity) || 0)),
-        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
-      });
-    }
-    t.update(orderRef, {
-      paymentStatus: "refunded",
-      deliveryStatus: "cancelled",
-      refundAmount: amount,
-      refundReason: "team_not_filled",
-      refundMethod: toCard ? "card" : "wallet",
-      ...(toCard ? {cardRefund: {status: "queued", amountKobo: toKobo(amount), attempts: 0}} : {}),
-      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
-    });
-    return {amount, to: toCard ? "card" as const : "wallet" as const};
+  const r = await refundUndeliveredOrder(orderId, {
+    reason: "team_not_filled", by: "system", allowed: [AWAITING_TEAM], journalSuffix: "team_refund",
+    note: "Your team didn't fill in time, so your payment was refunded", extra: {refundReason: "team_not_filled"},
   });
+  return r ? {amount: r.amount, to: r.to} : null;
 }
 
 /**
@@ -1346,6 +1273,8 @@ const fulfillMarketplacePayment: PurposeHandler = async (t, {db, reference, paym
   if (!buyerId || orderIds.length === 0) throw new PaymentFlaggedError("Marketplace payment is missing its buyer or orders");
 
   const orderRefs = orderIds.map((id) => db.collection("product_orders").doc(id));
+  // Not a transaction read: the admin's timings (cached).
+  const orderSettings = await loadOrderSettings(db);
 
   // ---- reads ----
   const orderSnaps = await Promise.all(orderRefs.map((r) => t.get(r)));
@@ -1397,18 +1326,21 @@ const fulfillMarketplacePayment: PurposeHandler = async (t, {db, reference, paym
   orders.forEach((order, i) => stageAttributionPaid(t, orderIds[i], order));
   if (usedCodeSnap?.exists) t.update(usedCodeSnap.ref, {usedCount: admin.firestore.FieldValue.increment(1)});
   const teamFills = !!teamPay && !("closed" in teamPay) && teamPay.completes;
-  for (const ref of orderRefs) {
+  // Paid: the seller's clock starts now, unless the order still waits for its team.
+  const placed = placedFields(Date.now(), orderSettings);
+  orderRefs.forEach((ref, i) => {
     t.update(ref, {
       paymentStatus: "escrow_held",
       paidAt: admin.firestore.FieldValue.serverTimestamp(),
       ledgerJournalId: `paystack:charge:${reference}`,
       ...(teamFills ? {deliveryStatus: "order_placed", teamCompletedAt: admin.firestore.FieldValue.serverTimestamp()} : {}),
+      ...(!orders[i].groupBuyId || teamFills ? placed : {}),
       updatedAt: admin.firestore.FieldValue.serverTimestamp(),
     });
-  }
+  });
   if (teamOrder && teamPay && !("closed" in teamPay)) {
     stageTeamPayment(t, String(teamOrder.groupBuyId), buyerId, teamPay.completes,
-      teamPay.otherOrderIds.filter((id) => !orderIds.includes(id)));
+      teamPay.otherOrderIds.filter((id) => !orderIds.includes(id)), placed);
   }
   productSnaps.forEach((snap, i) => {
     const quantity = wantedByProduct.get(productIds[i]) || 0;

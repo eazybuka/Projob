@@ -1,7 +1,7 @@
 // =============================================================================
 // MARKETPLACE CARD REFUNDS: a product order paid by card is refunded to the
 // card, the way Paystack-based shops do, instead of to the EazyBuka wallet.
-// Used for team orders whose team didn't fill (spec 0009; refundTeamOrder).
+// Used by every cancellation of a card-paid order (spec 0009; refundUndeliveredOrder).
 //
 // The refund has already moved out of escrow into "refunds in transit" and the
 // order carries cardRefund {status: "queued", amountKobo}. From there:
@@ -128,7 +128,10 @@ export async function settleProductCardRefund(db: Firestore, orderId: string): P
         refs: {orderId, refundId: String(fresh.cardRefund.refundId), paystackReference: String(fresh.paymentReference || "")},
       });
       recordCardRefund(db, t, fresh.paymentReference, amountKobo);
-      t.update(ref, {"cardRefund.status": "refunded", "cardRefund.paystackStatus": state.status, "cardRefund.refundedAt": FieldValue.serverTimestamp()});
+      t.update(ref, {
+        "cardRefund.status": "refunded", "cardRefund.paystackStatus": state.status, "cardRefund.refundedAt": FieldValue.serverTimestamp(),
+        "refundStatus": "refunded",
+      });
       return true;
     });
     if (done) await tellBuyer(String(order.buyerId), orderId, Number(refund.amountKobo) || 0, "card");
@@ -187,7 +190,7 @@ async function failProductCardRefund(db: Firestore, orderId: string, problem: st
         },
       }],
     });
-    t.update(ref, {"cardRefund.status": "credited_to_wallet", "cardRefund.error": problem, "refundMethod": "wallet_credit"});
+    t.update(ref, {"cardRefund.status": "credited_to_wallet", "cardRefund.error": problem, "refundMethod": "wallet_credit", "refundStatus": "refunded"});
     return true;
   });
   if (credited) {

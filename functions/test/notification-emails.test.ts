@@ -55,10 +55,10 @@ describe("notification emails (J-16)", () => {
   });
 
   it("dispatching an order tells the buyer, without the delivery PIN", async () => {
-    const before = fft.firestore.makeDocumentSnapshot({buyerId: "ne_buyer", providerName: "Bisi Tools", orderNumber: "PRD-1", paymentStatus: "escrow_held", deliveryStatus: "order_placed", deliveryPin: "4821", totalAmount: 6000}, "product_orders/ne_o");
-    const afterSnap = fft.firestore.makeDocumentSnapshot({buyerId: "ne_buyer", providerName: "Bisi Tools", orderNumber: "PRD-1", paymentStatus: "escrow_held", deliveryStatus: "dispatched", deliveryPin: "4821", totalAmount: 6000,
-      trackingInfo: {courierName: "GIG", trackingNumber: "GIG123", riderName: "Musa", riderPhone: "0801"}}, "product_orders/ne_o");
-    await fft.wrap(fns.notifyBuyerOnDispatch as never)({data: fft.makeChange(before, afterSnap), params: {orderId: "ne_o"}} as never);
+    // Shipping is a server step now (markOrderDispatched), which tells the buyer itself.
+    await db.collection("product_orders").doc("ne_o").set({buyerId: "ne_buyer", providerId: "ne_seller", providerName: "Bisi Tools", orderNumber: "PRD-1",
+      paymentStatus: "escrow_held", deliveryStatus: "confirmed", deliveryOption: "standard_delivery", deliveryPin: "4821", totalAmount: 6000});
+    await call(fns.markOrderDispatched, "ne_seller", {orderId: "ne_o", trackingInfo: {courierName: "GIG", trackingNumber: "GIG123", riderName: "Musa", riderPhone: "0801"}});
     const mail = (await mailFor("ne_buyer")).find((m) => /is on its way/.test(m.subject));
     assert.ok(mail, "buyer email queued");
     assert.ok(mail.details.some(([k, v]: string[]) => k === "Tracking number" && v === "GIG123"));
@@ -66,5 +66,4 @@ describe("notification emails (J-16)", () => {
     const notes = await db.collection("users").doc("ne_buyer").collection("notifications").where("type", "==", "marketplace_order_dispatched").get();
     assert.equal(notes.size, 1);
   });
-
 });

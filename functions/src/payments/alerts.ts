@@ -21,7 +21,11 @@ export type AlertKind =
   | "rate_limited"
   | "refund_problem"
   | "email_failed"
-  | "account_deletion";
+  | "account_deletion"
+  // Marketplace order lifecycle (spec 0009): a buyer's dispute, an order needing a person, a seller below the thresholds.
+  | "order_dispute"
+  | "order_stuck"
+  | "seller_performance";
 
 export interface AlertInput {
   kind: AlertKind;

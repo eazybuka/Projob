@@ -10,7 +10,7 @@
 //   - When the last place is paid for, every member's order moves to
 //     "order_placed" and the seller ships as usual.
 //   - If the window ends first, expireTeamBuys refunds every member who paid
-//     (to their EazyBuka wallet, like other marketplace refunds), gives back
+//     (the way they paid, through refundUndeliveredOrder), gives back
 //     credit and stock, and cancels unpaid card checkouts. Decision 2026-11-24:
 //     refund, never charge the solo price later.
 //
@@ -248,13 +248,16 @@ export async function planTeamPayment(
  * @param {string} buyerId The member.
  * @param {boolean} completes This payment fills the team.
  * @param {string[]} otherOrderIds The other members' orders (when it does).
+ * @param {Record<string, unknown>} placed The order-lifecycle fields for orders released now (placedFields).
  */
-export function stageTeamPayment(t: FirebaseFirestore.Transaction, groupId: string, buyerId: string, completes: boolean, otherOrderIds: string[]): void {
+export function stageTeamPayment(
+  t: FirebaseFirestore.Transaction, groupId: string, buyerId: string, completes: boolean, otherOrderIds: string[], placed: Record<string, unknown> = {}
+): void {
   const groupRef = admin.firestore().collection(GROUP_BUYS).doc(groupId);
   const now = admin.firestore.FieldValue.serverTimestamp();
   t.update(groupRef.collection("members").doc(buyerId), {paid: true, paidAt: now});
   t.update(groupRef, {paid: admin.firestore.FieldValue.increment(1), ...(completes ? {status: "complete", completedAt: now} : {}), updatedAt: now});
-  if (completes) releaseTeamOrders(t, otherOrderIds);
+  if (completes) releaseTeamOrders(t, otherOrderIds, placed);
 }
 
 /**
@@ -276,11 +279,12 @@ export function stageTeamPlaceReleased(t: FirebaseFirestore.Transaction, groupId
  * @param {object} o The order: id, buyer, product, whether it's paid now.
  * @param {TeamBuySettings} settings The admin's window.
  * @param {number} nowMs The time now.
+ * @param {Record<string, unknown>} placed The order-lifecycle fields for orders released now (placedFields).
  */
 export function stageTeamCheckout(
   t: FirebaseFirestore.Transaction, plan: TeamPlan,
   o: {orderId: string; buyerId: string; buyerFirstName: string; productId: string; product: FirebaseFirestore.DocumentData; paid: boolean},
-  settings: TeamBuySettings, nowMs: number
+  settings: TeamBuySettings, nowMs: number, placed: Record<string, unknown> = {}
 ): void {
   const now = admin.firestore.FieldValue.serverTimestamp();
   t.set(plan.memberRef, {uid: o.buyerId, orderId: o.orderId, paid: o.paid, joinedAt: now});
@@ -310,18 +314,21 @@ export function stageTeamCheckout(
     ...(plan.completes ? {status: "complete", completedAt: now} : {}),
     updatedAt: now,
   });
-  if (plan.completes) releaseTeamOrders(t, plan.otherOrderIds);
+  if (plan.completes) releaseTeamOrders(t, plan.otherOrderIds, placed);
 }
 
 /**
  * Move team orders from awaiting_team to order_placed (the team is full). Writes only.
+ * The seller's clock starts now, not when each member paid (spec 0009, use case 12).
  * @param {FirebaseFirestore.Transaction} t The transaction.
  * @param {string[]} orderIds The orders.
+ * @param {Record<string, unknown>} placed The order-lifecycle fields (placedFields).
  */
-export function releaseTeamOrders(t: FirebaseFirestore.Transaction, orderIds: string[]): void {
+export function releaseTeamOrders(t: FirebaseFirestore.Transaction, orderIds: string[], placed: Record<string, unknown> = {}): void {
   const db = admin.firestore();
   for (const id of orderIds) {
     t.update(db.collection("product_orders").doc(id), {
+      ...placed,
       deliveryStatus: "order_placed", teamCompletedAt: admin.firestore.FieldValue.serverTimestamp(),
       updatedAt: admin.firestore.FieldValue.serverTimestamp(),
     });

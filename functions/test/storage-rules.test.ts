@@ -175,6 +175,14 @@ describe("marketplace", () => {
     assert.equal(await del("S", "product_disputes/order1/S/damage.jpg"), DENY);
   });
 
+  it("delivery photos go in the seller's own folder, read by them and admins", async () => {
+    assert.equal(await upload("O", "product_delivery/order1/O/handover.jpg"), OK);
+    assert.equal(await upload("S", "product_delivery/order1/O/fake.jpg"), DENY);
+    assert.equal(await read("S", "product_delivery/order1/O/handover.jpg"), DENY);
+    assert.equal(await read("A", "product_delivery/order1/O/handover.jpg"), OK);
+    assert.equal(await del("O", "product_delivery/order1/O/handover.jpg"), DENY);
+  });
+
   it("category images are admin only", async () => {
     assert.equal(await upload("S", "product-categories/tools.png", "image/png"), DENY);
     assert.equal(await upload("A", "product-categories/tools.png", "image/png"), OK);
