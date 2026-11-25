@@ -153,6 +153,15 @@ service firebase.storage {
       allow create, update: if isUser(userId) && isImage(5);
     }
 
+    // Return evidence (spec 0009 returns window): the buyer's photos with a return request
+    // and the seller's if what came back is wrong, product_returns/{orderId}/{uid}/...
+    // requestOrderReturn and reportReturnProblem check the path.
+    match /product_returns/{orderId}/{userId}/{allPaths=**} {
+      allow read: if isUser(userId) || isAdmin();
+      allow delete: if isAdmin();
+      allow create, update: if isUser(userId) && isImage(5);
+    }
+
     // Proof of delivery (spec 0009 lifecycle): the seller's photo at handover,
     // product_delivery/{orderId}/{sellerUid}/... markOrderDeliveryClaimed checks the path;
     // the buyer and support see it through the link stored on the order.

@@ -26,11 +26,12 @@ import {
     KeyRound,
     AlertCircle,
     Search,
+    RotateCcw,
 } from "lucide-react";
 import { toast } from "sonner";
 import { DispatchOrderModal } from "@/components/modals/DispatchOrderModal";
 import { VerifyDeliveryPinModal } from "@/components/modals/VerifyDeliveryPinModal";
-import { DeadlineChip, DeclineOrderModal, OrderNoteModal } from "@/components/modals/OrderStepModals";
+import { DeadlineChip, DeclineOrderModal, type NoteStep, OrderNoteModal } from "@/components/modals/OrderStepModals";
 
 /** What the running deadline means, per state, for the seller. */
 const DEADLINE_LABEL: Record<string, string> = {
@@ -40,10 +41,18 @@ const DEADLINE_LABEL: Record<string, string> = {
     dispatched: "Arrives by",
     delivery_claimed: "Completes",
     ready_for_pickup: "Collect by",
+    // Returns window (spec 0009 Phase 3)
+    delivered: "Paid",
+    return_requested: "Answer by",
+    return_accepted: "Buyer sends by",
+    return_shipped: "Confirm by",
 };
 
-/** The seller has something to do: accept, ship, mark ready, or mark delivered. */
-const needsAction = (o: ProductOrder) => ["order_placed", "confirmed", "processing", "dispatched"].includes(o.deliveryStatus);
+const RETURN_TAB = ["return_requested", "return_accepted", "return_shipped", "returned"];
+
+/** The seller has something to do: accept, ship, mark ready, mark delivered, or answer a return. */
+const needsAction = (o: ProductOrder) =>
+    ["order_placed", "confirmed", "processing", "dispatched", "return_requested", "return_shipped"].includes(o.deliveryStatus);
 
 /** The order's running deadline in ms (or Infinity, so it sorts last). */
 const deadlineOf = (o: ProductOrder) => {
@@ -65,7 +74,7 @@ export default function ProviderOrdersPage() {
     const [dispatchOrder, setDispatchOrder] = useState<ProductOrder | null>(null);
     const [verifyPinOrder, setVerifyPinOrder] = useState<ProductOrder | null>(null);
     const [declineOrder, setDeclineOrder] = useState<ProductOrder | null>(null);
-    const [noteStep, setNoteStep] = useState<{ order: ProductOrder; step: "delivered" | "failed" | "ready" | "approve_cancel" } | null>(null);
+    const [noteStep, setNoteStep] = useState<{ order: ProductOrder; step: NoteStep } | null>(null);
 
     useEffect(() => {
         if (!user?.uid) {
@@ -135,7 +144,8 @@ export default function ProviderOrdersPage() {
         if (activeTab === "new") return matchesQuery && o.deliveryStatus === "order_placed";
         if (activeTab === "processing") return matchesQuery && (o.deliveryStatus === "confirmed" || o.deliveryStatus === "processing");
         if (activeTab === "dispatched") return matchesQuery && ["dispatched", "delivery_claimed", "ready_for_pickup"].includes(o.deliveryStatus);
-        if (activeTab === "completed") return matchesQuery && o.deliveryStatus === "completed";
+        if (activeTab === "completed") return matchesQuery && (o.deliveryStatus === "completed" || o.deliveryStatus === "delivered");
+        if (activeTab === "returns") return matchesQuery && RETURN_TAB.includes(o.deliveryStatus);
         if (activeTab === "cancelled") return matchesQuery && o.deliveryStatus === "cancelled";
         if (activeTab === "disputed") return matchesQuery && o.deliveryStatus === "disputed";
         // Team orders (spec 0009): paid, but not to ship until the team fills.
@@ -177,7 +187,8 @@ export default function ProviderOrdersPage() {
                     { id: "new", label: "New (Unprocessed)", count: orders.filter((o) => o.deliveryStatus === "order_placed").length },
                     { id: "processing", label: "Preparing", count: orders.filter((o) => o.deliveryStatus === "confirmed" || o.deliveryStatus === "processing").length },
                     { id: "dispatched", label: "Shipped / Ready", count: orders.filter((o) => ["dispatched", "delivery_claimed", "ready_for_pickup"].includes(o.deliveryStatus)).length },
-                    { id: "completed", label: "Completed", count: orders.filter((o) => o.deliveryStatus === "completed").length },
+                    { id: "completed", label: "Delivered", count: orders.filter((o) => o.deliveryStatus === "completed" || o.deliveryStatus === "delivered").length },
+                    { id: "returns", label: "Returns", count: orders.filter((o) => RETURN_TAB.includes(o.deliveryStatus) && o.deliveryStatus !== "returned").length },
                     { id: "cancelled", label: "Cancelled", count: orders.filter((o) => o.deliveryStatus === "cancelled").length },
                     { id: "disputed", label: "Disputed", count: orders.filter((o) => o.deliveryStatus === "disputed").length },
                     { id: "team", label: "Waiting for team", count: orders.filter((o) => o.deliveryStatus === "awaiting_team").length },
@@ -246,7 +257,7 @@ export default function ProviderOrdersPage() {
                                         </h3>
                                         <Badge
                                             className={`text-[10px] font-bold ${
-                                                ord.deliveryStatus === "completed"
+                                                ord.deliveryStatus === "completed" || ord.deliveryStatus === "delivered"
                                                     ? "bg-emerald-100 text-emerald-800"
                                                     : ord.deliveryStatus === "disputed"
                                                     ? "bg-rose-100 text-rose-800"
@@ -376,6 +387,35 @@ export default function ProviderOrdersPage() {
                                 </div>
                             )}
 
+                            {/* A return (spec 0009 returns window): the buyer's reason, photos and where it is. */}
+                            {ord.returnRequest && RETURN_TAB.includes(ord.deliveryStatus) && (
+                                <div className="p-3.5 rounded-2xl bg-amber-50 border border-amber-200 text-xs text-amber-950 space-y-2">
+                                    <p className="font-black flex items-center gap-1.5">
+                                        <RotateCcw className="w-4 h-4 text-amber-700" /> Return: {ord.returnRequest.label}
+                                        {ord.returnRequest.fault ? "" : " (buyer's change of mind)"}
+                                    </p>
+                                    {ord.returnRequest.details && <p className="text-amber-900/90">"{ord.returnRequest.details}"</p>}
+                                    {(ord.returnRequest.images || []).length > 0 && (
+                                        <div className="flex gap-2">
+                                            {(ord.returnRequest.images || []).map((url) => (
+                                                <a key={url} href={url} target="_blank" rel="noreferrer">
+                                                    <img src={url} alt="Buyer's photo" className="w-16 h-16 rounded-xl object-cover border border-amber-200" />
+                                                </a>
+                                            ))}
+                                        </div>
+                                    )}
+                                    <p className="text-amber-900/80">
+                                        {ord.deliveryStatus === "return_requested" &&
+                                            `Postage back: ${ord.returnRequest.shippedBy === "seller" ? "you arrange and pay" : "the buyer pays"}. If you don't answer in time, it's accepted.`}
+                                        {ord.deliveryStatus === "return_accepted" && "Waiting for the buyer to send it back. If they don't in time, you're paid."}
+                                        {ord.deliveryStatus === "return_shipped" &&
+                                            `Sent back with ${ord.returnShipment?.courierName || "a courier"}${ord.returnShipment?.trackingNumber ? ` (${ord.returnShipment.trackingNumber})` : ""}${ord.returnShipment?.note ? `: "${ord.returnShipment.note}"` : ""}. If you don't confirm in time, the buyer is refunded.`}
+                                        {ord.deliveryStatus === "returned" &&
+                                            `Returned. The buyer was refunded${ord.sellerKeptFee ? `; you kept the ₦${ord.sellerKeptFee.toLocaleString("en-NG")} delivery fee` : ""}.`}
+                                    </p>
+                                </div>
+                            )}
+
                             {ord.deliveryStatus === "cancelled" && (
                                 <p className="text-xs text-gray-600 bg-slate-50 border border-slate-200 rounded-2xl p-3">
                                     <strong className="text-gray-900">Cancelled.</strong> {cancelSummary(ord)}
@@ -496,6 +536,55 @@ export default function ProviderOrdersPage() {
                                                 <span>Enter Buyer PIN</span>
                                             </Button>
                                         </div>
+                                    )}
+
+                                    {ord.deliveryStatus === "delivered" && (
+                                        <span className="text-xs font-bold text-emerald-700 flex items-center gap-1">
+                                            <Clock className="w-4 h-4 text-emerald-600" />
+                                            {toMillis(ord.returnWindowEndsAt)
+                                                ? `Delivered. Paid ${formatDeadline(toMillis(ord.returnWindowEndsAt)!)}, when returns close`
+                                                : "Delivered. Paid when the return window closes"}
+                                        </span>
+                                    )}
+
+                                    {ord.deliveryStatus === "return_requested" && (
+                                        <>
+                                            <Button
+                                                size="sm"
+                                                variant="outline"
+                                                onClick={() => setNoteStep({ order: ord, step: "refuse_return" })}
+                                                className="text-xs font-bold border-rose-200 text-rose-700 hover:bg-rose-50 rounded-xl cursor-pointer"
+                                            >
+                                                Refuse
+                                            </Button>
+                                            <Button
+                                                size="sm"
+                                                onClick={() => setNoteStep({ order: ord, step: "accept_return" })}
+                                                className="bg-[#FFDB58] hover:bg-[#ffd13d] text-gray-950 font-black text-xs rounded-xl shadow-xs cursor-pointer"
+                                            >
+                                                Accept return
+                                            </Button>
+                                        </>
+                                    )}
+
+                                    {ord.deliveryStatus === "return_shipped" && (
+                                        <>
+                                            <Button
+                                                size="sm"
+                                                variant="outline"
+                                                onClick={() => setNoteStep({ order: ord, step: "return_problem" })}
+                                                className="text-xs font-bold border-rose-200 text-rose-700 hover:bg-rose-50 rounded-xl cursor-pointer"
+                                            >
+                                                Report a problem
+                                            </Button>
+                                            <Button
+                                                size="sm"
+                                                onClick={() => setNoteStep({ order: ord, step: "return_received" })}
+                                                className="bg-emerald-600 hover:bg-emerald-700 text-white font-black text-xs rounded-xl shadow-xs cursor-pointer"
+                                            >
+                                                It's back: refund buyer
+                                            </Button>
+                                        </>
                                     )}
 
                                     {ord.deliveryStatus === "completed" && (

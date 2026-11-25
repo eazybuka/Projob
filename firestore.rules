@@ -1038,6 +1038,11 @@ service cloud.firestore {
     match /platform_settings/team_buys {
       allow read: if true;
     }
+    // Returns window (spec 0009 Phase 3): the product and order pages show the window
+    // and who ships a return. Only admins write (the catch-all).
+    match /platform_settings/returns {
+      allow read: if true;
+    }
 
     // Invite rewards (spec 0009): the apps show the amounts and limits.
     match /platform_settings/referrals {

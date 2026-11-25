@@ -136,6 +136,8 @@ export default function ProviderEditProductPage() {
     const [shippingFee, setShippingFee] = useState<string>("2500");
     const [estimatedDeliveryDays, setEstimatedDeliveryDays] = useState("1 - 3 business days");
     const [pickupAvailable, setPickupAvailable] = useState(true);
+    // Returns window (spec 0009): off for things that can't be resold once opened (food, cosmetics).
+    const [returnable, setReturnable] = useState(true);
     const [pickupAddress, setPickupAddress] = useState("");
     // "" = the provider's default delivery price list
     const [shippingProfileId, setShippingProfileId] = useState("");
@@ -220,6 +222,7 @@ export default function ProviderEditProductPage() {
                     setHasVariants(Boolean(data.hasVariants));
                     setVariants(data.variants || []);
                     setSpecs(Array.isArray(data.attributes) ? data.attributes : []);
+                    setReturnable(data.returnable !== false);
                     if (data.shipping) {
                         setFreeShipping(Boolean(data.shipping.freeShipping));
                         setShippingFee(String(data.shipping.shippingFee || 0));
@@ -437,6 +440,7 @@ export default function ProviderEditProductPage() {
                     }) :
                     [],
                 attributes: v.attributes,
+                returnable,
                 shipping: {
                     profileId: v.shippingProfileId || null,
                     freeShipping: v.freeShipping,
@@ -872,6 +876,22 @@ export default function ProviderEditProductPage() {
                                         </p>
                                     </div>
                                 )}
+                            </div>
+
+                            <div className="space-y-2 p-4 rounded-2xl bg-slate-50 border border-slate-200">
+                                <label className="flex items-center gap-2 cursor-pointer text-xs font-bold text-gray-900">
+                                    <input
+                                        type="checkbox"
+                                        checked={returnable}
+                                        onChange={(e) => setReturnable(e.target.checked)}
+                                        className="accent-amber-500 rounded"
+                                    />
+                                    <span>Buyers can return it if they change their mind</span>
+                                </label>
+                                <p className="text-[11px] text-gray-500 pl-6">
+                                    Turn off for things that can't be sold again once opened, like food or cosmetics. Buyers can always return
+                                    an item that's faulty, wrong or not as described.
+                                </p>
                             </div>
 
                             <div className="space-y-2 p-4 rounded-2xl bg-slate-50 border border-slate-200">

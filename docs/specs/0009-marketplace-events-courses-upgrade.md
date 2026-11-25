@@ -1,7 +1,7 @@
 # Marketplace, Events and Courses Upgrade
 
 **Date:** 2026-11-24
-**Status:** In progress. Done: Phase 0 (#116), Phase 1 (#117), invite rewards (#118), flash sales (#119), paid boosts (#120), group buying and minimum checkout (#121, #122), order lifecycle (#124), product page redesign (this PR). Next: Phase 3 (returns window, better search).
+**Status:** In progress. Done: Phase 0 (#116), Phase 1 (#117), invite rewards (#118), flash sales (#119), paid boosts (#120), group buying and minimum checkout (#121, #122), order lifecycle (#124), product page redesign (#125), returns window (this PR). Next: Phase 3 item 12 (better search).
 **Sources:** "EazyBuka Marketplace Benchmark" (18 Nov 2026) and the event-ticketing review.
 **Goal:** Close the gaps against Temu, Jumia, Jiji, Alibaba and Eventbrite that matter most for EazyBuka: bring shoppers back, make our buyer protection visible, give organisers a complete ticketing tool, and let promoters sell courses.
 
@@ -19,6 +19,7 @@ Every money flow reuses what exists: the ledger (`moveMoney`, `postJournal`), pa
 | Event group booking | Both: named attendees per ticket, and group pricing on a tier. |
 | Minimum checkout (2026-11-25) | ₦10,000 on a cart's items total before coupons, credit and delivery; admin-set; team orders exempt. |
 | Order lifecycle (2026-11-25) | Sellers have **24h** to accept a paid order, or it is cancelled and refunded. After acceptance a buyer cancels **by request**, approved automatically if the seller doesn't answer in 24h. An order **auto-completes 72h** after the seller marks it delivered. Sellers who miss deadlines get an **admin alert only**, no automatic pause. After 2 failed delivery attempts the buyer is refunded for the items and the **seller keeps the delivery fee**. |
+| Returns (2026-11-25) | Window **7 days** (admin-set; 0 = off). An accepted return is refunded **once the item is back**: the seller confirms it arrived, and silence for 7 days refunds anyway; a buyer who doesn't send it in 7 days loses the return and the seller is paid. A seller who doesn't answer a request in **48h** accepts it. **Change of mind allowed**: faults are refunded in full; change of mind refunds the items and the seller keeps the delivery fee. Sellers mark products **not returnable** (and admins whole categories): those return for faults only. After the window, the seller's usual 48h hold counts from delivery, so the money is available at once. |
 | Search | Improve the Firestore search now. Move to Typesense once the catalogue outgrows it; the search code is isolated in `apps/user/src/lib/search/` so it's a swap. |
 
 ## What already exists (don't rebuild)
@@ -154,7 +155,7 @@ Not copied: fake countdowns, invented "X people viewing" counts, spin-to-win and
 
 ## Phase 3: Returns and search (about 2–3 weeks)
 
-11. **Returns window.**
+11. **Returns window** (done). As built: delivery (PIN, the buyer's confirmation or the 72h auto-complete) now moves an order to `delivered` with escrow still held until `returnWindowEndsAt` (`stageOrderDelivered` in `marketplace.ts`). Then `return_requested` → `return_accepted` → `return_shipped` → `returned`, each with one deadline that `advanceProductOrders` runs; the callables are in `functions/src/payments/order-returns.ts` and the rules in `return-rules.ts`. Refunds go through `refundUndeliveredOrder` (new `finalStatus: "returned"` and `restock` options; faulty items aren't restocked). A seller who refuses, or reports a problem with what came back, sends the order to `disputed` for support (`adminSettleProductOrder`), not to `resolveOrderDispute` (that's the services one). "Keep item" or a review of 4★ or more pays the seller early; a lower review keeps the window open so an unhappy buyer can still return it. Order lines keep `returnable` from purchase. Not built: partial returns (some items of an order) and postage paid through EazyBuka.
    - A "Return item" button for N days after `deliveredAt`, with reason and photos (photo-evidence service).
    - The seller accepts, or disputes into `resolveOrderDispute`. An accepted return is refunded from the still-held escrow.
    - Escrow release waits for the window to close (see Decisions). "Keep item" releases it early.

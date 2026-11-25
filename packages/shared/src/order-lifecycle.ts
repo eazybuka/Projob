@@ -47,6 +47,10 @@ export const ORDER_STATUS_LABEL: Record<string, string> = {
     delivery_claimed: "Delivered",
     ready_for_pickup: "Ready to collect",
     delivered: "Delivered",
+    return_requested: "Return requested",
+    return_accepted: "Return accepted",
+    return_shipped: "Return on its way",
+    returned: "Returned",
     completed: "Completed",
     disputed: "Disputed",
     cancelled: "Cancelled",
@@ -80,6 +84,7 @@ export function cancelSummary(order: { cancelledBy?: string; cancelReason?: stri
     if (r === "admin_refund") return "EazyBuka support cancelled and refunded it.";
     if (r.startsWith("declined:")) return `The seller couldn't take it${order.cancelNote ? `: ${order.cancelNote}` : "."}`;
     if (r.startsWith("buyer:")) return "You cancelled it.";
+    if (r.startsWith("returned:")) return "Returned and refunded.";
     return order.cancelNote || "";
 }
 
@@ -109,4 +114,37 @@ export const RUNNING_DEADLINE: Record<string, string> = {
     dispatched: "deliverBy",
     delivery_claimed: "autoCompleteAt",
     ready_for_pickup: "pickupBy",
+    delivered: "returnWindowEndsAt",
+    return_requested: "returnRespondBy",
+    return_accepted: "returnSendBy",
+    return_shipped: "returnReceiveBy",
 };
+
+/** Why a buyer returns an item (requestOrderReturn). Everything but a change of mind is a fault. */
+export const RETURN_REASONS = [
+    { id: "damaged", label: "Arrived damaged or broken", fault: true },
+    { id: "wrong_item", label: "Wrong item, size or colour", fault: true },
+    { id: "missing_items", label: "Parts or items missing", fault: true },
+    { id: "not_as_described", label: "Doesn't work or isn't as described", fault: true },
+    { id: "counterfeit", label: "Not genuine", fault: true },
+    { id: "changed_mind", label: "Changed my mind", fault: false },
+] as const;
+
+/** platform_settings/returns as the apps read it (the server's parseReturnSettings decides). */
+export interface ReturnSettingsView {
+    windowDays: number;
+    respondHours: number;
+    sendBackDays: number;
+    receiveDays: number;
+    changeOfMindAllowed: boolean;
+    returnShipping: "buyer" | "seller" | "seller_if_fault";
+    nonReturnableCategoryIds: string[];
+}
+
+export const DEFAULT_RETURN_SETTINGS_VIEW: ReturnSettingsView = {
+    windowDays: 7, respondHours: 48, sendBackDays: 7, receiveDays: 7,
+    changeOfMindAllowed: true, returnShipping: "seller_if_fault", nonReturnableCategoryIds: [],
+};
+
+/** States after delivery while the seller's money is still held. */
+export const RETURN_STATUSES = ["delivered", "return_requested", "return_accepted", "return_shipped"] as const;

@@ -19,7 +19,8 @@
 //           openProductOrderDispute   freezes the order for support (replaces the direct write)
 //   admin   adminExtendOrderDeadline, listStuckOrders (force cancel/complete: adminSettleProductOrder)
 //
-// The deadlines are enforced by advanceProductOrders (order-scheduler.ts).
+// The deadlines are enforced by advanceProductOrders (order-scheduler.ts). After
+// delivery, the returns window's steps live in order-returns.ts.
 // =============================================================================
 
 import * as admin from "firebase-admin";
@@ -35,10 +36,11 @@ import {
   BUYER_CANCEL_REASONS, DAY, DECLINE_REASONS, DeclineReason, HOUR, OPEN_STATUSES, OrderSettings, acceptedDeadlines, asFields,
   buyerCancelMode, claimedDeadlines, dispatchedDeadlines, handlingDaysFor, loadOrderSettings, pickupDeadlines,
 } from "./order-rules.js";
+import {RETURN_DEADLINE, RETURN_STATUSES} from "./return-rules.js";
 
 const db = () => admin.firestore();
 const ORDERS = "product_orders";
-const CALLABLE = {region: "us-central1", cors: true, secrets: ["PAYSTACK_SECRET_KEY"]};
+export const CALLABLE = {region: "us-central1", cors: true, secrets: ["PAYSTACK_SECRET_KEY"]};
 
 /**
  * @param {unknown} v A Firestore Timestamp (or nothing).
@@ -139,7 +141,7 @@ export async function tellCancelled(orderId: string, r: UndeliveredRefund | null
  * @param {Function} step Checks and returns the fields to write (history included).
  * @return {Promise<FirebaseFirestore.DocumentData>} The order as it was before the step.
  */
-async function transition(
+export async function transition(
   orderId: string,
   step: (order: FirebaseFirestore.DocumentData, nowMs: number) => Record<string, unknown>
 ): Promise<FirebaseFirestore.DocumentData> {
@@ -158,7 +160,7 @@ async function transition(
  * @param {FirebaseFirestore.DocumentData} order The order.
  * @param {string} uid The caller.
  */
-function assertSeller(order: FirebaseFirestore.DocumentData, uid: string): void {
+export function assertSeller(order: FirebaseFirestore.DocumentData, uid: string): void {
   if (order.providerId !== uid) throw new HttpsError("permission-denied", "This is not your order");
   if (order.paymentStatus !== "escrow_held") throw new HttpsError("failed-precondition", "This order hasn't been paid");
 }
@@ -167,7 +169,7 @@ function assertSeller(order: FirebaseFirestore.DocumentData, uid: string): void 
  * @param {FirebaseFirestore.DocumentData} order The order.
  * @param {string} uid The caller.
  */
-function assertBuyer(order: FirebaseFirestore.DocumentData, uid: string): void {
+export function assertBuyer(order: FirebaseFirestore.DocumentData, uid: string): void {
   if (order.buyerId !== uid) throw new HttpsError("permission-denied", "This is not your order");
   if (order.paymentStatus !== "escrow_held") throw new HttpsError("failed-precondition", "This order has no payment held in escrow");
 }
@@ -177,7 +179,7 @@ function assertBuyer(order: FirebaseFirestore.DocumentData, uid: string): void {
  * @param {string[]} allowed The states this step may start from.
  * @param {string} what What the caller tried, for the message.
  */
-function assertStatus(order: FirebaseFirestore.DocumentData, allowed: string[], what: string): void {
+export function assertStatus(order: FirebaseFirestore.DocumentData, allowed: string[], what: string): void {
   if (!allowed.includes(order.deliveryStatus)) {
     throw new HttpsError("failed-precondition", `You can't ${what}: this order is ${String(order.deliveryStatus || "unknown").replace(/_/g, " ")}`);
   }
@@ -188,7 +190,7 @@ function assertStatus(order: FirebaseFirestore.DocumentData, allowed: string[], 
  * @param {number} max The longest allowed.
  * @return {string} Trimmed and cut to length.
  */
-function text(v: unknown, max: number): string {
+export function text(v: unknown, max: number): string {
   return typeof v === "string" ? v.trim().slice(0, max) : "";
 }
 
@@ -196,7 +198,7 @@ function text(v: unknown, max: number): string {
  * @param {Record<string, unknown>} request The callable request.
  * @return {string} The caller's uid.
  */
-function uidOf(request: {auth?: {uid: string}}): string {
+export function uidOf(request: {auth?: {uid: string}}): string {
   if (!request.auth) throw new HttpsError("unauthenticated", "Please sign in first");
   return request.auth.uid;
 }
@@ -597,6 +599,7 @@ export const openProductOrderDispute = onCall(CALLABLE, async (request) => {
 const RUNNING_DEADLINE: Record<string, string> = {
   order_placed: "acceptBy", confirmed: "shipBy", processing: "shipBy", dispatched: "deliverBy",
   delivery_claimed: "autoCompleteAt", ready_for_pickup: "pickupBy",
+  ...RETURN_DEADLINE,
 };
 
 /** Admin: give an order more time (with a note); its timer moves with it. */
@@ -644,6 +647,9 @@ export const listStuckOrders = onCall({region: "us-central1", cors: true}, async
     ["Not completed in time", orders.where("deliveryStatus", "==", "delivery_claimed").where("autoCompleteAt", "<=", stale)],
     ["Not collected", orders.where("deliveryStatus", "==", "ready_for_pickup").where("pickupBy", "<=", admin.firestore.Timestamp.fromMillis(now))],
     ["Disputed", orders.where("deliveryStatus", "==", "disputed")],
+    // Returns window (spec 0009 Phase 3): the scheduler should have moved these on.
+    ...RETURN_STATUSES.map((status) => ["Return step overdue",
+      orders.where("deliveryStatus", "==", status).where(RETURN_DEADLINE[status], "<=", stale)] as [string, FirebaseFirestore.Query]),
   ];
   const seen = new Map<string, Record<string, unknown>>();
   for (const [why, q] of queries) {
@@ -653,7 +659,7 @@ export const listStuckOrders = onCall({region: "us-central1", cors: true}, async
     });
     for (const d of snap?.docs || []) {
       const o = d.data();
-      if (!OPEN_STATUSES.includes(o.deliveryStatus) && o.deliveryStatus !== "disputed") continue;
+      if (!OPEN_STATUSES.includes(o.deliveryStatus) && !RETURN_STATUSES.includes(o.deliveryStatus) && o.deliveryStatus !== "disputed") continue;
       const prev = seen.get(d.id);
       if (prev) {
         (prev.reasons as string[]).push(why);

@@ -95,6 +95,8 @@ export interface Product {
     featured?: boolean;
     /** Set by the backend while a flash sale is scheduled or live (spec 0009); never written by apps. */
     flashSale?: ProductFlashSale;
+    /** Whether it can be returned for a change of mind (spec 0009 returns); faults always can. Default true. */
+    returnable?: boolean;
     /** Set by the backend while a paid boost runs (spec 0009): shown first and labelled "Sponsored". */
     boostedUntil?: { toMillis: () => number };
     /** Team buying (spec 0009): the price each member pays when a team of `size` forms. Set only by setTeamBuy. */
@@ -125,11 +127,37 @@ export type ProductDeliveryStatus =
     | "delivery_claimed"
     /** Pickup orders: ready at the seller's for the buyer to collect. */
     | "ready_for_pickup"
-    /** @deprecated No order reaches it; kept for old documents. */
+    /** Returns window (spec 0009 Phase 3): delivered, the money still held until returnWindowEndsAt. */
     | "delivered"
+    /** The buyer asked to return it; the seller answers by returnRespondBy (silence accepts). */
+    | "return_requested"
+    /** The buyer sends it back by returnSendBy, or the return lapses. */
+    | "return_accepted"
+    /** On its way back; the seller confirms by returnReceiveBy, or the buyer is refunded. */
+    | "return_shipped"
+    /** Came back and refunded. */
+    | "returned"
     | "completed"
     | "disputed"
     | "cancelled";
+
+/** A buyer's return request (spec 0009 returns window), written by the server. */
+export interface ProductReturnRequest {
+    status: "pending" | "accepted" | "refunded" | "withdrawn" | "lapsed";
+    reason: string;
+    label: string;
+    details?: string;
+    images?: string[];
+    /** The seller's fault: a full refund, and the seller arranges the postage when returnShipping is seller_if_fault. */
+    fault: boolean;
+    /** Who arranges and pays the postage back. */
+    shippedBy: "buyer" | "seller";
+    requestedAt: any;
+    acceptedBy?: "seller" | "system";
+    answeredAt?: any;
+    /** Where and how to send it, from the seller. */
+    instructions?: string;
+}
 
 /** One step in an order's history (spec 0009 lifecycle), written by the server. */
 export interface ProductOrderHistoryEntry {
@@ -168,6 +196,8 @@ export interface ProductOrderItem {
     totalPrice: number;
     providerId: string;
     providerName?: string;
+    /** Whether this line could be returned for a change of mind, as it was at purchase (missing on older orders: yes). */
+    returnable?: boolean;
 }
 
 export interface ProductShippingAddress {
@@ -264,6 +294,19 @@ export interface ProductOrder {
     creditAmount?: number;
     discountAmount?: number;
     needsAdmin?: { reason: string; at: any } | null;
+
+    // ---- Returns window (spec 0009 Phase 3) ----
+    /** When the items were handed over; the window counts from here. */
+    deliveredAt?: any;
+    returnWindowEndsAt?: any;
+    returnRequest?: ProductReturnRequest;
+    returnRespondBy?: any;
+    returnSendBy?: any;
+    returnShipment?: { courierName: string; trackingNumber?: string; note?: string; sentAt: any };
+    returnReceiveBy?: any;
+    returnedAt?: any;
+    completedAt?: any;
+    payoutAmount?: number;
 
     createdAt?: any;
     updatedAt?: any;

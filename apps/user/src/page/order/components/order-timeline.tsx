@@ -1,4 +1,4 @@
-import { CheckCircle2, CircleDashed, Package, ShieldCheck, Store, Truck, XCircle, AlertTriangle } from "lucide-react";
+import { CheckCircle2, CircleDashed, Package, RotateCcw, ShieldCheck, Store, Truck, XCircle, AlertTriangle, Wallet } from "lucide-react";
 import { type ProductOrder, formatDay, formatDeadline, toMillis } from "@easybuka/shared";
 
 type StepState = "done" | "current" | "upcoming" | "failed";
@@ -19,7 +19,14 @@ const at = (order: ProductOrder, field: string) => toMillis((order as unknown as
  * next step, the deadline it's due by ("Seller confirms by Thu 2pm", "Ships by Sat").
  */
 function buildSteps(order: ProductOrder): Step[] {
-    const s = order.deliveryStatus;
+    const status = order.deliveryStatus;
+    // After delivery (spec 0009 returns window) the delivery steps are all done.
+    const returning = ["return_requested", "return_accepted", "return_shipped", "returned"].includes(status);
+    const disputedFrom = String((order as unknown as Record<string, unknown>).disputedFrom || "");
+    // A return that went to support: delivered, then stopped at the dispute.
+    const returnDisputed = status === "disputed" && ["delivered", "return_requested", "return_accepted", "return_shipped"].includes(disputedFrom);
+    const afterDelivery = status === "delivered" || returning || returnDisputed;
+    const s = afterDelivery ? "completed" : status;
     const pickup = order.deliveryOption === "pickup";
     const placed = at(order, "placedAt") ?? at(order, "createdAt");
     const accepted = at(order, "acceptedAt");
@@ -28,7 +35,7 @@ function buildSteps(order: ProductOrder): Step[] {
     const shipBy = at(order, "shipBy");
     const deliverBy = at(order, "deliverBy");
     const claimed = at(order, "deliveryClaimedAt");
-    const completed = at(order, "completedAt");
+    const completed = at(order, "completedAt") ?? at(order, "deliveredAt");
     const autoComplete = at(order, "autoCompleteAt");
     const eta = order.shippingQuote;
 
@@ -88,7 +95,35 @@ function buildSteps(order: ProductOrder): Step[] {
                   icon: Package,
               },
     ];
-    if (!pickup) {
+    const windowEnds = at(order, "returnWindowEndsAt");
+    if (returnDisputed) {
+        const when = toMillis(order.disputedAt);
+        steps.push({ key: "disputed", label: "Return with support", when: when ? formatDeadline(when) : "", state: "failed", icon: AlertTriangle });
+        return steps;
+    }
+    if (returning) {
+        const done = status === "returned";
+        const due = status === "return_requested" ? at(order, "returnRespondBy") : status === "return_accepted" ? at(order, "returnSendBy") : at(order, "returnReceiveBy");
+        steps.push({
+            key: "return",
+            label: done ? "Returned" : "Return",
+            when: done ? (at(order, "returnedAt") ? formatDeadline(at(order, "returnedAt")!) : "") : due ? `Next step by ${formatDeadline(due)}` : "",
+            state: done ? "done" : "current",
+            icon: RotateCcw,
+        });
+        return steps;
+    }
+    if (windowEnds !== null) {
+        // Delivered with a return window: the seller is paid when it closes (or the buyer keeps it).
+        const paid = at(order, "completedAt");
+        steps.push({
+            key: "paid",
+            label: "Seller paid",
+            when: status === "completed" && paid ? formatDeadline(paid) : `When returns close, ${formatDay(windowEnds)}`,
+            state: stateOf(status === "completed", status === "delivered"),
+            icon: Wallet,
+        });
+    } else if (!pickup) {
         steps.push({
             key: "completed",
             label: "Completed",

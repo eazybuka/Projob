@@ -85,7 +85,7 @@ export function DeclineOrderModal({ order, onClose }: StepModalProps) {
     );
 }
 
-type NoteStep = "delivered" | "failed" | "ready" | "approve_cancel";
+export type NoteStep = "delivered" | "failed" | "ready" | "approve_cancel" | "accept_return" | "refuse_return" | "return_received" | "return_problem";
 
 const STEP_COPY: Record<NoteStep, { title: string; body: (o: ProductOrder) => string; noteLabel: string; noteRequired: boolean; cta: string; fn: string; done: string }> = {
     delivered: {
@@ -128,7 +128,56 @@ const STEP_COPY: Record<NoteStep, { title: string; body: (o: ProductOrder) => st
         fn: "respondToCancellation",
         done: "Cancellation approved. The buyer has been refunded.",
     },
+    // Returns window (spec 0009 Phase 3)
+    accept_return: {
+        title: "Accept the return",
+        body: (o) =>
+            `The buyer is returning it: ${o.returnRequest?.label?.toLowerCase() || "no reason given"}. ` +
+            (o.returnRequest?.shippedBy === "seller"
+                ? "You arrange and pay for collecting it. "
+                : "They send it back at their cost. ") +
+            "Once it's back with you, confirm it arrived and they're refunded " +
+            (o.returnRequest?.fault ? "in full." : "for the items; you keep the delivery fee."),
+        noteLabel: "Where to send it, or how you'll collect it (optional)",
+        noteRequired: false,
+        cta: "Accept return",
+        fn: "respondToReturn",
+        done: "Return accepted. The buyer has been told how to send it back.",
+    },
+    refuse_return: {
+        title: "Refuse the return",
+        body: () => "EazyBuka support will look at the buyer's photos and your reason, then decide. Your payment stays held until they do.",
+        noteLabel: "Why are you refusing? Support reads this",
+        noteRequired: true,
+        cta: "Refuse and send to support",
+        fn: "respondToReturn",
+        done: "Sent to EazyBuka support. They'll contact you both.",
+    },
+    return_received: {
+        title: "Did the item come back?",
+        body: (o) =>
+            "Confirm only once you have it. The buyer is refunded " +
+            (o.returnRequest?.fault ? "in full now." : "for the items now, and you keep the delivery fee.") +
+            " If something's wrong with what came back, report a problem instead.",
+        noteLabel: "",
+        noteRequired: false,
+        cta: "Yes, refund the buyer",
+        fn: "confirmReturnReceived",
+        done: "Return complete. The buyer has been refunded.",
+    },
+    return_problem: {
+        title: "Problem with the returned item",
+        body: () => "For example: it's not the item you sent, it's been damaged since, or nothing arrived. EazyBuka support decides; your payment stays held.",
+        noteLabel: "What's wrong?",
+        noteRequired: true,
+        cta: "Send to support",
+        fn: "reportReturnProblem",
+        done: "Sent to EazyBuka support. They'll contact you both.",
+    },
 };
+
+/** Steps that can carry one photo, and the Storage folder each one goes in. */
+const PHOTO_FOLDER: Partial<Record<NoteStep, string>> = { delivered: "product_delivery", return_problem: "product_returns" };
 
 /** One order step that takes a note (and, for "delivered", an optional photo). */
 export function OrderNoteModal({ order, step, onClose }: StepModalProps & { step: NoteStep | null }) {
@@ -154,7 +203,7 @@ export function OrderNoteModal({ order, step, onClose }: StepModalProps & { step
         }
         setUploading(true);
         try {
-            const fileRef = ref(storage, `product_delivery/${order.id}/${auth.currentUser?.uid}/${Date.now()}.jpg`);
+            const fileRef = ref(storage, `${PHOTO_FOLDER[step] || "product_delivery"}/${order.id}/${auth.currentUser?.uid}/${Date.now()}.jpg`);
             await uploadBytes(fileRef, await compressImage(file));
             setPhoto(await getDownloadURL(fileRef));
         } catch (error) {
@@ -166,16 +215,20 @@ export function OrderNoteModal({ order, step, onClose }: StepModalProps & { step
     };
 
     const submit = async () => {
-        if (copy.noteRequired && note.trim().length < 3) {
-            toast.error("Say what happened");
+        const minNote = step === "failed" ? 3 : 10;
+        if (copy.noteRequired && note.trim().length < minNote) {
+            toast.error(step === "failed" ? "Say what happened" : "Explain in a sentence or two");
             return;
         }
         setBusy(true);
         try {
             const data: Record<string, unknown> = { orderId: order.id };
             if (step === "approve_cancel") data.approve = true;
-            else data.note = note.trim();
+            else if (step !== "return_received") data.note = note.trim();
+            if (step === "accept_return") data.accept = true;
+            if (step === "refuse_return") data.accept = false;
             if (step === "delivered" && photo) data.photoUrl = photo;
+            if (step === "return_problem" && photo) data.images = [photo];
             const result = await httpsCallable<Record<string, unknown>, { cancelled?: boolean }>(functions, copy.fn)(data);
             toast.success(step === "failed" && result.data.cancelled ? "That was the last attempt: the order is cancelled and you keep the delivery fee." : copy.done);
             onClose();
@@ -202,12 +255,12 @@ export function OrderNoteModal({ order, step, onClose }: StepModalProps & { step
                 {copy.noteLabel && (
                     <div className="space-y-1.5">
                         <Label htmlFor="step-note" className="text-xs font-bold">{copy.noteLabel}</Label>
-                        <Textarea id="step-note" rows={2} maxLength={300} value={note} onChange={(e) => setNote(e.target.value)} className="text-xs" />
+                        <Textarea id="step-note" rows={2} maxLength={step === "failed" || step === "delivered" || step === "ready" ? 300 : 500} value={note} onChange={(e) => setNote(e.target.value)} className="text-xs" />
                     </div>
                 )}
-                {step === "delivered" && (
+                {PHOTO_FOLDER[step] && (
                     <div className="space-y-1.5">
-                        <Label className="text-xs font-bold">Handover photo (optional)</Label>
+                        <Label className="text-xs font-bold">{step === "delivered" ? "Handover photo (optional)" : "Photo (optional)"}</Label>
                         {photo ? (
                             <div className="relative w-28 h-28">
                                 <img src={photo} alt="Handover" className="w-28 h-28 rounded-xl object-cover border border-slate-200" />

@@ -48,6 +48,8 @@ before(async () => {
   db = getFirestore();
   // These tests buy cheap items; the minimum checkout has its own tests.
   await db.collection("platform_settings").doc("marketplace").set({minOrderAmount: 0}, {merge: true});
+  // These tests pay the seller on delivery; the returns window has its own (order-returns.test.ts).
+  await db.collection("platform_settings").doc("returns").set({windowDays: 0});
   await db.collection("users").doc("pin_buyer").set({firstName: "Dele", lastName: "Buyer", email: "dele@example.com", role: "client"});
   await db.collection("users").doc("pin_seller").set({firstName: "Funmi", lastName: "Seller", email: "funmi@example.com", role: "provider"});
   await db.collection("users").doc("pin_other").set({firstName: "Tobi", lastName: "Other", email: "tobi@example.com", role: "provider"});

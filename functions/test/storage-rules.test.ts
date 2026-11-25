@@ -183,6 +183,13 @@ describe("marketplace", () => {
     assert.equal(await del("O", "product_delivery/order1/O/handover.jpg"), DENY);
   });
 
+  it("return photos go in the uploader's own folder (spec 0009 returns)", async () => {
+    assert.equal(await upload("O", "product_returns/order1/O/cracked.jpg"), OK);
+    assert.equal(await upload("S", "product_returns/order1/O/fake.jpg"), DENY);
+    assert.equal(await read("A", "product_returns/order1/O/cracked.jpg"), OK);
+    assert.equal(await del("O", "product_returns/order1/O/cracked.jpg"), DENY);
+  });
+
   it("category images are admin only", async () => {
     assert.equal(await upload("S", "product-categories/tools.png", "image/png"), DENY);
     assert.equal(await upload("A", "product-categories/tools.png", "image/png"), OK);

@@ -29,6 +29,9 @@ import {startProductCardRefund} from "./marketplace-card-refunds.js";
 import {OPEN_STATUSES, loadOrderSettings, placedFields} from "./order-rules.js";
 import {historyEntry, refundUndeliveredOrder} from "./order-refunds.js";
 import {
+  RETURN_STATUSES, ReturnSettings, loadReturnSettings, payoutHoldMs, productReturnable, windowEndsAt,
+} from "./return-rules.js";
+import {
   AWAITING_TEAM, TeamPlan, finishTeamPlan, loadTeamBuySettings, planTeamCheckout, planTeamPayment, stageTeamCheckout,
   stageTeamPayment, stageTeamPlaceReleased, tellTeamComplete,
 } from "./team-buys.js";
@@ -66,18 +69,31 @@ function notDeliveredMessage(sellerName: string, state: string, quote: SellerShi
   return `${sellerName} doesn't deliver to ${state || "your location"}. Remove their items or choose pickup.`;
 }
 
+/** Why escrow was released: who did it (for history) and what happened. */
+const RELEASE_NOTES: Record<string, {by: "buyer" | "seller" | "system"; note: string}> = {
+  buyer_confirmed: {by: "buyer", note: "The buyer confirmed delivery"},
+  delivery_pin_verified: {by: "seller", note: "Delivery PIN verified"},
+  auto_completed: {by: "system", note: "Completed automatically: the buyer didn't respond to the delivery"},
+  // Returns window (spec 0009 Phase 3): the money was held since delivery.
+  buyer_kept: {by: "buyer", note: "The buyer is keeping the item"},
+  buyer_reviewed: {by: "buyer", note: "The buyer left a review"},
+  return_window_closed: {by: "system", note: "The return window closed"},
+  return_lapsed: {by: "system", note: "The buyer didn't send the return back in time"},
+};
+
 /**
  * Release a paid product order's escrow on delivery, in one journal:
  *   escrow (what the buyer paid) + any platform-funded discount
  *     → the platform's fee + the promoter's commission + the seller's payout.
- * The seller's payout and the promoter's commission are each held 48 hours.
+ * The seller's payout and the promoter's commission are each held 48 hours
+ * (the seller's counted from delivery when the order sat through a return window).
  * Payout = paid − fee − commission (+ the discount, when EazyBuka funded it),
  * so it can never be more than was collected plus EazyBuka's own top-up.
  * Call it inside a transaction after its reads and before its writes.
  * @param {FirebaseFirestore.Transaction} t The running transaction.
  * @param {FirebaseFirestore.DocumentReference} orderRef The product order.
  * @param {any} order The order data read in this transaction.
- * @param {string} reason Who released it: "buyer_confirmed", "delivery_pin_verified", "auto_completed" or "admin:<uid>".
+ * @param {string} reason Who released it: a RELEASE_NOTES key or "admin:<uid>".
  * @return {Promise<number>} The amount credited to the seller.
  */
 export async function stageProductEscrowRelease(
@@ -101,6 +117,11 @@ export async function stageProductEscrowRelease(
   const orderLabel = order.orderNumber || orderRef.id.slice(-6).toUpperCase();
   // Plain read (not part of the transaction): the admin's promoter hold length.
   const promoterHoldHours = commissionKobo > 0 ? (await loadPromoterSettings(db())).holdHours : 0;
+  // After a return window the money has been held since delivery: the 48 hours count from then.
+  const deliveredMs = typeof order.deliveredAt?.toMillis === "function" ? order.deliveredAt.toMillis() : null;
+  const sellerHoldMs = payoutHoldMs(deliveredMs, Date.now());
+  const sellerHoldText = sellerHoldMs <= 0 ? "available now" : sellerHoldMs < 47 * 60 * 60 * 1000 ?
+    `held for ${Math.max(1, Math.ceil(sellerHoldMs / 3_600_000))} more hours` : "held for 48 hours";
 
   if (totalKobo + topUpKobo + creditKobo > 0) {
     const builder = new EntryBuilder();
@@ -122,7 +143,7 @@ export async function stageProductEscrowRelease(
           description: "Escrow released for completed marketplace order" +
             (feeKobo > 0 ? `, after the ₦${(feeKobo / 100).toLocaleString("en-NG")} EazyBuka fee (5%)` : "") +
             (commissionKobo > 0 ? `${feeKobo > 0 ? " and" : ", after"} ₦${commissionAmount.toLocaleString("en-NG")} promoter commission` : "") +
-            "; held for 48 hours",
+            `; ${sellerHoldText}`,
           orderId: orderRef.id,
           amount: payoutAmount,
           direction: "credit",
@@ -163,6 +184,7 @@ export async function stageProductEscrowRelease(
         amountNaira: payoutAmount,
         orderId: orderRef.id,
         description: `Marketplace sale #${orderLabel}`,
+        holdMs: sellerHoldMs,
       });
     }
     if (commissionKobo > 0 && promoterId) {
@@ -193,15 +215,108 @@ export async function stageProductEscrowRelease(
     reminderAt: null,
     reminderKind: null,
     cancelRespondBy: null,
-    history: historyEntry("completed", adminId ? "admin" : reason === "auto_completed" ? "system" : reason === "delivery_pin_verified" ? "seller" : "buyer",
-      reason === "auto_completed" ? "Completed automatically: the buyer didn't respond to the delivery" :
-        reason === "delivery_pin_verified" ? "Delivery PIN verified" : adminId ? "Released by EazyBuka support" : "The buyer confirmed delivery", adminId || undefined),
+    history: historyEntry("completed", adminId ? "admin" : RELEASE_NOTES[reason]?.by || "system",
+      adminId ? "Released by EazyBuka support" : RELEASE_NOTES[reason]?.note || reason, adminId || undefined),
     updatedAt: admin.firestore.FieldValue.serverTimestamp(),
   });
 
   return payoutAmount;
 }
 
+
+/** What a delivery did: paid the seller (returns off), or opened the return window. */
+export interface DeliveryOutcome {
+  released: boolean;
+  /** What the seller was credited (0 while the window is open). */
+  payout: number;
+  /** When the return window closes (null when the seller was paid at once). */
+  windowEndsAt: number | null;
+}
+
+/**
+ * The items reached the buyer (PIN, the buyer's confirmation, or the 72h auto-complete).
+ * With returns on (spec 0009 Phase 3), the order waits in "delivered" with the money
+ * still in escrow until the return window closes; with returns off it releases now.
+ * Call it inside a transaction after its reads and before its writes.
+ * @param {FirebaseFirestore.Transaction} t The running transaction.
+ * @param {FirebaseFirestore.DocumentReference} orderRef The product order.
+ * @param {any} order The order data read in this transaction.
+ * @param {string} reason "buyer_confirmed", "delivery_pin_verified" or "auto_completed".
+ * @param {ReturnSettings} returns The return settings (loaded before the transaction).
+ * @return {Promise<DeliveryOutcome>} What happened.
+ */
+export async function stageOrderDelivered(
+  t: FirebaseFirestore.Transaction,
+  orderRef: FirebaseFirestore.DocumentReference,
+  order: any,
+  reason: "buyer_confirmed" | "delivery_pin_verified" | "auto_completed",
+  returns: ReturnSettings
+): Promise<DeliveryOutcome> {
+  if (returns.windowDays <= 0) {
+    return {released: true, payout: await stageProductEscrowRelease(t, orderRef, order, reason), windowEndsAt: null};
+  }
+  const nowMs = Date.now();
+  const claimedMs = typeof order.deliveryClaimedAt?.toMillis === "function" ? order.deliveryClaimedAt.toMillis() : null;
+  const handedOver = Math.min(claimedMs ?? nowMs, nowMs);
+  const endsAt = windowEndsAt(handedOver, nowMs, returns);
+  const reminder = endsAt - DAY_MS > nowMs ? endsAt - DAY_MS : null;
+  const at = admin.firestore.Timestamp.fromMillis;
+  t.update(orderRef, {
+    deliveryStatus: "delivered",
+    deliveredAt: at(handedOver),
+    deliveredBy: reason,
+    returnWindowEndsAt: at(endsAt),
+    // One timer per order: the buyer's reminder a day before the window closes.
+    reminderAt: reminder ? at(reminder) : null,
+    reminderKind: reminder ? "return_window_1d" : null,
+    cancelRespondBy: null,
+    history: historyEntry("delivered", RELEASE_NOTES[reason].by,
+      `${RELEASE_NOTES[reason].note}. The seller is paid when the return window closes`),
+    updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+  });
+  return {released: false, payout: 0, windowEndsAt: endsAt};
+}
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * @param {number} at A time.
+ * @return {string} "Thu 26 Nov" in Lagos.
+ */
+function dayOf(at: number): string {
+  return new Date(at).toLocaleDateString("en-NG", {weekday: "short", day: "numeric", month: "short", timeZone: "Africa/Lagos"});
+}
+
+/**
+ * Tell both sides what a delivery did: the seller was paid, or the return window opened.
+ * Never throws.
+ * @param {FirebaseFirestore.DocumentData} order The order before the step.
+ * @param {string} orderId The order id.
+ * @param {DeliveryOutcome} d What stageOrderDelivered did.
+ * @param {boolean} tellBuyer Whether the buyer needs telling (not when they confirmed it themselves).
+ */
+export async function tellDelivered(order: FirebaseFirestore.DocumentData, orderId: string, d: DeliveryOutcome, tellBuyer: boolean): Promise<void> {
+  if (d.released) {
+    await tellEscrowReleased(order, orderId, d.payout, tellBuyer);
+    return;
+  }
+  const label = order.orderNumber || orderId.slice(-6).toUpperCase();
+  const ends = dayOf(d.windowEndsAt as number);
+  await sendInAppNotificationAndPush(String(order.providerId), {
+    title: "📦 Order delivered",
+    body: `Order #${label} was delivered. Your payment is released on ${ends}, when the buyer's return window closes (sooner if they keep it).`,
+    category: "order", type: "marketplace_order_delivered", link: "/marketplace/orders",
+    data: {orderId, type: "marketplace_order_delivered"},
+  }).catch((e) => logger.warn("Seller delivered notification error:", e));
+  if (tellBuyer) {
+    await sendInAppNotificationAndPush(String(order.buyerId), {
+      title: "✅ Order delivered",
+      body: `Order #${label} was delivered. Something wrong? You can return it until ${ends}. Happy with it? Tap "Keep item" or leave a review.`,
+      category: "order", type: "marketplace_order_delivered", link: `/order/product/${orderId}`,
+      data: {orderId, type: "marketplace_order_delivered"},
+    }).catch((e) => logger.warn("Buyer delivered notification error:", e));
+  }
+}
 
 /**
  * A checkout was paid: tell the buyer (app + email receipt) and, unless the
@@ -278,8 +393,9 @@ async function tellCheckoutPaid(buyerId: string, orderIds: string[], tellSellers
  * @param {FirebaseFirestore.DocumentData} order The order (buyerId, providerId, orderNumber).
  * @param {string} orderId The order id.
  * @param {number} payoutAmount What the seller was credited.
+ * @param {boolean} tellBuyer Whether to tell the buyer too.
  */
-async function tellEscrowReleased(order: FirebaseFirestore.DocumentData, orderId: string, payoutAmount: number): Promise<void> {
+export async function tellEscrowReleased(order: FirebaseFirestore.DocumentData, orderId: string, payoutAmount: number, tellBuyer = true): Promise<void> {
   const label = order.orderNumber || orderId.slice(-6).toUpperCase();
   await sendInAppNotificationAndPush(String(order.providerId), {
     title: "💰 Marketplace Payout Credited!",
@@ -287,6 +403,7 @@ async function tellEscrowReleased(order: FirebaseFirestore.DocumentData, orderId
     category: "wallet", type: "wallet_payout", link: "/wallet",
     data: {orderId, amount: String(payoutAmount), type: "wallet_payout", click_action: "OPEN_WALLET"},
   }).catch((e) => logger.warn("Marketplace payout notification error:", e));
+  if (!tellBuyer) return;
   await sendInAppNotificationAndPush(String(order.buyerId), {
     title: "✅ Order delivered",
     body: `Order #${label} is complete. Enjoy your purchase, and leave a review to help other buyers.`,
@@ -359,6 +476,8 @@ export const placeProductOrder = onCall(
     const minOrderAmount = team ? 0 : await loadMinOrderAmount(db());
     // Paid orders start the seller's 24h to accept (spec 0009 lifecycle).
     const orderSettings = await loadOrderSettings(db());
+    // Each line keeps whether it can be returned for a change of mind (spec 0009 returns).
+    const returnSettings = await loadReturnSettings(db());
     const coupon: PromoCode | null = normaliseCode(couponCode) ? await loadPromoCode(db(), couponCode, buyerId) : null;
 
     const buyerDoc = await db().collection("users").doc(buyerId).get();
@@ -442,6 +561,7 @@ export const placeProductOrder = onCall(
             regularPrice: priced.flashSaleId ? Number(p.price) || unitPrice : null,
             providerId: p.providerId,
             providerName: p.providerName || "",
+            returnable: productReturnable(p, returnSettings),
           },
         };
       });
@@ -892,8 +1012,12 @@ export const validatePromoCode = onCall(
   }
 );
 
+/** Already delivered (or further): the buyer keeps or returns it instead of confirming again. */
+const PAST_DELIVERY = ["completed", "cancelled", "disputed", "returned", ...RETURN_STATUSES];
+
 /**
- * Buyer confirms they received the items: releases escrow to the seller.
+ * Buyer confirms they received the items: opens the return window (spec 0009
+ * Phase 3), or with returns off releases escrow to the seller.
  */
 export const confirmProductOrderReceived = onCall(
   {region: "us-central1", cors: true},
@@ -903,8 +1027,9 @@ export const confirmProductOrderReceived = onCall(
     if (!orderId) throw new HttpsError("invalid-argument", "orderId is required");
 
     const orderRef = db().collection("product_orders").doc(String(orderId));
-    let payoutAmount = 0;
-    let providerId = "";
+    const returns = await loadReturnSettings(db());
+    let outcome: DeliveryOutcome = {released: false, payout: 0, windowEndsAt: null};
+    let before: FirebaseFirestore.DocumentData = {};
 
     await db().runTransaction(async (t) => {
       const orderSnap = await t.get(orderRef);
@@ -914,24 +1039,16 @@ export const confirmProductOrderReceived = onCall(
       if (order.paymentStatus !== "escrow_held") {
         throw new HttpsError("failed-precondition", "This order has no payment held in escrow");
       }
-      if (["completed", "cancelled", "disputed"].includes(order.deliveryStatus)) {
-        throw new HttpsError("failed-precondition", `This order is already ${order.deliveryStatus}`);
+      if (PAST_DELIVERY.includes(order.deliveryStatus)) {
+        throw new HttpsError("failed-precondition", `This order is already ${String(order.deliveryStatus).replace(/_/g, " ")}`);
       }
       if (order.deliveryStatus === AWAITING_TEAM) throw new HttpsError("failed-precondition", "This team order hasn't gone ahead yet");
-      providerId = order.providerId;
-      payoutAmount = await stageProductEscrowRelease(t, orderRef, order, "buyer_confirmed");
+      before = order;
+      outcome = await stageOrderDelivered(t, orderRef, order, "buyer_confirmed", returns);
     });
 
-    await sendInAppNotificationAndPush(providerId, {
-      title: "💰 Marketplace Payout Credited!",
-      body: `₦${payoutAmount.toLocaleString("en-NG")} has been credited to your wallet for order #${String(orderId).slice(-6).toUpperCase()}.`,
-      category: "wallet",
-      type: "wallet_payout",
-      link: "/wallet",
-      data: {orderId: String(orderId), amount: String(payoutAmount), type: "wallet_payout", click_action: "OPEN_WALLET"},
-    }).catch((e) => logger.warn("Marketplace payout notification error:", e));
-
-    return {success: true, payoutAmount};
+    await tellDelivered(before, orderRef.id, outcome, false);
+    return {success: true, payoutAmount: outcome.payout, released: outcome.released, returnWindowEndsAt: outcome.windowEndsAt};
   }
 );
 
@@ -951,7 +1068,9 @@ export const verifyProductDeliveryPin = onCall(
     const secretRef = db().collection("productOrderSecrets").doc(String(orderId));
     // Widened explicitly: TS can't see the assignments inside the transaction callback.
     let outcome = "wrong_pin" as "released" | "wrong_pin" | "locked";
-    let payoutAmount = 0;
+    let delivered: DeliveryOutcome = {released: false, payout: 0, windowEndsAt: null};
+    let before: FirebaseFirestore.DocumentData = {};
+    const returns = await loadReturnSettings(db());
 
     await db().runTransaction(async (t) => {
       const [orderSnap, secretSnap] = await Promise.all([t.get(orderRef), t.get(secretRef)]);
@@ -962,8 +1081,8 @@ export const verifyProductDeliveryPin = onCall(
       if (order.paymentStatus !== "escrow_held") {
         throw new HttpsError("failed-precondition", "This order has no payment held in escrow");
       }
-      if (["completed", "cancelled", "disputed"].includes(order.deliveryStatus)) {
-        throw new HttpsError("failed-precondition", `This order is already ${order.deliveryStatus}`);
+      if (PAST_DELIVERY.includes(order.deliveryStatus)) {
+        throw new HttpsError("failed-precondition", `This order is already ${String(order.deliveryStatus).replace(/_/g, " ")}`);
       }
       if (order.deliveryStatus === AWAITING_TEAM) throw new HttpsError("failed-precondition", "This team order hasn't gone ahead yet");
       // Orders placed before productOrderSecrets existed kept the PIN on the order doc.
@@ -985,7 +1104,8 @@ export const verifyProductDeliveryPin = onCall(
         return;
       }
 
-      payoutAmount = await stageProductEscrowRelease(t, orderRef, order, "delivery_pin_verified");
+      before = order;
+      delivered = await stageOrderDelivered(t, orderRef, order, "delivery_pin_verified", returns);
       t.update(orderRef, {"trackingInfo.deliveredAt": admin.firestore.FieldValue.serverTimestamp()});
       outcome = "released";
     });
@@ -996,9 +1116,8 @@ export const verifyProductDeliveryPin = onCall(
     if (outcome === "wrong_pin") {
       throw new HttpsError("invalid-argument", "Incorrect Delivery PIN. Please confirm with the buyer or dispatch rider.");
     }
-    const delivered = (await orderRef.get()).data();
-    if (delivered) await tellEscrowReleased(delivered, orderRef.id, payoutAmount);
-    return {success: true, payoutAmount};
+    await tellDelivered(before, orderRef.id, delivered, true);
+    return {success: true, payoutAmount: delivered.payout, released: delivered.released, returnWindowEndsAt: delivered.windowEndsAt};
   }
 );
 
@@ -1030,7 +1149,7 @@ export const adminSettleProductOrder = onCall(
       // The one refund path (spec 0009): back the way the buyer paid, with stock, credit, coupon and attribution.
       const r = await refundUndeliveredOrder(orderRef.id, {
         reason: "admin_refund", by: "admin", byUid: request.auth!.uid, note: String(notes || "") || "Refunded by EazyBuka support",
-        allowed: [...OPEN_STATUSES, "disputed", AWAITING_TEAM], strict: true, check: teamCheck,
+        allowed: [...OPEN_STATUSES, ...RETURN_STATUSES, "disputed", AWAITING_TEAM], strict: true, check: teamCheck,
         extra: {adminNotes: String(notes || ""), adminRefundedAt: admin.firestore.FieldValue.serverTimestamp()},
       });
       if (!r) throw new HttpsError("failed-precondition", "Escrow is not held for this order (status 'awaiting_payment')");

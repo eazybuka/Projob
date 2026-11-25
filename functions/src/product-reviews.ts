@@ -8,6 +8,9 @@ import {sendInAppNotificationAndPush} from "./shared/notifications.js";
 // MARKETPLACE PRODUCT REVIEWS
 //
 // Only a buyer whose order was delivered may review an item in it, once.
+// A review of 4 stars or more on an order still in its return window
+// (spec 0009 Phase 3) pays the seller at once: the buyer is clearly happy.
+// A lower one leaves the window open, so an unhappy buyer can still return it.
 // The review (product_reviews/{orderId}_{productId}), the product's running
 // rating and the order's reviewedItems flag are written together here;
 // firestore.rules keeps clients from writing any of them directly.
@@ -16,6 +19,8 @@ import {sendInAppNotificationAndPush} from "./shared/notifications.js";
 const db = () => getFirestore();
 
 const REVIEWABLE = ["delivered", "completed"];
+/** The lowest rating that ends the return window early. */
+export const RELEASING_RATING = 4;
 const MAX_TITLE = 120;
 const MAX_COMMENT = 2000;
 const MAX_IMAGES = 6;
@@ -73,6 +78,7 @@ export const submitProductReview = onCall(
 
     let sellerId = "";
     let productTitle = "";
+    let inWindow = false;
     try {
       await db().runTransaction(async (t) => {
         const [orderSnap, productSnap, reviewSnap] = await Promise.all([t.get(orderRef), t.get(productRef), t.get(reviewRef)]);
@@ -89,6 +95,7 @@ export const submitProductReview = onCall(
         }
 
         sellerId = String(order.providerId || "");
+        inWindow = order.deliveryStatus === "delivered" && order.paymentStatus === "escrow_held";
         productTitle = String(item.title || productSnap.get("title") || "your product");
         t.set(reviewRef, {
           productId: input.productId,
@@ -136,6 +143,15 @@ export const submitProductReview = onCall(
         data: {type: "product_review", productId: input.productId, reviewId: reviewRef.id},
       }).catch((e) => logger.warn("Review notification error:", e));
     }
-    return {success: true, reviewId: reviewRef.id};
+    let released = false;
+    if (inWindow && input.rating >= RELEASING_RATING) {
+      // The review is saved either way; a failed release is left to the window's own deadline.
+      const {releaseAfterReview} = await import("./payments/order-returns.js");
+      released = await releaseAfterReview(input.orderId).catch((e) => {
+        logger.warn(`Release after review of ${input.orderId} failed; the return window will release it:`, e);
+        return false;
+      });
+    }
+    return {success: true, reviewId: reviewRef.id, released};
   }
 );
