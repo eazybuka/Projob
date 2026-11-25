@@ -34,6 +34,8 @@ export interface PublicProfile {
   state: string;
   verified: boolean;
   memberSince: admin.firestore.Timestamp | null;
+  /** Days the seller needs to ship after accepting (spec 0009), for "Arrives by" dates; null when unset. */
+  handlingDays: number | null;
 }
 
 const text = (v: unknown): string => (typeof v === "string" ? v.trim() : "");
@@ -107,6 +109,7 @@ export function publicProfileFrom(user: DocumentData | undefined): PublicProfile
     state: cut(text(user.publicState), PLACE_MAX),
     verified: user.verified === true,
     memberSince,
+    handlingDays: Number.isInteger(user.handlingDays) && user.handlingDays >= 0 && user.handlingDays <= 30 ? user.handlingDays : null,
   };
 }
 
@@ -129,7 +132,8 @@ export function sameProfile(stored: DocumentData | undefined, next: PublicProfil
     stored.city === next.city &&
     stored.state === next.state &&
     stored.verified === next.verified &&
-    millis(stored.memberSince) === millis(next.memberSince)
+    millis(stored.memberSince) === millis(next.memberSince) &&
+    (stored.handlingDays ?? null) === next.handlingDays
   );
 }
 
