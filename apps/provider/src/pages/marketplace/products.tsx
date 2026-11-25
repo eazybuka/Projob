@@ -41,11 +41,13 @@ import {
     SlidersHorizontal,
     Save,
     Zap,
+    Users,
 } from "lucide-react";
 import { toast } from "sonner";
 import { useKycStatus } from "@/hooks/use-kyc-status";
 import { SellerVerificationBanner } from "@/components/verification/seller-verification-banner";
 import { BoostDialog } from "@/components/marketplace/boost-dialog";
+import { TeamBuyDialog } from "@/components/marketplace/team-buy-dialog";
 
 export default function ProviderProductsPage() {
     const navigate = useNavigate();
@@ -64,6 +66,7 @@ export default function ProviderProductsPage() {
     const [editStock, setEditStock] = useState<string>("");
     const [savingQuickEdit, setSavingQuickEdit] = useState(false);
     const [boostingProduct, setBoostingProduct] = useState<Product | null>(null);
+    const [teamProduct, setTeamProduct] = useState<Product | null>(null);
 
     useEffect(() => {
         if (!user?.uid) {
@@ -332,6 +335,16 @@ export default function ProviderProductsPage() {
                         <Button
                             variant="ghost"
                             size="icon"
+                            onClick={() => setTeamProduct(p)}
+                            className={`w-8 h-8 rounded-lg cursor-pointer hover:bg-violet-50 ${p.teamBuy ? "text-violet-600" : "text-gray-500 hover:text-violet-700"}`}
+                            title={p.teamBuy ? `Team price ₦${p.teamBuy.price.toLocaleString("en-NG")} for ${p.teamBuy.size}` : "Team price: cheaper when people buy together"}
+                            aria-label="Team price"
+                        >
+                            <Users className="w-3.5 h-3.5" />
+                        </Button>
+                        <Button
+                            variant="ghost"
+                            size="icon"
                             onClick={() => handleOpenQuickEdit(p)}
                             className="w-8 h-8 rounded-lg text-amber-600 hover:text-amber-700 hover:bg-amber-50 cursor-pointer"
                             title="Quick Edit Stock & Price"
@@ -536,6 +549,14 @@ export default function ProviderProductsPage() {
                     ),
                 }}
             />
+
+            {teamProduct && (
+                <TeamBuyDialog
+                    product={teamProduct}
+                    onClose={() => setTeamProduct(null)}
+                    onSaved={(id, teamBuy) => setProducts((list) => list.map((x) => (x.id === id ? { ...x, teamBuy: teamBuy ?? undefined } : x)))}
+                />
+            )}
 
             <BoostDialog
                 product={boostingProduct}

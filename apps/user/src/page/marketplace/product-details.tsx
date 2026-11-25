@@ -54,6 +54,7 @@ import { fetchByIds, fetchFromStore, fetchSimilar, ROW_SIZE } from "@/lib/market
 import { loadRecent, recordView } from "@/lib/marketplace/recently-viewed";
 import { ProductRail } from "./components/product-rail";
 import { FlashSaleBanner } from "./components/flash-sale-banner";
+import { TeamUpBox } from "./components/team-up-box";
 import { useNow } from "@/hooks/use-now";
 import { liveSale } from "@/lib/marketplace/flash-sale";
 import { SELLABLE } from "@/lib/search/product-search";
@@ -242,7 +243,8 @@ export default function ProductDetailsPage() {
     });
 
     // Flash sale (spec 0009): the sale price while it is live (never for products with options).
-    const now = useNow(product?.flashSale ? 1000 : 0);
+    // Tick every second for a flash sale or team countdown.
+    const now = useNow(product?.flashSale || product?.teamBuy || location.search.includes("team=") ? 1000 : 0);
     const sale = product && !selectedVariant ? liveSale(product, now) : null;
     const currentPrice = sale ? sale.salePrice : selectedVariant?.price || product?.price || 0;
     const comparePrice = sale ? sale.regularPrice : selectedVariant?.compareAtPrice || product?.compareAtPrice || 0;
@@ -508,6 +510,7 @@ export default function ProductDetailsPage() {
                     </div>
 
                     {product.flashSale && !product.hasVariants && <FlashSaleBanner sale={product.flashSale} now={now} />}
+                    <TeamUpBox product={product} now={now} />
 
                     {/* Price Block */}
                     <div className="p-4 sm:p-5 rounded-2xl bg-slate-50 border border-slate-200/80 space-y-1">

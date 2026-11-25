@@ -5,7 +5,7 @@ import { httpsCallable } from "@/lib/callable";
 import { rememberCartPaidByCard } from "@/payment/card-cart";
 import { db, functions } from "@/config/firebase";
 import { useAuth } from "@/context/auth-context";
-import { useCart } from "@/context/cart-context";
+import { useCart, type CartItem } from "@/context/cart-context";
 import type { Product } from "@easybuka/shared";
 import { useNow } from "@/hooks/use-now";
 import { effectivePrice } from "@/lib/marketplace/flash-sale";
@@ -86,7 +86,55 @@ export default function MarketplaceCheckoutPage() {
 
     const selectedParam = searchParams.get("items");
 
+    // Team buying (spec 0009): ?team=start&product=ID starts a team, ?team=<groupId>&product=ID joins one.
+    // The one item comes from the product (at the team price), not from the cart.
+    const teamParam = searchParams.get("team");
+    const teamProductId = searchParams.get("product");
+    const teamMode = !!teamParam && !!teamProductId;
+    const [teamItem, setTeamItem] = useState<CartItem | null>(null);
+    const [teamError, setTeamError] = useState<string | null>(null);
+    useEffect(() => {
+        if (!teamMode || !teamProductId || !user?.uid) return;
+        let cancelled = false;
+        Promise.all([
+            getDoc(doc(db, "products", teamProductId)),
+            teamParam !== "start" ? getDoc(doc(db, "group_buys", teamParam!)) : Promise.resolve(null),
+        ])
+            .then(([productSnap, groupSnap]) => {
+                if (cancelled) return;
+                const p = productSnap.data() as Product | undefined;
+                const groupPrice = Number(groupSnap?.data()?.teamPrice);
+                const price = teamParam === "start" ? Number(p?.teamBuy?.price) : groupPrice;
+                if (!p || !(price > 0)) {
+                    setTeamError("This team offer isn't available any more.");
+                    return;
+                }
+                setTeamItem({
+                    id: `team-${teamProductId}`,
+                    userId: user.uid,
+                    type: "product",
+                    productId: teamProductId,
+                    productTitle: p.title,
+                    thumbnailUrl: p.thumbnailUrl || p.images?.[0] || "",
+                    price,
+                    quantity: 1,
+                    providerId: p.providerId,
+                    providerName: p.providerName,
+                    shippingFee: p.shipping?.shippingFee || 0,
+                    stock: p.stock,
+                } as CartItem);
+            })
+            .catch((err) => {
+                console.error("Could not load the team offer:", err);
+                if (!cancelled) setTeamError("Couldn't load the team offer. Please try again.");
+            });
+        return () => {
+            cancelled = true;
+        };
+    }, [teamMode, teamParam, teamProductId, user?.uid]);
+
     const productItems = useMemo(() => {
+        if (teamMode) return teamItem ? [teamItem] : [];
         const allProducts = cartItems.filter((i) => i.type === "product");
         if (selectedParam) {
             const idSet = new Set(selectedParam.split(",").filter(Boolean));
@@ -98,7 +146,7 @@ export default function MarketplaceCheckoutPage() {
             if (filtered.length > 0) return filtered;
         }
         return allProducts;
-    }, [cartItems, selectedParam, selectedItemIds]);
+    }, [cartItems, selectedParam, selectedItemIds, teamMode, teamItem]);
 
     const [fullName, setFullName] = useState("");
     const [phone, setPhone] = useState("");
@@ -278,6 +326,7 @@ export default function MarketplaceCheckoutPage() {
     }, [productIdsKey]);
     const now = useNow(15_000);
     const unitPriceOf = (item: (typeof productItems)[number]): number => {
+        if (teamMode) return item.price || 0; // the team price; the server checks it
         const p = item.productId ? liveProducts.get(item.productId) : undefined;
         if (!p) return item.price || 0;
         if (item.variantId) return Number(p.variants?.find((v) => v.id === item.variantId)?.price ?? item.price ?? 0);
@@ -377,6 +426,7 @@ export default function MarketplaceCheckoutPage() {
                     paymentMethod: "wallet" | "paystack";
                     useCredit: boolean;
                     expectedTotal: number;
+                    team?: { mode: "start" } | { mode: "join"; groupId: string };
                     origin: string;
                 },
                 {
@@ -409,6 +459,7 @@ export default function MarketplaceCheckoutPage() {
                 paymentMethod,
                 useCredit: creditApplied > 0,
                 expectedTotal: totalAmount,
+                ...(teamMode ? { team: teamParam === "start" ? { mode: "start" as const } : { mode: "join" as const, groupId: teamParam! } } : {}),
                 origin: window.location.origin,
             });
             const { orderId, orderIds, authorization_url } = result.data;
@@ -424,14 +475,17 @@ export default function MarketplaceCheckoutPage() {
                 // (BUG-064): a buyer who goes Back or closes Paystack still has them, and the
                 // callback page removes them once the payment is confirmed.
                 if (!authorization_url) throw new Error("Could not start card payment. Please try again.");
-                rememberCartPaidByCard(productItems.map((item) => item.id));
+                if (!teamMode) rememberCartPaidByCard(productItems.map((item) => item.id));
                 window.location.href = authorization_url;
                 return;
             }
 
             // Wallet: paid already; clear the bought items from the cart.
-            for (const item of productItems) {
-                await removeFromCart(item.id);
+            // A team item was never in the cart.
+            if (!teamMode) {
+                for (const item of productItems) {
+                    await removeFromCart(item.id);
+                }
             }
 
             toast.success("Order placed successfully! Funds secured in escrow.");
@@ -444,6 +498,19 @@ export default function MarketplaceCheckoutPage() {
             setSubmitting(false);
         }
     };
+
+    if (teamMode && !teamItem) {
+        return (
+            <div className="w-full max-w-2xl mx-auto px-4 py-16 text-center space-y-4">
+                <p className="text-sm text-gray-600">{teamError || "Loading the team offer…"}</p>
+                {teamError && (
+                    <Button onClick={() => navigate(`/marketplace/product/${teamProductId}`)} className="bg-[#FFDB58] text-gray-950 font-bold">
+                        Back to the product
+                    </Button>
+                )}
+            </div>
+        );
+    }
 
     if (productItems.length === 0) {
         return (
@@ -768,7 +835,8 @@ export default function MarketplaceCheckoutPage() {
                             ))}
                         </div>
 
-                        {/* Promo / Coupon Code Section */}
+                        {/* Promo / Coupon Code Section (no coupons on a team price) */}
+                        {!teamMode && (
                         <div className="pt-2 border-t border-slate-100">
                             {appliedCoupon ? (
                                 <div className="flex items-center justify-between p-2.5 rounded-xl bg-emerald-50 border border-emerald-200">
@@ -823,6 +891,7 @@ export default function MarketplaceCheckoutPage() {
                                 </div>
                             )}
                         </div>
+                        )}
 
                         {/* Price Breakdown */}
                         <div className="space-y-2 pt-3 border-t border-slate-100 text-xs">

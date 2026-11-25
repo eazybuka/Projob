@@ -36,6 +36,7 @@ import {
 import { toast } from "sonner";
 import { ProductReviewModal } from "./components/ProductReviewModal";
 import { ReportDisputeModal } from "./components/ReportDisputeModal";
+import { TeamStatusCard } from "./components/team-status-card";
 
 export default function ProductOrderDetailsPage() {
     const { id } = useParams<{ id: string }>();
@@ -209,7 +210,7 @@ export default function ProductOrderDetailsPage() {
                                     : "bg-amber-100 text-amber-900"
                             }`}
                         >
-                            {order.deliveryStatus.replace("_", " ").toUpperCase()}
+                            {order.deliveryStatus.replace(/_/g, " ").toUpperCase()}
                         </Badge>
                     </div>
                     <p className="text-xs text-gray-500 mt-1">
@@ -293,6 +294,8 @@ export default function ProductOrderDetailsPage() {
                                         ? "Delivered & Completed"
                                         : order.deliveryStatus === "disputed"
                                         ? "Dispute Under Investigation"
+                                        : order.deliveryStatus === "awaiting_team"
+                                        ? "Waiting for Your Team"
                                         : "Packaging in Progress"}
                                 </span>
                             </div>
@@ -305,6 +308,8 @@ export default function ProductOrderDetailsPage() {
                                     ? "Order completed and escrow released to seller."
                                     : order.deliveryStatus === "disputed"
                                     ? "Escrow payment is frozen while our mediation team reviews the dispute."
+                                    : order.deliveryStatus === "awaiting_team"
+                                    ? "The seller starts on your order once your team is full."
                                     : "Seller has confirmed your order and is packaging the items."}
                             </p>
                         </div>
@@ -618,8 +623,11 @@ export default function ProductOrderDetailsPage() {
                         </div>
                     </div>
 
-                    {/* CONFIRMATION OR DISPUTE CTA */}
-                    {order.deliveryStatus !== "completed" ? (
+                    {/* TEAM ORDER (spec 0009): progress and the invite link */}
+                    {order.groupBuyId && <TeamStatusCard groupId={String(order.groupBuyId)} />}
+
+                    {/* CONFIRMATION OR DISPUTE CTA (not while the order waits for its team) */}
+                    {order.deliveryStatus === "awaiting_team" ? null : order.deliveryStatus !== "completed" ? (
                         <div className="p-5 rounded-3xl bg-white border border-slate-200 shadow-xs space-y-3">
                             <Button
                                 onClick={handleConfirmReceipt}

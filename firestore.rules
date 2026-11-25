@@ -173,6 +173,8 @@ service cloud.firestore {
         "flash_sales",
         // Boost receipts are paid records; products.boostedUntil follows them.
         "product_boosts",
+        // Team progress decides when orders ship or are refunded.
+        "group_buys",
         // Admins edit events through the events rule below, which keeps paid events from being deleted.
         "events"
       ]);
@@ -847,13 +849,13 @@ service cloud.firestore {
       allow create: if isSignedIn() && request.resource.data.get('providerId', '') == request.auth.uid
         && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('role', '') == 'provider'
         && honestSellerBadge()
-        && !request.resource.data.keys().hasAny(['ratingSum', 'flashSale', 'boostedUntil'])
+        && !request.resource.data.keys().hasAny(['ratingSum', 'flashSale', 'boostedUntil', 'teamBuy'])
         && request.resource.data.get('rating', 0) == 0 && request.resource.data.get('reviewCount', 0) == 0;
       allow update: if isSignedIn() && (
         isAdmin() ||
         (resource.data.get('providerId', '') == request.auth.uid &&
           request.resource.data.get('providerId', '') == request.auth.uid &&
-          !request.resource.data.diff(resource.data).affectedKeys().hasAny(['rating', 'reviewCount', 'ratingSum', 'flashSale', 'boostedUntil']) &&
+          !request.resource.data.diff(resource.data).affectedKeys().hasAny(['rating', 'reviewCount', 'ratingSum', 'flashSale', 'boostedUntil', 'teamBuy']) &&
           // While a flash sale runs (spec 0009) its "was" price must stay honest: no price or option changes.
           (resource.data.get('flashSale', null) == null ||
             !request.resource.data.diff(resource.data).affectedKeys().hasAny(['price', 'hasVariants', 'variants'])) &&
@@ -894,7 +896,9 @@ service cloud.firestore {
             'disputeEvidenceImages', 'disputedAt', 'updatedAt'
           ]) &&
           request.resource.data.deliveryStatus == 'disputed' &&
-          resource.data.paymentStatus == 'escrow_held') ||
+          resource.data.paymentStatus == 'escrow_held' &&
+          // A team order that hasn't gone ahead is refunded automatically if its team doesn't fill.
+          resource.data.deliveryStatus != 'awaiting_team') ||
         (resource.data.buyerId == request.auth.uid &&
           request.resource.data.diff(resource.data).affectedKeys().hasOnly(['reviewedItems', 'updatedAt']))
       );
@@ -1019,6 +1023,19 @@ service cloud.firestore {
       allow read: if isSignedIn() && (resource.data.providerId == request.auth.uid || isAdmin());
     }
     match /platform_settings/boosts {
+      allow read: if true;
+    }
+
+    // Team buying (spec 0009): a team's progress is public (counts, the
+    // leader's first name, deadline) so its share link works for anyone;
+    // who is in it is backend-only.
+    match /group_buys/{groupId} {
+      allow read: if true;
+      match /members/{uid} {
+        allow read, write: if false;
+      }
+    }
+    match /platform_settings/team_buys {
       allow read: if true;
     }
 
